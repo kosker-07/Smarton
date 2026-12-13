@@ -17,3 +17,13 @@ Demo: all tabs and calculations work on desktop/mobile; public HTTPS verified. P
 
 ## Binding owner rule — autonomous operations and revenue-first budget gate (V1.4)
 The general manager coordinates 15 agents continuously without routine manual approvals, within authorized integrations and safety policies. Start with organic growth and zero advertising spend. Before requesting any additional spending budget, Finance must verify actual attributable revenue against transaction records, refunds and costs; forecasts, simulated results and unverified claims are not evidence. Without verified revenue, reject the budget request. With verified revenue, submit evidence, requested amount, purpose, expected return and risk to the owner. No spending or budget increase without explicit owner approval; enforce approved limits and maintain an audit trail. Missing evidence or approval fails closed. This requirement must be tested before production acceptance; the static demo does not implement real financial authorization.
+
+
+## V1.5 — Owner-approved mandatory UI baseline (2026-12-13)
+The owner-approved SMARTon demo at commit 997f57cd2ac470f9b34d7bb119d9ab9dd5788a8b is the visual acceptance reference for all subsequent SMARTon UI work, including new modules and integration tasks. This is a mandatory prerequisite, not optional polish.
+- Corporate silver-grey background, Nardo-inspired graphite typography, thin luminous glass rims, soft rounded corners, translucent layered surfaces, strong lower-edge light reflections and subtle shadows.
+- Background motifs related to education, gaming, advertising and growth must remain visible through glass without impairing readability. No infinity motif or petrol-blue background. Preserve approved glass edges.
+- Selected controls use distinct pastel color reflections; provide clear hover, focus, active and disabled states. Preserve mobile responsiveness, keyboard access and readable contrast.
+- Brand heading and autonomous AI acquisition, advertising and revenue objectives remain prominent; no misleading live claims in demo.
+- All UI tasks, including future agents, advertising, finance, integrations and reporting, must include this baseline in acceptance criteria. Review against the approved reference on desktop and mobile before marking complete; record screenshots and functional tests. Do not regress the approved design or alter it without owner approval. Weekly checkpoints must include UI conformity; failures block UI acceptance.
+- CSS glass is a visual approximation, not a claim of native optical refraction. Production accessibility and browser checks remain mandatory.
