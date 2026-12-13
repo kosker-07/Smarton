@@ -27,3 +27,7 @@ The owner-approved SMARTon demo at commit 997f57cd2ac470f9b34d7bb119d9ab9dd5788a
 - Brand heading and autonomous AI acquisition, advertising and revenue objectives remain prominent; no misleading live claims in demo.
 - All UI tasks, including future agents, advertising, finance, integrations and reporting, must include this baseline in acceptance criteria. Review against the approved reference on desktop and mobile before marking complete; record screenshots and functional tests. Do not regress the approved design or alter it without owner approval. Weekly checkpoints must include UI conformity; failures block UI acceptance.
 - CSS glass is a visual approximation, not a claim of native optical refraction. Production accessibility and browser checks remain mandatory.
+
+
+## Development organization — owner confirmed
+12 AI development agents, not human hires: 1 project manager, 1 deputy/technical lead, 1 independent controller, 3 backend, 2 frontend, 2 AI/integration, 1 DevOps/security, 1 test automation. Separate from 15 commercial agents. Human owner retains final authority. Isolated branches, mandatory CI, independent acceptance evidence, daily task allocation and weekly gates. Agent runtime, permissions and concurrency must be verified before kickoff; 28 days remains a target, not a guarantee.
