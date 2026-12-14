@@ -1,0 +1,15 @@
+{
+  "checks": {
+    "exact15": true,
+    "unique": true,
+    "allRoles": true,
+    "prompts": true,
+    "draftOnly": true,
+    "zeroSpend": true,
+    "financeGate": true,
+    "licenseAllowlist": true,
+    "licenseCount": true
+  },
+  "passed": 9,
+  "scope": "Static configuration checks only; no LLM invocation or upstream runtime execution."
+}
