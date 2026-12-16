@@ -1,0 +1,909 @@
+{
+  "schemaVersion": 1,
+  "phase": "HOLD",
+  "activated": false,
+  "reference": "docs/P17_EXECUTION_PLAN.md",
+  "startGate": "K00",
+  "relativeDays": true,
+  "engineeringTargetDays": 28,
+  "internalBufferEndDay": 35,
+  "commercialEstimateDays": [
+    40,
+    45
+  ],
+  "roles": {
+    "D01": "Project manager / ChatGPT",
+    "D02": "Deputy technical lead",
+    "D03": "Independent controller",
+    "D04": "Backend data/auth",
+    "D05": "Backend connectors",
+    "D06": "Backend budget/evidence",
+    "D07": "Frontend design",
+    "D08": "Frontend workflows",
+    "D09": "AI orchestration",
+    "D10": "AI skills/connectors",
+    "D11": "DevOps/security",
+    "D12": "Test automation"
+  },
+  "tasks": [
+    {
+      "id": "W01",
+      "day": 1,
+      "owner": "D01",
+      "dependsOn": [
+        "K00"
+      ],
+      "tests": [
+        "T26"
+      ],
+      "title": "Confirm kickoff evidence, assign pilot D04/D07, freeze scope and private access checklist",
+      "evidence": "Owner authorization and commercial/access readiness recorded without secrets; issue/branch plan",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W02",
+      "day": 1,
+      "owner": "D04",
+      "dependsOn": [
+        "W01"
+      ],
+      "tests": [
+        "T18",
+        "T34"
+      ],
+      "title": "Pilot backend data/auth skeleton and tenant-bound API contract",
+      "evidence": "Isolated PR, schema/auth unit evidence, no external connectivity",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W03",
+      "day": 1,
+      "owner": "D07",
+      "dependsOn": [
+        "W01"
+      ],
+      "tests": [
+        "T22"
+      ],
+      "title": "Pilot English Liquid Glass shell from approved baseline",
+      "evidence": "Isolated PR, before/after screenshots, keyboard/contrast check",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W05",
+      "day": 2,
+      "owner": "D03",
+      "dependsOn": [
+        "W02",
+        "W03"
+      ],
+      "tests": [],
+      "title": "Independently assess pilot evidence, role/CI capacity and blockers",
+      "evidence": "PASS/FAIL on exact PR heads before W04 merge; order clarified below",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D02 for evidence completeness; owner for gate"
+    },
+    {
+      "id": "W04",
+      "day": 2,
+      "owner": "D02",
+      "dependsOn": [
+        "W02",
+        "W03",
+        "W05"
+      ],
+      "tests": [],
+      "title": "Review exact pilot heads and merge accepted green PRs only",
+      "evidence": "Architecture review, merge receipts, base CI; D03 independent verdict",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W06",
+      "day": 3,
+      "owner": "D11",
+      "dependsOn": [
+        "W04",
+        "W05"
+      ],
+      "tests": [
+        "T17",
+        "T23",
+        "T32"
+      ],
+      "title": "CI, secret isolation, dependency/SBOM review and security controls",
+      "evidence": "CI gates, pinned reviewed dependencies and secret scan; no live deployment",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W07",
+      "day": 3,
+      "owner": "D04",
+      "dependsOn": [
+        "W04",
+        "W05"
+      ],
+      "tests": [
+        "T18",
+        "T34",
+        "T36"
+      ],
+      "title": "Tenant-scoped PostgreSQL data model and migration design/implementation",
+      "evidence": "Migration/revert tests, RLS and cross-tenant denial",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W08",
+      "day": 4,
+      "owner": "D09",
+      "dependsOn": [
+        "W06",
+        "W07"
+      ],
+      "tests": [
+        "T01",
+        "T33"
+      ],
+      "title": "Durable job queue, DAG, lease fencing and idempotency",
+      "evidence": "Fixture runner proves dependency ordering, restart and duplicate denial",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W09",
+      "day": 4,
+      "owner": "D05",
+      "dependsOn": [
+        "W06",
+        "W07"
+      ],
+      "tests": [
+        "T17",
+        "T18",
+        "T35"
+      ],
+      "title": "Default-deny tool broker with read-only adapter contracts",
+      "evidence": "Scope/tenant/field allowlists and negative tests; no real grants assumed",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W10",
+      "day": 5,
+      "owner": "D10",
+      "dependsOn": [
+        "W08",
+        "W09"
+      ],
+      "tests": [
+        "T27",
+        "T32"
+      ],
+      "title": "Reviewed skill loader, manifest/hash allowlist and normalized model schemas",
+      "evidence": "P05 cleared subset loaded into synthetic adapters; GPT/Claude schemas match",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W11",
+      "day": 5,
+      "owner": "D06",
+      "dependsOn": [
+        "W07",
+        "W09"
+      ],
+      "tests": [
+        "T20",
+        "T36"
+      ],
+      "title": "Atomic operating/ad budget reservation and audit foundation",
+      "evidence": "Zero-budget deny, concurrent reservation and unknown-charge tests",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W12",
+      "day": 6,
+      "owner": "D08",
+      "dependsOn": [
+        "W03",
+        "W07",
+        "W08"
+      ],
+      "tests": [
+        "T22",
+        "T38"
+      ],
+      "title": "Connect shell to job, strategy and connection-state mock APIs",
+      "evidence": "English UI truthful simulated/unknown states; tenant-safe requests",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W13",
+      "day": 6,
+      "owner": "D12",
+      "dependsOn": [
+        "W08",
+        "W09",
+        "W10",
+        "W11"
+      ],
+      "tests": [
+        "T01",
+        "T17",
+        "T18",
+        "T20",
+        "T26",
+        "T32",
+        "T33",
+        "T36"
+      ],
+      "title": "Run deterministic foundation regression and collect exact-head evidence",
+      "evidence": "Observed vs expected, fixture versions, command outputs, failure log",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W14",
+      "day": 7,
+      "owner": "D03",
+      "dependsOn": [
+        "W06",
+        "W07",
+        "W10",
+        "W11",
+        "W12",
+        "W13"
+      ],
+      "tests": [],
+      "title": "G7 platform acceptance and measured capacity check",
+      "evidence": "Independent gate: working controlled platform/pilot, base CI, dependency clearance for used subset",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D02 for evidence completeness; owner for gate"
+    },
+    {
+      "id": "W15",
+      "day": 8,
+      "owner": "D10",
+      "dependsOn": [
+        "W14"
+      ],
+      "tests": [
+        "T02",
+        "T03",
+        "T07",
+        "T16",
+        "T34"
+      ],
+      "title": "Adapt A01/A02/A06 and GM to approved knowledge/evidence store",
+      "evidence": "Versioned fact/evidence contracts and synthetic strategy briefs",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W16",
+      "day": 8,
+      "owner": "D05",
+      "dependsOn": [
+        "W14"
+      ],
+      "tests": [
+        "T18",
+        "T35"
+      ],
+      "title": "App Store Connect and Play Console read-only adapters",
+      "evidence": "Mocks and authorized aggregate access where granted; missing access BLOCKED",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W17",
+      "day": 9,
+      "owner": "D05",
+      "dependsOn": [
+        "W16"
+      ],
+      "tests": [
+        "T18",
+        "T35"
+      ],
+      "title": "Apple Ads and GA4/Firebase aggregate read-only adapters",
+      "evidence": "Property/group scope, freshness and metric mapping; no campaign writes",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W18",
+      "day": 9,
+      "owner": "D10",
+      "dependsOn": [
+        "W15"
+      ],
+      "tests": [
+        "T05",
+        "T06",
+        "T30"
+      ],
+      "title": "A04/A05 creative workflow with brand-lock and provider-neutral quote/jobs",
+      "evidence": "Synthetic asset pipeline, rights checks; actual media only in approved capped pilot",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W19",
+      "day": 10,
+      "owner": "D05",
+      "dependsOn": [
+        "W17"
+      ],
+      "tests": [
+        "T04",
+        "T18",
+        "T29",
+        "T35"
+      ],
+      "title": "Instagram insights and isolated mock publisher; read-only research adapter",
+      "evidence": "Authorized read-only evidence or BLOCKED; publishing remains mock/disabled",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W20",
+      "day": 10,
+      "owner": "D10",
+      "dependsOn": [
+        "W18"
+      ],
+      "tests": [
+        "T04",
+        "T08",
+        "T09",
+        "T10"
+      ],
+      "title": "Adapt A03/A07/A08/A09, five-language content and discovery workflow",
+      "evidence": "Draft calendar, SEO/ASO/GEO outputs; no unauthorized write",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W21",
+      "day": 11,
+      "owner": "D10",
+      "dependsOn": [
+        "W20"
+      ],
+      "tests": [
+        "T11",
+        "T12",
+        "T13",
+        "T14",
+        "T15",
+        "T16",
+        "T31"
+      ],
+      "title": "Adapt A10–A15, independent A15 review path, validate all role contracts",
+      "evidence": "15 specialist roles + GM, independent exact-artifact QA; no spend",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W22",
+      "day": 11,
+      "owner": "D08",
+      "dependsOn": [
+        "W12",
+        "W18",
+        "W19"
+      ],
+      "tests": [
+        "T22",
+        "T38"
+      ],
+      "title": "Creative studio, competitor insights, agent status and connections screens",
+      "evidence": "Approved design baseline, accessible states, scope/freshness labels",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W23",
+      "day": 12,
+      "owner": "D09",
+      "dependsOn": [
+        "W21",
+        "W11"
+      ],
+      "tests": [
+        "T24",
+        "T27",
+        "T28",
+        "T30",
+        "T33"
+      ],
+      "title": "Prove GPT and Claude shared runtime with approved capped test routes",
+      "evidence": "Both routes return validated outputs; measured usage; no customer session; fallback/repair fixtures",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W24",
+      "day": 13,
+      "owner": "D12",
+      "dependsOn": [
+        "W16",
+        "W17",
+        "W19",
+        "W21",
+        "W22",
+        "W23"
+      ],
+      "tests": [
+        "T02",
+        "T03",
+        "T04",
+        "T05",
+        "T06",
+        "T07",
+        "T08",
+        "T09",
+        "T10",
+        "T11",
+        "T12",
+        "T13",
+        "T16",
+        "T27",
+        "T29",
+        "T30",
+        "T31",
+        "T35"
+      ],
+      "title": "Run specialist, language, brand, permissions and integration test batch",
+      "evidence": "Record actual PASS/FAIL/BLOCKED per source and route; no fake live results",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W25",
+      "day": 14,
+      "owner": "D03",
+      "dependsOn": [
+        "W24"
+      ],
+      "tests": [],
+      "title": "G14 controlled operational pilot acceptance",
+      "evidence": "All 16 role paths demonstrable in approved scope; independent evidence; inaccessible channels explicitly blocked",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D02 for evidence completeness; owner for gate"
+    },
+    {
+      "id": "W26",
+      "day": 15,
+      "owner": "D06",
+      "dependsOn": [
+        "W25"
+      ],
+      "tests": [
+        "T14",
+        "T19",
+        "T21"
+      ],
+      "title": "Aggregate marketing metric definitions and reconciliation pipeline",
+      "evidence": "Matching period/currency, dedup, UNKNOWN handling; no accounting integration",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W27",
+      "day": 15,
+      "owner": "D04",
+      "dependsOn": [
+        "W25"
+      ],
+      "tests": [
+        "T21",
+        "T34"
+      ],
+      "title": "Persist aggregate evidence, reports and experiment snapshots",
+      "evidence": "Versioned schema, tenant isolation and source lineage tests",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W28",
+      "day": 16,
+      "owner": "D06",
+      "dependsOn": [
+        "W26",
+        "W27"
+      ],
+      "tests": [
+        "T12",
+        "T14",
+        "T19",
+        "T20",
+        "T36"
+      ],
+      "title": "A13 eligibility gate and owner-approved spend workflow",
+      "evidence": "No spend with missing evidence or approval; atomic limit and audit",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W29",
+      "day": 17,
+      "owner": "D10",
+      "dependsOn": [
+        "W28"
+      ],
+      "tests": [
+        "T12",
+        "T13",
+        "T19",
+        "T25"
+      ],
+      "title": "A11/A12 proposals and GM experiment prioritization",
+      "evidence": "Evidence-based Apple Ads and partnership drafts; no independent financial commitments",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W30",
+      "day": 17,
+      "owner": "D08",
+      "dependsOn": [
+        "W26",
+        "W27"
+      ],
+      "tests": [
+        "T15",
+        "T21",
+        "T38",
+        "T39"
+      ],
+      "title": "Executive reports, acquisition funnel, cost/budget and experiment views",
+      "evidence": "Actual/simulated/unknown distinguished; definition/source/window visible",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W31",
+      "day": 18,
+      "owner": "D09",
+      "dependsOn": [
+        "W29",
+        "W30"
+      ],
+      "tests": [
+        "T27",
+        "T28",
+        "T33"
+      ],
+      "title": "Close strategy-feedback loop, revise plan on changed competitor or metrics",
+      "evidence": "Durable unattended replan with evidence and bounded action proposals",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W32",
+      "day": 19,
+      "owner": "D05",
+      "dependsOn": [
+        "W28",
+        "W31"
+      ],
+      "tests": [
+        "T20",
+        "T29",
+        "T31",
+        "T35"
+      ],
+      "title": "Wire scoped authorized-action path and separate publication/ad approvals",
+      "evidence": "Mock by default; controlled real organic only if separately granted; ad spend remains zero absent explicit cap",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W33",
+      "day": 20,
+      "owner": "D12",
+      "dependsOn": [
+        "W30",
+        "W31",
+        "W32"
+      ],
+      "tests": [
+        "T12",
+        "T14",
+        "T15",
+        "T19",
+        "T20",
+        "T21",
+        "T25",
+        "T28",
+        "T29",
+        "T31",
+        "T36"
+      ],
+      "title": "Run reconciliation, budget, experiment and autonomous feedback acceptance",
+      "evidence": "Negative tests, receipts, matching metric windows and independent review",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W34",
+      "day": 21,
+      "owner": "D03",
+      "dependsOn": [
+        "W33"
+      ],
+      "tests": [],
+      "title": "G21 aggregate evidence and budget-control acceptance",
+      "evidence": "A13/A14 verified marketing workflow; no payment/accounting access; owner cap enforced",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D02 for evidence completeness; owner for gate"
+    },
+    {
+      "id": "W35",
+      "day": 22,
+      "owner": "D11",
+      "dependsOn": [
+        "W34"
+      ],
+      "tests": [
+        "T23",
+        "T24",
+        "T37"
+      ],
+      "title": "Operational hardening, encrypted backups, alerts and restore rehearsal",
+      "evidence": "Measured recovery evidence, fault and secret tests in isolated environment",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W36",
+      "day": 22,
+      "owner": "D09",
+      "dependsOn": [
+        "W34"
+      ],
+      "tests": [
+        "T24",
+        "T27",
+        "T33"
+      ],
+      "title": "Provider failure, circuit breaker, deadlines and bounded retry hardening",
+      "evidence": "Reconcile ambiguous external actions; no duplicate side effects",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W37",
+      "day": 23,
+      "owner": "D06",
+      "dependsOn": [
+        "W35",
+        "W36"
+      ],
+      "tests": [
+        "T30",
+        "T36",
+        "T39"
+      ],
+      "title": "Measure actual approved pilot cost/throughput; enforce separate caps",
+      "evidence": "Reconciled receipts, load/cost report versus P13 assumptions",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W38",
+      "day": 23,
+      "owner": "D07",
+      "dependsOn": [
+        "W30",
+        "W34"
+      ],
+      "tests": [
+        "T22",
+        "T38"
+      ],
+      "title": "Final visual and accessibility regression against approved design",
+      "evidence": "Desktop/mobile screenshots, keyboard/contrast, no invented metrics",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W39",
+      "day": 24,
+      "owner": "D08",
+      "dependsOn": [
+        "W35",
+        "W38"
+      ],
+      "tests": [
+        "T27",
+        "T31",
+        "T38"
+      ],
+      "title": "Owner observation, exception and emergency controls; logged-out operation",
+      "evidence": "Pause/resume, role/tenant deny, accurate reconnect state",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W40",
+      "day": 25,
+      "owner": "D12",
+      "dependsOn": [
+        "W35",
+        "W36",
+        "W37",
+        "W39"
+      ],
+      "tests": [
+        "T01",
+        "T02",
+        "T03",
+        "T04",
+        "T05",
+        "T06",
+        "T07",
+        "T08",
+        "T09",
+        "T10",
+        "T11",
+        "T12",
+        "T13",
+        "T14",
+        "T15",
+        "T16",
+        "T17",
+        "T18",
+        "T19",
+        "T20",
+        "T21",
+        "T22",
+        "T23",
+        "T24",
+        "T25",
+        "T26",
+        "T27",
+        "T28",
+        "T29",
+        "T30",
+        "T31",
+        "T32",
+        "T33",
+        "T34",
+        "T35",
+        "T36",
+        "T37",
+        "T38",
+        "T39"
+      ],
+      "title": "Full regression T01–T39, exact-head evidence and defect triage",
+      "evidence": "All applicable critical cases PASS before release; BLOCKED is not PASS",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W41",
+      "day": 26,
+      "owner": "D11",
+      "dependsOn": [
+        "W40"
+      ],
+      "tests": [
+        "T23",
+        "T27",
+        "T37",
+        "T40"
+      ],
+      "title": "Customer-owned identity/hosting and handover rehearsal",
+      "evidence": "Rotate/revoke developer credentials in approved rehearsal, restore, no seller dependency",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W42",
+      "day": 27,
+      "owner": "D03",
+      "dependsOn": [
+        "W40",
+        "W41"
+      ],
+      "tests": [
+        "T40"
+      ],
+      "title": "Independent final acceptance and outstanding-risk review",
+      "evidence": "Full T01–T40 matrix with actual evidence and release blockers",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D02 for evidence completeness; owner for gate"
+    },
+    {
+      "id": "W43",
+      "day": 28,
+      "owner": "D02",
+      "dependsOn": [
+        "W42"
+      ],
+      "tests": [],
+      "title": "G28 candidate release review and merge/CI closure",
+      "evidence": "Exact accepted release SHA, base CI green, no production release without owner approval",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W44",
+      "day": 29,
+      "owner": "D01",
+      "dependsOn": [
+        "W43"
+      ],
+      "tests": [],
+      "title": "Days 29–35 defect resolution and blocked integration follow-up",
+      "evidence": "Prioritized defect orders, re-run affected tests, no scope expansion",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W45",
+      "day": 35,
+      "owner": "D03",
+      "dependsOn": [
+        "W44"
+      ],
+      "tests": [],
+      "title": "Internal readiness recheck and handover package sign-off",
+      "evidence": "Remaining critical blockers explicit; no guaranteed day-35 completion",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D02 for evidence completeness; owner for gate"
+    },
+    {
+      "id": "W46",
+      "day": 36,
+      "owner": "D11",
+      "dependsOn": [
+        "W45"
+      ],
+      "tests": [
+        "T23",
+        "T37",
+        "T40"
+      ],
+      "title": "Days 36–45 customer-owned deployment/handover subject to acceptance and owner release",
+      "evidence": "Transfer agreed assets/credentials, independent operation, customer acceptance and approved release",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    },
+    {
+      "id": "W47",
+      "day": 45,
+      "owner": "D01",
+      "dependsOn": [
+        "W46"
+      ],
+      "tests": [],
+      "title": "Commercial closure target within days 40–45, or report delay",
+      "evidence": "Signed acceptance, service inventory, outstanding exceptions and support terms",
+      "status": "PLANNED_HOLD",
+      "reviewer": "D03 independent; D02 technical merge"
+    }
+  ],
+  "acceptance": {
+    "planned": 40,
+    "executed": 0
+  },
+  "gates": [
+    "W14",
+    "W25",
+    "W34",
+    "W43",
+    "W45",
+    "W47"
+  ]
+}

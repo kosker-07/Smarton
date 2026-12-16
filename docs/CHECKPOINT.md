@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-11
+Checkpoint ID: SM-CP-2026-12-16-12
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -30,6 +30,8 @@ Purpose: resume from this exact state across conversations; inspect latest Git h
 | P13 | DESIGN DRAFT DONE — review pending | [P13 COST CAPACITY MODEL](P13_COST_CAPACITY_MODEL.md) |
 | P14 | DESIGN DRAFT DONE — review pending | [P14 DEVELOPMENT AGENT ORDERS](P14_DEVELOPMENT_AGENT_ORDERS.md) |
 | P15 | DESIGN DRAFT DONE — review pending | [P15 CUSTOMER HANDOVER](P15_CUSTOMER_HANDOVER.md) |
+| P16 | STATIC VERIFICATION DONE | [Second audit](P16_PREKICKOFF_VERIFICATION.md); no runtime evidence |
+| P17 | DAILY PLAN DRAFT DONE | [47 task packages](P17_EXECUTION_PLAN.md), [draft queue](P17_TASK_QUEUE.json), 12 owners, 40 tests referenced |
 | K00 | NEXT — BLOCKED | Written owner kickoff authorization + deal/payment confirmation + actual access/approval readiness. Record evidence, not secrets |
 | K01 | BLOCKED by K00 | Day 1 kickoff from docs/WORK_PLAN.md; pilot development agents and actual runtime tests before scaling |
 | K02 | BLOCKED by K01 | Proceed through day 7/14/21/28 acceptance gates, 28–35 internal target, 40–45 commercial estimate |
@@ -84,3 +86,7 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 ## Handoff SM-CP-2026-12-16-11 — second static verification
 - Owner requested recheck. Audited main 9d0d973fedbdf926576181185f3122fbb436f399, prep/agent-evaluation 1cf549da180d28dfcde2e5438256d37ff9251806 and prep/skill-library 7fa1d574b12a1080a3520b74ca4b1564dd1527c1; actual branch heads matched. Verified 10/10 P06–P15 documents, 57 files in P05, 16 unique roles, 39 unique skill paths and upstream/local Git blob IDs, reciprocal mapping and exact match to P04 per-role source assignment. Checked 40 unique planned test IDs; no runtime tests executed. Read P06–P15 content and compared P06–P15 commit changes (15 documentation files only). P13 arithmetic checked; cost/routing/hosting assumptions remain unvalidated. [Verification report](P16_PREKICKOFF_VERIFICATION.md).
 - Corrected stale current test counts and cross-reference, reconciled tool vocabulary and distinguished read access, input/brief authorization for generation, and exact-output QA before publication. Clarified scoped pilot vs production release gate. No production code, spend, deployment, branch merge, live activation or actual independent controller sign-off. K00 still BLOCKED; dependency/security/terms clearance, actual access, model benchmarks and T01–T40 runtime evidence pending. No further implementation until explicit kickoff and commercial/access approvals.
+
+## Handoff SM-CP-2026-12-16-12
+- Owner requested detailed work plan. Main initial HEAD 74a9c4c4d010a80c2762a03cbdca68813f7b1490. Added P17_EXECUTION_PLAN.md and P17_TASK_QUEUE.json, updated AGENTS and WORK_PLAN. Static validation: 47 unique task packages W01–W47, 12 assigned development roles D01–D12, prerequisite DAG topologically ordered from K00, T01–T40 all covered; no task executed, no CI/runtime test. Day 1–28 engineering target, days 29–35 defect buffer, days 36–45 handover and 40–45 conditional commercial estimate unchanged.
+- Next exact task K00 BLOCKED: written owner kickoff + award/payment + access/approval readiness. After K00 W01, pilot W02/W03 then W05 independent review and W04 merge, then scale after capacity and gates. No issues created, schedules, code, external service setup, spend or deployment. Verify HEAD, read P17 and revalidate independent review and dependencies on resume.

@@ -33,3 +33,6 @@ The 15 specialist assignments plus GM, 39 distinct pinned upstream references, i
 
 ## P06–P15 technical preparation
 See [readiness index](P06_P15_READINESS_INDEX.md). Ten workstreams drafted; 39 upstream files retrieved and heuristically screened, no full dependency clearance. Use P14 assignments and P07/P09/P10 contracts after K00. P03 now includes 40 planned tests, none executed. All proposals remain subject to independent review, measured pilot, customer authorization and existing gates.
+
+## Detailed daily execution — P17
+[Daily execution plan](P17_EXECUTION_PLAN.md) and [draft task queue](P17_TASK_QUEUE.json): 47 named task packages, 12 development owners, prerequisites, exact planned T01–T40 coverage, G7/G14/G21/G28 and handover gates. Start W01 only after K00; initial pilot D01/D04/D07, independent D02/D03 review, scale on proven capacity. All task states PLANNED_HOLD. No schedules, issues, implementation or deployment authorized. Day ranges remain targets and conditional estimates.
