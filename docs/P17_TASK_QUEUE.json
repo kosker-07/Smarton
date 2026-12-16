@@ -842,26 +842,29 @@
       "day": 29,
       "owner": "D01",
       "dependsOn": [
-        "W43"
+        "W01"
       ],
       "tests": [],
       "title": "Days 29–35 defect resolution and blocked integration follow-up",
-      "evidence": "Prioritized defect orders, re-run affected tests, no scope expansion",
+      "evidence": "Prioritized defect orders, re-run affected tests and re-review failed gates; no scope expansion",
       "status": "PLANNED_HOLD",
-      "reviewer": "D03 independent; D02 technical merge"
+      "reviewer": "D03 independent; D02 technical merge",
+      "activationCondition": "Day 29–35 buffer; dispatch against recorded unresolved defects or gate blockers even if G28/W43 is not PASS. If none, record verified no remaining defects."
     },
     {
       "id": "W45",
       "day": 35,
       "owner": "D03",
       "dependsOn": [
+        "W43",
         "W44"
       ],
       "tests": [],
       "title": "Internal readiness recheck and handover package sign-off",
       "evidence": "Remaining critical blockers explicit; no guaranteed day-35 completion",
       "status": "PLANNED_HOLD",
-      "reviewer": "D02 for evidence completeness; owner for gate"
+      "reviewer": "D02 for evidence completeness; owner for gate",
+      "activationCondition": "W43/G28 passed, including re-evaluation after corrections, and W44 defect review complete."
     },
     {
       "id": "W46",
@@ -905,5 +908,6 @@
     "W43",
     "W45",
     "W47"
-  ]
+  ],
+  "gateFailurePolicy": "At any failed gate, D01 assigns corrective work immediately, preserving failed evidence and re-running affected tests; independent D03 reassesses. Dependent releases wait for PASS; independent safe work may proceed. W44 is not blocked by a failed W43, and W45 requires W43 PASS. No date-based override."
 }
