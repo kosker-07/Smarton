@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-10
+Checkpoint ID: SM-CP-2026-12-16-11
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -18,7 +18,7 @@ Purpose: resume from this exact state across conversations; inspect latest Git h
 | P01 | STATIC REVIEW DONE — independent review pending | [Pinned findings](P01_ADCLAW_REVIEW.md); reject stock runtime/installer as-is; import clearance remains blocked pending dependency/security audits and independent review |
 | P02 | STATIC MAPPING DONE — independent review pending | [Pinned role mapping](P02_AGENT_MAPPING.md), 15/15 candidate references; no runtime proof or import clearance |
 | P03 | QA MATRIX DRAFT DONE — independent review pending | [40 planned acceptance cases](P03_OFFLINE_QA_MATRIX.md); NOT RUN; no paid calls or live integration |
-| P04 | DRAFT PACK DONE — independent review pending | [15 specialist + GM contracts](P04_AGENT_SKILL_PACK.md); 39 pinned references, 31 planned tests; no runtime |
+| P04 | DRAFT PACK DONE — independent review pending | [15 specialist + GM contracts](P04_AGENT_SKILL_PACK.md); 39 pinned references; current matrix 40 planned tests; no runtime |
 | P05 | OFFLINE SKILL LIBRARY PREPARED — runtime blocked | [39 skill drafts and 16 agent files](https://github.com/kosker-07/Smarton/tree/7fa1d574b12a1080a3520b74ca4b1564dd1527c1/prep/skill-library); static inventory PASS; upstream packages not installed |
 | P06 | SOURCE SCAN DONE — clearance pending | [P06 SKILL SECURITY REVIEW](P06_SKILL_SECURITY_REVIEW.md) |
 | P07 | DESIGN DRAFT DONE — review pending | [P07 AGENT RUNTIME PROTOCOL](P07_AGENT_RUNTIME_PROTOCOL.md) |
@@ -80,3 +80,7 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 
 ## Handoff SM-CP-2026-12-16-10
 - Owner asked complete P06–P15 pre-award technical preparation. Initial main HEAD 2a0b2ae98349ee4cab8a4eec634f21385f8c32d2; isolated P05 branch recorded 7fa1d574b12a1080a3520b74ca4b1564dd1527c1, untouched. P06: all 39 pinned upstream files retrieved and heuristic line scan performed; no executable dependencies or scripts run, full transitive/license/security clearance and independent review pending. P07–P15 documented runtime, memory, scopes, schema, recovery, panel routes, illustrative cost/capacity, 12 development roles and handover. [Index](P06_P15_READINESS_INDEX.md). P03 extended T32–T40; 40 tests planned, all NOT RUN. Updated AGENTS and WORK_PLAN. No API calls to production providers, paid provisioning, activation, coding, schedules or deployment; cost estimates and engineering defaults are proposals, not commitments. K00 remains BLOCKED. Next after K00: independent review and P06 clearance, pilot D01/D04/D07 and shared runtime before scaling. Verify actual main HEAD and read this index on resume.
+
+## Handoff SM-CP-2026-12-16-11 — second static verification
+- Owner requested recheck. Audited main 9d0d973fedbdf926576181185f3122fbb436f399, prep/agent-evaluation 1cf549da180d28dfcde2e5438256d37ff9251806 and prep/skill-library 7fa1d574b12a1080a3520b74ca4b1564dd1527c1; actual branch heads matched. Verified 10/10 P06–P15 documents, 57 files in P05, 16 unique roles, 39 unique skill paths and upstream/local Git blob IDs, reciprocal mapping and exact match to P04 per-role source assignment. Checked 40 unique planned test IDs; no runtime tests executed. Read P06–P15 content and compared P06–P15 commit changes (15 documentation files only). P13 arithmetic checked; cost/routing/hosting assumptions remain unvalidated. [Verification report](P16_PREKICKOFF_VERIFICATION.md).
+- Corrected stale current test counts and cross-reference, reconciled tool vocabulary and distinguished read access, input/brief authorization for generation, and exact-output QA before publication. Clarified scoped pilot vs production release gate. No production code, spend, deployment, branch merge, live activation or actual independent controller sign-off. K00 still BLOCKED; dependency/security/terms clearance, actual access, model benchmarks and T01–T40 runtime evidence pending. No further implementation until explicit kickoff and commercial/access approvals.

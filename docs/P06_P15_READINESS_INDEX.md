@@ -13,4 +13,4 @@ All ten workstreams are drafted; P06 actual upstream retrieval/heuristic scan co
 - [P14 DEVELOPMENT AGENT ORDERS](P14_DEVELOPMENT_AGENT_ORDERS.md)
 - [P15 CUSTOMER HANDOVER](P15_CUSTOMER_HANDOVER.md)
 
-Implementation sequence after K00: P06 clearance + P14 pilot -> P10 data/auth, P07 runtime, P09 broker -> P08 memory, P12 UI, skills and read-only connectors -> P11 reliability and P13 measured cost/capacity -> P15 independent handover. Critical gates and existing timelines remain. Before any production action obtain independent review and validate T01–T40.
+Implementation sequence after K00: P06 clearance + P14 pilot -> P10 data/auth, P07 runtime, P09 broker -> P08 memory, P12 UI, skills and read-only connectors -> P11 reliability and P13 measured cost/capacity -> P15 independent handover. Critical gates and existing timelines remain. Before a scoped pilot, obtain K00, independent approval and relevant safety/preflight checks; before production release, record T01–T40 results and pass every applicable critical test. Authorized controlled integration tests may be part of the pilot; they are not general production permission.
