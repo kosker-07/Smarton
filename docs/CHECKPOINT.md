@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-07
+Checkpoint ID: SM-CP-2026-12-16-08
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -18,6 +18,7 @@ Purpose: resume from this exact state across conversations; inspect latest Git h
 | P01 | STATIC REVIEW DONE — independent review pending | [Pinned findings](P01_ADCLAW_REVIEW.md); reject stock runtime/installer as-is; import clearance remains blocked pending dependency/security audits and independent review |
 | P02 | STATIC MAPPING DONE — independent review pending | [Pinned role mapping](P02_AGENT_MAPPING.md), 15/15 candidate references; no runtime proof or import clearance |
 | P03 | QA MATRIX DRAFT DONE — independent review pending | [26 planned acceptance cases](P03_OFFLINE_QA_MATRIX.md); NOT RUN; no paid calls or live integration |
+| P04 | DRAFT PACK DONE — independent review pending | [15 specialist + GM contracts](P04_AGENT_SKILL_PACK.md); 39 pinned references, 31 planned tests; no runtime |
 | K00 | NEXT — BLOCKED | Written owner kickoff authorization + deal/payment confirmation + actual access/approval readiness. Record evidence, not secrets |
 | K01 | BLOCKED by K00 | Day 1 kickoff from docs/WORK_PLAN.md; pilot development agents and actual runtime tests before scaling |
 | K02 | BLOCKED by K01 | Proceed through day 7/14/21/28 acceptance gates, 28–35 internal target, 40–45 commercial estimate |
@@ -55,3 +56,8 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 ## Handoff SM-CP-2026-12-16-07
 - Owner clarified that customers must not intervene in routine marketing operations: SMARTon itself owns strategy, decisions, tasks, production, authorized execution and continuous optimization. Added mandatory CR-16 to V1.6 specification at commit c4f958310be2cb564f516304801bec7de3766436; initial main HEAD 22a08ffcf6065a36d55da00e9c27f321a27bdfba.
 - CR-15 panel is visibility/exception authorization/emergency control, not a daily work dependency. CR-08 explicit financial authorization and CR-10A initial access requirements remain binding; no unlimited spending or permission bypass. Added unattended-cycle acceptance requirement. No live work or production deployment. Next point K00 remains BLOCKED. Verify HEAD and read CR-16 alongside CR-08/10A/15.
+
+## Handoff SM-CP-2026-12-16-08
+- Owner requested pre-award skill discovery and dedicated agent assignment. Initial main HEAD 144eb10b2d2c595695c3d9d776f61c9efbf2f981. P04 role/skill readiness pack commit 6fe7cc93bdad208a5c7eea239219216e94878800; QA extension commit 397497d68d76e2b5155352d7f32a5b822a2db6b3; work plan update 006dac73d04511654c6e18134ec6628763085fb5; root AGENTS entrypoint d817ff9d1af456e957e5dae12e308be88e1d4813.
+- Static read-back verified exactly 16 unique role sections (GM + A01–A15), 39 distinct pinned upstream references, 31 distinct test IDs T01–T31. Newly inspected selected skill files at existing pins; no installation, vendor procurement, upstream code imports or execution. Initial model assignments/cadences proposed, not approved or activated. All runtime cases NOT RUN. Historical preflight branch not modified; P04 corrects conflicting role descriptions. Independent review, dependency/security/terms clearance pending.
+- Next exact point K00 remains BLOCKED. After written kickoff and commercial/access readiness, load P04 contracts, audit references/dependencies, implement shared runtime and broker, validate both model routes and independent QA. No production code, paid calls, real agents, schedules, customer communication or deployment. Verify actual HEAD on resume.
