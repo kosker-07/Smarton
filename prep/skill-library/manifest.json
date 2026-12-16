@@ -1,0 +1,762 @@
+{
+  "schemaVersion": 1,
+  "phase": "HOLD",
+  "activated": false,
+  "upstreamInstalled": false,
+  "upstreamCodeImported": false,
+  "paidCalls": false,
+  "networkWrites": false,
+  "providerAccountsConnected": false,
+  "approvedForRuntime": false,
+  "source": "docs/P04_AGENT_SKILL_PACK.md",
+  "roles": [
+    {
+      "id": "GM",
+      "title": "AI General Manager",
+      "skills": [
+        "marketing-marketing-plan",
+        "marketing-product-marketing",
+        "marketing-ab-testing"
+      ]
+    },
+    {
+      "id": "A01",
+      "title": "Competitor intelligence",
+      "skills": [
+        "marketing-competitor-profiling",
+        "marketing-reverse-engineer-marketing",
+        "agentkits-researcher"
+      ]
+    },
+    {
+      "id": "A02",
+      "title": "Market research",
+      "skills": [
+        "marketing-customer-research",
+        "marketing-product-marketing",
+        "agentkits-researcher"
+      ]
+    },
+    {
+      "id": "A03",
+      "title": "Social media",
+      "skills": [
+        "marketing-social",
+        "marketing-content-strategy",
+        "agentkits-social-media"
+      ]
+    },
+    {
+      "id": "A04",
+      "title": "Image production",
+      "skills": [
+        "marketing-image",
+        "fal-branded-graphics",
+        "fal-product-ad-campaign",
+        "fal-model-routing",
+        "higgsfield-higgsfield-brandkit",
+        "higgsfield-higgsfield-generate"
+      ]
+    },
+    {
+      "id": "A05",
+      "title": "Video production",
+      "skills": [
+        "marketing-video",
+        "fal-fal-video-production",
+        "fal-storyboard-to-short-film",
+        "fal-reels-creator",
+        "fal-localize-and-repurpose"
+      ]
+    },
+    {
+      "id": "A06",
+      "title": "Copywriting and localization",
+      "skills": [
+        "marketing-copywriting",
+        "marketing-ad-creative",
+        "marketing-copy-editing",
+        "agentkits-copywriter"
+      ]
+    },
+    {
+      "id": "A07",
+      "title": "SEO",
+      "skills": [
+        "marketing-seo-audit",
+        "marketing-content-strategy",
+        "agentkits-seo-specialist"
+      ]
+    },
+    {
+      "id": "A08",
+      "title": "ASO",
+      "skills": [
+        "marketing-aso",
+        "marketing-competitor-profiling"
+      ]
+    },
+    {
+      "id": "A09",
+      "title": "AI discovery / GEO",
+      "skills": [
+        "marketing-ai-seo",
+        "marketing-seo-audit"
+      ]
+    },
+    {
+      "id": "A10",
+      "title": "Affiliate / referral",
+      "skills": [
+        "marketing-referrals",
+        "marketing-influencer-marketing",
+        "agentkits-referral-program"
+      ]
+    },
+    {
+      "id": "A11",
+      "title": "Paid acquisition",
+      "skills": [
+        "marketing-ads",
+        "marketing-ad-creative",
+        "agentkits-paid-advertising"
+      ]
+    },
+    {
+      "id": "A12",
+      "title": "Marketing partnerships and placements",
+      "skills": [
+        "marketing-co-marketing",
+        "marketing-influencer-marketing"
+      ]
+    },
+    {
+      "id": "A13",
+      "title": "Marketing performance and budget evidence",
+      "skills": [
+        "marketing-attribution",
+        "marketing-analytics",
+        "agentkits-analytics-attribution"
+      ]
+    },
+    {
+      "id": "A14",
+      "title": "Marketing reporting and experiments",
+      "skills": [
+        "marketing-analytics",
+        "marketing-attribution",
+        "marketing-ab-testing",
+        "agentkits-analytics-attribution"
+      ]
+    },
+    {
+      "id": "A15",
+      "title": "Independent security and quality control",
+      "skills": [
+        "marketing-copy-editing",
+        "agentkits-brand-voice-guardian",
+        "marketing-ab-testing"
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "name": "marketing-marketing-plan",
+      "localPath": "skills/marketing-marketing-plan/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/marketing-plan/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "GM"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-product-marketing",
+      "localPath": "skills/marketing-product-marketing/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/product-marketing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "GM",
+        "A02"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-ab-testing",
+      "localPath": "skills/marketing-ab-testing/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/ab-testing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "GM",
+        "A14",
+        "A15"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-competitor-profiling",
+      "localPath": "skills/marketing-competitor-profiling/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/competitor-profiling/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A01",
+        "A08"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-reverse-engineer-marketing",
+      "localPath": "skills/marketing-reverse-engineer-marketing/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/reverse-engineer-marketing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A01"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-researcher",
+      "localPath": "skills/agentkits-researcher/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "agents/researcher.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A01",
+        "A02"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-customer-research",
+      "localPath": "skills/marketing-customer-research/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/customer-research/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A02"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-social",
+      "localPath": "skills/marketing-social/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/social/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A03"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-content-strategy",
+      "localPath": "skills/marketing-content-strategy/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/content-strategy/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A03",
+        "A07"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-social-media",
+      "localPath": "skills/agentkits-social-media/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "skills/social-media/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A03"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-image",
+      "localPath": "skills/marketing-image/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/image/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A04"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-branded-graphics",
+      "localPath": "skills/fal-branded-graphics/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/branded-graphics/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A04"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-product-ad-campaign",
+      "localPath": "skills/fal-product-ad-campaign/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/product-ad-campaign/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A04"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-model-routing",
+      "localPath": "skills/fal-model-routing/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/model-routing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A04"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "higgsfield-higgsfield-brandkit",
+      "localPath": "skills/higgsfield-higgsfield-brandkit/SKILL.md",
+      "upstream": {
+        "repo": "higgsfield-ai/skills",
+        "commit": "27000402070db19d958789d05b3b52b6f4718d7c",
+        "path": "higgsfield-brandkit/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A04"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "higgsfield-higgsfield-generate",
+      "localPath": "skills/higgsfield-higgsfield-generate/SKILL.md",
+      "upstream": {
+        "repo": "higgsfield-ai/skills",
+        "commit": "27000402070db19d958789d05b3b52b6f4718d7c",
+        "path": "higgsfield-generate/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A04"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-video",
+      "localPath": "skills/marketing-video/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/video/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A05"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-fal-video-production",
+      "localPath": "skills/fal-fal-video-production/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/fal-video-production/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A05"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-storyboard-to-short-film",
+      "localPath": "skills/fal-storyboard-to-short-film/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/storyboard-to-short-film/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A05"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-reels-creator",
+      "localPath": "skills/fal-reels-creator/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/reels-creator/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A05"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "fal-localize-and-repurpose",
+      "localPath": "skills/fal-localize-and-repurpose/SKILL.md",
+      "upstream": {
+        "repo": "fal-ai-community/skills",
+        "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+        "path": "skills/localize-and-repurpose/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A05"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-copywriting",
+      "localPath": "skills/marketing-copywriting/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/copywriting/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A06"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-ad-creative",
+      "localPath": "skills/marketing-ad-creative/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/ad-creative/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A06",
+        "A11"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-copy-editing",
+      "localPath": "skills/marketing-copy-editing/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/copy-editing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A06",
+        "A15"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-copywriter",
+      "localPath": "skills/agentkits-copywriter/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "agents/copywriter.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A06"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-seo-audit",
+      "localPath": "skills/marketing-seo-audit/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/seo-audit/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A07",
+        "A09"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-seo-specialist",
+      "localPath": "skills/agentkits-seo-specialist/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "agents/seo-specialist.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A07"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-aso",
+      "localPath": "skills/marketing-aso/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/aso/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A08"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-ai-seo",
+      "localPath": "skills/marketing-ai-seo/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/ai-seo/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A09"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-referrals",
+      "localPath": "skills/marketing-referrals/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/referrals/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A10"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-influencer-marketing",
+      "localPath": "skills/marketing-influencer-marketing/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/influencer-marketing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A10",
+        "A12"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-referral-program",
+      "localPath": "skills/agentkits-referral-program/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "skills/referral-program/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A10"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-ads",
+      "localPath": "skills/marketing-ads/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/ads/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A11"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-paid-advertising",
+      "localPath": "skills/agentkits-paid-advertising/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "skills/paid-advertising/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A11"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-co-marketing",
+      "localPath": "skills/marketing-co-marketing/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/co-marketing/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A12"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-attribution",
+      "localPath": "skills/marketing-attribution/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/attribution/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A13",
+        "A14"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "marketing-analytics",
+      "localPath": "skills/marketing-analytics/SKILL.md",
+      "upstream": {
+        "repo": "coreyhaines31/marketingskills",
+        "commit": "913b9028f33948979784d5fe012f604d42eb9b7c",
+        "path": "skills/analytics/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A13",
+        "A14"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-analytics-attribution",
+      "localPath": "skills/agentkits-analytics-attribution/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "skills/analytics-attribution/SKILL.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A13",
+        "A14"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    },
+    {
+      "name": "agentkits-brand-voice-guardian",
+      "localPath": "skills/agentkits-brand-voice-guardian/SKILL.md",
+      "upstream": {
+        "repo": "aitytech/agentkits-marketing",
+        "commit": "651201edf940a4ce78d36258347835f0bb8f1b9e",
+        "path": "agents/brand-voice-guardian.md",
+        "rootLicense": "MIT"
+      },
+      "roles": [
+        "A15"
+      ],
+      "mode": "offline-draft",
+      "review": "pending"
+    }
+  ]
+}
