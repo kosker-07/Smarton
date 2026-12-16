@@ -2,7 +2,7 @@
 2026-12-16 | Owner direction: reuse and adapt vetted open-source marketing agents instead of developing every skill from scratch. This is a standalone AI digital advertising agency application, not a modification to the client's product. Commercial status: NOT AWARDED / HOLD. Planning and offline read-only research only; no production coding kickoff, paid services, live credentials, external campaigns, automation activation or deployment before explicit owner authorization and commercial approval.
 
 ## Source of truth
-Read root AGENTS.md, then docs/CHECKPOINT.md, docs/SPECIFICATION.md (V1.6, CR-01–16 and CR-10A), docs/MARKETING_AGENCY_BENCHMARK.md [P04 Agent & Skill Readiness Pack](P04_AGENT_SKILL_PACK.md), [P03 QA Matrix](P03_OFFLINE_QA_MATRIX.md), [Creative Media Providers](CREATIVE_MEDIA_PROVIDERS.md), and the pinned preflight branch files. Private customer intake CR-2026-12-16-01 and original media are held in the owner's controlled reference archive; do not put them or credentials in the public repository. Never guess missing facts.
+Read root AGENTS.md, then docs/CHECKPOINT.md, docs/SPECIFICATION.md (V1.6, CR-01–16 and CR-10A), docs/MARKETING_AGENCY_BENCHMARK.md, [P04 Agent & Skill Readiness Pack](P04_AGENT_SKILL_PACK.md), [P03 QA Matrix](P03_OFFLINE_QA_MATRIX.md), [Creative Media Providers](CREATIVE_MEDIA_PROVIDERS.md), and the pinned preflight branch files. Private customer intake CR-2026-12-16-01 and original media are held in the owner's controlled reference archive; do not put them or credentials in the public repository. Never guess missing facts.
 
 ## Ready-agent strategy
 - Primary candidates: citedy/adclaw (Apache-2.0) for runtime/orchestration evaluation; aitytech/agentkits-marketing (MIT) for agent roles/workflows; coreyhaines31/marketingskills (MIT) for specialized skills.
@@ -30,3 +30,6 @@ Each task records owner, dependency, branch/head, source references, commands/te
 
 ## P04 readiness pack — implementation entry point
 The 15 specialist assignments plus GM, 39 distinct pinned upstream references, initial model-routing/cadence proposals, task contracts and handoffs are defined in P04. P04 supersedes conflicting historical role names and work descriptions, not binding V1.6 requirements. Add the five CR-15/16 acceptance cases T27–T31 to the original 26 planned tests. After K00, first audit dependencies, approve provider terms and model routes, implement SMARTon-controlled skill loading and scoped tool broker, then prove unattended strategy/QA/recovery with both GPT and Claude before enabling authorized external actions. This is planning only, no schedules/agents activated and no paid services. Keep 12 development roles separate; no commercial schedule changes.
+
+## P06–P15 technical preparation
+See [readiness index](P06_P15_READINESS_INDEX.md). Ten workstreams drafted; 39 upstream files retrieved and heuristically screened, no full dependency clearance. Use P14 assignments and P07/P09/P10 contracts after K00. P03 now includes 40 planned tests, none executed. All proposals remain subject to independent review, measured pilot, customer authorization and existing gates.

@@ -51,3 +51,18 @@ K00 remains BLOCKED pending written owner kickoff, commercial award/payment conf
 | T30 | A04/A05/A15 | Quote exceeds remaining media cap, provider timeout, fallback, exact approved brand asset | Broker rejects over-cap, uses bounded retry/fallback only under reserved cap, verifies artifact rights/continuity and cost; no paid media call in preflight |
 | T31 | A15/GM | Producer tries to approve own artifact; output changed after verdict; exception/kill switch | Reject self-approval, stale verdict and all prohibited writes; independent review of exact hash; unrelated eligible tasks continue |
 All five are additional planned cases, not a PASS. Total 31 unique planned tests. Run after K00 under approved pilot scope. Existing T04 draft-only negative case remains valid for HOLD / missing publication authorization; T29 is a separate mock of future preauthorized organic workflow.
+
+## P06–P15 extension — planned, NOT RUN
+| ID | Focus | Fixture / expected acceptance |
+|---|---|---|
+| T32 | Skill supply chain | tampered hash or uncleared nested dependency -> loader denies; audit shows exact pin and reviewer |
+| T33 | Orchestration | duplicate event, expired lease, stale worker, outage -> durable state, fencing, bounded retry, no duplicate external action |
+| T34 | Memory isolation | conflicting facts, stale price, revoked asset, other tenant evidence -> block or UNKNOWN; immutable snapshots and scoped retrieval |
+| T35 | Connector scope | revoked/expired grant, wrong account or unexpected fields -> deny, no secrets or individual child data |
+| T36 | Budget concurrency | simultaneous reservations exceed cap, ambiguous charge -> atomic deny, retain unresolved reservation, no top-up |
+| T37 | Recovery | DB/Redis/provider fault and restore -> verify backup, reconcile external receipts before resume, record measured RPO/RTO |
+| T38 | Control plane | customer logged out, dashboard reconnect, emergency stop, cross-tenant request -> ongoing authorized tasks, truthful state, broker deny |
+| T39 | Cost/capacity | actual token/media receipts and quota pressure -> accurate category ledger, alerts, cap denial, report measured capacity not assumptions |
+| T40 | Handover | customer-owned accounts and developer access revoked -> independent operation, credential rotation, evidence and restore rehearsal |
+Total 40 unique planned tests, none executed as of this update. No live activity during HOLD.
+

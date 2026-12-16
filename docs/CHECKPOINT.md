@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-09
+Checkpoint ID: SM-CP-2026-12-16-10
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -17,9 +17,19 @@ Purpose: resume from this exact state across conversations; inspect latest Git h
 | P00 | DONE | Record approved ready-agent strategy, execution plan, checkpoint and root entrypoint |
 | P01 | STATIC REVIEW DONE — independent review pending | [Pinned findings](P01_ADCLAW_REVIEW.md); reject stock runtime/installer as-is; import clearance remains blocked pending dependency/security audits and independent review |
 | P02 | STATIC MAPPING DONE — independent review pending | [Pinned role mapping](P02_AGENT_MAPPING.md), 15/15 candidate references; no runtime proof or import clearance |
-| P03 | QA MATRIX DRAFT DONE — independent review pending | [26 planned acceptance cases](P03_OFFLINE_QA_MATRIX.md); NOT RUN; no paid calls or live integration |
+| P03 | QA MATRIX DRAFT DONE — independent review pending | [40 planned acceptance cases](P03_OFFLINE_QA_MATRIX.md); NOT RUN; no paid calls or live integration |
 | P04 | DRAFT PACK DONE — independent review pending | [15 specialist + GM contracts](P04_AGENT_SKILL_PACK.md); 39 pinned references, 31 planned tests; no runtime |
 | P05 | OFFLINE SKILL LIBRARY PREPARED — runtime blocked | [39 skill drafts and 16 agent files](https://github.com/kosker-07/Smarton/tree/7fa1d574b12a1080a3520b74ca4b1564dd1527c1/prep/skill-library); static inventory PASS; upstream packages not installed |
+| P06 | SOURCE SCAN DONE — clearance pending | [P06 SKILL SECURITY REVIEW](P06_SKILL_SECURITY_REVIEW.md) |
+| P07 | DESIGN DRAFT DONE — review pending | [P07 AGENT RUNTIME PROTOCOL](P07_AGENT_RUNTIME_PROTOCOL.md) |
+| P08 | DESIGN DRAFT DONE — review pending | [P08 SHARED MEMORY](P08_SHARED_MEMORY.md) |
+| P09 | DESIGN DRAFT DONE — review pending | [P09 API PERMISSION MATRIX](P09_API_PERMISSION_MATRIX.md) |
+| P10 | DESIGN DRAFT DONE — review pending | [P10 DATA MODEL](P10_DATA_MODEL.md) |
+| P11 | DESIGN DRAFT DONE — review pending | [P11 RELIABILITY RUNBOOK](P11_RELIABILITY_RUNBOOK.md) |
+| P12 | DESIGN DRAFT DONE — review pending | [P12 PANEL API CONTRACT](P12_PANEL_API_CONTRACT.md) |
+| P13 | DESIGN DRAFT DONE — review pending | [P13 COST CAPACITY MODEL](P13_COST_CAPACITY_MODEL.md) |
+| P14 | DESIGN DRAFT DONE — review pending | [P14 DEVELOPMENT AGENT ORDERS](P14_DEVELOPMENT_AGENT_ORDERS.md) |
+| P15 | DESIGN DRAFT DONE — review pending | [P15 CUSTOMER HANDOVER](P15_CUSTOMER_HANDOVER.md) |
 | K00 | NEXT — BLOCKED | Written owner kickoff authorization + deal/payment confirmation + actual access/approval readiness. Record evidence, not secrets |
 | K01 | BLOCKED by K00 | Day 1 kickoff from docs/WORK_PLAN.md; pilot development agents and actual runtime tests before scaling |
 | K02 | BLOCKED by K01 | Proceed through day 7/14/21/28 acceptance gates, 28–35 internal target, 40–45 commercial estimate |
@@ -67,3 +77,6 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 - Owner requested installing all skills; interpreted within existing HOLD as isolated offline preparation, not commercial kickoff or paid/runtime activation. Verified 39/39 upstream paths against four pinned untruncated trees (22 Marketing Skills, 8 AgentKits, 7 fal, 2 Higgsfield). Created prep/skill-library branch from main 1d04a8c166e9c7eda25d7fc9a9753b3bfdfadf8a, wrote commit 7fa1d574b12a1080a3520b74ca4b1564dd1527c1 and updated branch successfully.
 - Materialized 39 original SMARTon SKILL.md draft workflows, 16 separate role documents, manifest and README (57 files). Static read-back PASS: branch manifest readable, exact commit tree has 39 skill paths, 16 role files, reciprocal mapping, disabled live/paid flags. No original upstream code/text vendored, provider packages installed, host auto-discovery configured, model calls, active agents, schedules, deployment or paid activity. Not a runtime installation. Independent review, dependency/security and provider terms clearance pending. All 31 runtime tests NOT RUN.
 - Exact next step K00 remains BLOCKED. After commercial approval and explicit kickoff, clear upstream dependencies, review these drafts, implement shared loader and scoped broker, activate approved skills for GPT and Claude using SMARTon-controlled APIs, test independent QA and unattended workflow. Keep prep branch isolated until review; do not merge or auto-load by default. Verify both heads on resume.
+
+## Handoff SM-CP-2026-12-16-10
+- Owner asked complete P06–P15 pre-award technical preparation. Initial main HEAD 2a0b2ae98349ee4cab8a4eec634f21385f8c32d2; isolated P05 branch recorded 7fa1d574b12a1080a3520b74ca4b1564dd1527c1, untouched. P06: all 39 pinned upstream files retrieved and heuristic line scan performed; no executable dependencies or scripts run, full transitive/license/security clearance and independent review pending. P07–P15 documented runtime, memory, scopes, schema, recovery, panel routes, illustrative cost/capacity, 12 development roles and handover. [Index](P06_P15_READINESS_INDEX.md). P03 extended T32–T40; 40 tests planned, all NOT RUN. Updated AGENTS and WORK_PLAN. No API calls to production providers, paid provisioning, activation, coding, schedules or deployment; cost estimates and engineering defaults are proposals, not commitments. K00 remains BLOCKED. Next after K00: independent review and P06 clearance, pilot D01/D04/D07 and shared runtime before scaling. Verify actual main HEAD and read this index on resume.
