@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-02
+Checkpoint ID: SM-CP-2026-12-16-03
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -16,9 +16,9 @@ Purpose: resume from this exact state across conversations; inspect latest Git h
 |---|---|---|
 | P00 | DONE | Record approved ready-agent strategy, execution plan, checkpoint and root entrypoint |
 | P01 | STATIC REVIEW DONE — independent review pending | [Pinned findings](P01_ADCLAW_REVIEW.md); reject stock runtime/installer as-is; import clearance remains blocked pending dependency/security audits and independent review |
-| P02 | NEXT — preliminary only | Map AgentKits and Marketing Skills to existing A01–A15; record provenance, dependency and gap matrix; no code import |
-| P03 | READY — preliminary only | Draft offline product/safety/QA test matrix and review acceptance; no paid calls or live integration |
-| K00 | BLOCKED | Written owner kickoff authorization + deal/payment confirmation + actual access/approval readiness. Record evidence, not secrets |
+| P02 | STATIC MAPPING DONE — independent review pending | [Pinned role mapping](P02_AGENT_MAPPING.md), 15/15 candidate references; no runtime proof or import clearance |
+| P03 | QA MATRIX DRAFT DONE — independent review pending | [26 planned acceptance cases](P03_OFFLINE_QA_MATRIX.md); NOT RUN; no paid calls or live integration |
+| K00 | NEXT — BLOCKED | Written owner kickoff authorization + deal/payment confirmation + actual access/approval readiness. Record evidence, not secrets |
 | K01 | BLOCKED by K00 | Day 1 kickoff from docs/WORK_PLAN.md; pilot development agents and actual runtime tests before scaling |
 | K02 | BLOCKED by K01 | Proceed through day 7/14/21/28 acceptance gates, 28–35 internal target, 40–45 commercial estimate |
 
@@ -32,3 +32,9 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 - P01 preliminary static review recorded in docs/P01_ADCLAW_REVIEW.md, main commit 948f9059ace3a2ce0d9b051cbc11d529d91762c5. Upstream pinned 25bf9601f30f069dc5c24f4845abc9ce120d809b. PASS: source retrieval and initial review. FAIL: adopt stock install/runtime unchanged against SMARTon constraints. Independent review pending; no runtime tests, dependency-level clearance or import. Recommendation only: minimal governed own runtime with vetted skills, not stock AdClaw.
 - Changed documentation only: P01 report and this checkpoint. No production code, installs, paid calls, credentials, deployment, campaign actions or schedules. No scope/fee/schedule change. K00 remains BLOCKED.
 - Exact next point: P02 read-only mapping of pinned AgentKits and Marketing Skills to A01–A15; reconcile stale A13/A14 and market descriptions with V1.6; no code import. Then P03, subject to HOLD. This checkpoint update is committed after the report; verify actual HEAD on next session.
+
+## Handoff SM-CP-2026-12-16-03
+- Date 2026-12-16 UTC; initial main HEAD 356daa063a6406899376edeeb73ce0f9491f01fe. P02 report commit c248a5acb87adfbe5d5457f33f5c3c6cfff0a98e; P03 matrix commit 4260ca8c1d42b9f6fe22409f39392745db8cb8c5 (verified main HEAD before checkpoint update).
+- P02: pinned AgentKits 651201edf940a4ce78d36258347835f0bb8f1b9e and Marketing Skills 913b9028f33948979784d5fe012f604d42eb9b7c; both MIT root licenses and selected source paths retrieved. 15/15 roles mapped as candidates, no imports. V1.6 A13/A14 and market scope reconciled in report; preflight registry not changed or merged. A15 partial; own policy enforcement, Apple Ads integration and budget controls required.
+- P03: 26 distinct planned test IDs, all 15 roles and GM represented. Static design/count check only; every executable acceptance case NOT RUN. Independent reviewer and dependency-level clearance pending for P01–P03. Files changed: docs/P02_AGENT_MAPPING.md, docs/P03_OFFLINE_QA_MATRIX.md and this checkpoint. No production code, deployment, schedules, paid actions or customer communication.
+- Exact next point K00: obtain written owner kickoff authorization, commercial award/payment confirmation and verified access/approval readiness. Pending owner decision, do not start K01 or import source. Once authorized, review P01–P03 and complete dependency clearance before approved runtime pilot; use WORK_PLAN.md. No changes to fee, scope or delivery dates. Actual HEAD must be verified at next session.
