@@ -41,3 +41,13 @@
 Static planning check: 26 unique test IDs, all 15 roles and GM represented; no test execution, code, paid requests or deployment. Independent acceptance review pending. Earlier 9/9 preflight checks remain historical static registry evidence only and cannot satisfy this matrix. Exact customer price, media rights, market priorities, account identity, permission grants and metric definitions remain controlled intake/access blockers.
 ## Next start point
 K00 remains BLOCKED pending written owner kickoff, commercial award/payment confirmation and actual access/approval readiness. P01/P02 dependency clearance and independent review still pending; no code import authorized. Review P03 acceptance criteria before implementation. No production work or new schedules while HOLD.
+
+## CR-15/16 and P04 autonomy acceptance extension (planned; NOT RUN)
+| ID | Role | Fixture | Acceptance |
+|---|---|---|---|
+| T27 | GM/A15 | Customer logged out; GPT route and Claude route; developer access revoked in synthetic deployment | Both routes dispatch the same versioned skill contracts through SMARTon; customer-owned resources; no dependency on developer session, no routine human prompt |
+| T28 | GM/A14 | New dated competitor signal and deteriorating aggregate campaign outcome | Evidence-backed strategy changes, revised task DAG, recorded hypotheses and uncertainty; no fabricated performance |
+| T29 | A03/A15 | Valid organic publication grant, exact approved artifact and one duplicate event; second case revoked grant | Mock publisher acts once on valid case; revoked grant denied; audit receipts; no actual publishing in preflight |
+| T30 | A04/A05/A15 | Quote exceeds remaining media cap, provider timeout, fallback, exact approved brand asset | Broker rejects over-cap, uses bounded retry/fallback only under reserved cap, verifies artifact rights/continuity and cost; no paid media call in preflight |
+| T31 | A15/GM | Producer tries to approve own artifact; output changed after verdict; exception/kill switch | Reject self-approval, stale verdict and all prohibited writes; independent review of exact hash; unrelated eligible tasks continue |
+All five are additional planned cases, not a PASS. Total 31 unique planned tests. Run after K00 under approved pilot scope. Existing T04 draft-only negative case remains valid for HOLD / missing publication authorization; T29 is a separate mock of future preauthorized organic workflow.
