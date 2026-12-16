@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-05
+Checkpoint ID: SM-CP-2026-12-16-06
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -47,3 +47,7 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 ## Handoff SM-CP-2026-12-16-05
 - Date 2026-12-16 UTC; initial main HEAD 9d97a5af74ff6f120ad1d17689a8049487e7a754. Owner clarified full routine agent autonomy, GPT/Claude connectivity, strategy and competitor intelligence first, selective media generation without routine manual approval. Recorded in docs/CREATIVE_MEDIA_PROVIDERS.md, commit bd589d6fce2437c7c23a4cb8352c17cf23e67f25.
 - Official fal queue/MCP/pricing/scoped-key docs checked; enterprise spend-control restriction verified. Recommend shared direct API and local enforcement with MCP as optional interactive interface; no guarantee of unattended host plugin execution. Proposed volume/cadence/price illustration not approved spending or final selection. Existing scope, safety, owner budget gate and HOLD unchanged. No provisioning, live test, key setup, paid call or deployment. Exact next point remains K00; verify HEAD before subsequent work.
+
+## Handoff SM-CP-2026-12-16-06
+- Owner directed that all management remain inside SMARTon because the product will be sold. Added binding CR-15 to V1.6 specification at commit fdeb0481ac80c846f28ce7bc93da9ccbd10f2801: single customer control plane, customer-owned service accounts and credentials, no dependence on seller personal subscriptions or developer sessions, independent handover acceptance. Initial main HEAD a0ac3ce058f5d54aef5f056d48c7fbeae3d733c7.
+- Exact hosting/transfer, IP/license and maintenance terms remain commercial decisions; third-party OAuth/MFA and explicit budget controls cannot be bypassed. No code, provisioning, live testing or deployment. K00 remains BLOCKED; no scope/fee/schedule change. Next session verify HEAD and read CR-15 together with CR-08 and CR-10A before planning any implementation.
