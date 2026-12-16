@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-03
+Checkpoint ID: SM-CP-2026-12-16-04
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -38,3 +38,8 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 - P02: pinned AgentKits 651201edf940a4ce78d36258347835f0bb8f1b9e and Marketing Skills 913b9028f33948979784d5fe012f604d42eb9b7c; both MIT root licenses and selected source paths retrieved. 15/15 roles mapped as candidates, no imports. V1.6 A13/A14 and market scope reconciled in report; preflight registry not changed or merged. A15 partial; own policy enforcement, Apple Ads integration and budget controls required.
 - P03: 26 distinct planned test IDs, all 15 roles and GM represented. Static design/count check only; every executable acceptance case NOT RUN. Independent reviewer and dependency-level clearance pending for P01–P03. Files changed: docs/P02_AGENT_MAPPING.md, docs/P03_OFFLINE_QA_MATRIX.md and this checkpoint. No production code, deployment, schedules, paid actions or customer communication.
 - Exact next point K00: obtain written owner kickoff authorization, commercial award/payment confirmation and verified access/approval readiness. Pending owner decision, do not start K01 or import source. Once authorized, review P01–P03 and complete dependency clearance before approved runtime pilot; use WORK_PLAN.md. No changes to fee, scope or delivery dates. Actual HEAD must be verified at next session.
+
+## Handoff SM-CP-2026-12-16-04
+- Date 2026-12-16 UTC; initial main HEAD 4863c4c7e1c36be0a5127898fe9b3ea3768543ef. Owner requested media provider/skill research for shared Claude/ChatGPT usage. [Creative media report](CREATIVE_MEDIA_PROVIDERS.md) committed c20221fd3dbeed0633b2a2cca6f98da7f997601e.
+- Verified official Higgsfield, fal, Runway, Replicate and HeyGen compatibility and indicative API rates; pinned Higgsfield/fal skill trees and MIT root licenses. Proposed fal primary pilot, Higgsfield premium, Runway fallback, optional HeyGen; no vendor selection or spend authorized. ChatGPT plugin availability checked, no connection confirmed. No live tests, code imports, customer media transfers or deployment; dependency/terms/privacy and independent acceptance remain pending. Media production costs separate from advertising budget.
+- Next point unchanged: K00 BLOCKED pending commercial award/payment, explicit kickoff and actual access readiness; no production or paid execution. Addendum is reference material for A04/A05 and shared tool contracts, not scope or price change. Verify actual main HEAD next session.
