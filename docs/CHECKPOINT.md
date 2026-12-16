@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-08
+Checkpoint ID: SM-CP-2026-12-16-09
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -19,6 +19,7 @@ Purpose: resume from this exact state across conversations; inspect latest Git h
 | P02 | STATIC MAPPING DONE — independent review pending | [Pinned role mapping](P02_AGENT_MAPPING.md), 15/15 candidate references; no runtime proof or import clearance |
 | P03 | QA MATRIX DRAFT DONE — independent review pending | [26 planned acceptance cases](P03_OFFLINE_QA_MATRIX.md); NOT RUN; no paid calls or live integration |
 | P04 | DRAFT PACK DONE — independent review pending | [15 specialist + GM contracts](P04_AGENT_SKILL_PACK.md); 39 pinned references, 31 planned tests; no runtime |
+| P05 | OFFLINE SKILL LIBRARY PREPARED — runtime blocked | [39 skill drafts and 16 agent files](https://github.com/kosker-07/Smarton/tree/7fa1d574b12a1080a3520b74ca4b1564dd1527c1/prep/skill-library); static inventory PASS; upstream packages not installed |
 | K00 | NEXT — BLOCKED | Written owner kickoff authorization + deal/payment confirmation + actual access/approval readiness. Record evidence, not secrets |
 | K01 | BLOCKED by K00 | Day 1 kickoff from docs/WORK_PLAN.md; pilot development agents and actual runtime tests before scaling |
 | K02 | BLOCKED by K01 | Proceed through day 7/14/21/28 acceptance gates, 28–35 internal target, 40–45 commercial estimate |
@@ -61,3 +62,8 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 - Owner requested pre-award skill discovery and dedicated agent assignment. Initial main HEAD 144eb10b2d2c595695c3d9d776f61c9efbf2f981. P04 role/skill readiness pack commit 6fe7cc93bdad208a5c7eea239219216e94878800; QA extension commit 397497d68d76e2b5155352d7f32a5b822a2db6b3; work plan update 006dac73d04511654c6e18134ec6628763085fb5; root AGENTS entrypoint d817ff9d1af456e957e5dae12e308be88e1d4813.
 - Static read-back verified exactly 16 unique role sections (GM + A01–A15), 39 distinct pinned upstream references, 31 distinct test IDs T01–T31. Newly inspected selected skill files at existing pins; no installation, vendor procurement, upstream code imports or execution. Initial model assignments/cadences proposed, not approved or activated. All runtime cases NOT RUN. Historical preflight branch not modified; P04 corrects conflicting role descriptions. Independent review, dependency/security/terms clearance pending.
 - Next exact point K00 remains BLOCKED. After written kickoff and commercial/access readiness, load P04 contracts, audit references/dependencies, implement shared runtime and broker, validate both model routes and independent QA. No production code, paid calls, real agents, schedules, customer communication or deployment. Verify actual HEAD on resume.
+
+## Handoff SM-CP-2026-12-16-09
+- Owner requested installing all skills; interpreted within existing HOLD as isolated offline preparation, not commercial kickoff or paid/runtime activation. Verified 39/39 upstream paths against four pinned untruncated trees (22 Marketing Skills, 8 AgentKits, 7 fal, 2 Higgsfield). Created prep/skill-library branch from main 1d04a8c166e9c7eda25d7fc9a9753b3bfdfadf8a, wrote commit 7fa1d574b12a1080a3520b74ca4b1564dd1527c1 and updated branch successfully.
+- Materialized 39 original SMARTon SKILL.md draft workflows, 16 separate role documents, manifest and README (57 files). Static read-back PASS: branch manifest readable, exact commit tree has 39 skill paths, 16 role files, reciprocal mapping, disabled live/paid flags. No original upstream code/text vendored, provider packages installed, host auto-discovery configured, model calls, active agents, schedules, deployment or paid activity. Not a runtime installation. Independent review, dependency/security and provider terms clearance pending. All 31 runtime tests NOT RUN.
+- Exact next step K00 remains BLOCKED. After commercial approval and explicit kickoff, clear upstream dependencies, review these drafts, implement shared loader and scoped broker, activate approved skills for GPT and Claude using SMARTon-controlled APIs, test independent QA and unattended workflow. Keep prep branch isolated until review; do not merge or auto-load by default. Verify both heads on resume.
