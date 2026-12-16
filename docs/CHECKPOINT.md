@@ -1,5 +1,5 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-06
+Checkpoint ID: SM-CP-2026-12-16-07
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
@@ -51,3 +51,7 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 ## Handoff SM-CP-2026-12-16-06
 - Owner directed that all management remain inside SMARTon because the product will be sold. Added binding CR-15 to V1.6 specification at commit fdeb0481ac80c846f28ce7bc93da9ccbd10f2801: single customer control plane, customer-owned service accounts and credentials, no dependence on seller personal subscriptions or developer sessions, independent handover acceptance. Initial main HEAD a0ac3ce058f5d54aef5f056d48c7fbeae3d733c7.
 - Exact hosting/transfer, IP/license and maintenance terms remain commercial decisions; third-party OAuth/MFA and explicit budget controls cannot be bypassed. No code, provisioning, live testing or deployment. K00 remains BLOCKED; no scope/fee/schedule change. Next session verify HEAD and read CR-15 together with CR-08 and CR-10A before planning any implementation.
+
+## Handoff SM-CP-2026-12-16-07
+- Owner clarified that customers must not intervene in routine marketing operations: SMARTon itself owns strategy, decisions, tasks, production, authorized execution and continuous optimization. Added mandatory CR-16 to V1.6 specification at commit c4f958310be2cb564f516304801bec7de3766436; initial main HEAD 22a08ffcf6065a36d55da00e9c27f321a27bdfba.
+- CR-15 panel is visibility/exception authorization/emergency control, not a daily work dependency. CR-08 explicit financial authorization and CR-10A initial access requirements remain binding; no unlimited spending or permission bypass. Added unattended-cycle acceptance requirement. No live work or production deployment. Next point K00 remains BLOCKED. Verify HEAD and read CR-16 alongside CR-08/10A/15.
