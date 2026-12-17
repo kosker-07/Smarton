@@ -1,9 +1,10 @@
 # SMARTon — current checkpoint
-Checkpoint ID: SM-CP-2026-12-16-12
+Checkpoint ID: SM-CP-2026-12-18-01
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.
 
 ## Last verified state
+- Latest customer access update: see CR-10B and handoff SM-CP-2026-12-18-01 below; earlier pending-identity statements are historical. Customer-reported grants are not verified.
 - Customer intake recorded as CR-2026-12-16-01; technical specification V1.6 updated, including scope, access/handover checklist CR-10A and competitive benchmark CR-14.
 - Customer provided product information and four PNGs plus promotional video; controlled reference archive with owner. Private reference materials and credentials excluded from public repo. Do not claim the archive is stored on GitHub.
 - Existing customer accounts identified: Apple App Store Connect, Google Play Console, Apple Ads, Instagram, GA4/Firebase. Receiving identity, actual read-only grants, OAuth/API access, metric definitions and authorized reports remain pending. Product test login supplied but not validated; no secrets in Git.
@@ -92,3 +93,9 @@ At each update record UTC timestamp, task ID/status, exact current branch and co
 - Next exact task K00 BLOCKED: written owner kickoff + award/payment + access/approval readiness. After K00 W01, pilot W02/W03 then W05 independent review and W04 merge, then scale after capacity and gates. No issues created, schedules, code, external service setup, spend or deployment. Verify HEAD, read P17 and revalidate independent review and dependencies on resume.
 
 - P17 post-write static review: 47 task rows, all 28 engineering days represented, 12 development roles and 40 test IDs; amended W44/W45 so a failed G28 can enter the corrective buffer without a circular release dependency. No actual task/test executed.
+
+
+## Handoff SM-CP-2026-12-18-01 — customer access intake
+- Date 2026-12-18 (owner local date). Customer email CR-2026-12-18-01 reports dedicated marketing mailbox created, App Store Connect Marketing invitation, Apple Ads API Read Only invitation, Google Play app read-only invitation, Firebase/GA4 Viewer grant, and associated identifiers supplied. Meta Business Suite not connected. Owner confirms follow-up email sent for Meta insights and secure mailbox access only. Exact identifiers and original correspondence must remain in non-public intake storage, not Git. Actual permissions/data access not tested.
+- Specification CR-10B added on main at 28a2899ba20062a5b90120d4bc8a519e46174fce; clarifies independent advertising agency scope, no customer application backend APIs, and distinguishes provider authorizations from customer application integration. No production code, credential exchange, campaign action, paid provisioning or deployment.
+- Exact next point K00 remains BLOCKED pending award/payment, explicit owner kickoff and verified access readiness. Verify actual main HEAD and CR-10B on resume; reconcile any incoming Meta/mailbox response. No dispatch of W01 or live access testing until authorized. Private intake record must be available to authorized integration workers before connector configuration.
