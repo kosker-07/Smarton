@@ -28,7 +28,7 @@ These are 12 development roles, not the 15 specialist marketing agents + GM. Mod
 | W07 | 3 | D04 | W04, W05 | Tenant-scoped PostgreSQL data model and migration design/implementation | Migration/revert tests, RLS and cross-tenant denial; T18, T34, T36 |
 | W08 | 4 | D09 | W06, W07 | Durable job queue, DAG, lease fencing and idempotency | Fixture runner proves dependency ordering, restart and duplicate denial; T01, T33 |
 | W09 | 4 | D05 | W06, W07 | Default-deny tool broker with read-only adapter contracts | Scope/tenant/field allowlists and negative tests; no real grants assumed; T17, T18, T35 |
-| W10 | 5 | D10 | W08, W09 | Reviewed skill loader, manifest/hash allowlist and normalized model schemas | P05 cleared subset loaded into synthetic adapters; GPT/Claude schemas match; T27, T32 |
+| W10 | 5 | D10 | W08, W09 | Reviewed skill loader, manifest/hash allowlist and normalized model schemas | P05 cleared subset loaded into synthetic adapters; GPT normalized schema validated; T27, T32 |
 | W11 | 5 | D06 | W07, W09 | Atomic operating/ad budget reservation and audit foundation | Zero-budget deny, concurrent reservation and unknown-charge tests; T20, T36 |
 | W12 | 6 | D08 | W03, W07, W08 | Connect shell to job, strategy and connection-state mock APIs | English UI truthful simulated/unknown states; tenant-safe requests; T22, T38 |
 | W13 | 6 | D12 | W08, W09, W10, W11 | Run deterministic foundation regression and collect exact-head evidence | Observed vs expected, fixture versions, command outputs, failure log; T01, T17, T18, T20, T26, T32, T33, T36 |
@@ -41,7 +41,7 @@ These are 12 development roles, not the 15 specialist marketing agents + GM. Mod
 | W20 | 10 | D10 | W18 | Adapt A03/A07/A08/A09, five-language content and discovery workflow | Draft calendar, SEO/ASO/GEO outputs; no unauthorized write; T04, T08, T09, T10 |
 | W21 | 11 | D10 | W20 | Adapt A10–A15, independent A15 review path, validate all role contracts | 15 specialist roles + GM, independent exact-artifact QA; no spend; T11, T12, T13, T14, T15, T16, T31 |
 | W22 | 11 | D08 | W12, W18, W19 | Creative studio, competitor insights, agent status and connections screens | Approved design baseline, accessible states, scope/freshness labels; T22, T38 |
-| W23 | 12 | D09 | W21, W11 | Prove GPT and Claude shared runtime with approved capped test routes | Both routes return validated outputs; measured usage; no customer session; fallback/repair fixtures; T24, T27, T28, T30, T33 |
+| W23 | 12 | D09 | W21, W11 | Prove GPT runtime with approved capped primary/fallback test routes | GPT primary and fallback/repair routes return validated outputs; measured usage; no customer session; fallback/repair fixtures; T24, T27, T28, T30, T33 |
 | W24 | 13 | D12 | W16, W17, W19, W21, W22, W23 | Run specialist, language, brand, permissions and integration test batch | Record actual PASS/FAIL/BLOCKED per source and route; no fake live results; T02, T03, T04, T05, T06, T07, T08, T09, T10, T11, T12, T13, T16, T27, T29, T30, T31, T35 |
 | W25 | 14 | D03 | W24 | G14 controlled operational pilot acceptance | All 16 role paths demonstrable in approved scope; independent evidence; inaccessible channels explicitly blocked |
 | W26 | 15 | D06 | W25 | Aggregate marketing metric definitions and reconciliation pipeline | Matching period/currency, dedup, UNKNOWN handling; no accounting integration; T14, T19, T21 |
@@ -70,7 +70,7 @@ These are 12 development roles, not the 15 specialist marketing agents + GM. Mod
 | Gate | Required outcome | Stop condition |
 |---|---|---|
 | G7 / W14 | Platform pilot, scoped broker, durable jobs, shared loader, English UI and independent CI | Any failed critical foundation/security or capacity check |
-| G14 / W25 | 15 specialist + GM controlled role paths, both GPT/Claude routes, approved read-only integrations, media/QA | Unresolved critical role, model, permission or QA failure; inaccessible channels reported BLOCKED, no fake PASS |
+| G14 / W25 | 15 specialist + GM controlled role paths, GPT primary/fallback routes, approved read-only integrations, media/QA | Unresolved critical role, model, permission or QA failure; inaccessible channels reported BLOCKED, no fake PASS |
 | G21 / W34 | Verified aggregate funnel, A13/A14, experiment feedback, fail-closed budget | Missing evidence or scope prevents spend; critical reconciliation defect blocks gate |
 | G28 / W43 | T01–T40 evidence, reliable autonomous operation and customer-independent release candidate | Critical tests not PASS, restore/handover failure, unapproved release |
 | G35 / W45 | Defect closure and internal readiness | Unresolved critical gaps delay release |
@@ -84,3 +84,5 @@ These are 12 development roles, not the 15 specialist marketing agents + GM. Mod
 At every failed gate, D01 issues corrective orders immediately against actual defects; keep prior FAIL/BLOCKED evidence, rerun affected tests, and obtain independent D03 re-review. Downstream gates/releases wait for PASS; safe independent work may continue. W44 is available in the days 29–35 buffer against unresolved defects even when W43/G28 has not passed. W45 requires both W44 review completion and actual W43/G28 PASS after re-evaluation. A calendar date never overrides a blocker.
 ## Machine-readable queue
 [docs/P17_TASK_QUEUE.json](P17_TASK_QUEUE.json) is a draft dispatch inventory, not active schedules or GitHub issues. Static checks: 47 unique task IDs, 12 owners, dependency graph topologically ordered from K00, all T01–T40 referenced, 0 executed. Actual estimates and final model/provider choices subject to pilot. Existing scope, fee and 40–45 day conditional commercial estimate unchanged.
+
+CR-17 owner override (2026-12-21): GPT-only initial release; Claude is not a gate. Reconcile machine-readable queue and acceptance fixtures before W01 dispatch. All other gates remain.
