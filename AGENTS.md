@@ -13,3 +13,6 @@ Check current repository status before edits; follow checkpoint and do not start
 
 P04 role definitions supersede stale historical preflight role descriptions. CR-15/16 require single SMARTon control plane and autonomous strategy ownership without routine customer intervention. Do not activate draft skills before K00, independent review and tested gates.
 
+
+## Current owner override — CR-17
+Read CR-17 in docs/SPECIFICATION.md before all historical model routing instructions. GPT-only initial release; Claude optional future scope. Reconcile queue, role drafts and QA before dispatch. HOLD unchanged.
