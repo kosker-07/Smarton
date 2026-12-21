@@ -1,0 +1,24 @@
+# SMARTon · Kontrol turları ve eskalasyon
+Durum: hazırlık. K00 sonrasında etkinleştirilecek çalışma düzeni. Bu dosya takvim ya da otomasyon açmaz, sunucu işlemi yapmaz.
+
+## Kontrol saatleri (Europe/Istanbul)
+
+| Ne zaman | Kim | Kontrol | Çıktı |
+|---|---|---|---|
+| İlk tur, K00 onayı sonrası | D01+D02+D03 | Ödeme/erişim kanıtı, işçi erişimi, ayrı dallar, çalışır CI kapasitesi, dosya sahipleri | K00 kaydı; her profil için ilk bağımsız kart. |
+| Her saatin :00 ve :30 dakikası | D01 | 47 kartın sahip/bağımlılık durumu; açık PR, tam SHA, koşu kuyruğu ve son sonuç; inceleme bekleyenler | Yalnız değişen kartlar ve sonraki adım. Boş turda bildirim yok. |
+| PR hazır olduğunda ve her birleşmeden hemen sonra | D02+D03 | Tam SHA, başarılı testler, bağımsız inceleme, atlanan zorunlu test olmaması; birleşme sonrası ana dal | PASS/BLOCKED ve kanıt. Ana dal yeşile dönmeden başka birleşme yok. |
+| İş gününde 09:00 | D01 | Bugünkü bağımsız işler, kapasite ve öncelikli üç engel | Sıralı iş kartları. |
+| İş gününde 18:00 | D01 | Biten işler, henüz doğrulanmayanlar, sonraki günün ilk işleri | Tek kısa günlük özet; kanıt linkleri. |
+| 7 / 14 / 21 / 28. iş planı günleri | D03, D02, D01 | Sırasıyla altyapı, kontrollü pilot, bütçe/kanıt, entegre kabul | Geçmezse sonraki kapı açılmaz; W44 düzeltme tamponu. |
+
+09:00 ve 18:00 raporlama saatleridir, birleştirme veya işlem onayı değildir. Gece işlem yoksa rutin bildirim yok. İlk pilot dönemi ölçüldüğünde (G7) kapasite ve tur düzeni gözden geçirilir.
+
+## Engeli bekletme
+- Bir koşu 30 dakika kuyrukta veya bir kart iki tur aynı sebeple beklerse D01 işin gerçek durumunu kontrol eder: son iletişim, kuyruk ve çalışma süresini ayrı yazar. İlk müdahale kapasite veya bağımlılığı düzeltmektir, testi atlamak değil.
+- Kritik güvenlik, bütçe, müşteri verisi, canlı yayın riski veya kırmızı ana dal: bir sonraki turu bekleme. Etkilenen işi durdur, kanıtı koru, D02/D03'e bildir. Yetki ya da ticari karar gerekiyorsa sahibine ilet.
+- Geçersiz veya atlanmış test PASS değildir. Aynı işi iki işçiye aynı anda atama; bekleyen işçi sonraki bağımsız kartına geçer.
+- Ortak VPS’te pilot başında en fazla iki ağır test işi toplam. Kuyruk süresi, CPU/RAM ve disk I/O ölçmeden artırma.
+- Kapı tamamlandıysa kontrol ilgili aşama başında değişir; teslim/kapanış veya sahibi durdur dediğinde tekrarlı kontroller kapanır. K00 öncesi yalnız zaten yetkilendirilmiş VPS/HTTPS hazırlığı takip edilir.
+
+Kaynak: [işçi profilleri ve başlangıç planı](README.md) · [asıl P17 planı](../P17_EXECUTION_PLAN.md).
