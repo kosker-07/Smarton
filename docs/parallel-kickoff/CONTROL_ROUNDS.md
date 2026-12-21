@@ -28,6 +28,13 @@ Durum: hazırlık. K00 sonrasında etkinleştirilecek çalışma düzeni. Bu dos
 - 1–7. gün: rol, veri ve izin alıştırmaları; 8–14. gün: kontrollü akış simülasyonu, hatada durma ve aktarım; 15–28. gün: regresyon ve bağımsız kabul. Öğretim örnekleriyle kör kabul örnekleri ayrı tutulur. Yetki dışı çağrıyı reddedemeyen veya bütçe/onay sınırını ihlal eden bir ajan etkinleştirilmez.
 - Gerçek müşteri verisi, canlı hesap, ücretli API, reklam harcaması ve yayın bu planla açılmaz. Başlangıç onayı öncesi yalnız hazırlık; sonrasında ilk iş sentetik veriyle ve izole ortamda. Eğitim sonucu her işçinin 30 dakikalık turunda ancak değişiklik varsa raporlanır.
 
+## Zorunlu arayüz becerileri
+Her SMARTon arayüz işinde, PC ekibinin kullandığı onaylı sürümleriyle `ui-ux-pro-max`, `taste-skill` ve `design-motion-principles` uygulanır. Onaylı bir arayüz ana kılavuzu veya ekran özelinde beceri varsa ilgili iş kartına ayrıca eklenir; başka bir projenin tasarımını veya özel kaynaklarını kopyalamak gerekmez. SMARTon’un kendi tasarım şartları geçerlidir.
+
+- D07/D08 başlarken beceri adı ve kullanılan sürüm/kaynak referansını kartta kaydeder. Sırf isim yazmak yeterli değildir; her becerinin ekrana ne kattığını belirtir. İşçide gerekli onaylı beceri yoksa kart BLOCKED olur; denetim atlanmaz ve onaysız eşdeğer kurulmaz.
+- Aynı PR ve tam SHA için 1440 px ile 390 px önce/sonra görüntüleri, klavye kullanımı ve kontrast kontrolü, kullanılan hareketler için azaltılmış hareket davranışı, ilgili arayüz testleri ve bağımsız D03 kararı gerekir. Yeni ekranda “önce” kanıtı: mevcut başlangıç hali veya onaylı tasarım referansı.
+- D03 becerilerin fiilen uygulanışını ve kanıtları kontrol eder. Zorunlu beceri/kanıt eksikse D02 birleştirmez.
+
 ## Engeli bekletme
 - Bir koşu 30 dakika kuyrukta veya bir kart iki tur aynı sebeple beklerse D01 işin gerçek durumunu kontrol eder: son iletişim, kuyruk ve çalışma süresini ayrı yazar. İlk müdahale kapasite veya bağımlılığı düzeltmektir, testi atlamak değil.
 - Kritik güvenlik, bütçe, müşteri verisi, canlı yayın riski veya kırmızı ana dal: bir sonraki turu bekleme. Etkilenen işi durdur, kanıtı koru, D02/D03'e bildir. Yetki ya da ticari karar gerekiyorsa sahibine ilet.
