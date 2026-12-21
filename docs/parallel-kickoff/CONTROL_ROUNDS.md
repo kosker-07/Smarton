@@ -16,6 +16,11 @@ Durum: hazırlık. K00 sonrasında etkinleştirilecek çalışma düzeni. Bu dos
 
 09:00 ve 18:00 raporlama saatleridir, birleştirme veya işlem onayı değildir. Gece işlem yoksa rutin bildirim yok. İlk pilot dönemi ölçüldüğünde (G7) kapasite ve tur düzeni gözden geçirilir.
 
+## Hazır iş ve bağımsız denetim
+- D01, **D01–D12’nin her biri için en az bir önkoşulu tamamlanmış yedek kart** tutar. Aktif iş ve hazır yedek ayrı yazılır; bekleyen bağımlılık hazır sayılmaz. Kart kapanınca aynı turda yedek yenilenir. D02/D03 için yedek iş inceleme veya denetim olabilir; denetmen ürün kartının yazarı yapılmaz.
+- Aktif kart durursa işçi nedeni ve kanıtı kaydeder, hazır yedeğe geçer. Önkoşulu açık, onaylı yedek yoksa D01 aynı turda güvenli bağımsız test, inceleme veya belge işini atar. Yapay iş, kapsam genişletme, izin atlama ve ikinci ağır iş açma yok.
+- Her teslimatta kart yazarı dışında bir denetmen ve bağımsız PASS/FAIL/BLOCKED kararı zorunlu. D03 kabul kanıtını inceler; D03'ün kendi çıktısını D02 veya PM bağımsız inceler. Yazar kendi çalışmasını kabul edemez. D02 yalnız güncel tam SHA, yeşil CI ve bağımsız PASS ile birleştirir.
+
 ## Engeli bekletme
 - Bir koşu 30 dakika kuyrukta veya bir kart iki tur aynı sebeple beklerse D01 işin gerçek durumunu kontrol eder: son iletişim, kuyruk ve çalışma süresini ayrı yazar. İlk müdahale kapasite veya bağımlılığı düzeltmektir, testi atlamak değil.
 - Kritik güvenlik, bütçe, müşteri verisi, canlı yayın riski veya kırmızı ana dal: bir sonraki turu bekleme. Etkilenen işi durdur, kanıtı koru, D02/D03'e bildir. Yetki ya da ticari karar gerekiyorsa sahibine ilet.
