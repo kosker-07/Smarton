@@ -185,7 +185,7 @@
         "T32"
       ],
       "title": "Reviewed skill loader, manifest/hash allowlist and normalized model schemas",
-      "evidence": "P05 cleared subset loaded into synthetic adapters; GPT/Claude schemas match",
+      "evidence": "P05 cleared subset loaded into synthetic adapters; GPT normalized schema validated",
       "status": "PLANNED_HOLD",
       "reviewer": "D03 independent; D02 technical merge"
     },
@@ -425,8 +425,8 @@
         "T30",
         "T33"
       ],
-      "title": "Prove GPT and Claude shared runtime with approved capped test routes",
-      "evidence": "Both routes return validated outputs; measured usage; no customer session; fallback/repair fixtures",
+      "title": "Prove GPT runtime with approved capped primary/fallback test routes",
+      "evidence": "GPT primary and fallback/repair routes return validated outputs; measured usage; no customer session; fallback/repair fixtures",
       "status": "PLANNED_HOLD",
       "reviewer": "D03 independent; D02 technical merge"
     },
