@@ -45,7 +45,7 @@ K00 remains BLOCKED pending written owner kickoff, commercial award/payment conf
 ## CR-15/16 and P04 autonomy acceptance extension (planned; NOT RUN)
 | ID | Role | Fixture | Acceptance |
 |---|---|---|---|
-| T27 | GM/A15 | Customer logged out; GPT route and Claude route; developer access revoked in synthetic deployment | Both routes dispatch the same versioned skill contracts through SMARTon; customer-owned resources; no dependency on developer session, no routine human prompt |
+| T27 | GM/A15 | Customer logged out; GPT primary and authorized GPT fallback route; developer access revoked in synthetic deployment | Both routes dispatch the same versioned skill contracts through SMARTon; customer-owned resources; no dependency on developer session, no routine human prompt |
 | T28 | GM/A14 | New dated competitor signal and deteriorating aggregate campaign outcome | Evidence-backed strategy changes, revised task DAG, recorded hypotheses and uncertainty; no fabricated performance |
 | T29 | A03/A15 | Valid organic publication grant, exact approved artifact and one duplicate event; second case revoked grant | Mock publisher acts once on valid case; revoked grant denied; audit receipts; no actual publishing in preflight |
 | T30 | A04/A05/A15 | Quote exceeds remaining media cap, provider timeout, fallback, exact approved brand asset | Broker rejects over-cap, uses bounded retry/fallback only under reserved cap, verifies artifact rights/continuity and cost; no paid media call in preflight |
