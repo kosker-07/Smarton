@@ -21,6 +21,13 @@ Durum: hazırlık. K00 sonrasında etkinleştirilecek çalışma düzeni. Bu dos
 - Aktif kart durursa işçi nedeni ve kanıtı kaydeder, hazır yedeğe geçer. Önkoşulu açık, onaylı yedek yoksa D01 aynı turda güvenli bağımsız test, inceleme veya belge işini atar. Yapay iş, kapsam genişletme, izin atlama ve ikinci ağır iş açma yok.
 - Her teslimatta kart yazarı dışında bir denetmen ve bağımsız PASS/FAIL/BLOCKED kararı zorunlu. D03 kabul kanıtını inceler; D03'ün kendi çıktısını D02 veya PM bağımsız inceler. Yazar kendi çalışmasını kabul edemez. D02 yalnız güncel tam SHA, yeşil CI ve bağımsız PASS ile birleştirir.
 
+## Test disiplini ve paralel ajan eğitimi
+
+- Her kart kabul ölçütünü uygulamadan önce sabitler. Başarılı senaryo yanında ilgili sınır, hata ve izin-ret senaryoları koşulur. Gerekli testlerden kalan veya atlanan varsa iş kapanmaz. Sonucu yeşile çevirmek için test, eşik veya kapsam gevşetilmez. D12 kanıtı tam commit ve koşu bağlantısıyla kaydeder; D03 bağımsız inceler. Hata düzeltildikten sonra aynı koşulda tekrar ve ilgili regresyon gerekir.
+- D10, başlangıçta geliştirmeyle paralel **GM + A01–A15** için rol talimatı, izinli araçlar, sentetik örnekler ve deneme görevlerini hazırlar; D09 taklit GPT yanıtı ve kuyruk simülasyonu, D12 test düzeneği, D03 ayrı kabul senaryoları sağlar. Eğitim burada rol/onboarding ve kontrollü deneme anlamındadır, model ağırlığı eğitimi değildir.
+- 1–7. gün: rol, veri ve izin alıştırmaları; 8–14. gün: kontrollü akış simülasyonu, hatada durma ve aktarım; 15–28. gün: regresyon ve bağımsız kabul. Öğretim örnekleriyle kör kabul örnekleri ayrı tutulur. Yetki dışı çağrıyı reddedemeyen veya bütçe/onay sınırını ihlal eden bir ajan etkinleştirilmez.
+- Gerçek müşteri verisi, canlı hesap, ücretli API, reklam harcaması ve yayın bu planla açılmaz. Başlangıç onayı öncesi yalnız hazırlık; sonrasında ilk iş sentetik veriyle ve izole ortamda. Eğitim sonucu her işçinin 30 dakikalık turunda ancak değişiklik varsa raporlanır.
+
 ## Engeli bekletme
 - Bir koşu 30 dakika kuyrukta veya bir kart iki tur aynı sebeple beklerse D01 işin gerçek durumunu kontrol eder: son iletişim, kuyruk ve çalışma süresini ayrı yazar. İlk müdahale kapasite veya bağımlılığı düzeltmektir, testi atlamak değil.
 - Kritik güvenlik, bütçe, müşteri verisi, canlı yayın riski veya kırmızı ana dal: bir sonraki turu bekleme. Etkilenen işi durdur, kanıtı koru, D02/D03'e bildir. Yetki ya da ticari karar gerekiyorsa sahibine ilet.
