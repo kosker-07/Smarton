@@ -758,5 +758,12 @@
       "mode": "offline-draft",
       "review": "pending"
     }
-  ]
+  ],
+  "modelPolicy": {
+    "decision": "CR-17",
+    "initialProvider": "GPT",
+    "claudeRequired": false,
+    "review": "independent GPT context and deterministic gates",
+    "activation": "disabled"
+  }
 }
