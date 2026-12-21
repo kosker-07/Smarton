@@ -6,11 +6,13 @@ Durum: hazırlık. K00 sonrasında etkinleştirilecek çalışma düzeni. Bu dos
 | Ne zaman | Kim | Kontrol | Çıktı |
 |---|---|---|---|
 | İlk tur, K00 onayı sonrası | D01+D02+D03 | Ödeme/erişim kanıtı, işçi erişimi, ayrı dallar, çalışır CI kapasitesi, dosya sahipleri | K00 kaydı; her profil için ilk bağımsız kart. |
-| Her saatin :00 ve :30 dakikası | D01 | 47 kartın sahip/bağımlılık durumu; açık PR, tam SHA, koşu kuyruğu ve son sonuç; inceleme bekleyenler | Yalnız değişen kartlar ve sonraki adım. Boş turda bildirim yok. |
+| Her saatin :00 ve :30 dakikası | D01–D12, her işçi ayrı tur | 47 kartın sahip/bağımlılık durumu; açık PR, tam SHA, koşu kuyruğu ve son sonuç; inceleme bekleyenler | Yalnız değişen kartlar ve sonraki adım. Boş turda bildirim yok. |
 | PR hazır olduğunda ve her birleşmeden hemen sonra | D02+D03 | Tam SHA, başarılı testler, bağımsız inceleme, atlanan zorunlu test olmaması; birleşme sonrası ana dal | PASS/BLOCKED ve kanıt. Ana dal yeşile dönmeden başka birleşme yok. |
 | İş gününde 09:00 | D01 | Bugünkü bağımsız işler, kapasite ve öncelikli üç engel | Sıralı iş kartları. |
 | İş gününde 18:00 | D01 | Biten işler, henüz doğrulanmayanlar, sonraki günün ilk işleri | Tek kısa günlük özet; kanıt linkleri. |
 | 7 / 14 / 21 / 28. iş planı günleri | D03, D02, D01 | Sırasıyla altyapı, kontrollü pilot, bütçe/kanıt, entegre kabul | Geçmezse sonraki kapı açılmaz; W44 düzeltme tamponu. |
+
+**Her işçi 30 dakikada bir kendi turunu çalıştırır.** D01–D12'nin her biri önce kendi LOCK/iş/PR ve CI durumunu, sonra hazır önkoşulu veya blokajı kontrol eder. Devam eden işi yeniden başlatmaz; aynı dal için ikinci yazan açmaz. İş yoksa veya değişiklik yoksa sessiz kalır. D01 tur sonuçlarını birleştirir, kullanıcıya 12 ayrı rapor gönderilmez. Bu sıklık 12 ağır CI işi açma izni değildir.
 
 09:00 ve 18:00 raporlama saatleridir, birleştirme veya işlem onayı değildir. Gece işlem yoksa rutin bildirim yok. İlk pilot dönemi ölçüldüğünde (G7) kapasite ve tur düzeni gözden geçirilir.
 
