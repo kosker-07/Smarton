@@ -180,6 +180,7 @@ def bind(conn, tenant):
 def seed():
     fixtures = {
         "Lale": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('Lale')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('Lale','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('Lale','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
@@ -189,6 +190,7 @@ def seed():
              "VALUES ('Lale','operating','2026-12-01','USD',100)", ()),
         ],
         "Çam": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('Çam')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('Çam','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('Çam','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
@@ -199,6 +201,7 @@ def seed():
              "VALUES ('Çam','operating','2026-12-01','USD',100)", ()),
         ],
         "Ege": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('Ege')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('Ege','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('Ege','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
@@ -207,6 +210,7 @@ def seed():
              "('Ege','özet',1,'özet',200,450),('Ege','özet',2,'özet',300,451)", ()),
         ],
         "Kuzey": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('Kuzey')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('Kuzey','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('Kuzey','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
@@ -214,6 +218,7 @@ def seed():
             ("INSERT INTO snapshot_v1.snapshot VALUES ('Kuzey','özet',1,'özet',1500,77)", ()),
         ],
         "Sıfır": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('Sıfır')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('Sıfır','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('Sıfır','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
@@ -221,6 +226,7 @@ def seed():
             ("INSERT INTO snapshot_v1.snapshot VALUES ('Sıfır','özet',1,'özet',1500,0)", ()),
         ],
         "İptal": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('İptal')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('İptal','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('İptal','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
@@ -228,6 +234,7 @@ def seed():
             ("INSERT INTO snapshot_v1.snapshot VALUES ('İptal','özet',1,'özet',1500,55)", ()),
         ],
         "Yedi": [
+            ("INSERT INTO snapshot_v1.tenant VALUES ('Yedi')", ()),
             ("INSERT INTO snapshot_v1.membership VALUES ('Yedi','Okur','viewer',true)", ()),
             ("INSERT INTO snapshot_v1.source VALUES ('Yedi','özet','verified')", ()),
             ("INSERT INTO snapshot_v1.read_grant VALUES "
