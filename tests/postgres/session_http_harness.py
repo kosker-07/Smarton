@@ -21,6 +21,7 @@ from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity
 from unittest.mock import patch
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.session_http import SessionCookieBridge,SESSION_COOKIE
+from internal.recovery.quarantine import RecoveryQuarantine
 
 
 class TLSQuiet(WSGIRequestHandler):
@@ -47,7 +48,7 @@ def main():
         "queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
-        "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")})
+        "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -56,7 +57,7 @@ def main():
         checks.append(name)
     # Run the exact pinned 002–009 plan first; 010 only appends to historical
     # authority logic, then prove old ledger and sessions persist through upgrade.
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:-1]):
+    with patch("internal.db.migration_authority._PLAN",_PLAN[:-2]):
         with db("snapshot_owner") as conn:
             versions=migrate(conn,expected_database=pg.DB)["applied"]
             historical=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
@@ -66,11 +67,17 @@ def main():
                                    lambda:db("session_revoker"),expected_database=pg.DB)
     historical_token=prior.issue(VerifiedIdentity("Lale","Okur",True))
     expect("prior_session_issued",type(historical_token) is str,True)
+    with patch("internal.db.migration_authority._PLAN",_PLAN[:-1]):
+        with db("snapshot_owner") as conn:
+            expect("upgrade_only_010",migrate(conn,expected_database=pg.DB)["applied"],["010_session_digest_revoke"])
+            ledger_010=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+            expect("prior_ledger_preserved",ledger_010[:-1],historical)
+    expect("prior_session_preserved_at_010",prior.verify(historical_token) is not None,True)
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_010",migrate(conn,expected_database=pg.DB)["applied"],["010_session_digest_revoke"])
-        expect("prior_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],historical)
+        expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine"])
+        expect("prior_010_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_010)
     with db("snapshot_owner") as conn:
-        expect("canonical_010_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
+        expect("canonical_011_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("prior_session_preserved",prior.verify(historical_token) is not None,True)
     expect("prior_session_digest_revocation",prior.revoke_token(historical_token),True)
     expect("prior_session_denied",prior.verify(historical_token),None)
@@ -103,7 +110,7 @@ def main():
             runtime=CustomerRuntime(ConnectionFactories(**{r:factory(r) for r in ConnectionFactories.__dataclass_fields__}),
                 expected_database=pg.DB,allowed_origin=origin,identity_provider_ready=lambda:active[0],
                 oidc_verifier=verifier,snapshot_clock=lambda:1000)
-            bridge=SessionCookieBridge(runtime,origin=origin,enabled=lambda:active[0]);bridge_ref.append(bridge)
+            bridge=SessionCookieBridge(runtime,origin=origin,enabled=lambda:active[0],view_key=secrets.token_bytes(32));bridge_ref.append(bridge)
             store=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=pg.DB)
             signed_nonce=[];exchange_calls=[]
             def exchange(req):
@@ -150,17 +157,21 @@ def main():
                 cookie=session.split(";",1)[0]
                 path="/v1/snapshots/"+quote("özet")+"/versions/1"
                 code,_,body=request("GET","/v1/session/status",cookie)
-                expect("session_status",(code,json.loads(body)),(200,{"authenticated":True}))
-                code,_,body=request("GET",path,cookie)
+                value=json.loads(body);tag=value.get("viewTag")
+                expect("session_status",(code,value.get("authenticated"),type(tag) is str and len(tag)==64),(200,True,True))
+                view={"X-SMARTON-Session-View":tag}
+                expect("tag_missing_denied",request("GET",path,cookie)[0],409)
+                expect("tag_wrong_denied",request("GET",path,cookie,extra={"X-SMARTON-Session-View":"0"*64})[0],409)
+                code,_,body=request("GET",path,cookie,extra=view)
                 expect("protected_exact_snapshot",(code,json.loads(body)),(200,{"name":"özet","version":1,"total":12}))
-                expect("cross_tenant_hidden",request("GET","/v1/snapshots/"+quote("yalnız")+"/versions/1",cookie)[0],404)
+                expect("cross_tenant_hidden",request("GET","/v1/snapshots/"+quote("yalnız")+"/versions/1",cookie,extra=view)[0],404)
                 expect("duplicate_cookie_denied",request("GET","/v1/session/status",cookie+"; "+cookie)[0],400)
                 expect("duplicate_query_denied",request("GET","/v1/session/status?x=a&x=b",cookie)[0],400)
                 expect("raw_bearer_denied",request("GET",path,cookie,extra={"Authorization":"Bearer "+result.session_token})[0],400)
                 job=b'{"kind":"strategy_draft","request_key":"cookie-fixture"}'
                 expect("csrf_required",request("POST","/v1/jobs",cookie,body=job)[0],403)
                 expect("foreign_origin",request("POST","/v1/jobs",cookie,body=job,extra={"Origin":"https://evil.invalid","X-SMARTON-CSRF":"1"})[0],403)
-                same={"Origin":origin,"X-SMARTON-CSRF":"1","Sec-Fetch-Site":"same-origin"}
+                same={**view,"Origin":origin,"X-SMARTON-CSRF":"1","Sec-Fetch-Site":"same-origin"}
                 expect("cookie_job_admitted",request("POST","/v1/jobs",cookie,job,same)[0],202)
                 expect("cookie_job_duplicate",request("POST","/v1/jobs",cookie,job,same)[0],409)
                 expect("no_public_login",request("GET","/oidc/callback")[0],404)
@@ -171,20 +182,37 @@ def main():
                     conn.execute("UPDATE snapshot_v1.membership SET active=false WHERE subject='Okur'")
                 code,headers,_=request("POST","/v1/session/logout",cookie,extra=same)
                 expect("inactive_member_logout_success",code,200)
-                expect("inactive_member_logout_clears",any(k.lower()=="set-cookie" and v.startswith(SESSION_COOKIE+"=;") for k,v in headers),True)
+                expect("inactive_member_logout_no_cookie_mutation",not any(k.lower()=="set-cookie" for k,v in headers),True)
                 code,headers,_=request("GET","/v1/session/status",cookie)
                 expect("inactive_member_status_denied",code,401)
                 expect("inactive_status_retry_cookie_preserved",not any(k.lower()=="set-cookie" for k,v in headers),True)
                 with pg.admin_connect(pg.DB) as admin:
                     admin.execute("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id='Lale' AND subject='Okur'")
-                expect("retained_token_denied_after_membership_restore",request("GET",path,cookie)[0],401)
+                expect("retained_token_denied_after_membership_restore",request("GET",path,cookie,extra=view)[0],401)
+                # A second verified session B exists before delayed/repeated A
+                # logout response. Neither A's bound request nor response can
+                # revoke or overwrite B's browser cookie.
+                replacement=runtime._authority.issue(VerifiedIdentity("Lale","Okur",True))
+                expect("replacement_session_issued",type(replacement) is str,True)
+                replacement_cookie=SESSION_COOKIE+"="+replacement
+                code,_,body=request("GET","/v1/session/status",replacement_cookie)
+                replacement_tag=json.loads(body).get("viewTag")
+                expect("replacement_tag_distinct",code==200 and type(replacement_tag) is str and replacement_tag!=tag,True)
+                code,headers,_=request("POST","/v1/session/logout",replacement_cookie,extra=same)
+                expect("stale_a_cannot_revoke_b",code,409)
+                expect("stale_a_cannot_clear_b_cookie",not any(k.lower()=="set-cookie" for k,v in headers),True)
+                code,headers,_=request("GET","/__fixture_callback",replacement_cookie)
+                expect("failed_callback_does_not_clear_replacement",code==403 and not any(k.lower()=="set-cookie" and v.startswith(SESSION_COOKIE+"=") for k,v in headers),True)
+                expect("replacement_verified_after_failed_callback",request("GET","/v1/session/status",replacement_cookie)[0],200)
+
                 active[0]=False
-                expect("provider_hold_protected",request("GET",path,cookie)[0],503)
+                expect("provider_hold_protected",request("GET",path,cookie,extra=view)[0],503)
                 code,headers,body=request("POST","/v1/session/logout",cookie,extra=same)
                 expect("idempotent_logout_while_provider_down",(code,json.loads(body)),(200,{"authenticated":False}))
-                expect("logout_clear",any(k.lower()=="set-cookie" and v.startswith(SESSION_COOKIE+"=;") and "Max-Age=0" in v for k,v in headers),True)
+                expect("logout_no_cookie_mutation",not any(k.lower()=="set-cookie" for k,v in headers),True)
                 active[0]=True
-                expect("revoked_cookie_denied",request("GET",path,cookie)[0],401)
+                expect("replacement_verified_after_old_logout",request("GET",path,replacement_cookie,extra={"X-SMARTON-Session-View":replacement_tag})[0],200)
+                expect("revoked_cookie_denied",request("GET",path,cookie,extra=view)[0],401)
                 expect("revoked_db_session",runtime._authority.verify(result.session_token),None)
                 expect("unknown_digest_same_ack",runtime._authority.revoke_token(secrets.token_urlsafe(32)),True)
                 expect("already_revoked_same_ack",runtime._authority.revoke_token(result.session_token),True)
@@ -204,6 +232,19 @@ def main():
                         except Exception as error:
                             expect("restricted_"+role+"_"+statement.split()[0],getattr(error,"sqlstate",None),"42501");conn.rollback()
                         else:raise AssertionError("unexpected_session_acl")
+
+                # Final irreversible transition on this isolated disposable DB.
+                # Do not conflate this with a backup restore or production reopen.
+                guard=RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB)
+                expect("explicit_recovery_quarantine",guard.quarantine(),True)
+                expect("quarantine_readiness_hold",request("GET","/ready")[0],503)
+                expect("quarantine_replacement_status_denied",request("GET","/v1/session/status",replacement_cookie)[0],401)
+                expect("quarantine_protected_denied",request("GET",path,replacement_cookie,extra={"X-SMARTON-Session-View":replacement_tag})[0],401)
+                replacement_headers={**same,"X-SMARTON-Session-View":replacement_tag}
+                expect("quarantine_job_denied",request("POST","/v1/jobs",replacement_cookie,job,replacement_headers)[0],401)
+                code,headers,_=request("POST","/v1/session/logout",replacement_cookie,extra=replacement_headers)
+                expect("quarantine_logout_no_cookie_mutation",code==200 and not any(k.lower()=="set-cookie" for k,v in headers),True)
+
 
             finally:
                 server.shutdown();thread.join(10)

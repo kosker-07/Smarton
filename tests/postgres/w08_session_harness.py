@@ -20,7 +20,7 @@ def main():
                     connector_audit_review="fixture_connector_audit_review")
     pg.ROLES.update({r:"synthetic_"+r for r in ("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
     pg.ROLES.update(oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
-    pg.ROLES.update({r:"synthetic_"+r for r in ("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -50,7 +50,7 @@ def main():
             pg.bind(conn,t)
             conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES (%s,'Okur',true,statement_timestamp()+interval '1 hour')",(t,))
     with owner() as conn:
-        expect("upgrade_only_005",migrate(conn,expected_database=pg.DB)["applied"],["005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke"])
+        expect("upgrade_only_005",migrate(conn,expected_database=pg.DB)["applied"],["005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine"])
         expect("old_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:3],old_rows)
     with owner() as conn:
         expect("idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])

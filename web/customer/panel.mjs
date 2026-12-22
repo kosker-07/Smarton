@@ -34,7 +34,7 @@ async function bounded(fn){const result=await boundedResult(fn);return result.ok
 const unknown=()=>({state:"UNAVAILABLE"});
 export function mountCustomerPanel(root,{client=null,session=null}={}){
  if(!(root instanceof HTMLElement))throw new TypeError("panel root required");
- if(typeof session?.getAccount!=="function"||typeof session?.getSessionToken!=="function"||typeof session?.subscribe!=="function")session=null;
+ if(typeof session?.getAccount!=="function"||(session?.mode!=="cookie"&&typeof session?.getSessionToken!=="function")||typeof session?.subscribe!=="function")session=null;
  let saved;
  try{saved=localStorage.getItem("smarton-customer-locale")}catch{}
  let locale=chooseLocale(saved||navigator.language);
@@ -49,8 +49,8 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  for(const code of ["tr","en"]){const b=el("button",null,code.toUpperCase());b.type="button";b.addEventListener("click",()=>setLocale(code));langButtons[code]=b;lang.append(b)}
  const refreshButton=el("button","action");refreshButton.type="button";refreshButton.addEventListener("click",refresh);
  const authButton=el("button","action primary");authButton.type="button";authButton.addEventListener("click",async()=>{
-   const method=account?"signOut":"signIn";
-   if(loading||authBusy||logoutPending||typeof session?.[method]!=="function")return;
+   const method=account||logoutPending?"signOut":"signIn";
+   if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function")return;
    authBusy=true;generation++;loading=false;
    if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;}
    render();
@@ -99,12 +99,12 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    skip.textContent=t("panel.skip");subtitle.textContent=t("app.customer");lang.setAttribute("aria-label",t("language.label"));
    for(const code of ["tr","en"]){langButtons[code].setAttribute("aria-pressed",String(locale===code));langButtons[code].setAttribute("aria-label",t("language."+code))}
    refreshButton.textContent=t("action.refresh");refreshButton.disabled=loading||authBusy;main.setAttribute("aria-busy",String(loading));
-   authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||logoutPending||typeof session?.[account?"signOut":"signIn"]!=="function";
+   authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[account||logoutPending?"signOut":"signIn"]!=="function";
    sidebar.setAttribute("aria-label",t("panel.navigation"));
    for(const name of VIEWS)navButtons[name].title.textContent=t("nav."+name);
    stateRow("service",loading?"LOADING":health.state,loading?t("state.loading"):label(health.state));
    stateRow("readiness",loading?"LOADING":ready.state,loading?t("state.loading"):label(ready.state));
-   stateRow("connected_account",loading?"LOADING":account?"READY":"AUTH_REQUIRED",loading?t("state.loading"):logoutPending?t("panel.logout_pending"):account?.name||t("panel.unconnected"));
+   stateRow("connected_account",loading?"LOADING":account?"READY":"AUTH_REQUIRED",loading?t("state.loading"):logoutPending?t("panel.logout_pending"):account?.verifiedSession?t("panel.verified_session"):account?.name||t("panel.unconnected"));
    footer.textContent=t("panel.service_notice");renderContent();
  }
  async function verifyLogout(){
@@ -124,7 +124,9 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const [h,r,a]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(()=>session?.getAccount())]);
    if(disposed||ticket!==generation)return;
    let nextAccount=null,nextSnapshot=null;
-   if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
+   if(session?.mode==="cookie"&&safeObject(a)&&a.verified===true&&a.verifiedSession===true){
+      nextAccount={verifiedSession:true};
+   }else if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
       nextAccount={name:a.displayName,id:a.displayId};
       const ref=await bounded(()=>session?.getSnapshotReference());
       if(disposed||ticket!==generation)return;

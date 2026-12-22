@@ -1,22 +1,51 @@
 import assert from "node:assert/strict";
-import http from "node:http";
+import https from "node:https";
+import {createHmac} from "node:crypto";
 import {readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
-import {spawn} from "node:child_process";
+import {spawn,execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 const root=resolve("web/customer"), types={".html":"text/html",".mjs":"text/javascript",".css":"text/css"};
 const allowed=new Set(["index.html","panel.css","panel.mjs","main.mjs","locale.mjs","api.mjs"]);
-const server=http.createServer((req,res)=>{
+const tlsDir=mkdtempSync(join(tmpdir(),"smarton-customer-tls-"));
+execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-keyout",join(tlsDir,"key.pem"),"-out",join(tlsDir,"cert.pem"),"-days","1","-subj","/CN=127.0.0.1"],{stdio:"ignore"});
+const fixtureToken="t".repeat(43),fixtureCookie="__Host-smarton-session="+fixtureToken;
+const fixtureTag=createHmac("sha256",Buffer.alloc(32,7)).update(fixtureToken).digest("hex");
+const replacementToken="u".repeat(43),replacementCookie="__Host-smarton-session="+replacementToken;
+const replacementTag=createHmac("sha256",Buffer.alloc(32,7)).update(replacementToken).digest("hex");
+let cookieEnabled=false,replacementEnabled=false,fixtureLogoutFail=false,fixtureLogoutCalls=0,holdLogout=false,releaseLogout=null;
+const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:readFileSync(join(tlsDir,"cert.pem"))},(req,res)=>{
+ const json=(status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store",...headers});res.end(JSON.stringify(value))};
+ if(req.url==="/v1/session/status"){
+   if(replacementEnabled&&req.headers.cookie===replacementCookie)return json(200,{authenticated:true,viewTag:replacementTag});
+   return cookieEnabled&&req.headers.cookie===fixtureCookie?json(200,{authenticated:true,viewTag:fixtureTag}):json(401,{authenticated:false});
+ }
+ if(req.url==="/v1/session/logout"){
+   fixtureLogoutCalls++;
+   if(req.method!=="POST"||req.headers["x-smarton-csrf"]!=="1"||req.headers["x-smarton-session-view"]!==fixtureTag||
+      req.headers.origin!==url.slice(0,-1)||req.headers.authorization||req.headers.cookie!==fixtureCookie)return json(403,{});
+   if(fixtureLogoutFail)return json(503,{});
+   cookieEnabled=false;
+   // Authoritative revocation does not send a cookie deletion, even delayed.
+   if(holdLogout){releaseLogout=()=>json(200,{authenticated:false});return;}
+   return json(200,{authenticated:false});
+ }
+ if(req.url==="/__fixture_replacement"){
+   replacementEnabled=true;return json(200,{},{"Set-Cookie":replacementCookie+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=300"});
+ }
+ if(req.url==="/__fixture_cookie"){
+   cookieEnabled=true;return json(200,{},{"Set-Cookie":fixtureCookie+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=300"});
+ }
  const name=req.url==="/"? "index.html": req.url.slice(1);
  if(!allowed.has(name)){res.writeHead(404);return res.end();}
  const type=types[name.slice(name.lastIndexOf("."))];res.writeHead(200,{"Content-Type":type+"; charset=utf-8","Cache-Control":"no-store"});res.end(readFileSync(join(root,name)));
 });
-server.listen(0,"127.0.0.1");await once(server,"listening");const url="http://127.0.0.1:"+server.address().port+"/";
+server.listen(0,"127.0.0.1");await once(server,"listening");const url="https://127.0.0.1:"+server.address().port+"/";
 const profile=mkdtempSync(join(tmpdir(),"smarton-customer-chrome-"));
 const chrome=spawn(process.env.CHROME_PATH||"/usr/bin/chromium",[
  "--headless","--remote-debugging-pipe",`--user-data-dir=${profile}`,
- "--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run",
+ "--ignore-certificate-errors","--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run",
  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--disable-dev-shm-usage","about:blank"
 ],{stdio:["ignore","ignore","inherit","pipe","pipe"]});
 const closed=once(chrome,"close");
@@ -132,6 +161,47 @@ try{
  check(await evaluate("!window.unexpectedSignIn"),"pending sign-in is not invoked");
  await evaluate("window.logoutMode('absent');window.panelTest.refresh()");await paint();
  check(await evaluate("!document.querySelector('.primary').disabled&&!document.body.innerText.includes('Logout race account')"),"only explicit null confirms logout and restores sign-in control");
+ // Real localhost HTTPS cookie transport, no production endpoint or IDP.
+ // Browser receives fixture-only HttpOnly cookie; application sees only tag.
+ await evaluate("window.panelTest.destroy();true");
+ for(const [w,h] of [[1440,900],[390,844],[320,720]]){
+   await send("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:false});
+   await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
+   await send("Page.navigate",{url});
+   for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
+   check(await evaluate("!document.cookie.includes('__Host-smarton-session')&&!document.body.innerText.includes("+JSON.stringify(fixtureToken)+")"),"HttpOnly token invisible");
+   for(const lang of ["TR","EN"]){
+     await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
+     check(await evaluate("document.querySelector('.status-strip').innerText.includes('"+(lang==="TR"?"Doğrulanmış oturum":"Verified session")+"')"),"cookie session status "+w+" "+lang);
+     check(await evaluate("!document.querySelector('.primary').disabled&&document.documentElement.scrollWidth<=innerWidth"),"cookie logout control and viewport");
+   }
+   fixtureLogoutFail=true;
+   const before=fixtureLogoutCalls;
+   await evaluate("document.querySelector('.primary').click()");
+   for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.primary').disabled"))break;}
+   check(fixtureLogoutCalls===before+1&&await evaluate("document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')&&!document.querySelector('.primary').disabled"),"uncertain logout retry pending");
+   fixtureLogoutFail=false;
+   await evaluate("document.querySelector('.primary').click()");
+   for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.status-strip').innerText.includes('Account not connected')&&!document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')"))break;}
+   check(fixtureLogoutCalls===before+2&&await evaluate("document.querySelector('.primary').disabled&&document.querySelector('.status-strip').innerText.includes('Account not connected')&&!document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')"),"explicit logout and unconfigured sign-in");
+ }
+ // Simulate another tab receiving a new session while old A logout is
+ // already committed but the response is held. A cannot delete B's cookie.
+ await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
+ await send("Page.navigate",{url});
+ for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
+ holdLogout=true;
+ await evaluate("document.querySelector('.primary').click()");
+ for(let i=0;i<80&&!releaseLogout;i++)await paint();
+ check(typeof releaseLogout==="function","old A logout response held after revocation");
+ await evaluate("fetch('/__fixture_replacement',{credentials:'same-origin'}).then(r=>r.ok)");
+ holdLogout=false;releaseLogout();
+ for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.primary').disabled"))break;}
+ check(await evaluate("document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')"),"A cannot confirm logout while B authenticated");
+ check(await evaluate(`fetch('/v1/session/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>v.authenticated===true&&v.viewTag===${JSON.stringify(replacementTag)})`),"replacement B cookie survives delayed A response");
+ await evaluate("document.querySelector('.primary').click()");
+ for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.primary').disabled"))break;}
+ check(await evaluate(`fetch('/v1/session/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>v.authenticated===true&&v.viewTag===${JSON.stringify(replacementTag)})`),"retry cannot revoke replacement B");
  check(outside.length===0,"no outside network");
  console.log(JSON.stringify({checks,failed:0,externalRequests:outside.length,screenshots:6}));
-}finally{try{await send("Browser.close")}catch{}chrome.kill();await closed.catch(()=>{});server.close();rmSync(profile,{recursive:true,force:true});}
+}finally{try{await send("Browser.close")}catch{}chrome.kill();await closed.catch(()=>{});server.close();rmSync(profile,{recursive:true,force:true});rmSync(tlsDir,{recursive:true,force:true});}

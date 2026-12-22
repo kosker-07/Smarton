@@ -1,5 +1,6 @@
 // Production-intended customer transport, no mock data and no login provider.
 // The trusted composition supplies an in-memory verified-session token source.
+const VIEW_TAG=/^[a-f0-9]{64}$/;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{16,512}$/;
 const SNAPSHOT_NAME=/^[^/?#%\\\u0000-\u001f\u007f-\u009f]{1,128}$/u;
 const KEY=/^[A-Za-z0-9_-]{1,64}$/;
@@ -86,12 +87,73 @@ function statusFor(code,write){
   if(write)return "UNKNOWN_EXTERNAL";
   return "UNAVAILABLE";
 }
-export function createCustomerClient({origin,getSessionToken,fetchImpl=globalThis.fetch,timeoutMs=8000}){
-  const url=new URL(origin);
-  if(url.protocol!=="https:"||url.origin!==origin||url.username||url.password||
-     typeof getSessionToken!=="function"||typeof fetchImpl!=="function"||
-     !Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000) throw new TypeError("invalid customer client");
-  if(globalThis.location?.origin&&globalThis.location.origin!==origin)throw new TypeError("cross-origin client");
+function validateTransport(origin,fetchImpl,timeoutMs){
+ const url=new URL(origin);
+ if(url.protocol!=="https:"||url.origin!==origin||url.username||url.password||
+    typeof fetchImpl!=="function"||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)
+    throw new TypeError("invalid customer client");
+ if(globalThis.location?.origin&&globalThis.location.origin!==origin)throw new TypeError("cross-origin client");
+}
+export function createCookieSession({origin,fetchImpl=globalThis.fetch,timeoutMs=8000}){
+ validateTransport(origin,fetchImpl,timeoutMs);
+ let current=null, pending=null,generation=0;
+ async function sessionRequest(path,method,tag=null){
+   const c=new AbortController(),timer=setTimeout(()=>c.abort(),timeoutMs);
+   try{
+     const headers={Accept:"application/json"};
+     if(method==="POST"){headers["X-SMARTON-CSRF"]="1";if(tag)headers["X-SMARTON-Session-View"]=tag;}
+     const response=await bounded(fetchImpl(origin+path,{method,headers,cache:"no-store",mode:"same-origin",
+       credentials:"same-origin",redirect:"error",signal:c.signal}),c.signal);
+     const value=await bounded(jsonBounded(response),c.signal);
+     if(path.endsWith("/status")){
+       if(response.status===401&&exact(value,["authenticated"])&&value.authenticated===false)return null;
+       if(response.status===200&&exact(value,["authenticated","viewTag"])&&value.authenticated===true&&
+          typeof value.viewTag==="string"&&VIEW_TAG.test(value.viewTag))return value.viewTag;
+     }else if(response.status===200&&exact(value,["authenticated"])&&value.authenticated===false)return true;
+     throw new Error("session_unverified");
+   }finally{clearTimeout(timer);}
+ }
+ const readStatus=()=>sessionRequest("/v1/session/status","GET");
+ return Object.freeze({
+   mode:"cookie",
+   getAccount:async()=>{
+     const ticket=++generation;current=null;const tag=await readStatus();
+     if(ticket!==generation)throw new Error("stale_status");
+     // Pending logout never silently adopts another tab's account.
+     if(pending!==null&&tag!==null)throw new Error("logout_pending");
+     current=tag;
+     return tag===null?null:Object.freeze({verified:true,verifiedSession:true});
+   },
+   getViewTag:()=>current,
+   verifyViewTag:async tag=>typeof tag==="string"&&VIEW_TAG.test(tag)&&current===tag&&
+       pending===null&&await readStatus()===tag&&current===tag&&pending===null,
+   signOut:async()=>{
+     generation++;
+     if(pending===null)pending=current;
+     current=null;
+     if(pending===null)return false;
+     const ack=await sessionRequest("/v1/session/logout","POST",pending);
+     if(ack!==true)return false;
+     if(await readStatus()!==null)return false;
+     pending=null;return true;
+   },
+   subscribe:listener=>{
+     const refresh=()=>listener({});
+     const visible=()=>{if(globalThis.document?.visibilityState==="visible")refresh();};
+     globalThis.addEventListener?.("focus",refresh);
+     globalThis.addEventListener?.("pageshow",refresh);
+     globalThis.document?.addEventListener("visibilitychange",visible);
+     return ()=>{globalThis.removeEventListener?.("focus",refresh);globalThis.removeEventListener?.("pageshow",refresh);
+       globalThis.document?.removeEventListener("visibilitychange",visible);};
+   }
+ });
+}
+export function createCustomerClient({origin,getSessionToken,cookieSession=null,fetchImpl=globalThis.fetch,timeoutMs=8000}){
+  validateTransport(origin,fetchImpl,timeoutMs);
+  const cookie=cookieSession?.mode==="cookie"&&typeof cookieSession.getViewTag==="function"&&typeof cookieSession.verifyViewTag==="function";
+  if((cookie&&getSessionToken!==undefined)||(!cookie&&typeof getSessionToken!=="function"))throw new TypeError("invalid session mode");
+  const getBinding=cookie?()=>cookieSession.getViewTag():getSessionToken;
+  const bindingCurrent=async binding=>cookie?cookieSession.verifyViewTag(binding):(await getSessionToken())===binding;
 
   async function request(path,{method="GET",auth=true,body=null,project}={}){
     const write=method==="POST";
@@ -101,27 +163,31 @@ export function createCustomerClient({origin,getSessionToken,fetchImpl=globalThi
     const timer=setTimeout(()=>controller.abort(),timeoutMs);
     try{
       if(auth){
-        token=await bounded(Promise.resolve().then(getSessionToken),controller.signal);
-        if(typeof token!=="string"||!TOKEN.test(token))return result("AUTH_REQUIRED");
+        token=await bounded(Promise.resolve().then(getBinding),controller.signal);
+        if(typeof token!=="string"||!(cookie?VIEW_TAG:TOKEN).test(token))return result("AUTH_REQUIRED");
+        if(cookie&&!await bounded(bindingCurrent(token),controller.signal))return result("AUTH_REQUIRED");
       }
     const headers={Accept:"application/json"};
-    if(auth)headers.Authorization="Bearer "+token;
+    if(auth){if(cookie)headers["X-SMARTON-Session-View"]=token;else headers.Authorization="Bearer "+token;}
+    if(write&&cookie)headers["X-SMARTON-CSRF"]="1";
     if(write)headers["Content-Type"]="application/json";
       // Path is constructed internally only; do not accept arbitrary URLs.
       sent=true;
       const response=await bounded(fetchImpl(origin+path,{method,headers,body,
-        cache:"no-store",mode:"same-origin",credentials:"omit",redirect:"error",
+        cache:"no-store",mode:"same-origin",credentials:cookie?"same-origin":"omit",redirect:"error",
         signal:controller.signal}),controller.signal);
       if(!response.ok){
         // Late auth/duplicate failures also belong to the old session.
         if(response.body)void response.body.cancel().catch(()=>{});
-        if(auth && await bounded(Promise.resolve().then(getSessionToken),controller.signal)!==token)
+        if(auth && !await bounded(bindingCurrent(token),controller.signal))
           return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
+        if(auth&&cookie&&response.headers.get("x-smarton-session-view")!==token)return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
         return result(statusFor(response.status,write));
       }
       const value=await bounded(jsonBounded(response),controller.signal);
-      if(auth && await bounded(Promise.resolve().then(getSessionToken),controller.signal)!==token)
+      if(auth && !await bounded(bindingCurrent(token),controller.signal))
         return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
+      if(auth&&cookie&&response.headers.get("x-smarton-session-view")!==token)return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
       const verified=project(value,response.status);
       if(!verified)return result(write?"UNKNOWN_EXTERNAL":"UNVERIFIED");
       return Object.freeze(verified);
