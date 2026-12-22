@@ -62,6 +62,13 @@ const copy = {
     "budget.cap":"Approved limit", "budget.held":"Reserved", "budget.settled":"Settled",
     "budget.available":"Available", "budget.unknown_charge":"Unconfirmed charge",
     "budget.actual_cost":"Actual cost", "budget.estimate":"Estimated cost",
+    "budget.report_title":"Budget ledger report", "budget.report_scope":"Choose a category, month and currency to request an authorized report.",
+    "budget.select_kind":"Budget category", "budget.select_period":"Reporting month", "budget.select_currency":"Currency",
+    "budget.choose":"Select", "budget.read":"View report", "budget.report_verified":"Verified ledger response",
+    "budget.report_unavailable":"Ledger report unavailable", "budget.report_not_provider":"Settled ledger amounts are not independently verified provider costs or campaign results.",
+    "budget.report_unknown":"Missing or denied amounts are unknown, not zero.", "budget.unknown_held":"Unconfirmed reserved amount",
+    "budget.unknown_count":"Unconfirmed reservations", "budget.settled_ledger":"Settled in ledger",
+    "budget.unknown_explanation":"Unconfirmed amounts are included in reserved funds; do not add them again.",
     "audit.event":"Event", "audit.time":"Time", "audit.reason":"Reason",
     "audit.incident":"Incident", "audit.exceptions":"Exceptions",
     "report.export":"Export report", "report.window":"Reporting window",
@@ -129,6 +136,13 @@ const copy = {
     "budget.cap":"Onaylı sınır", "budget.held":"Ayrılan tutar", "budget.settled":"Kesinleşen tutar",
     "budget.available":"Kullanılabilir", "budget.unknown_charge":"Doğrulanmamış ücret",
     "budget.actual_cost":"Gerçek maliyet", "budget.estimate":"Tahmini maliyet",
+    "budget.report_title":"Bütçe defteri raporu", "budget.report_scope":"Yetkili raporu istemek için kategori, ay ve para birimi seçin.",
+    "budget.select_kind":"Bütçe kategorisi", "budget.select_period":"Raporlama ayı", "budget.select_currency":"Para birimi",
+    "budget.choose":"Seçin", "budget.read":"Raporu görüntüle", "budget.report_verified":"Doğrulanmış defter yanıtı",
+    "budget.report_unavailable":"Defter raporu kullanılamıyor", "budget.report_not_provider":"Defterde kesinleşen tutarlar bağımsız doğrulanmış sağlayıcı maliyeti veya kampanya sonucu değildir.",
+    "budget.report_unknown":"Eksik veya erişimi reddedilen tutarlar bilinmiyor, sıfır değildir.", "budget.unknown_held":"Doğrulanmamış ayrılmış tutar",
+    "budget.unknown_count":"Doğrulanmamış rezervasyonlar", "budget.settled_ledger":"Defterde kesinleşen",
+    "budget.unknown_explanation":"Doğrulanmamış tutarlar ayrılan fonlara dahildir; tekrar eklenmez.",
     "audit.event":"Olay", "audit.time":"Zaman", "audit.reason":"Sebep",
     "audit.incident":"Hadise", "audit.exceptions":"İstisnalar",
     "report.export":"Raporu dışa aktar", "report.window":"Raporlama aralığı",
@@ -193,4 +207,11 @@ export function timestamp(locale,iso, timeZone="UTC") {
   if(!Number.isFinite(d.getTime())) return text(locale,"data.no_value");
   try{return new Intl.DateTimeFormat(localeFormat(locale),{dateStyle:"medium",timeStyle:"short",timeZone}).format(d);}
   catch{return text(locale,"data.no_value");}
+}
+
+// Ledger minor units are exact integers. Never round via division into a JS float.
+export function budgetMinor(locale,minor,currency){
+  if(!Number.isSafeInteger(minor)||minor<0||!["USD","EUR","TRY","GBP","AED"].includes(currency))return text(locale,"data.no_value");
+  const units=BigInt(minor),fmt=new Intl.NumberFormat(localeFormat(locale),{style:"currency",currency,currencyDisplay:"code",minimumFractionDigits:2,maximumFractionDigits:2});
+  return fmt.formatToParts(units/100n).map(part=>part.type==="fraction"?String(units%100n).padStart(2,"0"):part.value).join("");
 }

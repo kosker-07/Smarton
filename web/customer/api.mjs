@@ -12,6 +12,23 @@ export const QUEUE_KEYS=Object.freeze(["planned","running","review_pending","acc
 export const validQueueCounts=counts=>exact(counts,QUEUE_KEYS)&&QUEUE_KEYS.every(key=>
   Number.isSafeInteger(counts[key])&&counts[key]>=0&&!Object.is(counts[key],-0));
 
+export const BUDGET_KINDS=Object.freeze(["operating","ads"]);
+export const BUDGET_CURRENCIES=Object.freeze(["USD","EUR","TRY","GBP","AED"]);
+export const BUDGET_AMOUNT_KEYS=Object.freeze(["capMinor","heldMinor","settledMinor","unknownHeldMinor","unknownHoldCount","availableMinor"]);
+const budgetScopeKeys=["kind","periodStart","currency"];
+export const validBudgetScope=scope=>exact(scope,budgetScopeKeys)&&BUDGET_KINDS.includes(scope.kind)&&
+  typeof scope.periodStart==="string"&&/^[2-9][0-9]{3}-(?:0[1-9]|1[0-2])-01$/.test(scope.periodStart)&&
+  BUDGET_CURRENCIES.includes(scope.currency);
+export function projectBudgetReport(scope,value){
+  if(!validBudgetScope(scope)||!exact(value,["schemaVersion","unit",...budgetScopeKeys,...BUDGET_AMOUNT_KEYS])||
+    value.schemaVersion!==1||value.unit!=="minor_currency_unit"||!budgetScopeKeys.every(k=>value[k]===scope[k])||
+    !BUDGET_AMOUNT_KEYS.every(k=>Number.isSafeInteger(value[k])&&value[k]>=0&&!Object.is(value[k],-0)))return null;
+  const {capMinor,heldMinor,settledMinor,unknownHeldMinor,unknownHoldCount,availableMinor}=value;
+  if(BigInt(heldMinor)+BigInt(settledMinor)+BigInt(availableMinor)!==BigInt(capMinor)||
+     unknownHeldMinor>heldMinor||(unknownHeldMinor===0)!==(unknownHoldCount===0)||unknownHoldCount>unknownHeldMinor)return null;
+  return Object.freeze({...value});
+}
+
 // JSON.parse alone accepts repeated object keys; scan the already syntactically
 // valid bounded payload to reject duplicates, including escaped aliases.
 function parseUnique(raw){
@@ -207,6 +224,17 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    budgetReport:(scope,expectedBinding)=>{
+      if(!validBudgetScope(scope))return Promise.resolve(result("INVALID_REQUEST"));
+      // Copy validated primitives before awaiting network, so mutable input
+      // cannot change expected scope after the request was constructed.
+      const selected=Object.freeze({kind:scope.kind,periodStart:scope.periodStart,currency:scope.currency});
+      return request("/v1/budgets/"+selected.kind+"/"+selected.periodStart+"/"+selected.currency,{
+        expectedBinding,project:(value,status)=>{
+          const report=status===200?projectBudgetReport(selected,value):null;
+          return report?{state:"AVAILABLE",report}:null;
+        }});
+    },
     snapshot:(name,version)=>{
       if(typeof name!=="string"||!SNAPSHOT_NAME.test(name)||!name.trim()||
          !Number.isSafeInteger(version)||version<1||name==="."||name==="..")return Promise.resolve(result("INVALID_REQUEST"));

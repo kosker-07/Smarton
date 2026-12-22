@@ -20,6 +20,7 @@ _SPOOF = (
     "HTTP_X_TENANT", "HTTP_X_TENANT_ID", "HTTP_X_SUBJECT",
     "HTTP_X_USER", "HTTP_X_USER_ID", "HTTP_X_MFA", "HTTP_X_CAN_SUBMIT",
     "HTTP_X_FORWARDED_USER", "HTTP_X_FORWARDED_EMAIL",
+    "HTTP_X_GRANT", "HTTP_X_GRANT_ID", "HTTP_X_GRANT_GENERATION", "HTTP_X_BUDGET_GRANT", "HTTP_X_BUDGET_SCOPE",
 )
 _SERVICE_ROUTES = ("/health", "/ready", "/v1/jobs", "/v1/jobs/status")
 _ALLOWED_STATUS = frozenset({200, 202, 400, 401, 403, 404, 405, 409, 503})
@@ -111,7 +112,7 @@ class HttpBoundary:
             return Response(400)
         if path in ("/health", "/ready"):
             return self.service.handle(None, method, path, body=body)
-        if path not in _SERVICE_ROUTES and not path.startswith("/v1/snapshots/"):
+        if path not in _SERVICE_ROUTES and not path.startswith(("/v1/snapshots/","/v1/budgets/")):
             return Response(404)
         header = environ.get("HTTP_AUTHORIZATION")
         match = _BEARER.fullmatch(header) if type(header) is str else None
@@ -125,7 +126,15 @@ class HttpBoundary:
             return Response(503)
         if type(context) is not Context:
             return Response(401)
-        return self.service.handle(context, method, path, body=body)
+        result=self.service.handle(context, method, path, body=body)
+        if path.startswith("/v1/budgets/") and result.status==200:
+            # No response if the same session was revoked or its trusted
+            # context changed during the budget transaction.
+            try:current=self.verify_session(match.group(1))
+            except Exception:return Response(503)
+            if type(current) is not Context:return Response(401)
+            if current!=context or current.mfa is not True:return Response(403)
+        return result
 
     def __call__(self, environ, start_response):
         try:

@@ -18,6 +18,9 @@ let cookieEnabled=false,replacementEnabled=false,fixtureLogoutFail=false,fixture
 let queueMode="unavailable",holdQueue=false,releaseQueue=null;
 const queueKeys=["planned","running","review_pending","accepted","retry_wait","failed","unknown_external"];
 const queueCounts=n=>Object.fromEntries(queueKeys.map((k,i)=>[k,n===0?0:n+i]));
+let budgetMode="unavailable",holdBudget=false,releaseBudget=null,budgetCalls=0;
+const budgetFixture=(kind,periodStart,currency,n)=>({schemaVersion:1,kind,periodStart,currency,unit:"minor_currency_unit",
+  capMinor:n,heldMinor:n?200:0,settledMinor:n?300:0,unknownHeldMinor:n?50:0,unknownHoldCount:n?2:0,availableMinor:n?n-500:0});
 const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:readFileSync(join(tlsDir,"cert.pem"))},(req,res)=>{
  const json=(status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store",...headers});res.end(JSON.stringify(value))};
  if(req.url==="/v1/session/status"){
@@ -33,6 +36,18 @@ const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:r
    if(holdQueue&&isA){releaseQueue=()=>json(200,{counts:queueCounts(77)},headers);return;}
    if(queueMode==="unavailable")return json(503,{},headers);
    return json(200,{counts:queueCounts(isB?31:queueMode==="zero"?0:7)},headers);
+ }
+ const budgetRoute=/^\/v1\/budgets\/(operating|ads)\/([2-9][0-9]{3}-(?:0[1-9]|1[0-2])-01)\/(USD|EUR|TRY|GBP|AED)$/.exec(req.url);
+ if(budgetRoute){
+   budgetCalls++;
+   const isA=cookieEnabled&&req.headers.cookie===fixtureCookie;
+   const isB=replacementEnabled&&req.headers.cookie===replacementCookie;
+   const tag=isA?fixtureTag:isB?replacementTag:null;
+   if(!tag||req.method!=="GET"||req.headers.authorization||req.headers["x-smarton-session-view"]!==tag)return json(401,{});
+   const headers={"X-SMARTON-Session-View":tag},scope=budgetRoute.slice(1);
+   if(holdBudget&&isA){releaseBudget=()=>json(200,budgetFixture(...scope,7700),headers);return;}
+   if(budgetMode==="unavailable"||budgetMode==="denied")return json(budgetMode==="denied"?403:503,{},headers);
+   return json(200,budgetFixture(...scope,budgetMode==="zero"?0:isB?3100:1000),headers);
  }
  if(req.url==="/v1/session/logout"){
    fixtureLogoutCalls++;
@@ -78,6 +93,11 @@ function send(method,params={}){
 }
 async function evaluate(expression){const result=await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});assert(!result.exceptionDetails,result.exceptionDetails?.exception?.description);return result.result.value;}
 const paint=()=>evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+const chooseBudget=()=>evaluate(`(()=>{const f=document.querySelector('.budget-scope');for(const [name,value] of [['kind','operating'],['period','2026-12'],['currency','USD']]){
+ const input=f.elements.namedItem(name);input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));}return !f.querySelector('button').disabled;})()`);
+const submitBudget=()=>evaluate("document.querySelector('.budget-scope button').click()");
+const waitBudget=async()=>{for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.budget-grid')?.getAttribute('aria-busy')==='false'"))break;}};
+
 function check(ok,label){assert.ok(ok,label);checks++;}
 let checks=0;
 try{
@@ -208,12 +228,34 @@ try{
      check(await evaluate("[...document.querySelectorAll('.queue-cell dd')].every(x=>x.textContent==='"+(lang==="TR"?"Veri yok":"Not available")+"')&&document.querySelector('.queue-badge').textContent==='"+
        (lang==="TR"?"Kuyruk durumu bilinmiyor":"Queue status unavailable")+"'"),"unavailable is unknown not zero "+w+" "+lang);
    }
-   await evaluate("document.querySelector('nav button:nth-child(1)').click()");
+   // Read-only budget scope must be explicitly chosen. Missing authority is
+   // never rendered as a measured zero or a provider actual cost.
+   await evaluate("document.querySelector('nav button:nth-child(7)').click()");await paint();
+   const beforeBudget=budgetCalls;
+   check(await evaluate("document.querySelector('.budget-scope button').disabled&&[...document.querySelectorAll('.budget-grid dd')].every(x=>x.textContent==='Not available')"),"explicit budget selection and unknown initial");
+   check(budgetCalls===beforeBudget,"no automatic budget request");
+   check(await chooseBudget(),"native explicit budget controls");
+   for(const mode of ["zero","positive","denied","unavailable"]){
+     budgetMode=mode;await submitBudget();await waitBudget();
+     for(const lang of ["TR","EN"]){
+       await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
+       const available=mode==="zero"||mode==="positive";
+       if(available){
+         check(await evaluate(`document.querySelector('.budget-block .queue-badge').textContent===${JSON.stringify(lang==="TR"?"Doğrulanmış defter yanıtı":"Verified ledger response")}&&document.querySelector('[data-budget-key=capMinor] dd').textContent.includes(${JSON.stringify(mode==="zero"?(lang==="TR"?"0,00":"0.00"):(lang==="TR"?"10,00":"10.00"))})&&document.querySelector('[data-budget-key=unknownHoldCount] dd').textContent===${JSON.stringify(mode==="zero"?"0":"2")}`),"budget "+mode+" "+w+" "+lang);
+       }else{
+         check(await evaluate(`[...document.querySelectorAll('.budget-grid dd')].every(x=>x.textContent===${JSON.stringify(lang==="TR"?"Veri yok":"Not available")})`),"budget denied/missing unknown "+w+" "+lang);
+       }
+       check(await evaluate("document.documentElement.scrollWidth<=innerWidth&&document.querySelectorAll('.budget-block [role=status]').length===1&&[...document.querySelectorAll('.budget-scope select,.budget-scope input,.budget-scope button')].every(x=>x.getBoundingClientRect().height>=44)"),"budget native accessible controls");
+       check(await evaluate(`document.querySelector('.budget-block').innerText.includes(${JSON.stringify(lang==="TR"?"bağımsız doğrulanmış sağlayıcı":"independently verified provider")})`),"ledger not provider actual");
+     }
+   }
+   budgetMode="positive";await submitBudget();await waitBudget();
    fixtureLogoutFail=true;
    const before=fixtureLogoutCalls;
    await evaluate("document.querySelector('.primary').click()");
    for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.primary').disabled"))break;}
    check(fixtureLogoutCalls===before+1&&await evaluate("document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')&&!document.querySelector('.primary').disabled"),"uncertain logout retry pending");
+   check(await evaluate("[...document.querySelectorAll('.budget-grid dd')].every(x=>x.textContent==='Not available')&&document.querySelector('.budget-scope button').disabled"),"budget cleared immediately on logout");
    fixtureLogoutFail=false;
    await evaluate("document.querySelector('.primary').click()");
    for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.status-strip').innerText.includes('Account not connected')&&!document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')"))break;}
@@ -241,6 +283,27 @@ try{
    await paint();
    check(await evaluate("document.querySelector('[data-queue-key=planned] dd').textContent==='31'&&!document.querySelector('.queue-grid').textContent.includes('77')"),"late A cannot replace B queue "+lang);
  }
+ // Delay A budget read, replace session with B, explicitly read again.
+ // A may not overwrite B even when locale/navigation is changed later.
+ queueMode="unavailable";budgetMode="positive";holdBudget=true;releaseBudget=null;
+ await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
+ await send("Page.navigate",{url});
+ for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
+ await evaluate("document.querySelector('nav button:nth-child(7)').click()");await chooseBudget();await submitBudget();
+ for(let i=0;i<80&&!releaseBudget;i++)await paint();
+ check(typeof releaseBudget==="function","A budget response held");
+ await evaluate("fetch('/__fixture_replacement',{credentials:'same-origin'}).then(r=>r.ok)");
+ holdBudget=false;await evaluate("window.dispatchEvent(new Event('focus'))");
+ for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.budget-scope button')?.disabled"))break;}
+ await submitBudget();await waitBudget();
+ check(await evaluate("document.querySelector('[data-budget-key=capMinor] dd').textContent.includes('31.00')"),"B budget committed");
+ releaseBudget();for(let i=0;i<20;i++)await paint();
+ for(const lang of ["TR","EN"]){
+   await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);
+   await evaluate("document.querySelector('nav button:nth-child(1)').click();document.querySelector('nav button:nth-child(7)').click()");await paint();
+   check(await evaluate(`document.querySelector('[data-budget-key=capMinor] dd').textContent.includes(${JSON.stringify(lang==="TR"?"31,00":"31.00")})`),"late A cannot replace B budget "+lang);
+ }
+ budgetMode="unavailable";
  queueMode="unavailable";
  // Simulate another tab receiving a new session while old A logout is
  // already committed but the response is held. A cannot delete B's cookie.
