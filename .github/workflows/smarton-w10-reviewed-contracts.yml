@@ -23,6 +23,10 @@ jobs:
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           git checkout -q --detach FETCH_HEAD
+          # Retrieve only the exact historical original P05 metadata/blob source
+          # for read-only provenance checks. Do not checkout or execute it.
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
+          test "$(git rev-parse FETCH_HEAD)" = 11cd3087b2640a27bccc4608ed41dab376896860
       - name: Run W10 exact contracts and negative tests without providers
         run: |
           set -euo pipefail
