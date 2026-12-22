@@ -4,7 +4,7 @@ Every tenant, identity, amount and request below is synthetic. Two separately
 seeded databases cover the same-key (A) and fresh-key (B) Çam controls.
 """
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, is_dataclass, replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -138,6 +138,8 @@ class TraceConn:
 
 
 def safe(value):
+    if is_dataclass(value) and not isinstance(value, type):
+        return safe(asdict(value))
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Decimal):
