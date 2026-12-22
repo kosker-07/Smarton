@@ -605,9 +605,10 @@ def run_variant(label, db):
         expected_lale = [[
             "Lale", "A", "operating", "2026-12-01", "USD", 60,
             "Lale", "A", "UNKNOWN_EXTERNAL"]]
+        cam_key = "A" if label == "A" else "B"
         expected_cam = [[
-            "Çam", expected_cam, "operating", "2026-12-01", "USD", 60,
-            "Çam", expected_cam, "HELD"]]
+            "Çam", cam_key, "operating", "2026-12-01", "USD", 60,
+            "Çam", cam_key, "HELD"]]
         inventories_ok = (
             len(checkpoints) == 3
             and all(cp["inventories"]["Lale"] == expected_lale
