@@ -27,3 +27,20 @@ the original service suite. The production identity provider, schema
 authority, full queue, runtime SBOM, deployment, exact-head independent and
 technical acceptance remain open. Driver install in CI is disposable, not
 production dependency clearance. Workflow uses expanded critical path filter.
+
+## Revocation correction following independent artifact audit
+The original signed service artifact for ccea0bd (run 51148858868) contains
+two explicit inner false predicates: membership loss (200 instead of 403)
+and grant revocation sequence (200/200/200 rather than 403/200/403).
+Corrected count 6/8 including seed. T36 9/9 underlying predicates confirmed.
+The original fixture updated via the table owner under FORCE RLS, without
+a rowcount assertion, so an update could silently affect zero rows. Migration
+003 adds a restricted tenant-bound revoke-only role with column permissions;
+the harness now requires one row and RETURNING active=false. Membership loss
+expects an empty lookup row set mapped to 403, no content, as the query joins
+active membership. No RLS relaxation, no test threshold loosening. HTTP matrix
+tests cross-tenant/no-context denial, reactivation and scope changes denied.
+003 Down removes this new role's grants/policies without restoring revoked
+access or deleting records. These are still disposable integration tests;
+production privilege grant, verified revocation-authority binding, schema
+reconciliation and safe deployment/rollback are not yet accepted.

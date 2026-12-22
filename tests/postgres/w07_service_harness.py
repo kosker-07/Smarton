@@ -20,6 +20,7 @@ from internal.auth.postgres import PostgresSnapshotReader  # noqa: E402
 from internal.contracts.service import Context, Service, Submission  # noqa: E402
 
 UP = ROOT / "internal/db/002_snapshot_v1_up.sql"
+REVOKE_UP = ROOT / "internal/db/003_snapshot_revocation_up.sql"
 HOST = os.environ.get("PGHOST", "127.0.0.1")
 PORT = os.environ.get("PGPORT", "5432")
 ADMIN_USER = os.environ.get("PGUSER", "smarton_ci")
@@ -174,6 +175,12 @@ def apply_up():
         raise AssertionError(f"up failed: {result.stderr[-500:]}")
 
 
+def apply_revocation_up():
+    result = psql("snapshot_owner", DB, REVOKE_UP)
+    if result.returncode:
+        raise AssertionError("revocation migration failed")
+
+
 def bind(conn, tenant):
     conn.execute("SELECT set_config('smarton.tenant', %s, true)", (tenant,))
 
@@ -258,6 +265,15 @@ def owner_execute(tenant, query, params=()):
             conn.execute(query, params)
 
 
+def revoke_execute(tenant, query, params=()):
+    with connect("snapshot_revoke", ROLES["snapshot_revoke"]) as conn:
+        with conn.transaction():
+            bind(conn, tenant)
+            cursor = conn.execute(query, params)
+            if cursor.rowcount != 1 or cursor.fetchall() != [(False,)]:
+                raise AssertionError("expected one verified revocation")
+
+
 def raw_connection(*, close_error=False, commit_error=False, keep_open=False):
     raw = connect("snapshot_reader", ROLES["snapshot_reader"])
     return WrappedConnection(raw, close_error=close_error,
@@ -293,8 +309,8 @@ def t18_membership_loss_at_lookup():
 
     def clock():
         if not side["fired"]:
-            owner_execute("İptal", "UPDATE snapshot_v1.membership SET active=false "
-                          "WHERE tenant_id=%s AND subject=%s", ("İptal", "Okur"))
+            revoke_execute("İptal", "UPDATE snapshot_v1.membership SET active=false "
+                          "WHERE tenant_id=%s AND subject=%s RETURNING active", ("İptal", "Okur"))
             side["fired"] = True
         return 199
 
@@ -312,7 +328,7 @@ def t18_membership_loss_at_lookup():
     log = leases[0].lookup_rows()
     queries = [entry["query"] for entry in leases[0].log]
     ok = (result.status == 403 and result.body == {} and len(leases) == 1
-          and len(log) == 1 and log[0] == [[403, None, False]]
+          and len(log) == 1 and log[0] == []
           and len(queries) == 5 and events == [] and intents == []
           and leases[0].commit_calls == 1 and leases[0].close_calls == 1)
     return {"pass": ok, "status": result.status, "body": result.body,
@@ -326,8 +342,8 @@ def t18_grant_revocation_sequence_through_service():
 
     def clock():
         if not side["fired"]:
-            owner_execute("Yedi", "UPDATE snapshot_v1.read_grant SET active=false "
-                          "WHERE tenant_id=%s AND subject=%s AND source_ref=%s",
+            revoke_execute("Yedi", "UPDATE snapshot_v1.read_grant SET active=false "
+                          "WHERE tenant_id=%s AND subject=%s AND source_ref=%s RETURNING active",
                           ("Yedi", "Okur", "özet"))
             side["fired"] = True
         return 199
@@ -658,6 +674,7 @@ def t34_valid_zero_and_single_clock_sample():
 def main():
     ensure_roles_and_database()
     apply_up()
+    apply_revocation_up()
     seed()
     check("w07_seed_fixture", lambda: {"pass": True, "database": DB})
     check("t18_membership_loss_at_lookup", t18_membership_loss_at_lookup)
