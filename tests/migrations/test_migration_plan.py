@@ -4,18 +4,25 @@ from internal.db.migration_authority import _read_plan,_PLAN,MigrationBlocked,mi
 
 class PlanTest(unittest.TestCase):
     def test_pinned_forward_only(self):
-        plan=_read_plan();self.assertEqual(len(plan),3)
-        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue"])
+        plan=_read_plan();self.assertEqual(len(plan),4)
+        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session"])
         self.assertFalse(any("DROP SCHEMA" in sql for _,_,sql in plan))
         self.assertTrue(all("\nBEGIN;\n" not in sql and "\nCOMMIT;\n" not in sql for _,_,sql in plan))
     def test_queue_ddl_qualified_with_catalog_first(self):
         import re
-        sql=_read_plan()[-1][2]
+        sql=_read_plan()[-2][2]
         self.assertIn("SET LOCAL search_path = pg_catalog, snapshot_v1;",sql)
         self.assertEqual(re.findall(r"(?m)^CREATE TABLE ([\w.]+)",sql),
             ["snapshot_v1.queue_grant","snapshot_v1.queue_job","snapshot_v1.queue_event"])
         self.assertNotRegex(sql,r"\b(?:REFERENCES|ON|ALTER TABLE) (?:membership|queue_job|queue_event|queue_grant)\b")
         self.assertNotRegex(sql,r"(?<![.\w])label\b")
+    def test_session_no_custom_guc_set_clause(self):
+        sql=_read_plan()[-1][2]
+        self.assertNotRegex(sql,r"(?i)\bSET\s+smarton\.")
+        self.assertEqual(sql.count("SET search_path=pg_catalog,pg_temp"),3)
+        self.assertIn("previous_digest := current_setting",sql)
+        self.assertIn("set_config('smarton.session_digest',coalesce(previous_digest,''),true)",sql)
+        self.assertIn("session_user='session_resolver' AND encode(token_digest",sql)
     def test_tampered_pin_denied(self):
         bad=list(_PLAN);v,name,_=bad[0];bad[0]=(v,name,"0"*64)
         with patch("internal.db.migration_authority._PLAN",tuple(bad)):

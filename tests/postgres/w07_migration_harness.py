@@ -9,7 +9,7 @@ from psycopg import sql
 from internal.db.migration_authority import migrate,MigrationBlocked,_PLAN
 
 def main():
-    pg.ROLES.update(queue_runtime="synthetic_queue_runtime",queue_reviewer="synthetic_queue_reviewer")
+    pg.ROLES.update(queue_runtime="synthetic_queue_runtime",queue_reviewer="synthetic_queue_reviewer",session_issuer="synthetic_session_issuer",session_resolver="synthetic_session_resolver",session_revoker="synthetic_session_revoker")
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,actual,expected):
