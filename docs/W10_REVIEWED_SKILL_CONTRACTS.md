@@ -84,7 +84,7 @@ not tool calls. Existing W09 broker remains mandatory for any future tool
 execution and must independently enforce current tenant/grant/scope.
 
 ## Evidence and remaining gates
-33 local tests cover dependency/manifest tamper, missing clearances, cycles,
+48 local tests cover dependency/manifest tamper, missing clearances, cycles,
 role boundaries, safe audit, pending inventory, same-contract GPT primary/
 fallback normalization, policy violations, usage and malformed output.
 The expanded role pack checks all 16 exact candidate hashes, original P05
@@ -96,3 +96,71 @@ or T27 live execution. T32 bounded loader negatives are executed locally;
 the real P05 clearance remains open. W09 exact accepted broker integration,
 actual GPT primary/fallback execution, independent approval for the P05
 subset, and connection of loader to durable worker service remain downstream.
+
+## Role envelope v2 (provisional; separate independent clearance required)
+This extension starts from exact #26 02376f24e8ca175312540b9588ef0d012ecaad8b.
+It preserves the original role candidate bytes and P05 source provenance.
+Each of the 16 additional canonical role envelope files binds the exact
+contract hash, role, skill/version, required input kind and provenance,
+expected producer role, conditional-input marker, allowed handoff roles,
+and P03 acceptance test IDs. Its SHA-256 is indexed beside the original
+candidate SHA. Loader manifest v2 requires each entry to declare one role
+and exact role envelope pin. The independently supplied review receipt must
+bind that pin and acknowledge the envelope review. Loader also compares
+the actual metadata to hard role rules in reviewed code. A manifest with
+version 1 is historical inert-contract review evidence only; it is explicitly
+denied as a v2 runtime manifest, never inferred to approve job metadata or
+automatically upgraded. Existing v1 receipt records should be retained, not
+rewritten. **No v2 clearance has occurred; all 16 candidate envelopes remain
+PENDING.** The source/output role tests use fake fixture receipts only.
+
+A trusted artifact repository adapter must construct RoleJob with same-tenant
+immutable ArtifactInput references (id, exact SHA-256, expected kind, verified
+provenance, producer role, authenticated producer identity and verification state) and Handoff ID→role
+references from a verified job store, with the server-authenticated job actor ID. OutputPolicy now requires this typed job
+before even generating reply schema. No user/model-supplied JSON can be treated
+as these server-owned objects. Required artifact kinds must all be present and
+cited by every DRAFT reply; conditional fields are explicitly marked optional
+in the envelope, not fabricated. Any optional record supplied is checked too.
+Output evidence and artifact hashes must be drawn from verified job references.
+A15 review proposals target only its exact immutable artifact; independently
+verified test evidence must explicitly bind the same SHA-256, and the trusted
+job actor must differ from the artifact producer identity. A15 cannot review
+another A15 artifact or claim a PASS/accepted status in model output.
+A15's responsible-producer handoff resolves to the verified target's producer
+role. For A03/A11 a separately verified independent PASS reference must name a
+different reviewer/producer identity and an exact eligible job-artifact hash.
+The claimed producer must match the authenticated producer on that target
+artifact, and the reviewer must differ from the actual producer. A03 currently
+permits only the exact copy verdict; optional image/video consumption is
+explicitly denied pending a reviewed per-artifact verdict set. It cannot use
+one copy approval to authorize media. A11's GM strategy verdict is only
+pre-plan evidence and never release approval of a later ad.
+No model PASS result can create this record. Actual review authority and current
+signed artifact lineage must be established by the repository/broker.
+
+This is a deliberately narrow fail-closed envelope gate. The repository
+verification, live grant freshness, typed artifact payload semantic validation
+(e.g. numerical metrics, rights terms, actual provider output), signed verdict
+authority, durable task binding and broker checks still need independent
+implementation/integration; a dataclass is not evidence or proof of review.
+No provider, worker, session, campaign or paid action is active.
+
+### First observation / cold-start clarification
+P04 A01 permits building a dated competitor profile from present lawful public
+evidence. Previous A01 competitor profile is therefore OPTIONAL, not a
+prerequisite that makes first-run impossible. With no prior snapshot, a draft
+may identify the current observations only, not claim a historical change.
+The missing optional artifact cannot be cited; if supplied, it is strictly
+subject to same-tenant SHA, A01 provenance and authenticated producer checks.
+The index now separately lists optional kinds; its historical
+required_input_kinds field is the full accepted kind inventory, while
+the canonical envelope required flag is authoritative. Only the A01 envelope
+pin changed. A fresh v2 clearance of that pin remains required.
+
+The other 15 envelopes contain no direct same-role historical snapshot
+dependency. GM/A13/A14 still rely on separately applicable verified
+cross-role or external performance evidence; if missing, remain blocked rather
+than inventing measurements. The scheduler's broader cold-start DAG and
+conditional experiment/campaign material requirements remain an integration
+review, not permission to fabricate history or relax evidence gates.
