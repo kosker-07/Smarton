@@ -48,3 +48,9 @@ not tamper-free or complete history against a compromised trusted service.
 The disposable upgrade regression executes the pinned historical #13 authority
 on 002/003, seeds fixtures, applies only 004 and verifies preserved migration
 ledger rows, snapshot data and idempotence; no production state is involved.
+
+004 DDL explicitly schema-qualifies all queue relations and label domain,
+maintaining trusted pg_catalog-first search_path without attempting creation
+in the privileged catalog schema. First real CI exposed the unqualified CREATE;
+the replacement migration pin is updated and the static qualification regression
+is covered. The original failed transaction is not a successful migration.

@@ -8,6 +8,14 @@ class PlanTest(unittest.TestCase):
         self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue"])
         self.assertFalse(any("DROP SCHEMA" in sql for _,_,sql in plan))
         self.assertTrue(all("\nBEGIN;\n" not in sql and "\nCOMMIT;\n" not in sql for _,_,sql in plan))
+    def test_queue_ddl_qualified_with_catalog_first(self):
+        import re
+        sql=_read_plan()[-1][2]
+        self.assertIn("SET LOCAL search_path = pg_catalog, snapshot_v1;",sql)
+        self.assertEqual(re.findall(r"(?m)^CREATE TABLE ([\w.]+)",sql),
+            ["snapshot_v1.queue_grant","snapshot_v1.queue_job","snapshot_v1.queue_event"])
+        self.assertNotRegex(sql,r"\b(?:REFERENCES|ON|ALTER TABLE) (?:membership|queue_job|queue_event|queue_grant)\b")
+        self.assertNotRegex(sql,r"(?<![.\w])label\b")
     def test_tampered_pin_denied(self):
         bad=list(_PLAN);v,name,_=bad[0];bad[0]=(v,name,"0"*64)
         with patch("internal.db.migration_authority._PLAN",tuple(bad)):

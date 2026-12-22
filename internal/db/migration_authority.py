@@ -18,7 +18,7 @@ _PLAN = (
     ("003_snapshot_revocation", "003_snapshot_revocation_up.sql",
      "76f7f2ca5cab3a4be02b78c0618ee989e67ad9840f33082d2d93b6741b3a6692"),
     ("004_snapshot_queue", "004_snapshot_queue_up.sql",
-     "a9eaf37cff60f9b39793b63f2884cc068367920fa18b296e631be8535ad73ee2"),
+     "c49b2456de427ca61842fede15c2d0e7a494a4d94ce2f43786a30f46f5af8b06"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
