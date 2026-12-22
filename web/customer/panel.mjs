@@ -25,11 +25,12 @@ function icon(view){
  svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
  const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d",ICONS[view]);path.setAttribute("stroke-linecap","round");path.setAttribute("stroke-linejoin","round");svg.append(path);return svg;
 }
-async function bounded(fn,ms=8000){
+async function boundedResult(fn,ms=8000){
  let timer;
- try{return await Promise.race([Promise.resolve().then(fn),new Promise(resolve=>{timer=setTimeout(()=>resolve(null),ms)})]);}
- catch{return null;}finally{clearTimeout(timer);}
+ try{return await Promise.race([Promise.resolve().then(fn).then(value=>({ok:true,value})),new Promise(resolve=>{timer=setTimeout(()=>resolve({ok:false}),ms)})]);}
+ catch{return {ok:false};}finally{clearTimeout(timer);}
 }
+async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
 export function mountCustomerPanel(root,{client=null,session=null}={}){
  if(!(root instanceof HTMLElement))throw new TypeError("panel root required");
@@ -108,9 +109,12 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  }
  async function verifyLogout(){
    if(disposed||authBusy||!logoutPending||!logoutConfirmed)return;
-   const a=await bounded(()=>session?.getAccount());
-   if(disposed||!logoutPending)return;
-   if(safeObject(a)&&a.verified===true){render();return;}
+   const ticket=++generation;
+   const result=await boundedResult(()=>session?.getAccount());
+   if(disposed||!logoutPending||ticket!==generation)return;
+   // Only the provider's explicit account-absent resolution is confirmation.
+   // Timeout, rejection, malformed state and undefined must keep the gate.
+   if(!result.ok||result.value!==null){render();return;}
    logoutPending=false;logoutConfirmed=false;await refresh();
  }
  async function refresh(){
@@ -119,18 +123,22 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const ticket=++generation;loading=true;account=null;snapshot=null;render();
    const [h,r,a]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(()=>session?.getAccount())]);
    if(disposed||ticket!==generation)return;
-   health=safeObject(h)&&typeof h.state==="string"?h:unknown();
-   ready=safeObject(r)&&typeof r.state==="string"?r:unknown();
+   let nextAccount=null,nextSnapshot=null;
    if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
-      account={name:a.displayName,id:a.displayId};
+      nextAccount={name:a.displayName,id:a.displayId};
       const ref=await bounded(()=>session?.getSnapshotReference());
       if(disposed||ticket!==generation)return;
       if(safeObject(ref)&&validString(ref.name,128)&&Number.isSafeInteger(ref.version)&&ref.version>0){
-        snapshot=await bounded(()=>client?.snapshot(ref.name,ref.version));
+        nextSnapshot=await bounded(()=>client?.snapshot(ref.name,ref.version));
         if(disposed||ticket!==generation)return;
       }
    }
-   loading=false;render();
+   if(disposed||ticket!==generation||logoutPending)return;
+   // Commit a complete generation atomically; late prior-session reads cannot
+   // mutate state even when locale/navigation causes an unrelated rerender.
+   health=safeObject(h)&&typeof h.state==="string"?h:unknown();
+   ready=safeObject(r)&&typeof r.state==="string"?r:unknown();
+   account=nextAccount;snapshot=nextSnapshot;loading=false;render();
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  render();void refresh();

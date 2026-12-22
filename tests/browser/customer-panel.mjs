@@ -85,6 +85,53 @@ try{
  check(await evaluate("!document.body.innerText.includes('Synthetic account A')&&document.querySelector('.primary').disabled&&window.signOutCalls===1"),"pending logout clears account and suppresses duplicate action");
  await evaluate("window.finishSignOut()");for(let i=0;i<20;i++)await paint();
  check(await evaluate("!document.body.innerText.includes('Synthetic account A')"),"acknowledged logout removes account details");
+ // Remount with independently delayed A and B. A returns last, then
+ // unrelated locale/navigation rerenders must retain only B's snapshot.
+ await evaluate(`(async()=>{window.panelTest.destroy();const m=await import('/panel.mjs');let account='A',listener;window.snapshotAStarted=false;
+ const fixture={getAccount:()=>({verified:true,displayName:'Race account '+account,displayId:account+'-race'}),
+ getSessionToken:()=>account,getSnapshotReference:()=>({name:'race-'+account,version:1}),
+ subscribe:f=>{listener=f;return()=>{}}};
+ const client={health:()=>({state:'HEALTHY'}),readiness:()=>({state:'READY'}),snapshot:name=>name==='race-A'?new Promise(resolve=>{
+ window.snapshotAStarted=true;window.resolveA=()=>resolve({state:'AVAILABLE',snapshot:{name:'race-A',version:1}})
+ }):({state:'AVAILABLE',snapshot:{name:'race-B',version:2}})};
+ window.switchB=()=>{account='B';listener({});};
+ window.panelTest=m.mountCustomerPanel(document.getElementById('customer-root'),{session:fixture,client});return true})()`);
+ for(let i=0;i<20&&!await evaluate("window.snapshotAStarted");i++)await paint();
+ check(await evaluate("window.snapshotAStarted"),"delayed account A snapshot started");
+ await evaluate("window.switchB()");for(let i=0;i<20;i++)await paint();
+ check(await evaluate("document.body.innerText.includes('Race account B')&&document.body.innerText.includes('race-B')"),"new account B committed before delayed A");
+ await evaluate("window.resolveA()");for(let i=0;i<10;i++)await paint();
+ for(const code of ["TR","EN"]){
+   await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(code)}).click()`);
+   await evaluate("document.querySelector('nav button:nth-child(2)').click();document.querySelector('nav button:nth-child(1)').click()");
+   await paint();
+   check(await evaluate("document.body.innerText.includes('Race account B')&&document.body.innerText.includes('race-B')&&!document.body.innerText.includes('Race account A')&&!document.body.innerText.includes('race-A')"),"late A cannot overwrite B on locale/navigation "+code);
+ }
+ // Explicit signed-out null is different from rejected, undefined or timed
+ // out reads. The logout gate must stay closed until a successful null.
+ await evaluate(`(async()=>{window.panelTest.destroy();const m=await import('/panel.mjs');let mode='account';
+ const fixture={getAccount:()=>{if(mode==='error')throw new Error('unavailable');if(mode==='timeout')return new Promise(()=>{});if(mode==='undefined')return undefined;if(mode==='malformed')return {verified:false};if(mode==='absent')return null;return {verified:true,displayName:'Logout race account',displayId:'logout-race'};},
+ getSessionToken:()=>null,getSnapshotReference:()=>null,subscribe:()=>()=>{},
+ signOut:()=>{mode='error';return true;},signIn:()=>{window.unexpectedSignIn=true;return true;}};
+ window.logoutMode=v=>{mode=v};window.panelTest=m.mountCustomerPanel(document.getElementById('customer-root'),{session:fixture});
+ await window.panelTest.refresh();return true})()`);
+ check(await evaluate("document.body.innerText.includes('Logout race account')"),"logout gate fixture account visible");
+ await evaluate("document.querySelector('.primary').click()");for(let i=0;i<10;i++)await paint();
+ const pendingGate="document.querySelector('.primary').disabled&&!document.body.innerText.includes('Logout race account')&&document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')";
+ check(await evaluate(pendingGate),"failed account read preserves logout gate");
+ await evaluate("window.logoutMode('undefined');window.panelTest.refresh()");await paint();
+ check(await evaluate(pendingGate),"undefined account read preserves logout gate");
+ await evaluate("window.logoutMode('malformed');window.panelTest.refresh()");await paint();
+ check(await evaluate(pendingGate),"malformed account read preserves logout gate");
+ await evaluate("window.logoutMode('timeout');void window.panelTest.refresh();true");
+ check(await evaluate(pendingGate),"in-flight account read preserves logout gate");
+ // Wait for the actual production 8 second timeout, not a stubbed timer.
+ await evaluate("new Promise(r=>setTimeout(()=>r(true),8300))");
+ check(await evaluate(pendingGate),"timed-out account read preserves logout gate");
+ await evaluate("document.querySelector('.primary').click()");await paint();
+ check(await evaluate("!window.unexpectedSignIn"),"pending sign-in is not invoked");
+ await evaluate("window.logoutMode('absent');window.panelTest.refresh()");await paint();
+ check(await evaluate("!document.querySelector('.primary').disabled&&!document.body.innerText.includes('Logout race account')"),"only explicit null confirms logout and restores sign-in control");
  check(outside.length===0,"no outside network");
  console.log(JSON.stringify({checks,failed:0,externalRequests:outside.length,screenshots:6}));
 }finally{try{await send("Browser.close")}catch{}chrome.kill();await closed.catch(()=>{});server.close();rmSync(profile,{recursive:true,force:true});}
