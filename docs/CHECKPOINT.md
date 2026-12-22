@@ -2,6 +2,19 @@
 
 ## 22 December 2026 · Internal pilot
 
+### 12:03 TRT · Independent review of the frozen pilot
+
+The [integrated candidate](https://github.com/kosker-07/Smarton/pull/5) is `0b8382c26187e2e36588a646c40040d91b08d2b5`. [PILOT.md](../PILOT.md) describes the loopback engine and standalone replay. Two of seven synthetic scenarios produce drafts. The other five stop at access, an expired grant, an unknown model response, an unsupported claim or the advertising cap. No live model calls, account access, publication, spend or deployment occurred.
+
+| Scope | Verified result |
+| --- | --- |
+| W01 and W02 | D03 accepted the internal kickoff evidence and the synthetic authorization checks on [#3](https://github.com/kosker-07/Smarton/pull/3) `a2fba9230202e779a920e2b1608123fccc4caa66`. Two successful reads bracketed sixteen stops. GM and A15 used distinct contexts and allowed preliminary documentation only. |
+| Python regression | [274 tests in 13 suites](https://github.com/kosker-07/Smarton/pull/5#issuecomment-7944518774), 143 core and 131 scenario tests, zero failures, errors or skips. [#7](https://github.com/kosker-07/Smarton/pull/7) added count notices after the earlier run returned an empty log archive. The [plan check](https://github.com/kosker-07/Smarton/actions/runs/51017018275) covers 47 cards, 12 roles and 40 test IDs. |
+| Browser | [Chrome evidence](https://github.com/kosker-07/Smarton/actions/runs/51014629784): six widths, seven replays and ten keyboard stops per width. Focused skip and replay text measured 9.69:1 and 6.48:1 at both 1440 and 390. The earlier cold start timed out. The delivered HTML SHA-256 is `4e6e41002d96f39a5343aa8aaabab31102ffb692f6b831d5d56e6f642faea59b`. |
+| W03 and W05 | D03 verified 13 panel evidence checks. [#4](https://github.com/kosker-07/Smarton/pull/4) `755167e2b3d66df0e3448dd2a95889620a7ed1f0` still fails T22. The separate shell assessment had 14 passes and one failed checker with [29 findings](https://github.com/kosker-07/Smarton/pull/4#issuecomment-7944230008). D02 reviewed the decision. No waiver. W05 and W04 remain blocked. |
+
+**Resume:** record the [owner's decision on the conflicting design checks](https://github.com/kosker-07/Smarton/issues/1#issuecomment-7944240944). Preserve the approved dashboard, reference captures, accessibility thresholds and failed results. D07 supplies any affected evidence, D03 reassesses W03 and W05 on the exact heads, then D02 reviews. Require green CI and independent acceptance before merging any product branch. W06 and W07 depend on W04 and W05.
+
 ### Browser and replay checkpoint
 
 - D03 and D02 independently supported W01 internal and W02 synthetic acceptance on `00147a872cac09d47770da8a67bbef60ceaedb4b` ([run](https://github.com/kosker-07/Smarton/actions/runs/51011146783)). The revised T18/T34 trace records ten deliveries individually and no channel entries on the sixteen denied requests. The prior eight-field trace failed delivery review; GitHub truncated the intermediate annotation. The replacement verifies a digest across three parts.
