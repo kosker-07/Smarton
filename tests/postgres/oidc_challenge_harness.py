@@ -14,6 +14,7 @@ def main():
     pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
       "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -30,7 +31,7 @@ def main():
         ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     pg.seed()
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_008",migrate(conn,expected_database=pg.DB)["applied"],["008_oidc_challenge"])
+        expect("upgrade_only_008",migrate(conn,expected_database=pg.DB)["applied"],["008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke"])
         expect("ledger_007_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:6],ledger)
     store=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=pg.DB)
     provider="fixture_idp_policy_1";binding=secrets.token_urlsafe(32);other=secrets.token_urlsafe(32)
@@ -121,6 +122,50 @@ def main():
     expect("invalid_mfa_before_nonce_consume",verifier.verify(wrongtoken,expected_nonce=vclaim.expected_nonce),None)
     expect("verified_id_consumes_nonce",verifier.verify(token,expected_nonce=vclaim.expected_nonce),VerifiedIdentity("Lale","Okur",True))
     expect("reviewed_verifier_replay_denies",verifier.verify(token,expected_nonce=vclaim.expected_nonce),None)
+    # Actual encrypted coordinator + PG claim/redeem + real session issuer,
+    # with synthetic signed token exchange adapter only (no external network).
+    from internal.auth.oidc_callback import AuthorizationCoordinator,ExchangeResult
+    from internal.auth.oidc_identity import SubjectBinding
+    from internal.auth.session import PostgresSessionAuthority
+    from internal.contracts.service import Context
+    expect("copied_exact_23_verifier_pin",sha256((pg.ROOT/"internal/auth/oidc_identity.py").read_bytes()).hexdigest(),
+           "9f8fd221454ec5bcbad6ac41bf5f71a79ddd281347f28de956c40095580c2565")
+    authority=PostgresSessionAuthority(factory("session_resolver"),factory("session_issuer"),
+                    factory("session_revoker"),expected_database=pg.DB)
+    origin="https://panel.example.invalid";exchanged=[]
+    def exchange(request):
+        with pg.admin_connect(pg.DB) as admin:
+            row=admin.execute("SELECT claimed_at IS NOT NULL,redeemed_at IS NULL FROM snapshot_v1.oidc_challenge WHERE state_digest=%s",
+                             (_digest("state",start.state),)).fetchone()
+            if row!=(True,True):raise AssertionError("claim before exchange")
+        if request.provider_ref!=provider or request.redirect_uri!=origin+"/oidc/callback":
+            raise AssertionError("fixed exchange policy")
+        exchanged.append(True)
+        observed=int(time.time())
+        return ExchangeResult(jwt.encode(dict(iss=issuer,sub="external",aud=aud,exp=observed+120,
+              iat=observed-1,auth_time=observed-2,nonce=start.nonce,acr=acr,amr=["mfa"]),
+              signature,algorithm="RS256",headers={"kid":"k1"}))
+    coordinator=AuthorizationCoordinator(store,cookie_key=secrets.token_bytes(32),origin=origin,
+                  callback_path="/oidc/callback",provider_ref=provider,issuer=issuer,audience=aud,
+                  keys={"k1":signature.public_key()},bindings={"external":SubjectBinding("Lale","Okur")},
+                  mfa_acr={acr},exchange=exchange,issue_session=authority.issue)
+    start=coordinator.begin(browser_binding=binding,request_origin=origin)
+    expect("coordinator_begin",start is not None,True)
+    cookie=start.set_cookie.split(";",1)[0].split("=",1)[1]
+    code=secrets.token_urlsafe(40)
+    args=dict(browser_binding=binding,request_origin=origin,cookie_value=cookie,state=start.state,code=code)
+    expect("coordinator_bad_state_no_exchange",coordinator.callback(**dict(args,state=other)).session_token,None)
+    expect("coordinator_bad_browser_no_exchange",coordinator.callback(**dict(args,browser_binding=other)).session_token,None)
+    expect("coordinator_no_prior_exchange",len(exchanged),0)
+    outcomes=parallel(lambda:coordinator.callback(**args))
+    expect("coordinator_single_session",sum(result.session_token is not None for result in outcomes),1)
+    expect("coordinator_single_exchange",len(exchanged),1)
+    issued=next(result.session_token for result in outcomes if result.session_token is not None)
+    expect("coordinator_real_session_valid",authority.verify(issued),Context("Lale","Okur",True,False))
+    expect("coordinator_replay_denied",coordinator.callback(**args).session_token,None)
+    with pg.admin_connect(pg.DB) as admin:
+        expect("coordinator_nonce_consumed",admin.execute("SELECT claimed_at IS NOT NULL AND redeemed_at IS NOT NULL FROM snapshot_v1.oidc_challenge WHERE state_digest=%s",
+                (_digest("state",start.state),)).fetchone()[0],True)
     with db("snapshot_owner") as conn:
         expect("idempotent_008",migrate(conn,expected_database=pg.DB)["applied"],[])
     print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"passed":len(checks),"checks":checks,"failed":[]}))

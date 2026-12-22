@@ -32,13 +32,16 @@ def main():
                     connector_audit_review="synthetic_connector_audit_review",
                     budget_runtime="synthetic_budget_runtime",budget_receipt_issuer="synthetic_budget_receipt_issuer",
                     budget_reconciler="synthetic_budget_reconciler",budget_audit_review="synthetic_budget_audit_review",
-                    oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
+                    oidc_challenge_runtime="synthetic_oidc_challenge_runtime",
+                    artifact_writer="synthetic_artifact_writer",artifact_evidence_writer="synthetic_artifact_evidence_writer",
+                    artifact_reviewer="synthetic_artifact_reviewer",artifact_reader="synthetic_artifact_reader",
+                    artifact_audit_review="synthetic_artifact_audit_review")
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as owner:
         versions=migrate(owner,expected_database=pg.DB)["applied"]
-    if versions[-3:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge"]:
-        raise AssertionError("canonical_006_007_008_required")
+    if versions[-5:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke"]:
+        raise AssertionError("canonical_006_010_required")
     pg.seed()
     for tenant in ("Lale","Çam"):
         with conn("snapshot_seed") as db:

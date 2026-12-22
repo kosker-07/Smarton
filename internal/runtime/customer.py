@@ -34,9 +34,10 @@ _ASSETS={
 _CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 _SECURITY=(("Content-Security-Policy",_CSP),("Referrer-Policy","no-referrer"),
           ("X-Frame-Options","DENY"),("Permissions-Policy","camera=(), microphone=(), geolocation=()"))
-_SIGNATURES=("snapshot_v1.resolve_customer_session(bytea)",
-             "snapshot_v1.issue_customer_session(bytea,text,text,boolean,integer)",
-             "snapshot_v1.revoke_customer_session(bytea,text,text)")
+_SIGNATURES=(("session_resolver","snapshot_v1.resolve_customer_session(bytea)"),
+             ("session_issuer","snapshot_v1.issue_customer_session(bytea,text,text,boolean,integer)"),
+             ("session_revoker","snapshot_v1.revoke_customer_session(bytea,text,text)"),
+             ("session_revoker","snapshot_v1.revoke_customer_session_by_digest(bytea)"))
 _SESSION_ROLES=("session_resolver","session_issuer","session_revoker")
 
 
@@ -84,7 +85,7 @@ def _guard(factory,role,database):
 
 def _sessions_ready(factories):
     """Check all session identities and exact permitted function, no user data."""
-    for index,role in enumerate(_SESSION_ROLES):
+    for role in _SESSION_ROLES:
         with closing(factories[role]()) as conn:
             with conn.transaction():
                 conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY")
@@ -114,17 +115,18 @@ def _sessions_ready(factories):
                 row=conn.execute("""SELECT NOT EXISTS(
                     SELECT 1 FROM pg_catalog.pg_proc p
                     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname='snapshot_v1' AND p.oid<>to_regprocedure(%s)
+                    WHERE n.nspname='snapshot_v1' AND p.oid NOT IN (
+                        SELECT to_regprocedure(s)::oid FROM unnest(%s::text[]) AS s)
                     AND has_function_privilege(current_user,p.oid,'EXECUTE'))""",
-                    (_SIGNATURES[index],)).fetchone()
+                    ([signature for allowed,signature in _SIGNATURES if role==allowed],)).fetchone()
                 if row!=(True,):return False
-                for position,signature in enumerate(_SIGNATURES):
+                for allowed,signature in _SIGNATURES:
                     row=conn.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),
                         p.prosecdef,pg_get_userbyid(p.proowner),
                         p.prokind='f' AND p.provolatile='v' AND cardinality(p.proconfig)=1
                         AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
                         FROM pg_catalog.pg_proc p WHERE p.oid=to_regprocedure(%s)""",(signature,)).fetchone()
-                    if row!=(index==position,True,"snapshot_owner",True):return False
+                    if row!=(role==allowed,True,"snapshot_owner",True):return False
     return True
 
 

@@ -27,6 +27,10 @@ _PLAN = (
      "9f7ec215b0bba71cce86715eaa7143ddbfe08ba3cb3dd233e95c072d46265a31"),
     ("008_oidc_challenge","008_oidc_challenge_up.sql",
      "38da361da84116a03f54b365f743334dc326381fb128172e55e4bb64254386df"),
+    ("009_artifact_receipts","009_artifact_receipts_up.sql",
+     "de55ecc76051fa56aa0cafc91d6680c3a7675cb3879c9b1d46c959ee6f45211b"),
+    ("010_session_digest_revoke","010_session_digest_revoke_up.sql",
+     "5018f8e3c2f61912ac836589d38fe1fb256d66e30f973195d9ba07605526b1ad"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -67,6 +71,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")))
     if version >= "008":
         expected=tuple(sorted(expected+("oidc_challenge_runtime",)))
+    if version >= "009":
+        expected=tuple(sorted(expected+("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -124,6 +130,8 @@ def _verify_schema(conn, version):
         required_tables |= {"budget_receipt","budget_audit"}
     if version >= "008":
         required_tables |= {"oidc_challenge"}
+    if version >= "009":
+        required_tables |= {"artifact_receipt","artifact_audit"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -145,6 +153,10 @@ def _verify_schema(conn, version):
                          ("membership","connector_membership_read"),("connector_aggregate","connector_aggregate_grant")})
     if version >= "007":
         required.add(("membership","budget_member_read"))
+    if version >= "009":
+        required.update({("membership","artifact_member_read"),("membership","artifact_member_lock"),
+                         ("queue_job","artifact_job_read"),("queue_job","artifact_job_lock"),
+                         ("queue_grant","artifact_grant_read"),("queue_grant","artifact_grant_lock")})
     if set(policies)!=required:
         _blocked("policy_drift")
 

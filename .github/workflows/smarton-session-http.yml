@@ -1,0 +1,62 @@
+name: SMARTon secure HTTP cookie bridge
+on:
+  pull_request:
+    branches: [main, 'recovery/**']
+    paths:
+      - 'internal/runtime/**'
+      - 'internal/auth/**'
+      - 'internal/contracts/**'
+      - 'internal/db/**'
+      - 'tests/session_http/**'
+      - 'tests/postgres/session_http_harness.py'
+      - '.github/workflows/smarton-session-http.yml'
+permissions: {}
+concurrency:
+  group: smarton-session-http-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  bridge:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Install disposable PostgreSQL and signing dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          /usr/bin/python3 -B -m unittest discover -s tests/session_http -v
+          /usr/bin/python3 -B -m unittest discover -s tests/identity -v
+      - name: Actual local HTTPS and PostgreSQL session-cookie transport
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -IB tests/postgres/session_http_harness.py
