@@ -283,7 +283,10 @@ def main():
                 # Synthetic catalog drift only, isolated fixture: prove an
                 # unrecognized state is 503, not omitted as a false zero.
                 allowed="('PLANNED','RUNNING','REVIEW_PENDING','ACCEPTED','RETRY_WAIT','FAILED','UNKNOWN_EXTERNAL')"
-                with pg.admin_connect(pg.DB) as admin:
+                with pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB,autocommit=False) as admin:
+                    # Admin fixture normally uses autocommit. Pair both FK
+                    # sides inside one explicit deferred transaction.
+                    admin.execute("SET CONSTRAINTS ALL DEFERRED")
                     for table in ("queue_job","queue_event"):
                         admin.execute(f"ALTER TABLE snapshot_v1.{table} DROP CONSTRAINT {table}_state_check")
                     for table in ("queue_event","queue_job"):
@@ -292,10 +295,13 @@ def main():
                 try:
                     expect("status_unknown_state_not_omitted",status(replacement_cookie,replacement_view),(503,{}))
                 finally:
-                    with pg.admin_connect(pg.DB) as admin:
+                    with pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB,autocommit=False) as admin:
+                        admin.execute("SET CONSTRAINTS ALL DEFERRED")
                         for table in ("queue_event","queue_job"):
                             admin.execute(f"""UPDATE snapshot_v1.{table} SET state='PLANNED'
                               WHERE tenant_id='Lale' AND subject='Okur' AND request_key='cookie-fixture'""")
+                        # Flush deferred FK triggers before restoring DDL.
+                        admin.execute("SET CONSTRAINTS ALL IMMEDIATE")
                         for table in ("queue_job","queue_event"):
                             admin.execute(f"ALTER TABLE snapshot_v1.{table} ADD CONSTRAINT {table}_state_check CHECK(state IN {allowed})")
                 expect("status_after_unknown_state_cleanup",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
