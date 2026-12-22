@@ -40,12 +40,12 @@ def main():
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review",
-        "recovery_operator","recovery_auditor")})
+        "recovery_operator","recovery_auditor","role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:
         versions=migrate(db,expected_database=pg.DB)["applied"]
-    require("canonical_011",versions[-1]=="011_recovery_quarantine")
+    require("canonical_012",versions[-1]=="012_role_attempt_authority")
     pg.seed()
     tenants=("Lale","Çam")
     totals={"Lale":12,"Çam":37}
@@ -255,7 +255,7 @@ def main():
             evidence.append(phase(2));evidence.append(phase(4))
         finally:
             server.shutdown();server_thread.join(10)
-    print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"fixture":"canonical_002_011_synthetic",
+    print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"fixture":"canonical_002_012_synthetic",
         "process_peak_rss_kib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "provider_calls":0,"actual_spend":0,"checks":"PASS","phases":evidence},sort_keys=True))
 if __name__=="__main__":main()

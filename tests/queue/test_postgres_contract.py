@@ -67,3 +67,33 @@ class QueueSchedulerInputTests(unittest.TestCase):
         for args,kw in ((("","s"),{}),(("t",""),{}),(("t","s"),{"limit":True}),
                         (("t","s"),{"limit":33}),(("t","s"),{"limit":0})):
             with self.assertRaises(ValueError):self.queue.sweep(*args,**kw)
+
+class QueueStatusStorageTests(unittest.TestCase):
+    def test_total_must_match_exact_states(self):
+        from contextlib import contextmanager
+        from internal.contracts.service import Response,JOB_STATES
+        queue=PostgresQueue(None,None)
+        class Conn:
+            row=(True,1,1,0,0,0,0,0,0)
+            gate_open=True
+            def execute(self,query,params=None):
+                self.result=(True,) if "row_security_active" in query else (self.gate_open,*self.row)
+                return self
+            def fetchone(self):return self.result
+        conn=Conn()
+        @contextmanager
+        def tx(tenant,*,read_only=False):
+            self.assertEqual(tenant,"tenant")
+            self.assertFalse(read_only)
+            yield conn
+        queue._tx=tx
+        ctx=Context("tenant","subject",True,True)
+        self.assertEqual(queue.status(ctx).body,{"counts":{state:int(state=="planned") for state in JOB_STATES}})
+        for bad in ((True,2,1,0,0,0,0,0,0),(True,0,1,0,0,0,0,0,0),
+                    (True,False,0,0,0,0,0,0,0),(True,2**53,0,0,0,0,0,0,0)):
+            conn.row=bad
+            self.assertEqual(queue.status(ctx),Response(503))
+
+        conn.gate_open=False
+        conn.row=(True,1,1,0,0,0,0,0,0)
+        self.assertEqual(queue.status(ctx),Response(503))

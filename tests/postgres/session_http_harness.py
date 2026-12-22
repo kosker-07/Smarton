@@ -22,6 +22,8 @@ from unittest.mock import patch
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.session_http import SessionCookieBridge,SESSION_COOKIE
 from internal.recovery.quarantine import RecoveryQuarantine
+from internal.contracts.service import Context, Submission, JOB_STATES
+from internal.queue.postgres import PostgresQueue, Lease, QueueStorageError
 
 
 class TLSQuiet(WSGIRequestHandler):
@@ -49,6 +51,7 @@ def main():
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -57,7 +60,7 @@ def main():
         checks.append(name)
     # Run the exact pinned 002–009 plan first; 010 only appends to historical
     # authority logic, then prove old ledger and sessions persist through upgrade.
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:-2]):
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="009")):
         with db("snapshot_owner") as conn:
             versions=migrate(conn,expected_database=pg.DB)["applied"]
             historical=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
@@ -67,23 +70,50 @@ def main():
                                    lambda:db("session_revoker"),expected_database=pg.DB)
     historical_token=prior.issue(VerifiedIdentity("Lale","Okur",True))
     expect("prior_session_issued",type(historical_token) is str,True)
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:-1]):
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="010")):
         with db("snapshot_owner") as conn:
             expect("upgrade_only_010",migrate(conn,expected_database=pg.DB)["applied"],["010_session_digest_revoke"])
             ledger_010=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
             expect("prior_ledger_preserved",ledger_010[:-1],historical)
     expect("prior_session_preserved_at_010",prior.verify(historical_token) is not None,True)
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="011")):
+        with db("snapshot_owner") as conn:
+            expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine"])
+            ledger_011=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+            expect("prior_010_ledger_preserved",ledger_011[:-1],ledger_010)
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine"])
-        expect("prior_010_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_010)
+        expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority"])
+        expect("prior_011_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_011)
     with db("snapshot_owner") as conn:
-        expect("canonical_011_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
+        expect("canonical_012_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("prior_session_preserved",prior.verify(historical_token) is not None,True)
     expect("prior_session_digest_revocation",prior.revoke_token(historical_token),True)
     expect("prior_session_denied",prior.verify(historical_token),None)
     with db("snapshot_seed") as conn:
         pg.bind(conn,"Lale")
         conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES ('Lale','Okur',true,statement_timestamp()+interval '1 hour')")
+    with db("snapshot_seed") as conn:
+        pg.bind(conn,"Lale")
+        conn.execute("INSERT INTO snapshot_v1.membership VALUES ('Lale','Other','viewer',true)")
+        conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES ('Lale','Other',true,statement_timestamp()+interval '1 hour')")
+    with db("snapshot_seed") as conn:
+        pg.bind(conn,"Çam")
+        conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES ('Çam','Okur',true,statement_timestamp()+interval '1 hour')")
+    fixture_queue=PostgresQueue(lambda:db("queue_runtime"),lambda:db("queue_reviewer"))
+    expect("other_subject_job",fixture_queue.submit(Context("Lale","Other",True,True),"other-subject"),Submission.COMMITTED)
+    expect("other_tenant_job",fixture_queue.submit(Context("Çam","Okur",True,True),"other-tenant"),Submission.COMMITTED)
+    expect("other_tenant_running",fixture_queue.claim("Çam","Okur","other-tenant","fixture",seconds=60),Lease(1))
+    # Exercise actual PostgreSQL aggregate before transport. Report only
+    # fixed status or SQLSTATE on failure, not driver messages/SQL/credentials.
+    try:
+        direct=fixture_queue.status(Context("Lale","Okur",True,True))
+    except QueueStorageError as error:
+        sqlstate=getattr(error.__context__,"sqlstate",None)
+        if type(sqlstate) is not str or len(sqlstate)!=5 or not sqlstate.isalnum():
+            sqlstate="unavailable"
+        raise AssertionError("queue_status_direct_sqlstate_"+sqlstate) from None
+    expect("direct_authorized_zero", (direct.status,direct.body),
+           (200,{"counts":{state:0 for state in JOB_STATES}}))
     with TemporaryDirectory() as directory:
         cert,keyfile=pem_files(directory)
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,keyfile)
@@ -172,7 +202,35 @@ def main():
                 expect("csrf_required",request("POST","/v1/jobs",cookie,body=job)[0],403)
                 expect("foreign_origin",request("POST","/v1/jobs",cookie,body=job,extra={"Origin":"https://evil.invalid","X-SMARTON-CSRF":"1"})[0],403)
                 same={**view,"Origin":origin,"X-SMARTON-CSRF":"1","Sec-Fetch-Site":"same-origin"}
+                status_path="/v1/jobs/status"
+                def counts(**changes):
+                    return {"counts":{state:changes.get(state,0) for state in JOB_STATES}}
+                def status(cookie,view):
+                    code,headers,data=request("GET",status_path,cookie,extra=view)
+                    if code==200:
+                        expect("status_response_view_fence",dict((k.lower(),v) for k,v in headers).get("x-smarton-session-view"),view["X-SMARTON-Session-View"])
+                    return code,json.loads(data)
+                expect("status_missing_session",status(None,{}),(401,{}))
+                expect("status_missing_hmac",status(cookie,{}),(409,{}))
+                expect("status_wrong_hmac",status(cookie,{"X-SMARTON-Session-View":"0"*64}),(409,{}))
+                zero_response=status(cookie,view)
+                if zero_response!=(200,counts()):
+                    raise AssertionError("authorized_zero_http_status_"+str(zero_response[0]))
+                checks.append("authorized_zero_not_unavailable")
+                expect("status_foreign_origin",request("GET",status_path,cookie,extra={**view,"Origin":"https://foreign.invalid"})[0],403)
+                expect("status_query_rejected",request("GET",status_path+"?tenant=Cam",cookie,extra=view)[0],400)
+                expect("status_spoof_rejected",request("GET",status_path,cookie,extra={**view,"X-Tenant":"Cam"})[0],400)
+                expect("status_body_rejected",request("GET",status_path,cookie,body=b"{}",extra=view)[0],400)
+                expect("status_no_post",request("POST",status_path,cookie,extra=same)[0],405)
+                cam_token=runtime._authority.issue(VerifiedIdentity("Çam","Okur",True))
+                cam_cookie=SESSION_COOKIE+"="+cam_token
+                code,_,body=request("GET","/v1/session/status",cam_cookie)
+                expect("status_other_tenant_session",code,200)
+                cam_view={"X-SMARTON-Session-View":json.loads(body)["viewTag"]}
+                expect("status_cross_tenant_isolation",status(cam_cookie,cam_view),(200,counts(running=1)))
+                expect("status_cross_session_hmac_rejected",status(cam_cookie,view),(409,{}))
                 expect("cookie_job_admitted",request("POST","/v1/jobs",cookie,job,same)[0],202)
+                expect("status_planned_exact",status(cookie,view),(200,counts(planned=1)))
                 expect("cookie_job_duplicate",request("POST","/v1/jobs",cookie,job,same)[0],409)
                 expect("no_public_login",request("GET","/oidc/callback")[0],404)
                 # Membership inactivity hides a still-live session from the
@@ -216,6 +274,50 @@ def main():
                 expect("revoked_db_session",runtime._authority.verify(result.session_token),None)
                 expect("unknown_digest_same_ack",runtime._authority.revoke_token(secrets.token_urlsafe(32)),True)
                 expect("already_revoked_same_ack",runtime._authority.revoke_token(result.session_token),True)
+                replacement_view={"X-SMARTON-Session-View":replacement_tag}
+                expect("status_revoked_cookie_denied",status(cookie,view),(401,{}))
+                expect("status_replacement_current",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
+                fresh_cam=runtime._authority.verify(cam_token)
+                with pg.admin_connect(pg.DB) as admin:
+                    admin.execute("UPDATE snapshot_v1.queue_grant SET expires_at=statement_timestamp()-interval '1 second' WHERE tenant_id='Çam' AND subject='Okur'")
+                expect("status_expired_grant",status(cam_cookie,cam_view),(403,{}))
+                expect("status_fresh_grant_with_stale_context",fixture_queue.status(fresh_cam).status,403)
+                with db("snapshot_revoke") as conn:
+                    pg.bind(conn,"Lale")
+                    conn.execute("UPDATE snapshot_v1.queue_grant SET active=false WHERE subject='Okur'")
+                expect("status_revoked_grant",status(replacement_cookie,replacement_view),(403,{}))
+                with pg.admin_connect(pg.DB) as admin:
+                    admin.execute("UPDATE snapshot_v1.queue_grant SET active=true WHERE tenant_id='Lale' AND subject='Okur'")
+                    admin.execute("REVOKE SELECT ON snapshot_v1.queue_job FROM queue_runtime")
+                expect("status_db_unavailable_not_zero",status(replacement_cookie,replacement_view),(503,{}))
+                with pg.admin_connect(pg.DB) as admin:
+                    admin.execute("GRANT SELECT ON snapshot_v1.queue_job TO queue_runtime")
+                expect("status_restored_db",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
+                # Synthetic catalog drift only, isolated fixture: prove an
+                # unrecognized state is 503, not omitted as a false zero.
+                allowed="('PLANNED','RUNNING','REVIEW_PENDING','ACCEPTED','RETRY_WAIT','FAILED','UNKNOWN_EXTERNAL')"
+                with pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB,autocommit=False) as admin:
+                    # Admin fixture normally uses autocommit. Pair both FK
+                    # sides inside one explicit deferred transaction.
+                    admin.execute("SET CONSTRAINTS ALL DEFERRED")
+                    for table in ("queue_job","queue_event"):
+                        admin.execute(f"ALTER TABLE snapshot_v1.{table} DROP CONSTRAINT {table}_state_check")
+                    for table in ("queue_event","queue_job"):
+                        admin.execute(f"""UPDATE snapshot_v1.{table} SET state='FUTURE'
+                          WHERE tenant_id='Lale' AND subject='Okur' AND request_key='cookie-fixture'""")
+                try:
+                    expect("status_unknown_state_not_omitted",status(replacement_cookie,replacement_view),(503,{}))
+                finally:
+                    with pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB,autocommit=False) as admin:
+                        admin.execute("SET CONSTRAINTS ALL DEFERRED")
+                        for table in ("queue_event","queue_job"):
+                            admin.execute(f"""UPDATE snapshot_v1.{table} SET state='PLANNED'
+                              WHERE tenant_id='Lale' AND subject='Okur' AND request_key='cookie-fixture'""")
+                        # Flush deferred FK triggers before restoring DDL.
+                        admin.execute("SET CONSTRAINTS ALL IMMEDIATE")
+                        for table in ("queue_job","queue_event"):
+                            admin.execute(f"ALTER TABLE snapshot_v1.{table} ADD CONSTRAINT {table}_state_check CHECK(state IN {allowed})")
+                expect("status_after_unknown_state_cleanup",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
                 with pg.admin_connect(pg.DB) as admin:
                     from hashlib import sha256
                     expect("actual_revocation_persisted",admin.execute("""SELECT revoked_at IS NOT NULL
@@ -235,9 +337,13 @@ def main():
 
                 # Final irreversible transition on this isolated disposable DB.
                 # Do not conflate this with a backup restore or production reopen.
+                stale_context=runtime._authority.verify(replacement)
+                expect("prehold_status_context",type(stale_context),Context)
                 guard=RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB)
                 expect("explicit_recovery_quarantine",guard.quarantine(),True)
                 expect("quarantine_readiness_hold",request("GET","/ready")[0],503)
+                expect("quarantine_direct_stale_context_status_denied",fixture_queue.status(stale_context).status,503)
+                expect("quarantine_http_job_status_denied",status(replacement_cookie,replacement_view),(401,{}))
                 expect("quarantine_replacement_status_denied",request("GET","/v1/session/status",replacement_cookie)[0],401)
                 expect("quarantine_protected_denied",request("GET",path,replacement_cookie,extra={"X-SMARTON-Session-View":replacement_tag})[0],401)
                 replacement_headers={**same,"X-SMARTON-Session-View":replacement_tag}
