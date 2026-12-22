@@ -57,7 +57,7 @@ def main():
         checks.append(name)
     # Run the exact pinned 002–009 plan first; 010 only appends to historical
     # authority logic, then prove old ledger and sessions persist through upgrade.
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:-2]):
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="009")):
         with db("snapshot_owner") as conn:
             versions=migrate(conn,expected_database=pg.DB)["applied"]
             historical=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
@@ -67,9 +67,11 @@ def main():
                                    lambda:db("session_revoker"),expected_database=pg.DB)
     historical_token=prior.issue(VerifiedIdentity("Lale","Okur",True))
     expect("prior_session_issued",type(historical_token) is str,True)
-    with db("snapshot_owner") as conn:
-        expect("upgrade_only_010",migrate(conn,expected_database=pg.DB)["applied"],["010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority"])
-        expect("prior_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-2],historical)
+    for version in ("010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority"):
+        with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)):
+            with db("snapshot_owner") as conn:
+                expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
+                expect("prior_ledger_preserved_"+version[:3],conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:len(historical)],historical)
     with db("snapshot_owner") as conn:
         expect("canonical_010_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("prior_session_preserved",prior.verify(historical_token) is not None,True)

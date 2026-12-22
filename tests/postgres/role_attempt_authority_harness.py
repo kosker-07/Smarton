@@ -178,7 +178,7 @@ def main():
     expect("one_fixture_transport",len(calls),1)
     expect("durable_normalized_digest_usage",attempt_row(av),("REVIEW_PENDING",result.output_sha256,10,5,12))
     expect("valid_final_audit",valid.audit(AuditEvent("FINAL","REVIEW_PENDING",calls[0],result.output_sha256)),True)
-    expect("spoof_final_output_denied",valid.audit(AuditEvent("FINAL","REVIEW_PENDING",calls[0],h("wrong")),False)
+    expect("spoof_final_output_denied",valid.audit(AuditEvent("FINAL","REVIEW_PENDING",calls[0],h("wrong"))),False)
     expect("spoof_final_state_denied",valid.audit(AuditEvent("FINAL","BLOCKED",calls[0],result.output_sha256)),False)
     expect("spoof_final_request_denied",valid.audit(AuditEvent("FINAL","REVIEW_PENDING",h("wrong-request"),result.output_sha256)),False)
     expect("unknown_final_cannot_have_output",valid.audit(AuditEvent("FINAL","UNKNOWN_EXTERNAL",calls[0],result.output_sha256)),False)

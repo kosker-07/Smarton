@@ -26,7 +26,7 @@ def main():
     def expect(name,a,b):
         if a!=b:raise AssertionError(name)
         checks.append(name)
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:-1]):
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="010")):
         with db("snapshot_owner") as conn:
             expect("prior_010",migrate(conn,expected_database=pg.DB)["applied"][-1],"010_session_digest_revoke")
             ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
@@ -69,9 +69,11 @@ def main():
         if due:break
         if time.monotonic()>end:raise AssertionError("fixture_expiry")
         time.sleep(.1)
-    with db("snapshot_owner") as conn:
-        expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine","012_role_attempt_authority"])
-        expect("prior_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger)
+    for version in ("011_recovery_quarantine","012_role_attempt_authority"):
+        with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)):
+            with db("snapshot_owner") as conn:
+                expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
+                expect("prior_ledger_preserved_"+version[:3],conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:len(ledger)],ledger)
     expect("open_assessment",q.ready(),True)
     # Actual post-upgrade writes by both roles must still create matching
     # transition events with the barrier open.
