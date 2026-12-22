@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "e03faf68887e6758a2affd8d1ddf7562a0f93053f5abbb40cb9dc86436d15e80",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "3005fec3f095017f181c6c244e1e560ecd14ffb12d923114478706600a9709da",
+  "roles": [
+    "A13"
+  ],
+  "skill": "marketing-attribution",
+  "source": {
+    "blob": "d4e52599bd6323f6c67c4ebc01a398c7fe53883e",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-attribution/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

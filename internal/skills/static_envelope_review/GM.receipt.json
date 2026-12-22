@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca",
+  "roles": [
+    "GM"
+  ],
+  "skill": "marketing-marketing-plan",
+  "source": {
+    "blob": "ffdebaebf1d4b03bf53ffbce5fb9219318c21875",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-marketing-plan/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

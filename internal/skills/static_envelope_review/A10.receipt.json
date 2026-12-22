@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "4e332b8b9678b2ae00124f4690c2b7f2b3ad629cacabf359dda683a0e4c46077",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "36543932e6eb50a16c8faf868f8d0fc39b5779ca99b99553fdcbc677b5171658",
+  "roles": [
+    "A10"
+  ],
+  "skill": "marketing-referrals",
+  "source": {
+    "blob": "725f6e79b305acf43e386845cb3499c0e831583e",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-referrals/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

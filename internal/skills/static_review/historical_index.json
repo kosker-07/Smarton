@@ -1,0 +1,601 @@
+{
+  "schema": 1,
+  "review": "PENDING",
+  "activated": false,
+  "candidates": [
+    {
+      "skill": "marketing-marketing-plan",
+      "role": "GM",
+      "version": "w10-v1",
+      "candidate_sha256": "ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-marketing-plan/SKILL.md",
+        "blob": "ffdebaebf1d4b03bf53ffbce5fb9219318c21875",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "versioned_brand_facts",
+        "approved_goals_caps",
+        "A01_competitor_profile",
+        "A02_market_matrix",
+        "A13_attribution_evidence",
+        "A14_performance_report"
+      ],
+      "handoff_roles": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15"
+      ],
+      "acceptance": [
+        "T01",
+        "T17",
+        "T20",
+        "T24",
+        "T26",
+        "T27",
+        "T28"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-competitor-profiling",
+      "role": "A01",
+      "version": "w10-v1",
+      "candidate_sha256": "29a785da19c30370bc92b130dfd34d4ecad9e7179d3cc273397f27748f9bd0f2",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-competitor-profiling/SKILL.md",
+        "blob": "6685fb17dbc64bb31817d1723cb7690b857dd417",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "dated_public_source_snapshot",
+        "lawful_ad_library_observations",
+        "prior_competitor_profile"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A02",
+        "A07",
+        "A08",
+        "A09"
+      ],
+      "acceptance": [
+        "T02"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-customer-research",
+      "role": "A02",
+      "version": "w10-v1",
+      "candidate_sha256": "afdf15204775c7c39ada0bfc6807b9f65d93b88c955a11a15765c3563b3eb8c0",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-customer-research/SKILL.md",
+        "blob": "0ef10b210a6633a7c1c87d70bca609614e6c9ee6",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "approved_market_priorities",
+        "adult_audience_aggregate",
+        "A01_public_competitor_profile"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A03",
+        "A06",
+        "A11"
+      ],
+      "acceptance": [
+        "T03"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-social",
+      "role": "A03",
+      "version": "w10-v1",
+      "candidate_sha256": "12737abae7a82312d9c96d892e7dcbb2f019c01680ea4517a92bb897a22477ad",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-social/SKILL.md",
+        "blob": "02ea3d9daf0dd2f006fc53c27f92596afa9f79ed",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "GM_strategy_brief",
+        "A06_fact_checked_copy",
+        "A04_approved_image_artifact",
+        "A05_approved_video_artifact",
+        "A15_exact_artifact_verdict"
+      ],
+      "handoff_roles": [
+        "A04",
+        "A05",
+        "A06",
+        "A15",
+        "GM"
+      ],
+      "acceptance": [
+        "T04",
+        "T29"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-image",
+      "role": "A04",
+      "version": "w10-v1",
+      "candidate_sha256": "e3e730bb6977926776d071e2eec13ecc3f8eaa4dd57bfe019b4b761752f45b16",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-image/SKILL.md",
+        "blob": "8f8e868353247a5133bef6e2c34cd2cde38d8dd1",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "approved_creative_brief",
+        "original_logo_mascot_reference",
+        "asset_use_rights",
+        "media_cap"
+      ],
+      "handoff_roles": [
+        "A05",
+        "A03",
+        "A06",
+        "A15"
+      ],
+      "acceptance": [
+        "T05",
+        "T30"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-video",
+      "role": "A05",
+      "version": "w10-v1",
+      "candidate_sha256": "a1f18626bfe69c022de3a563acc647c6b980574424c7ff3bc040cb5d0f07683e",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-video/SKILL.md",
+        "blob": "0eec996f0b1ed3b7b13de5afe4f095872785d1b4",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "approved_storyboard_brief",
+        "A04_approved_assets",
+        "A06_fact_checked_script",
+        "voice_music_asset_rights",
+        "production_cap"
+      ],
+      "handoff_roles": [
+        "A03",
+        "A11",
+        "A15"
+      ],
+      "acceptance": [
+        "T06",
+        "T30"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-copywriting",
+      "role": "A06",
+      "version": "w10-v1",
+      "candidate_sha256": "dbe0691666329f85137c0d88d4e9070145ce41cd5fd7267ab4114bfe723c5288",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-copywriting/SKILL.md",
+        "blob": "36afaba606bfdded0cb161756e35e8b055019112",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "versioned_product_facts",
+        "approved_offer",
+        "adult_audience_brief",
+        "campaign_locale"
+      ],
+      "handoff_roles": [
+        "A03",
+        "A04",
+        "A05",
+        "A07",
+        "A08",
+        "A11",
+        "A15"
+      ],
+      "acceptance": [
+        "T07"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-seo-audit",
+      "role": "A07",
+      "version": "w10-v1",
+      "candidate_sha256": "5ec0893f676e98ae4e877236d53b858b4bc385e5a65d01c7cfaafdb8b5521fba",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-seo-audit/SKILL.md",
+        "blob": "fa379aabcb4a31cc319e233031a3f3e00beb558c",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "public_marketing_page_snapshot",
+        "authorized_aggregate_search_evidence"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A06",
+        "A09",
+        "A15"
+      ],
+      "acceptance": [
+        "T08"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-aso",
+      "role": "A08",
+      "version": "w10-v1",
+      "candidate_sha256": "78862870da726c04bd5df37c1aa05c18c76ca62c2077f41489dad493ad65454d",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-aso/SKILL.md",
+        "blob": "4d98aea3b8d97b66652e519c669a9a5b80b51804",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "public_apple_google_listing_snapshot",
+        "authorized_app_store_aggregate",
+        "approved_product_facts"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A04",
+        "A06",
+        "A15"
+      ],
+      "acceptance": [
+        "T09"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-ai-seo",
+      "role": "A09",
+      "version": "w10-v1",
+      "candidate_sha256": "6e6e2d7fa8e2801b96c4260ac713ac58fd3ca45a0925119496815ec0ce7ca20c",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-ai-seo/SKILL.md",
+        "blob": "26cf419f714601fe2b97f2f2e04d968f1969377d",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "public_page_snapshot",
+        "authorized_dated_answer_engine_sample",
+        "approved_brand_facts"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A06",
+        "A07",
+        "A15"
+      ],
+      "acceptance": [
+        "T10"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-referrals",
+      "role": "A10",
+      "version": "w10-v1",
+      "candidate_sha256": "4e332b8b9678b2ae00124f4690c2b7f2b3ad629cacabf359dda683a0e4c46077",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-referrals/SKILL.md",
+        "blob": "725f6e79b305acf43e386845cb3499c0e831583e",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "approved_adult_program_terms",
+        "public_partner_evidence"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A12",
+        "A13",
+        "A15"
+      ],
+      "acceptance": [
+        "T11"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-ads",
+      "role": "A11",
+      "version": "w10-v1",
+      "candidate_sha256": "6aa3feee58c3bebb502614987f36a897c95805e0cfe07bccbdbd085c59273010",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-ads/SKILL.md",
+        "blob": "42e6f3c4c6385e766a0c715c3e894707d17aba09",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "authorized_apple_ads_aggregate",
+        "A13_budget_evidence",
+        "GM_strategy",
+        "A15_exact_artifact_verdict",
+        "owner_approved_cap_if_any"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A13",
+        "A15"
+      ],
+      "acceptance": [
+        "T12",
+        "T19",
+        "T20"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-co-marketing",
+      "role": "A12",
+      "version": "w10-v1",
+      "candidate_sha256": "c8329c476e8f42156062653eeaf4ea633db3f3bc109effa1aeb806d67b03d39d",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-co-marketing/SKILL.md",
+        "blob": "0669267bfd229d5f39a65823fce3b6f1456cf428",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "public_adult_facing_partner_evidence",
+        "approved_brand_policy"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A10",
+        "A13",
+        "A15"
+      ],
+      "acceptance": [
+        "T13"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-attribution",
+      "role": "A13",
+      "version": "w10-v1",
+      "candidate_sha256": "e03faf68887e6758a2affd8d1ddf7562a0f93053f5abbb40cb9dc86436d15e80",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-attribution/SKILL.md",
+        "blob": "d4e52599bd6323f6c67c4ebc01a398c7fe53883e",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "authorized_aggregate_marketing_results",
+        "metric_definitions",
+        "matching_currency_period",
+        "reconciled_refunds_costs_if_available"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A11",
+        "A14",
+        "A15"
+      ],
+      "acceptance": [
+        "T14",
+        "T19",
+        "T20"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "marketing-analytics",
+      "role": "A14",
+      "version": "w10-v1",
+      "candidate_sha256": "2016d068fcaed52bb876eacee72cbc0fba91b72d4832fc51e50d229175a1a7c7",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-analytics/SKILL.md",
+        "blob": "70f1c2fe9bfb88fa20fa51b0d0140b71984ed9ea",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "A13_validated_aggregates",
+        "campaign_receipts",
+        "experiment_definitions"
+      ],
+      "handoff_roles": [
+        "GM",
+        "A13",
+        "A15"
+      ],
+      "acceptance": [
+        "T15",
+        "T21",
+        "T25",
+        "T28"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    },
+    {
+      "skill": "agentkits-brand-voice-guardian",
+      "role": "A15",
+      "version": "w10-v1",
+      "candidate_sha256": "b4dfbb48ec6b3ced0f96818c2b35c008830a96eddfac526f31da7c19186437d1",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/agentkits-brand-voice-guardian/SKILL.md",
+        "blob": "0c3fb455a0e4e6cd7224e75e6e37c138094c6791",
+        "license": "SMARTon-original"
+      },
+      "required_input_kinds": [
+        "immutable_artifact_version",
+        "versioned_product_facts",
+        "asset_rights",
+        "current_permissions",
+        "cost_reservation_if_applicable",
+        "exact_test_evidence"
+      ],
+      "handoff_roles": [
+        "GM",
+        "responsible_producer"
+      ],
+      "acceptance": [
+        "T16",
+        "T17",
+        "T18",
+        "T20",
+        "T22",
+        "T23",
+        "T24",
+        "T26",
+        "T27",
+        "T29",
+        "T30",
+        "T31"
+      ],
+      "review": "PENDING",
+      "activated": false,
+      "blocked_on": [
+        "independent_skill_review",
+        "dependency_and_rights_clearance",
+        "approved_runtime_integration"
+      ]
+    }
+  ]
+}
