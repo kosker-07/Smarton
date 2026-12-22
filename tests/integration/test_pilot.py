@@ -33,7 +33,10 @@ def head():
 def evidence(label, payload):
     # Only allowlisted, synthetic observations. Never include environment or process logs.
     text = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
-    print(f"\n::notice title=SMARTon {label}::{text.replace('%', '%25')}", flush=True)
+    escaped = text.replace("%", "%25")
+    if len(escaped) > 3800:
+        raise ValueError(f"Split the {label} evidence before uploading it")
+    print(f"\n::notice title=SMARTon {label}::{escaped}", flush=True)
 
 
 class Integration(unittest.TestCase):
@@ -243,4 +246,11 @@ class Integration(unittest.TestCase):
         check_delivery(data["records"], sha, data["counters"], data["rows"], route="dispatch",
                        channels=list(engine.SAMPLES), observations=data["observations"])
         self.assertEqual(len(stops), 16)
-        evidence("T18-T34", dict(requests=requests, inventory=inventory, stopped=stops))
+        # GitHub truncates a single annotation at 4096 characters. Preserve order
+        # and bind every part to the same complete serialisation.
+        record = dict(requests=requests, inventory=inventory, stopped=stops)
+        digest = sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        for i in range(2):
+            evidence(f"T18-T34-{i+1}", dict(sha=sha, digest=digest, offset=i*9,
+                                           requests=requests[i*9:(i+1)*9]))
+        evidence("T18-T34-setup", dict(sha=sha, digest=digest, inventory=inventory, stopped=stops))
