@@ -1,7 +1,7 @@
 name: SMARTon real customer shell browser checks
 on:
   pull_request:
-    branches: [main, 'recovery/customer-panel-client']
+    branches: [main, 'recovery/**']
     paths:
       - 'web/customer/**'
       - 'tests/customer/**'
