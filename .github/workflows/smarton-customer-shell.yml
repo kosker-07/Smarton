@@ -1,0 +1,55 @@
+name: SMARTon real customer shell browser checks
+on:
+  pull_request:
+    branches: [main, 'recovery/customer-panel-client']
+    paths:
+      - 'web/customer/**'
+      - 'tests/customer/**'
+      - 'tests/browser/customer-panel.mjs'
+      - '.github/workflows/smarton-customer-shell.yml'
+permissions: {}
+jobs:
+  browser:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact public candidate
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Customer transport/locale and real browser shell
+        run: |
+          set -euo pipefail
+          node --test tests/customer/*.test.mjs
+          chrome="$(command -v google-chrome || command -v chromium)"
+          CHROME_PATH="$chrome" node tests/browser/customer-panel.mjs
+      - name: Review local shell with pinned Taste Skill browser tool
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          TASTE_SKILL_RECENT: 'off'
+        run: |
+          set -euo pipefail
+          skill="$RUNNER_TEMP/taste-reviewed"
+          git init -q "$skill"
+          git -C "$skill" fetch -q --no-tags --depth=1 https://github.com/Leonxlnx/taste-skill.git bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+          test "$(git -C "$skill" rev-parse FETCH_HEAD)" = bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+          git -C "$skill" checkout -q --detach FETCH_HEAD
+          chrome="$(command -v google-chrome || command -v chromium)"
+          # Reviewed local tool, no hooks, no installer, only trusted own HTML.
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG=C.UTF-8 CHROME_PATH="$chrome" TASTE_SKILL_RECENT=off \
+            node "$skill/skills/taste-skill/scripts/look.mjs" web/customer/index.html --kind dashboard --quick --json
+      - name: Retain unconnected customer shell screenshots only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: customer-shell-${{ github.event.pull_request.head.sha }}
+          path: customer-shots/*.png
+          if-no-files-found: error
+          retention-days: 7
