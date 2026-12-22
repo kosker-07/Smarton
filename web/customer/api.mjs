@@ -8,6 +8,10 @@ const MAX_BYTES=64*1024;
 const exact=(obj, fields)=>obj!==null&&typeof obj==="object"&&!Array.isArray(obj)&&
   Object.keys(obj).length===fields.length&&fields.every(k=>Object.hasOwn(obj,k));
 
+export const QUEUE_KEYS=Object.freeze(["planned","running","review_pending","accepted","retry_wait","failed","unknown_external"]);
+export const validQueueCounts=counts=>exact(counts,QUEUE_KEYS)&&QUEUE_KEYS.every(key=>
+  Number.isSafeInteger(counts[key])&&counts[key]>=0&&!Object.is(counts[key],-0));
+
 // JSON.parse alone accepts repeated object keys; scan the already syntactically
 // valid bounded payload to reject duplicates, including escaped aliases.
 function parseUnique(raw){
@@ -155,7 +159,7 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
   const getBinding=cookie?()=>cookieSession.getViewTag():getSessionToken;
   const bindingCurrent=async binding=>cookie?cookieSession.verifyViewTag(binding):(await getSessionToken())===binding;
 
-  async function request(path,{method="GET",auth=true,body=null,project}={}){
+  async function request(path,{method="GET",auth=true,body=null,project,expectedBinding}={}){
     const write=method==="POST";
     let token;
     let sent=false;
@@ -164,7 +168,7 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     try{
       if(auth){
         token=await bounded(Promise.resolve().then(getBinding),controller.signal);
-        if(typeof token!=="string"||!(cookie?VIEW_TAG:TOKEN).test(token))return result("AUTH_REQUIRED");
+        if(typeof token!=="string"||!(cookie?VIEW_TAG:TOKEN).test(token)||(expectedBinding!==undefined&&token!==expectedBinding))return result("AUTH_REQUIRED");
         if(cookie&&!await bounded(bindingCurrent(token),controller.signal))return result("AUTH_REQUIRED");
       }
     const headers={Accept:"application/json"};
@@ -200,6 +204,9 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
       status===200&&exact(v,["status"])&&v.status==="OK"?{state:"HEALTHY"}:null}),
     readiness:()=>request("/ready",{auth:false,project:(v,status)=>
       status===200&&exact(v,["status"])&&v.status==="READY"?{state:"READY"}:null}),
+    queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
+      project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
+        ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
     snapshot:(name,version)=>{
       if(typeof name!=="string"||!SNAPSHOT_NAME.test(name)||!name.trim()||
          !Number.isSafeInteger(version)||version<1||name==="."||name==="..")return Promise.resolve(result("INVALID_REQUEST"));

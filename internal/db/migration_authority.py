@@ -33,6 +33,8 @@ _PLAN = (
      "5018f8e3c2f61912ac836589d38fe1fb256d66e30f973195d9ba07605526b1ad"),
     ("011_recovery_quarantine","011_recovery_quarantine_up.sql",
      "61aca83eb02ec8552403160eb5135b636eefa7828ab80e333b1435cf4c7a1a6e"),
+    ("012_role_attempt_authority","012_role_attempt_authority_up.sql",
+     "873c1e63d1388d05a14cf01061123935d4ac5b6741e5d94a01b9682730230f17"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -77,6 +79,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")))
     if version >= "011":
         expected=tuple(sorted(expected+("recovery_operator","recovery_auditor")))
+    if version >= "012":
+        expected=tuple(sorted(expected+("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -138,6 +142,8 @@ def _verify_schema(conn, version):
         required_tables |= {"artifact_receipt","artifact_audit"}
     if version >= "011":
         required_tables |= {"recovery_control"}
+    if version >= "012":
+        required_tables |= {"role_attempt_grant","role_attempt","role_attempt_audit"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -169,6 +175,10 @@ def _verify_schema(conn, version):
                          ("oidc_challenge","recovery_challenge_gate"),
                          ("queue_job","recovery_queue_insert_gate"),("queue_job","recovery_queue_update_gate"),
                          ("queue_event","recovery_queue_event_gate")})
+    if version >= "012":
+        required.update({("role_attempt_grant","attempt_scope_insert"),("role_attempt_grant","attempt_scope_revoke"),
+          ("membership","attempt_member_read"),("membership","attempt_member_lock"),("queue_job","attempt_job_read"),("queue_job","attempt_job_lock"),
+          ("queue_grant","attempt_grant_read"),("queue_grant","attempt_grant_lock"),("role_attempt","attempt_budget_reconcile_read")})
     if set(policies)!=required:
         _blocked("policy_drift")
 

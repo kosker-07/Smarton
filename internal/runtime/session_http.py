@@ -103,14 +103,15 @@ class SessionCookieBridge:
         try:path=_path(env)
         except BadInput:
             return _fixed(start,400)
-        protected=path=="/v1/jobs" or path.startswith("/v1/snapshots/")
+        queue_status=path=="/v1/jobs/status"
+        protected=path=="/v1/jobs" or queue_status or path.startswith("/v1/snapshots/")
         status=path=="/v1/session/status"
         logout=path=="/v1/session/logout"
         if not (protected or status or logout):
             return self._runtime(env,start)
         if not self._transport_ok(env):return _fixed(start,403)
         method=env.get("REQUEST_METHOD")
-        if method not in ("GET","POST") or (status and method!="GET") or (logout and method!="POST"):
+        if method not in ("GET","POST") or ((status or queue_status) and method!="GET") or (logout and method!="POST"):
             return _fixed(start,405)
         if not self._origin_ok(env,method):return _fixed(start,403)
         if "HTTP_AUTHORIZATION" in env or any(name in env for name in _SPOOF):
@@ -126,7 +127,7 @@ class SessionCookieBridge:
         if not token:
             # Missing cookie is an explicit absence; never clear a newly issued
             # cookie via a stale status response from another tab.
-            return _fixed(start,200 if logout else 401,b'{"authenticated":false}')
+            return _fixed(start,200 if logout else 401,b'{"authenticated":false}' if not queue_status else b"{}")
         tag=self._view(token)
         if protected or logout:
             supplied=env.get("HTTP_X_SMARTON_SESSION_VIEW")

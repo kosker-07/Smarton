@@ -28,6 +28,10 @@ class Response:
     headers: dict = field(default_factory=lambda: {'Cache-Control': 'no-store'})
 
 
+JOB_STATES = ("planned", "running", "review_pending", "accepted", "retry_wait", "failed", "unknown_external")
+MAX_SAFE_COUNT = (1 << 53) - 1
+
+
 class Submission(Enum):
     COMMITTED = 'committed'
     DUPLICATE = 'duplicate'
@@ -68,15 +72,16 @@ class Service:
     submit: Callable[[Context, str], Submission]
     reader_ready: Callable[[], bool]
     queue_ready: Callable[[], bool]
+    job_status: Callable[[Context], Response] | None = None
 
     @classmethod
-    def from_reader(cls, reader, *, submit, queue_ready) -> 'Service':
+    def from_reader(cls, reader, *, submit, queue_ready, job_status=None) -> 'Service':
         """Use the same PostgresSnapshotReader for reads and readiness.
 
         Its adapter alone converts verified Context to a snapshot principal.
         """
         return cls(read=reader.read_adapter(Context), reader_ready=reader.ready,
-                   submit=submit, queue_ready=queue_ready)
+                   submit=submit, queue_ready=queue_ready, job_status=job_status)
 
     def handle(self, context: Context | None, method: str, path: str, *, body=None) -> Response:
         if type(path) is not str or type(method) is not str or '?' in path or '#' in path:
@@ -101,6 +106,29 @@ class Service:
             return Response(401)
         if context.mfa is not True:
             return Response(403)
+        if path == '/v1/jobs/status':
+            if method != 'GET':
+                return Response(405)
+            if body is not None:
+                return Response(400)
+            if context.can_submit is not True:
+                return Response(403)
+            try:
+                result = self.job_status(context)
+                if type(result) is not Response or type(result.status) is not int:
+                    return Response(503)
+                if result.status == 403:
+                    return Response(403)
+                if result.status != 200 or type(result.body) is not dict or result.body.keys() != {'counts'}:
+                    return Response(503)
+                counts = result.body['counts']
+                if (type(counts) is not dict or counts.keys() != set(JOB_STATES)
+                        or any(type(n) is not int or not 0 <= n <= MAX_SAFE_COUNT for n in counts.values())):
+                    return Response(503)
+                return Response(200, {'counts': {state: counts[state] for state in JOB_STATES}})
+            except Exception:
+                return Response(503)
+
         if path == '/v1/jobs':
             if method != 'POST':
                 return Response(405)

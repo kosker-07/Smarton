@@ -1,7 +1,7 @@
 name: SMARTon customer API transport
 on:
   pull_request:
-    branches: [main, 'recovery/**']
+    branches: [main, 'recovery/**', 'feature/**']
     paths:
       - 'web/customer/**'
       - 'tests/customer/**'
