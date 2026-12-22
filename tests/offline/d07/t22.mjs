@@ -71,6 +71,14 @@ async function key(code, shift = false) {
   await paint();
 }
 async function focus(selector) {
+  if (selector==='.skip') {
+    const bounds=await evaluate(`(() => {
+      const {left,top,right,bottom}=document.activeElement.getBoundingClientRect();
+      return {left,top,right,bottom,width:document.documentElement.clientWidth,height:innerHeight};
+    })()`);
+    console.log('skip focus',bounds);
+    assert(bounds.top>=6 && bounds.bottom<=bounds.height-6 && bounds.right<=bounds.width-6);
+  }
   assert(await evaluate(`(() => {
     const el=document.activeElement, style=getComputedStyle(el), r=el.getBoundingClientRect();
     return el.matches('${selector}:focus-visible') && style.outlineStyle==='solid' &&
@@ -113,7 +121,9 @@ async function contrast() {
     for(const [left,top,right,bottom,color] of ${JSON.stringify(boxes)}) {
       for(let y=Math.ceil(top);y<bottom;y++) for(let x=Math.ceil(left);x<right;x++) {
         const offset=4*(y*img.width+x);
-        min=Math.min(min,lum(pixels.subarray(offset,offset+3))/lum(color));
+        // WCAG uses the lighter luminance first, including light labels on dark fills.
+        const bg=lum(pixels.subarray(offset,offset+3)), fg=lum(color);
+        min=Math.min(min,Math.max(bg,fg)/Math.min(bg,fg));
       }
     }
     document.body.style.removeProperty('-webkit-text-fill-color');
@@ -146,10 +156,16 @@ async function grid(width) {
       const lines=Array.from(range.getClientRects(),r=>Math.round(r.width));
       const overflow=[...document.querySelectorAll('.glass,h1,h2,p,a,summary')].filter(el=>
         el.scrollWidth>el.clientWidth || el.scrollHeight>el.clientHeight).map(el=>el.tagName);
-      return {aligned,gaps,lines,overflow,inset:rect('h1').left-rect('#strategy h2').left};
+      const textAligned=rect('header p').left===rect('header strong').left &&
+        [...document.querySelectorAll('main .glass')].every(panel=>{
+          const x=panel.querySelector('h1,h2').getBoundingClientRect().left;
+          return [...panel.querySelectorAll('p,b,summary,a')].every(el=>!el.getClientRects().length || el.getBoundingClientRect().left===x);
+        });
+      return {aligned,textAligned,gaps,lines,overflow,inset:rect('h1').left-rect('#strategy h2').left};
     })()`);
     console.log('T22 grid',width,expanded,result);
     assert(result.aligned && result.inset===0 && result.gaps.every(g=>g===16));
+    assert(result.textAligned);
     assert.deepEqual(result.overflow,[]);
   }
 }
@@ -210,13 +226,18 @@ async function check(width, height) {
   }
   await open(shell);
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  // The reference SVG has fixed rotations. Check those matrices before and after hover.
+  const artwork=`[...document.querySelectorAll('.motifs [transform]')].map(el=>getComputedStyle(el).transform)`;
+  const rotations=await evaluate(artwork);
   const point=await evaluate(`(() => {const r=document.querySelector('.primary').getBoundingClientRect();
     return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
   await paint();
   assert(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches &&
     !!document.querySelector('.primary:hover') && document.getAnimations().length===0 &&
-    [...document.querySelectorAll('body *')].every(el=>getComputedStyle(el).transitionDuration==='0s' && getComputedStyle(el).transform==='none')`));
+    [...document.querySelectorAll('body *')].every(el=>getComputedStyle(el).transitionDuration==='0s' &&
+      (el.matches('.motifs [transform]') || getComputedStyle(el).transform==='none'))`));
+  assert.deepEqual(await evaluate(artwork),rotations);
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0});
   console.log('PASS',width);
 }

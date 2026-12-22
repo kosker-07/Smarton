@@ -80,7 +80,8 @@ async function keyboard() {
       const el=document.activeElement, r=el.getBoundingClientRect(), s=getComputedStyle(el);
       return el.matches('${selector}:focus-visible') && s.outlineStyle==='solid' &&
         parseFloat(s.outlineWidth)>=3 && r.left>=6 && r.right<=innerWidth-6 &&
-        r.bottom>0 && r.top<innerHeight && s.transitionDuration==='0s';
+        r.bottom>0 && r.top<innerHeight && s.transitionDuration==='0s' &&
+        (!el.matches('.skip') || (r.top>=6 && r.bottom<=innerHeight-6));
     })()`), 'Keyboard focus: '+selector);
   }
   return order.length;
@@ -205,6 +206,16 @@ try {
   for (const [width,height] of [[1440,900],[1024,768],[820,1180],[768,1024],[320,780],[390,844]]) {
     console.log(`Rendering ${width}×${height}`);
     await open(width,height);
+    assert(await evaluate(`document.documentElement.lang==='en' &&
+      document.querySelector('header mark').innerText.includes('Simulation') &&
+      /autonomous/i.test(document.querySelector('header').textContent) &&
+      /advertising/i.test(document.querySelector('header').textContent) &&
+      /revenue/i.test(document.querySelector('header').textContent) &&
+      document.querySelectorAll('.motifs svg').length===5 &&
+      getComputedStyle(document.querySelector('.motifs')).visibility==='visible' &&
+      document.querySelector('.motifs').getBoundingClientRect().width===innerWidth &&
+      ['case','run','export'].every(id=>document.getElementById(id).offsetWidth>=44)`),
+      'Simulation label, objectives, controls or background missing');
     const captureResult = await capture(width);
     const contrastResult = await contrast(width,captureResult.height);
     const tabs = await keyboard();
