@@ -7,6 +7,7 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {findings,measureDashboard} from '../offline/d07/dashboard.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const read = name => JSON.parse(readFileSync(name, 'utf8'));
@@ -58,27 +59,38 @@ async function evaluate(expression) {
   return reply.result.value;
 }
 const paint = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
-async function open(width,height) {
+async function open(width,height,panel=true) {
+  await send('Page.navigate',{url:'about:blank'});
+  await paint();
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-  const url = pathToFileURL(html).href;
+  const url = pathToFileURL(panel?html:'internal/shell/index.html').href;
   const reply = await send('Page.navigate',{url});
   assert(!reply.errorText);
   for (let i=0;i<90;i++) {
     await paint();
     if (await evaluate(`document.readyState==='complete' && location.href===${JSON.stringify(url)}
-      && document.querySelector('#case')?.options.length===7 && !!document.querySelector('#outcome[data-tone]')`)) return;
+      && !!document.querySelector('h1') && (!${panel} ||
+        (document.querySelector('#case')?.options.length===7 && !!document.querySelector('#outcome[data-tone]')))`)) return;
   }
   assert.fail('Dashboard did not initialize');
 }
-async function keyboard(width,height) {
+async function key(code,shift=false) {
+  for (const type of ['keyDown','keyUp'])
+    await send('Input.dispatchKeyEvent',{type,code,key:code==='Space'?' ':code,modifiers:shift?8:0,
+      windowsVirtualKeyCode:{Tab:9,Enter:13,Space:32}[code],
+      text:type==='keyDown'?({Enter:'\r',Space:' '}[code]||''):''});
+  await paint();
+}
+async function keyboard(width,height,panel=true) {
   const order = ['.skip','nav a[href="#strategy"]','nav a[href="#activity"]','nav a[href="#channels"]',
-    'nav a[href="#report"]','#case','#run','#report summary','#export','footer summary'];
+    'nav a[href="#report"]',...(panel?['#case','#run','#report summary','#export','footer summary']:
+      ['.primary','#activity summary'])];
   const focused = [];
-  for (const selector of order) {
-    for (const type of ['keyDown','keyUp'])
-      await send('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
-    await paint();
+  const walk=[];
+  for (const [i,selector] of [...order,...order.slice(0,-1).reverse()].entries()) {
+    const reverse=i>=order.length;
+    await key('Tab',reverse);
     assert(await evaluate(`(() => {
       const el=document.activeElement, r=el.getBoundingClientRect(), s=getComputedStyle(el);
       return el.matches('${selector}:focus-visible') && s.outlineStyle==='solid' &&
@@ -86,8 +98,19 @@ async function keyboard(width,height) {
         r.bottom>0 && r.top<innerHeight && s.transitionDuration==='0s' &&
         (!el.matches('.skip') || (r.top>=6 && r.bottom<=innerHeight-6));
     })()`), 'Keyboard focus: '+selector);
-    if ([1440,390].includes(width) && ['.skip','#run'].includes(selector)) {
-      const name = selector.slice(1);
+    const bounds=await evaluate(`(() => {
+      const {left,top,right,bottom}=document.activeElement.getBoundingClientRect();
+      return [left,top,right,bottom];
+    })()`);
+    walk.push({selector,reverse,bounds});
+    if (!reverse && selector.endsWith('summary')) {
+      for (const state of [true,false]) {
+        await key('Space');
+        assert.equal(await evaluate('document.activeElement.closest("details").open'),state);
+      }
+    }
+    if (!reverse && [1440,390].includes(width) && ['.skip','#run','.primary'].includes(selector)) {
+      const name = (panel?'':'shell-')+selector.slice(1);
       const {data} = await send('Page.captureScreenshot');
       const png = Buffer.from(data,'base64');
       assert.equal(png.readUInt32BE(16),width);
@@ -98,7 +121,9 @@ async function keyboard(width,height) {
       assert(await evaluate(`document.activeElement.matches('${selector}:focus-visible')`));
     }
   }
-  return {tabs:order.length,focused};
+  await key('Enter');
+  assert(await evaluate(`document.activeElement.matches('#overview:focus-visible')`),'skip destination');
+  return {tabs:order.length,focused,walk};
 }
 async function scenarios(width) {
   const cases = [];
@@ -129,7 +154,7 @@ async function scenarios(width) {
   }
   return cases;
 }
-async function capture(width) {
+async function capture(width,name='panel') {
   await evaluate('scrollTo(0,0)');
   await paint();
   const height = await evaluate('document.documentElement.scrollHeight');
@@ -139,11 +164,15 @@ async function capture(width) {
   const png = Buffer.from(data,'base64');
   assert.equal(png.readUInt32BE(16),width);
   assert.equal(png.readUInt32BE(20),height);
-  writeFileSync(`shots/panel-${width}.png`,png);
+  writeFileSync(`shots/${name}-${width}.png`,png);
   return {height,sha256:hash(png)};
 }
 // Compare text with the pixels underneath it. Keep the page's CSP in force.
 async function contrast(width,height,selector='body') {
+  const geometry=`[...document.querySelectorAll('header,nav,main,.glass,a,button,summary')].map(el=>{
+    const {x,y,width,height}=el.getBoundingClientRect();return [x,y,width,height];
+  })`;
+  const before=await evaluate(geometry);
   const samples = await evaluate(`(() => {
     const samples=[];
     const walker=document.createTreeWalker(document.querySelector('${selector}'),NodeFilter.SHOW_TEXT);
@@ -166,8 +195,10 @@ async function contrast(width,height,selector='body') {
     return samples;
   })()`);
   const full = selector==='body';
-  assert(samples.length>(full?20:0), `Missing visible text: ${selector}`);
+  assert(samples.length>=(full?(await evaluate(`!!document.querySelector('#case')`)?21:18):1),
+    `Missing visible text: ${selector} (${samples.length})`);
   await paint();
+  assert.deepEqual(await evaluate(geometry),before,'Text suppression changed geometry');
   const {data} = await send('Page.captureScreenshot',full?{
     captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}
   }:{});
@@ -194,7 +225,119 @@ async function contrast(width,height,selector='body') {
     return {min,where};
   })()`);
   assert(Number.isFinite(result.min) && result.min>=4.5, `Contrast ${width}: ${JSON.stringify(result)}`);
-  return {rectangles:samples.length,minimum:Math.floor(result.min*100)/100};
+  assert.deepEqual(await evaluate(geometry),before,'Geometry changed after sampling');
+  return {rectangles:samples.length,minimum:Math.floor(result.min*100)/100,where:result.where};
+}
+
+async function measure(panel) {
+  await evaluate('scrollTo(0,0)');
+  await paint();
+  return evaluate(`(${measureDashboard.toString()})(${panel})`);
+}
+function verdict(result) {
+  const failed=findings.filter(f=>result.checks[f.id]!==true).map(f=>f.id);
+  return {status:failed.length?'FAIL':'PASS',failed};
+}
+async function hover() {
+  const matrices=`[...document.querySelectorAll('.motifs [transform]')].map(el=>getComputedStyle(el).transform)`;
+  const before=await evaluate(matrices);
+  await evaluate(`document.querySelector('.primary').scrollIntoView({block:'center'})`);
+  await paint();
+  const point=await evaluate(`(() => {const r=document.querySelector('.primary').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  await paint();
+  assert(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches &&
+    !!document.querySelector('.primary:hover') && document.getAnimations().length===0 &&
+    [...document.querySelectorAll('body *')].every(el=>getComputedStyle(el).transitionDuration==='0s' &&
+      (el.matches('.motifs [transform]') || getComputedStyle(el).transform==='none'))`),'reduced-motion hover');
+  assert.deepEqual(await evaluate(matrices),before);
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0});
+  await evaluate('scrollTo(0,0)');
+  await paint();
+  return {animations:0,matrices:before,point};
+}
+async function destinations(width,height,panel) {
+  const visited=[];
+  const ids=['strategy','activity','channels','report'];
+  if (!panel) ids.push('activity');
+  for (const [index,id] of ids.entries()) {
+    await open(width,height,panel);
+    for (let i=0;i<index+2;i++) await key('Tab');
+    await key('Enter');
+    assert(await evaluate(`(() => {
+      const el=document.activeElement,s=getComputedStyle(el),r=el.getBoundingClientRect();
+      return el.matches('#${id}:focus-visible') && location.hash==='#${id}' &&
+        s.outlineStyle==='solid' && parseFloat(s.outlineWidth)>=3 &&
+        r.bottom>0 && r.top<innerHeight && r.left>=6 && r.right<=innerWidth-6;
+    })()`),'Keyboard destination '+id);
+    visited.push(id);
+  }
+  return visited;
+}
+async function dashboard(width,height,panel) {
+  const target=panel?'panel':'shell';
+  const detailed=[1440,390].includes(width);
+  console.log(`Dashboard ${target} ${width}×${height}`);
+  await open(width,height,panel);
+  const policy=await evaluate(`document.querySelector('meta[http-equiv="Content-Security-Policy"]').content`);
+  assert(policy.includes("default-src 'none'") && !policy.includes('unsafe-inline'));
+  const closed=await measure(panel);
+  const shot=await capture(width,target);
+  const normal=await contrast(width,shot.height);
+  const motion=await hover();
+  const keys=await keyboard(width,height,panel);
+  const visited=detailed?await destinations(width,height,panel):[];
+  await open(width,height,panel);
+  await evaluate(`document.querySelectorAll('details').forEach(el=>el.open=true)`);
+  const expanded=await measure(panel);
+  assert(!closed.expanded && expanded.expanded);
+  const expandedHeight=await evaluate('document.documentElement.scrollHeight');
+  const expandedContrast=await contrast(width,expandedHeight);
+  const interaction={
+    7: [normal,expandedContrast,...keys.focused].every(v=>v.minimum>=4.5 && v.rectangles>0) &&
+      (!detailed || keys.focused.length===2),
+    8: motion.animations===0 && keys.walk.length===2*keys.tabs-1,
+    23: keys.walk.filter(step=>step.selector==='.skip').length===2 &&
+      keys.walk.filter(step=>step.selector==='.skip').every(({bounds:[l,t,r,b]})=>
+        l>=6 && t>=6 && r<=width-6 && b<=height-6)
+  };
+  const evaluateState = result => {
+    assert.equal(result.policy,policy);
+    assert.deepEqual(result.viewport,[width,height,1]);
+    Object.assign(result.checks,interaction);
+    assert.deepEqual(Object.keys(result.checks).map(Number),findings.map(f=>f.id));
+    return Object.assign(result,verdict(result));
+  };
+  for (const state of [closed,expanded]) {
+    evaluateState(state);
+    assert.equal(state.status,'PASS',
+      `${target} ${width} expanded=${state.expanded} FAIL ${state.failed} boxes=${JSON.stringify(state.boxes)}`);
+  }
+  let negative;
+  if (detailed) {
+    await open(width,height,panel);
+    const pristine=evaluateState(await measure(panel));
+    assert.deepEqual(pristine,closed,'Reopened clean page differs');
+    const translation=await evaluate(`(() => {
+      const a=document.querySelector('#strategy').getBoundingClientRect();
+      const el=document.querySelector('#activity'), b=el.getBoundingClientRect();
+      const dx=a.left-b.left+8,dy=a.top-b.top+8;
+      el.style.transform='translate('+dx+'px,'+dy+'px)';
+      return [dx,dy];
+    })()`);
+    const broken=evaluateState(await measure(panel));
+    assert(broken.collision && broken.intersection.every(span=>span>0) &&
+      broken.status==='FAIL' && [2,15].every(id=>broken.failed.includes(id)),
+      `Collision escaped ${target} ${width}: ${JSON.stringify(broken.failed)}`);
+    const brokenShot=await capture(width,'collision-'+target);
+    assert.notEqual(brokenShot.sha256,shot.sha256);
+    negative={translation,broken,shot:brokenShot};
+    console.log(`Expected FAIL ${target} ${width} strategy/activity ${broken.failed}`);
+    await open(width,height,panel);
+    assert.deepEqual(evaluateState(await measure(panel)),closed,'Clean reopen after collision');
+  }
+  return {target,width,height,shot,closed,expanded,normal,expandedContrast,motion,keys,visited,negative};
 }
 async function download() {
   await evaluate('document.querySelector("#export").click()');
@@ -218,9 +361,29 @@ try {
   await send('Network.setBlockedURLs',{urls:['http:*','https:*','ws:*','wss:*']});
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
   await send('Page.bringToFront');
+  const profileSource='tests/offline/d07/dashboard.mjs';
+  report.dashboard={name:'T22-dashboard-v1',findings,landing:{status:'FAIL',count:29},
+    shellHead:'92881c055220f80330e2e4bc8b678c739510bd31',
+    shellTree:execFileSync('git',['rev-parse','HEAD:internal/shell'],{encoding:'utf8'}).trim(),
+    profileSha256:hash(readFileSync(profileSource)),shellHtml:hash(readFileSync('internal/shell/index.html')),
+    shellCss:hash(readFileSync('internal/shell/shell.css')),surfaces:[],breakpoints:[]};
+  assert.deepEqual(findings.map(f=>f.id),Array.from({length:29},(_,i)=>i+1));
+  for (const width of [831,832]) for (const panel of [false,true]) {
+    await open(width,900,panel);
+    for (const expanded of [false,true]) {
+      await evaluate(`document.querySelectorAll('details').forEach(el=>el.open=${expanded})`);
+      const result=await measure(panel);
+      const failed=Object.entries(result.checks).filter(([,ok])=>ok!==true).map(([id])=>id);
+      assert.deepEqual(failed,[],`Breakpoint ${width} panel=${panel} expanded=${expanded}: ${failed}`);
+      assert.equal(result.stacked,width===831);
+      report.dashboard.breakpoints.push({width,panel,expanded,result});
+    }
+  }
   for (const [width,height] of [[1440,900],[1024,768],[820,1180],[768,1024],[320,780],[390,844]]) {
-    console.log(`Rendering ${width}×${height}`);
-    await open(width,height);
+    const shell=await dashboard(width,height,false);
+    const panel=await dashboard(width,height,true);
+    report.dashboard.surfaces.push(shell,panel);
+    await open(width,height,true);
     assert(await evaluate(`document.documentElement.lang==='en' &&
       document.querySelector('header mark').innerText.includes('Simulation') &&
       /autonomous/i.test(document.querySelector('header').textContent) &&
@@ -231,9 +394,7 @@ try {
       document.querySelector('.motifs').getBoundingClientRect().width===innerWidth &&
       ['case','run','export'].every(id=>document.getElementById(id).offsetWidth>=44)`),
       'Simulation label, objectives, controls or background missing');
-    const captureResult = await capture(width);
-    const contrastResult = await contrast(width,captureResult.height);
-    const {tabs,focused} = await keyboard(width,height);
+    const {shot:captureResult,normal:contrastResult,keys:{tabs,focused}}=panel;
     assert(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches &&
       document.getAnimations().length===0 &&
       [...document.querySelectorAll('a,summary,select,button')].every(el=>

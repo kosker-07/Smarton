@@ -85,13 +85,15 @@ async function focus(selector) {
       parseFloat(style.outlineWidth)>=3 && r.left>=6 && r.right<=innerWidth-6 &&
       r.top<innerHeight && r.bottom>0 && style.transitionDuration==='0s';
   })()`), `focus: ${selector}`);
+  if (selector==='.skip' || selector==='.primary') await contrast(selector);
 }
 
 // Measure foreground against actual composited glass, with glyphs temporarily transparent.
-async function contrast() {
+async function contrast(selector='body') {
   const boxes = await evaluate(`(() => {
     const boxes=[];
-    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    const root=document.querySelector('${selector}');
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
     while(walker.nextNode()) {
       const n=walker.currentNode;
       if(!n.textContent.trim()) continue;
@@ -101,7 +103,7 @@ async function contrast() {
         boxes.push([r.x,Math.max(0,r.y),r.right,Math.min(innerHeight,r.bottom),color]);
     }
     document.body.style.webkitTextFillColor='transparent';
-    for (const el of document.querySelectorAll('nav a,main *')) {
+    for (const el of document.querySelectorAll('.skip,header *,nav a,main *')) {
       if (getComputedStyle(el).webkitTextFillColor !== 'rgba(0, 0, 0, 0)')
         throw Error('Background sample still contains text: '+el.tagName);
     }
@@ -129,7 +131,7 @@ async function contrast() {
     document.body.style.removeProperty('-webkit-text-fill-color');
     return min;
   })()`);
-  console.log('text rectangles', boxes.length, 'minimum contrast', ratio);
+  console.log(selector,'text rectangles', boxes.length, 'minimum contrast', ratio);
   assert(boxes.length && Number.isFinite(ratio) && ratio>=4.5);
   return boxes.length;
 }
@@ -252,5 +254,6 @@ try {
 } finally {
   chrome.kill();
   await closed;
-  rmSync(profile,{recursive:true,force:true});
+  // Chromium helpers can finish a profile write just after the parent exits.
+  rmSync(profile,{recursive:true,force:true,maxRetries:4});
 }
