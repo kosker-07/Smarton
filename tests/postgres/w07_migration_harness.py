@@ -16,6 +16,7 @@ def main():
     pg.ROLES.update({r:"synthetic_"+r for r in ("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
     pg.ROLES.update(oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
     pg.ROLES.update({r:"synthetic_"+r for r in ("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,actual,expected):

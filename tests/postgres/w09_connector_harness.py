@@ -17,6 +17,7 @@ def main():
     pg.ROLES.update({r:"synthetic_"+r for r in ("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
     pg.ROLES.update(oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
     pg.ROLES.update({r:"synthetic_"+r for r in ("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -36,7 +37,7 @@ def main():
         ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     pg.seed()
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_006",migrate(conn,expected_database=pg.DB)["applied"],["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine"])
+        expect("upgrade_only_006",migrate(conn,expected_database=pg.DB)["applied"],["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority"])
         expect("ledger_005_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:4],ledger)
     with db("snapshot_owner") as conn:
         expect("idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])

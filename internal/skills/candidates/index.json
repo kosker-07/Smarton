@@ -55,7 +55,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-competitor-profiling",
@@ -90,6 +92,10 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
+      ],
+      "role_envelope_sha256": "e1db9917571e6bc312e05cd02a44ff1c329bbcae1682def73aa69392ec136853",
+      "optional_input_kinds": [
+        "prior_competitor_profile"
       ]
     },
     {
@@ -124,7 +130,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "d8d492684333b4df3c2b14c4e45ca4c5d0c0146dbd5a66cacb3786158b78df3c",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-social",
@@ -162,6 +170,11 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
+      ],
+      "role_envelope_sha256": "846a934e070b736ecd245e141d7116bfb8fe00cbb6eeb9fd2cedd2ed4e575cc2",
+      "optional_input_kinds": [
+        "A04_approved_image_artifact",
+        "A05_approved_video_artifact"
       ]
     },
     {
@@ -198,7 +211,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "8a0e2219bb3e978f881dfb74573f72904498564a463b3ff9050e08312ac6cee6",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-video",
@@ -234,7 +249,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "28ee855ea248189d14417c46c983891b4c26a23528247e091cf71ff20be0ee25",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-copywriting",
@@ -272,7 +289,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "43310b068e50b61760ef2e637f94df06dd3285b7fda382f82dd8c7567a6a624c",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-seo-audit",
@@ -305,6 +324,10 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
+      ],
+      "role_envelope_sha256": "b7274628a81a59a7d4b499880f0660a65e77c1260b82aa616445e229215bea40",
+      "optional_input_kinds": [
+        "authorized_aggregate_search_evidence"
       ]
     },
     {
@@ -339,7 +362,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "47a6874adb84a5d42b42a1379ce131fdb290ece8c636b2309be777275b726053",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-ai-seo",
@@ -373,7 +398,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "0f4ca7c3a72eb766c8167007a7613aa79e11f4b25284be641cc2df0e6f466349",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-referrals",
@@ -406,7 +433,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "36543932e6eb50a16c8faf868f8d0fc39b5779ca99b99553fdcbc677b5171658",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-ads",
@@ -443,6 +472,10 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
+      ],
+      "role_envelope_sha256": "8e474ed771dcb40c58fd5dbff6aca92df16e753096fe491cf920bfd66e4bc242",
+      "optional_input_kinds": [
+        "owner_approved_cap_if_any"
       ]
     },
     {
@@ -476,7 +509,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "674163d532e85d8d61214a15a68d884cdbf8d0293e193571e08f1f3b268654e7",
+      "optional_input_kinds": []
     },
     {
       "skill": "marketing-attribution",
@@ -513,6 +548,10 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
+      ],
+      "role_envelope_sha256": "3005fec3f095017f181c6c244e1e560ecd14ffb12d923114478706600a9709da",
+      "optional_input_kinds": [
+        "reconciled_refunds_costs_if_available"
       ]
     },
     {
@@ -549,7 +588,9 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
-      ]
+      ],
+      "role_envelope_sha256": "ce0d8ce9f5d2fe81658804841b18348b920227a9c5ef290122373501d1a3d169",
+      "optional_input_kinds": []
     },
     {
       "skill": "agentkits-brand-voice-guardian",
@@ -595,6 +636,10 @@
         "independent_skill_review",
         "dependency_and_rights_clearance",
         "approved_runtime_integration"
+      ],
+      "role_envelope_sha256": "25f651c56ce3108d2d634629b200fccc1632ed73659e979ddbd99a12940e515e",
+      "optional_input_kinds": [
+        "cost_reservation_if_applicable"
       ]
     }
   ]

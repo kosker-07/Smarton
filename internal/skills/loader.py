@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 import re
 from types import MappingProxyType
+from .role_envelope import RoleEnvelope, verify_envelope
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", re.ASCII)
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -96,6 +97,7 @@ class LoadedContract:
     allowed_proposals: frozenset
     dependency_digests: tuple
     reviewer: str
+    envelope: RoleEnvelope | None = None
 
 class ReviewedSkillLoader:
     """A loaded declaration is data, never code or a tool authorization.
@@ -111,14 +113,16 @@ class ReviewedSkillLoader:
             raise ContractDenied("configuration")
         self._audit=audit;self._manifest=expected_sha256
         m=checked_json(manifest);_fields(m,("schema","skills"))
-        if type(m["schema"]) is not int or m["schema"]!=1 or type(m["skills"]) is not list or not 1<=len(m["skills"])<=64:
+        if type(m["schema"]) is int and m["schema"]==1:raise ContractDenied("historical_manifest_not_runtime")
+        if type(m["schema"]) is not int or m["schema"]!=2 or type(m["skills"]) is not list or not 1<=len(m["skills"])<=64:
             raise ContractDenied("manifest_schema")
         entries={}
         for e in m["skills"]:
-            _fields(e,("skill","version","digest","roles","dependencies","review","source"))
+            _fields(e,("skill","version","digest","roles","dependencies","review","source","role_envelope_sha256"))
             if not _id(e["skill"]) or not _id(e["version"]) or not _hex(e["digest"]) or e["skill"] in entries:
                 raise ContractDenied("manifest_entry")
-            if not _set(e["roles"],lambda r:type(r) is str and r in _ROLES): raise ContractDenied("roles")
+            if len(_set(e["roles"],lambda r:type(r) is str and r in _ROLES))!=1: raise ContractDenied("roles")
+            if not _hex(e["role_envelope_sha256"]):raise ContractDenied("role_envelope")
             _fields(e["source"],("repository","commit","path","blob","license"))
             source=e["source"]
             if (type(source["repository"]) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",source["repository"])
@@ -142,7 +146,7 @@ class ReviewedSkillLoader:
                 seen.add(d["skill"])
             entries[e["skill"]]=e
         # Copy byte references only; never execute source or follow paths.
-        if len(content)>128 or any(not _hex(k) or type(v) is not bytes or not 0<len(v)<=_MAX_BYTES for k,v in content.items()):
+        if len(content)>192 or any(not _hex(k) or type(v) is not bytes or not 0<len(v)<=_MAX_BYTES for k,v in content.items()):
             raise ContractDenied("content_store")
         self._entries=entries;self._content=MappingProxyType(dict(content))
     def _bytes(self,key):
@@ -157,7 +161,7 @@ class ReviewedSkillLoader:
             return old
         entry=self._entries.get(skill)
         if entry is None: raise ContractDenied("dependency_missing")
-        trace.append({"skill":entry["skill"],"digest":entry["digest"],"reviewer":entry["review"]["reviewer"]})
+        trace.append({"skill":entry["skill"],"digest":entry["digest"],"reviewer":entry["review"]["reviewer"],"role_envelope_sha256":entry["role_envelope_sha256"]})
         if entry["digest"]!=expected or role not in entry["roles"]: raise ContractDenied("skill_scope")
         review=entry["review"]
         receipt=checked_json(self._bytes(review["receipt_sha256"]))
@@ -168,9 +172,10 @@ class ReviewedSkillLoader:
             raise ContractDenied("review_receipt")
         if receipt != {"skill":skill,"version":entry["version"],"digest":expected,
                        "source":entry["source"],"roles":entry["roles"],"dependencies":entry["dependencies"],
+                       "role_envelope_sha256":entry["role_envelope_sha256"],
                        "author":review["author"],"reviewer":review["reviewer"],"status":"CLEARED",
                        "checks":{"dependency_graph":True,"rights":True,"privacy":True,"injection":True,
-                                 "no_executables":True}}:
+                                 "no_executables":True,"role_envelope":True}}:
             raise ContractDenied("review_receipt")
         document=checked_json(self._bytes(expected));_fields(document,("schema","skill","version","steps","allowed_proposals"))
         if type(document["schema"]) is not int or document["schema"]!=1 or document["skill"]!=skill or document["version"]!=entry["version"]:
@@ -179,11 +184,16 @@ class ReviewedSkillLoader:
         proposals=_set(document["allowed_proposals"],lambda x:type(x) is str and x in _ACTIONS)
         if not proposals <= _ROLE_ACTIONS.get(role,frozenset()): raise ContractDenied("role_proposal_scope")
         if not set(document["steps"]) <= _ROLE_STEPS.get(role,frozenset()): raise ContractDenied("role_step_scope")
+        try:
+            envelope=verify_envelope(checked_json(self._bytes(entry["role_envelope_sha256"])),
+                entry["role_envelope_sha256"],role,skill,entry["version"],expected)
+        except (ValueError,KeyError,TypeError):
+            raise ContractDenied("role_envelope") from None
         next_seen=seen|{skill}
         for d in entry["dependencies"]:
             self._check_entry(d["skill"],role,d["digest"],next_seen,done,trace)
         loaded=LoadedContract(skill,entry["version"],expected,role,tuple(document["steps"]),proposals,
-                              tuple(d["digest"] for d in entry["dependencies"]),review["reviewer"])
+                              tuple(d["digest"] for d in entry["dependencies"]),review["reviewer"],envelope)
         done[skill]=loaded
         return loaded
     def load(self,role,skill,version,digest):

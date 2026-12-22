@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from internal.skills.loader import ReviewedSkillLoader,ContractDenied,LoadedContract
 from internal.skills.model_output import OutputPolicy,Usage,normalize_reply,reply_schema
+from internal.skills.role_envelope import envelope_document,ArtifactInput,RoleJob,Handoff
 
 def raw(doc): return json.dumps(doc,sort_keys=True,separators=(",",":")).encode()
 def pin(data): return sha256(data).hexdigest()
@@ -24,16 +25,41 @@ class Harness:
         self.content[e["digest"]]=document
         self.receipt(e);self.entries.append(e);return e
     def receipt(self,e):
-        receipt={k:e[k] for k in ("skill","version","digest","roles","dependencies","source")}
+        envelope=raw(envelope_document(e["roles"][0],e["skill"],e["version"],e["digest"]))
+        e["role_envelope_sha256"]=pin(envelope);self.content[pin(envelope)]=envelope
+        receipt={k:e[k] for k in ("skill","version","digest","roles","dependencies","source","role_envelope_sha256")}
         receipt.update(author=e["review"]["author"],reviewer=e["review"]["reviewer"],status="CLEARED",
-                       checks={"dependency_graph":True,"rights":True,"privacy":True,"injection":True,"no_executables":True})
+                       checks={"dependency_graph":True,"rights":True,"privacy":True,"injection":True,"no_executables":True,"role_envelope":True})
         blob=raw(receipt);e["review"]["receipt_sha256"]=pin(blob);self.content[pin(blob)]=blob
     def loader(self,*,audit=None):
-        manifest=raw({"schema":1,"skills":self.entries})
+        manifest=raw({"schema":2,"skills":self.entries})
         return ReviewedSkillLoader(manifest,expected_sha256=pin(manifest),content=self.content,
                                   audit=audit or (lambda r:self.audit.append(r) is None))
     def load(self,e,role="GM"):
         return self.loader().load(role,e["skill"],e["version"],e["digest"])
+
+def fixture_policy(contract, *, next_task=False):
+    """Synthetic typed refs only; no real evidence or clearance."""
+    inputs=[]
+    target=None
+    for kind,provenance,role,required in contract.envelope.inputs:
+        if contract.role=="A03" and kind in {"A04_approved_image_artifact","A05_approved_video_artifact"}:
+            continue # narrower gate withholds optional media
+        digest=pin(kind.encode())
+        extras={}
+        if kind=="immutable_artifact_version":role="A06"
+        if provenance in ("AGENT_ARTIFACT","IMMUTABLE_ARTIFACT"):extras["producer_id"]="fixture-producer-"+role
+        if kind=="exact_test_evidence":extras["target_sha256"]=pin(b"immutable_artifact_version")
+        if provenance=="INDEPENDENT_VERDICT":
+            verdict_target={"A03":"A06_fact_checked_copy","A11":"GM_strategy"}[contract.role]
+            extras=dict(target_sha256=pin(verdict_target.encode()),reviewer_id="fixture-reviewer",producer_id="fixture-producer-"+{"A03":"A06","A11":"GM"}[contract.role],verdict="PASS")
+        elif target is None:
+            target=digest
+        inputs.append(ArtifactInput(kind,"fixture-tenant",kind,digest,provenance,role,True,**extras))
+    handoffs=(Handoff("copy-next","A06"),) if next_task else ()
+    job=RoleJob("fixture-tenant",tuple(inputs),handoffs,"fixture-actor-"+contract.role)
+    return OutputPolicy(contract,frozenset(x.id for x in inputs),frozenset(x.digest for x in inputs),
+                        frozenset(x.id for x in handoffs),frozenset({"gpt-primary","gpt-fallback","gpt-repair"}),job)
 
 class LoaderTest(unittest.TestCase):
     def test_verified_dependencies_and_audit_ack(self):
@@ -94,10 +120,10 @@ class LoaderTest(unittest.TestCase):
 
 class ModelTest(unittest.TestCase):
     def setUp(self):
-        h=Harness();self.contract=h.load(h.add("root"));self.artifact="a"*64
-        self.policy=OutputPolicy(self.contract,frozenset({"ev-17"}),frozenset({self.artifact}),
-                                 frozenset({"copy-next"}),frozenset({"gpt-primary","gpt-fallback","gpt-repair"}))
-        self.reply={"result_schema_version":1,"status":"DRAFT","evidence_ids":["ev-17"],
+        h=Harness();self.contract=h.load(h.add("root"))
+        self.policy=fixture_policy(self.contract,next_task=True)
+        self.artifact=self.policy.job.inputs[0].digest
+        self.reply={"result_schema_version":1,"status":"DRAFT","evidence_ids":sorted(self.policy.evidence_ids),
           "proposed_actions":[{"action":"draft_strategy","artifact_hash":self.artifact}],
           "artifact_hashes":[self.artifact],"confidence":.7,"blockers":[],"next_task_proposals":["copy-next"]}
     def normalize(self,d=None,**kwargs):
