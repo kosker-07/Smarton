@@ -1,0 +1,36 @@
+name: SMARTon signed OIDC identity boundary
+on:
+  pull_request:
+    branches: [main, 'recovery/**']
+    paths:
+      - 'internal/auth/oidc_identity.py'
+      - 'internal/auth/session.py'
+      - 'tests/identity/**'
+      - '.github/workflows/smarton-customer-oidc.yml'
+permissions: {}
+jobs:
+  verifier:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Install disposable distribution crypto libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-jwt python3-cryptography
+          /usr/bin/python3 -c 'import jwt, cryptography; print(jwt.__version__, cryptography.__version__)'
+      - name: Signed identity and negative tests
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -B -m unittest discover -s tests/identity -v
