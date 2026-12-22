@@ -18,6 +18,65 @@ def cases():
 
 
 class MockMetricTests(unittest.TestCase):
+    def test_t18_channel_returns_count_each_row_once(self):
+        for route in ('direct', 'dispatch'):
+            events = []
+            sources = []
+            with measure_entries(events=events) as counts:
+                for fixture, grant, row, metric in cases():
+                    sources.append(grant.source)
+                    if route == 'direct':
+                        result = fixture.read(grant)
+                    else:
+                        request = dict(action='read', source=grant.source, metric=metric)
+                        result = fixture.dispatch(request, origin='orchestrator', grant=grant)
+                    self.assertEqual(result['data'], row)
+            self.assertEqual(counts['read'], 5)
+            self.assertEqual([e['source'] for e in events if e.get('rows')], sources)
+            self.assertEqual(sum(e.get('rows', 0) for e in events), 5)
+            for source in sources:
+                steps = [(e['method'], e['phase'], e['depth']) for e in events
+                         if e['source'] == source]
+                expected = [('read', 'enter', 0), ('read', 'return', 0)]
+                if route == 'dispatch':
+                    expected = [('dispatch', 'enter', 0), ('read', 'enter', 1),
+                                ('read', 'return', 1), ('dispatch', 'return', 0)]
+                self.assertEqual(steps, expected)
+
+    def test_t35_channel_clock_distinguishes_expiry_and_revocation(self):
+        fixture, grant, row, metric = next(cases())
+        request = dict(action='read', source=grant.source, metric=metric)
+        events = []
+
+        def delayed():
+            fixture.advance(60)
+            return row
+
+        with measure_entries(events=events):
+            with patch.object(fixture, '_sample', side_effect=delayed):
+                fixture.dispatch(request, origin='orchestrator', grant=grant)
+            fixture.revoke()
+            fixture.read(grant)
+        self.assertEqual([e['clock'] for e in events], [0, 0, 60, 60, 60, 60])
+        self.assertEqual([(e['reason'], e['rows']) for e in events if e['phase'] == 'return'],
+                         [('EXPIRED', 0), ('EXPIRED', 0), ('REVOKED', 0)])
+
+    def test_t17_trace_omits_untrusted_fields_and_adapter_errors(self):
+        fixture, grant, _, metric = next(cases())
+        request = dict(action='read', source=grant.source, metric=metric)
+        events = []
+        with measure_entries(events=events):
+            MockMetrics('unlisted').dispatch(request)
+            with patch.object(fixture, '_sample', side_effect=OSError('raw detail')):
+                fixture.dispatch(request, origin='orchestrator', grant=grant)
+            fixture.read(grant)
+        self.assertIsNone(events[0]['source'])
+        self.assertEqual(events[4]['phase'], 'error')
+        self.assertEqual(events[5]['reason'], 'ADAPTER_UNAVAILABLE')
+        self.assertEqual(events[-1]['rows'], 1)
+        for value in ('unlisted', 'raw detail', metric, grant.tenant, grant.resource):
+            self.assertNotIn(value, json.dumps(events))
+
     def test_t18_entry_counts_distinguish_direct_reads_and_broker_denials(self):
         with measure_entries() as direct:
             for fixture, grant, _, _ in cases():

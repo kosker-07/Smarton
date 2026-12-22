@@ -18,7 +18,7 @@ import app
 import engine
 from internal.auth.snapshots import Grant, Membership, Principal, Snapshot, SnapshotAPI
 from internal.connectors.mock_metrics import MockMetrics, measure_entries
-from review.offline.w05 import check_boundaries, check_isolation
+from review.offline.w05 import check_delivery, check_isolation
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/offline/d12"))
@@ -149,48 +149,56 @@ class Integration(unittest.TestCase):
         summary = "/v1/snapshots/özet/versions/"
         price = "/v1/snapshots/price-cents/versions/"
         requests, inventory, stops = [], [], []
-        original_dispatch, original_read = MockMetrics.dispatch, MockMetrics.read
+        original_dispatch = MockMetrics.dispatch
         original_metrics, original_handle = engine.read_metrics, api.handle
 
         def observe(name, principal=user, path=summary+"1", method="GET", expected=first, **fields):
-            events, responses = [], []
-            inside = False
+            timeline, attempts, responses = [], [], []
 
             def capture(*args, **kwargs):
                 response = original_handle(*args, **kwargs)
                 responses.append(response)
                 return response
 
-            def dispatch(*args, **kwargs):
-                nonlocal inside
-                events.append("dispatch")
-                inside = True
-                try:
-                    return original_dispatch(*args, **kwargs)
-                finally:
-                    inside = False
+            def dispatch(adapter, *args, **kwargs):
+                initial = counts.copy()
+                index = len(timeline)
+                result = original_dispatch(adapter, *args, **kwargs)
+                start, end = timeline[index], timeline[-1]
+                attempts.append([adapter.source, counts["dispatch"] - initial["dispatch"],
+                                 counts["read"] - initial["read"], start["clock"], end["clock"],
+                                 result["status"], result.get("reason"), 0])
+                return result
 
-            def read(*args, **kwargs):
-                events.append("nested_read" if inside else "direct_read")
-                return original_read(*args, **kwargs)
+            class ObservedRows(list):
+                def append(self, row):
+                    super().append(row)
+                    if row["key"] != attempts[-1][0]:
+                        raise AssertionError("Row did not follow its own dispatch")
+                    attempts[-1][-1] += 1
+                    timeline.append(["row", row["key"]])
 
             def metrics(case):
-                events.append("read_metrics")
-                rows, decision = original_metrics(case)
-                events.extend("row" for _ in rows)
-                return rows, decision
+                timeline.append(["read_metrics", None])
+                return original_metrics(case, row_factory=ObservedRows)
 
-            with (measure_entries() as counts, patch.object(api, "handle", capture),
+            with (measure_entries(events=timeline) as counts, patch.object(api, "handle", capture),
                   patch.object(engine, "read_metrics", metrics),
-                  patch.object(MockMetrics, "dispatch", dispatch),
-                  patch.object(MockMetrics, "read", read)):
+                  patch.object(MockMetrics, "dispatch", dispatch)):
                 result = engine.preview_snapshot("organic", api, principal, method, path,
                                                  expected, **fields)
             self.assertEqual(len(responses), 1)
             response = responses[0]
             self.assertEqual(response.headers, {"Cache-Control": "no-store"})
-            self.assertEqual(counts, {"dispatch": events.count("dispatch"),
-                                     "read": events.count("direct_read") + events.count("nested_read")})
+            events = []
+            for item in timeline:
+                if isinstance(item, list):
+                    events.append(item)
+                elif item["method"] == "dispatch" and item["phase"] == "enter":
+                    events.append(["dispatch", item["source"]])
+                elif item["method"] == "read" and item["phase"] == "return" and item["status"] == "OK":
+                    events.append(["nested_read" if item["depth"] else "direct_read", item["source"]])
+            observation = [events.count(["read_metrics", None]), counts, attempts]
             if response.status != 200:
                 self.assertEqual(result["decisions"], {"access": "DENY"})
                 self.assertEqual(result["status"], "BLOCKED")
@@ -198,7 +206,7 @@ class Integration(unittest.TestCase):
             else:
                 self.assertEqual(result["status"], "DRY_RUN_READY")
             requests.append([name, sha, response.status, path, clock, response.body,
-                             result["decisions"]["access"], events])
+                             result["decisions"]["access"], observation, events])
 
         for clock in (199, 200, 201):
             observe(f"price_{clock}", path=price+"1")
@@ -232,6 +240,7 @@ class Integration(unittest.TestCase):
         observe("valid_again", path=price+"2", expected=second)
         data = normalize(map(json.dumps, requests), sha, "dispatch")
         check_isolation(data["records"], sha, inventory)
-        check_boundaries(data["records"], sha, data["counters"], route="dispatch")
+        check_delivery(data["records"], sha, data["counters"], data["rows"], route="dispatch",
+                       channels=list(engine.SAMPLES), observations=data["observations"])
         self.assertEqual(len(stops), 16)
         evidence("T18-T34", dict(requests=requests, inventory=inventory, stopped=stops))

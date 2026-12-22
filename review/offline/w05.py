@@ -89,6 +89,38 @@ def check_boundaries(records, head, counters, *, route):
             raise ValueError(case)
 
 
+def check_delivery(records, head, counters, rows, *, route, channels, observations):
+    """Cross-check D12 summaries against the synchronous five-channel fixture.
+
+    Pin ordered channels and route from source. Retain (case, SHA, events)
+    before normalization, with [event, channel] pairs and null for the entry.
+    A row means a successful append, not merely a connector return.
+    """
+    check_boundaries(records, head, counters, route=route)
+    if (not isinstance(channels, (list, tuple)) or len(channels) != 5
+            or not all(isinstance(key, str) and key for key in channels)
+            or len(set(channels)) != 5):
+        raise ValueError('five distinct pinned channels required')
+    success = [['read_metrics', None]]
+    for key in channels:
+        if route == 'dispatch':
+            success.extend([['dispatch', key], ['nested_read', key]])
+        else:
+            success.append(['direct_read', key])
+        success.append(['row', key])
+
+    for request, counter, summary, raw in zip(records, counters, rows, observations, strict=True):
+        case, _, status, calls, *_ = request
+        name, sha, count = summary
+        observed, source, events = raw
+        expected = len(channels) if status == 200 else 0
+        if (name != case or observed != case or sha != head or source != head
+                or type(count) is not int or count != expected or calls != expected
+                or counter[-1] != (expected if route == 'dispatch' else 0)
+                or events != (success if status == 200 else [])):
+            raise ValueError(f'{case}: inconsistent channel delivery')
+
+
 def check_replay(records, head):
     """D04 replay: case, SHA, HTTP, calls, request path, clock, body, pilot access.
 

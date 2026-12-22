@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
 
 
 # Source -> resource kind, only allowed metric, sample count.
@@ -30,20 +31,49 @@ _entries = ContextVar('mock_metric_entries', default=None)
 
 
 @contextmanager
-def measure_entries():
-    """Wrap one synchronous pilot request, including stops before fixture creation."""
+def measure_entries(*, events=None):
+    """Wrap one synchronous request. Supply a fresh list for ordered boundary events.
+
+    Rows count only outer connector returns, before any pilot batching or discard.
+    """
     counts = {'dispatch': 0, 'read': 0}
-    previous = _entries.set(counts)
+    previous = _entries.set((counts, events, 0))
     try:
         yield counts
     finally:
         _entries.reset(previous)
 
 
-def _entered(method):
-    counts = _entries.get()
-    if counts is not None:
-        counts[method] += 1
+def _measured(method):
+    name = method.__name__
+
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        measurement = _entries.get()
+        if measurement is None:
+            return method(self, *args, **kwargs)
+        counts, events, depth = measurement
+        counts[name] += 1
+        if events is None:
+            return method(self, *args, **kwargs)
+
+        source = self.source if type(self.source) is str and self.source in SAMPLES else None
+        boundary = dict(source=source, method=name, depth=depth)
+        events.append(dict(boundary, phase='enter', clock=self._elapsed))
+        previous = _entries.set((counts, events, depth + 1))
+        try:
+            result = method(self, *args, **kwargs)
+        except Exception:
+            events.append(dict(boundary, phase='error', clock=self._elapsed, rows=0))
+            raise
+        finally:
+            _entries.reset(previous)
+        events.append(dict(boundary, phase='return', clock=self._elapsed,
+                           status=result['status'], reason=result.get('reason'),
+                           rows=int(depth == 0 and result['data'] is not None)))
+        return result
+
+    return call
 
 
 def blocked(reason):
@@ -75,9 +105,9 @@ class MockMetrics:
             return 'EXPIRED'
         return None
 
+    @_measured
     def dispatch(self, request, *, origin=None, grant=None):
         """Synthetic broker. The harness supplies origin and grant outside the payload."""
-        _entered('dispatch')
         if origin != 'orchestrator':
             result = blocked('UNTRUSTED_ORIGIN')
         elif (type(request) is not dict or set(request) != {'action', 'source', 'metric'}
@@ -104,8 +134,8 @@ class MockMetrics:
         return {'source': self.source, 'scope': scope, 'day': '2026-12-19',
                 'asOf': '2026-12-20T06:00:00Z', metric: count}
 
+    @_measured
     def read(self, grant=None, *, action='read'):
-        _entered('read')
         if action != 'read':
             return blocked('WRITE_DENIED')
         if not isinstance(grant, MockGrant):

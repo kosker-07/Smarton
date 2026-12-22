@@ -1,7 +1,8 @@
 """Synthetic observer controls only; no pilot code or captured measurements."""
 import unittest
 
-from review.offline.w05 import check_boundaries, check_isolation, check_metrics, check_replay
+from review.offline.w05 import (check_boundaries, check_delivery, check_isolation,
+                                check_metrics, check_replay)
 
 
 class MetricsControls(unittest.TestCase):
@@ -38,6 +39,92 @@ class MetricsControls(unittest.TestCase):
     def counters(self):
         return [[case, sha, int(status == 200), calls, 0, calls]
                 for case, sha, status, calls, *_ in self.trace]
+
+    def delivery(self, route='dispatch'):
+        self.channels = list('abcde')
+        self.counts = self.counters()
+        self.rows, self.raw = [], []
+        for counter in self.counts:
+            case, sha, entries, calls, *_ = counter
+            events = []
+            if entries:
+                events.append(['read_metrics', None])
+                if route == 'direct':
+                    counter[3:] = [0, calls, 0]
+                for key in self.channels:
+                    steps = ('direct_read', 'row') if route == 'direct' else (
+                        'dispatch', 'nested_read', 'row')
+                    events.extend([step, key] for step in steps)
+            self.raw.append([case, sha, events])
+            self.rows.append([case, sha, calls])
+
+    def verify_delivery(self, route='dispatch'):
+        check_delivery(self.trace, self.head, self.counts, self.rows, route=route,
+                       channels=self.channels, observations=self.raw)
+
+    def test_row_before_read_preserves_totals(self):
+        for route in ('direct', 'dispatch'):
+            self.delivery(route)
+            self.verify_delivery(route)
+            for case, _, events in (self.raw[0], self.raw[-1]):
+                for i, (step, channel) in enumerate(events):
+                    if step != 'row':
+                        continue
+                    with self.subTest(route=route, case=case, channel=channel):
+                        events[i-1], events[i] = events[i], events[i-1]
+                        with self.assertRaises(ValueError):
+                            self.verify_delivery(route)
+                        events[i-1], events[i] = events[i], events[i-1]
+
+    def test_delayed_first_append_in_normalized_trace(self):
+        # D12 permits ordered batches. The mirrored loop appends before
+        # starting the next read, even if the five totals still agree.
+        for route in ('direct', 'dispatch'):
+            for index in (0, -1):
+                self.delivery(route)
+                result = dict(records=self.trace, counters=self.counts,
+                              rows=self.rows, observations=self.raw)
+                case, _, events = self.raw[index]
+                with self.subTest(route=route, case=case):
+                    check_delivery(head=self.head, route=route, channels=self.channels, **result)
+                    first = events.pop(events.index(['row', 'a']))
+                    events.insert(events.index(['row', 'b']), first)
+                    with self.assertRaisesRegex(ValueError, f'{case}: inconsistent channel delivery'):
+                        check_delivery(head=self.head, route=route, channels=self.channels, **result)
+
+    def test_duplicate_channel_hides_missing_delivery(self):
+        self.delivery()
+        self.raw[0][2][-1] = ['row', 'a']
+        with self.assertRaises(ValueError):
+            self.verify_delivery()
+
+    def test_duplicate_whole_attempt_preserves_read_and_row_totals(self):
+        for route, width in [('direct', 2), ('dispatch', 3)]:
+            for index in (0, -1):
+                self.delivery(route)
+                case, _, events = self.raw[index]
+                with self.subTest(route=route, case=case):
+                    events[-width:] = events[1:1 + width]
+                    with self.assertRaises(ValueError):
+                        self.verify_delivery(route)
+
+    def test_dispatch_denied_before_read_cannot_deliver_five(self):
+        self.delivery()
+        self.counts[-1][-1] = 4
+        with self.assertRaises(ValueError):
+            self.verify_delivery()
+
+    def test_missing_stop_observation_is_not_zero(self):
+        self.delivery()
+        self.raw[1][2] = None
+        with self.assertRaises(ValueError):
+            self.verify_delivery()
+
+    def test_row_summary_bound_to_request(self):
+        self.delivery()
+        self.rows.reverse()
+        with self.assertRaises(ValueError):
+            self.verify_delivery()
 
     def test_dispatch_denial_and_nested_reads_count_once(self):
         counts = self.counters()

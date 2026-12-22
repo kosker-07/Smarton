@@ -1,4 +1,14 @@
 # SMARTon — current checkpoint
+
+## 22 December 2026 · Internal pilot
+
+The owner released internal engineering, public SMARTon PRs and isolated GitHub Actions checks. Live accounts, spending and deployment remain outside this pilot. Earlier pre-award instructions below are historical for internal work.
+
+- Manual workflow bootstrap: #2. [Plan check](https://github.com/kosker-07/Smarton/actions/runs/51008561396), [W02 #3](https://github.com/kosker-07/Smarton/actions/runs/51008835634) and [W03 #4 source checks](https://github.com/kosker-07/Smarton/actions/runs/51008835439) succeeded.
+- PR #5, `0bb0f81461049a56776c2e134a28117a1018f22b`: [both jobs passed](https://github.com/kosker-07/Smarton/actions/runs/51009870656). The scenario annotations capture seven HTTP outcomes, two allowed controls and sixteen stops in the isolation replay, and two restricted role decisions. The next revision records each channel's delivery at append time. Review the exact new head independently.
+- The separate shell browser checks passed at two widths. The first design check reported 30 findings. Keep T22 and W05 open until reviewed; no W04 product merge yet. See [PILOT.md](../PILOT.md) for the entry points.
+
+## Historical checkpoint
 Checkpoint ID: SM-CP-2026-12-18-01
 Status: **HOLD — project not awarded, payment and explicit kickoff not confirmed.**
 Purpose: resume from this exact state across conversations; inspect latest Git head and this file before taking action. No production implementation or provisioning authorized.

@@ -69,14 +69,15 @@ def preview(case):
 def preview_snapshot(case, api, principal, method, path, expected, **parameters):
     """Only the server selects the expected version and authoritative sample."""
     reply = api.handle(principal, method, path, **parameters)
-    authorized = (reply.status == 200 and principal.tenant == expected.tenant
+    authorized = (reply.status == 200 and isinstance(principal, Principal)
+                  and principal.tenant == expected.tenant
                   and reply.body == {"name": expected.name, "version": expected.version,
                                     "total": expected.total})
     return _evaluate(case, authorized)
 
 
-def read_metrics(case):
-    rows = []
+def read_metrics(case, *, row_factory=list):
+    rows = row_factory()
     for source, (scope, field, _) in SAMPLES.items():
         expiry = 0 if case == "expired" and source == "google_play_console" else 1800
         grant = MockGrant(source, TENANT, "primary", (f"{scope}:read:{field}",), 1, expiry)
