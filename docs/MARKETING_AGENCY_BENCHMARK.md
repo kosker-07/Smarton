@@ -17,7 +17,7 @@ Do not claim competitor feature absence where source does not establish it. Othe
 ## Proposed priorities (existing 15 roles, not extra headcount)
 | ID | Priority | Capability | Acceptance evidence |
 |---|---|---|---|
-| BM-01 | P0 | Brand brain: versioned approved assets, product facts, five campaign languages, source/date, approved and forbidden claims; English dashboard | Product fact fixtures, price/config provenance, correct localization, no unsupported school/educational guarantees |
+| BM-01 | P0 | Brand brain: versioned approved assets, product facts, five campaign languages, source/date, approved and forbidden claims; Turkish/English operational customer dashboard (owner decision 22 Dec) | Product fact fixtures, price/config provenance, correct localization, no unsupported school/educational guarantees |
 | BM-02 | P0 | Agency command center: manager assigns briefs, deadlines and agent dependencies; draft/review/approved/published states and audit logs | Idempotent jobs, timeout/retry, independent QA, permission denial, visible blocked status |
 | BM-03 | P0 | Connector registry: existing Apple Ads, app stores, GA4/Firebase and Instagram first; customer-owned auth and least privilege | Read-only connection tests, scope/revoke tests, freshness and capability status, no imaginary live data |
 | BM-04 | P0 | Marketing funnel: impressions/clicks, registrations, free task conversion where aggregate data authorized, paid subscriptions, renewals, CAC, ROAS and LTV where available | Source/date/currency, duplicate prevention, platform metric definitions, unknown not zero, no identifiable child data |

@@ -1,0 +1,146 @@
+import {chooseLocale,text,apiLabel} from "./locale.mjs";
+
+const VIEWS=["overview","strategy","agents","competitors","creative","connections","budget","reports","audit"];
+const ICONS={
+ overview:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+ strategy:"M4 18l5-5 4 4 7-11M14 6h6v6",
+ agents:"M4 20v-3a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v3M12 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
+ competitors:"M3 20h18M5 17V9M10 17V4M15 17v-6M20 17V7",
+ creative:"M4 5h16v14H4zM7 15l4-4 3 3 2-2 4 4",
+ connections:"M9 15l6-6M8 17l-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M16 7l2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0",
+ budget:"M3 6h18v12H3zM7 12h2m6 0h2M12 9v6",
+ reports:"M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8",
+ audit:"M12 3l8 3v6a9 9 0 0 1-8 9 9 9 0 0 1-8-9V6zM8 12l3 3 5-6"
+};
+const validString=(s,max=160)=>typeof s==="string"&&s.trim()&&s.length<=max;
+const safeObject=x=>x&&typeof x==="object"&&!Array.isArray(x);
+function el(tag,className,textValue){
+ const node=document.createElement(tag);
+ if(className)node.className=className;
+ if(textValue!==undefined)node.textContent=textValue;
+ return node;
+}
+function icon(view){
+ const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+ svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
+ const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d",ICONS[view]);path.setAttribute("stroke-linecap","round");path.setAttribute("stroke-linejoin","round");svg.append(path);return svg;
+}
+async function boundedResult(fn,ms=8000){
+ let timer;
+ try{return await Promise.race([Promise.resolve().then(fn).then(value=>({ok:true,value})),new Promise(resolve=>{timer=setTimeout(()=>resolve({ok:false}),ms)})]);}
+ catch{return {ok:false};}finally{clearTimeout(timer);}
+}
+async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
+const unknown=()=>({state:"UNAVAILABLE"});
+export function mountCustomerPanel(root,{client=null,session=null}={}){
+ if(!(root instanceof HTMLElement))throw new TypeError("panel root required");
+ if(typeof session?.getAccount!=="function"||typeof session?.getSessionToken!=="function"||typeof session?.subscribe!=="function")session=null;
+ let saved;
+ try{saved=localStorage.getItem("smarton-customer-locale")}catch{}
+ let locale=chooseLocale(saved||navigator.language);
+ let view="overview",generation=0,account=null,snapshot=null,health=unknown(),ready=unknown(),loading=false;
+ let disposed=false,unsubscribe=null,authBusy=false,logoutPending=false,logoutConfirmed=false;
+ const t=k=>text(locale,k), label=s=>apiLabel(locale,s);
+ root.replaceChildren();
+ const shell=el("div","shell"), skip=el("a","skip");skip.href="#customer-main";
+ const header=el("header","glass top"), brand=el("div","brandline"), logo=el("strong","wordmark","SMART");logo.append(el("span",null,"on"));const subtitle=el("small");brand.append(logo,subtitle);
+ const controls=el("div","controls"),lang=el("div","lang"),langButtons={};
+ lang.setAttribute("role","group");
+ for(const code of ["tr","en"]){const b=el("button",null,code.toUpperCase());b.type="button";b.addEventListener("click",()=>setLocale(code));langButtons[code]=b;lang.append(b)}
+ const refreshButton=el("button","action");refreshButton.type="button";refreshButton.addEventListener("click",refresh);
+ const authButton=el("button","action primary");authButton.type="button";authButton.addEventListener("click",async()=>{
+   const method=account?"signOut":"signIn";
+   if(loading||authBusy||logoutPending||typeof session?.[method]!=="function")return;
+   authBusy=true;generation++;loading=false;
+   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;}
+   render();
+   // Login/logout is initiated only by the customer. A trusted provider must
+   // confirm signout (or signal signedOut) before we read account state again.
+   const acknowledged=await bounded(()=>session[method]());
+   if(disposed)return;
+   if(method==="signOut"&&acknowledged===true)logoutConfirmed=true;
+   authBusy=false;render();
+   if(logoutPending)await verifyLogout();else await refresh();
+ });
+ controls.append(lang,refreshButton,authButton);header.append(brand,controls);
+ const layout=el("div","layout"),sidebar=el("nav","glass sidebar"),nav=el("div","nav-list"),navButtons={};
+ for(const name of VIEWS){const b=el("button","nav-button");b.type="button";const title=el("span");b.append(icon(name),title);b.addEventListener("click",()=>{view=name;renderContent()});navButtons[name]={b,title};nav.append(b)}
+ sidebar.append(nav);
+ const main=el("main");main.id="customer-main";main.tabIndex=-1;
+ const strip=el("dl","glass status-strip"),status={};
+ for(const name of ["service","readiness","connected_account"]){const wrap=el("div"),dt=el("dt"),dd=el("dd"),dot=el("span","state-dot"),value=el("span");dot.setAttribute("aria-hidden","true");dd.append(dot,value);wrap.append(dt,dd);strip.append(wrap);status[name]={dt,dd,value}}
+ strip.setAttribute("aria-live","polite");
+ const content=el("section","glass content");content.setAttribute("aria-labelledby","view-title");
+ const footer=el("footer");main.append(strip,content,footer);layout.append(sidebar,main);shell.append(skip,header,layout);root.append(shell);
+ function setLocale(code){
+   locale=chooseLocale(code);try{localStorage.setItem("smarton-customer-locale",locale)}catch{}
+   render();
+ }
+ function stateRow(name,state,value){const row=status[name];row.dt.textContent=t("panel."+name);row.dd.dataset.state=state;row.value.textContent=value}
+ function recordList(rows){const dl=el("dl");for(const [k,v] of rows){const div=el("div");div.append(el("dt",null,t(k)),el("dd",null,v));dl.append(div)}return dl}
+ function renderContent(){
+   for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
+   content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";
+   content.append(title,el("p","subline",t("panel.connection_notice")));
+   if(view!=="overview"){
+     const box=el("div","notice");box.setAttribute("role","status");box.append(el("h2",null,t("panel.section_unavailable")),el("p",null,t("panel.section_unavailable_hint")));content.append(box);return;
+   }
+   const grid=el("div","workspace"),acct=el("section","block"),evidence=el("section","block");
+   acct.append(el("h2",null,t("panel.account_details")));
+   acct.append(recordList([["panel.account_name",account?.name||t("data.no_value")],["panel.account_id",account?.id||t("data.no_value")]]));
+   evidence.append(el("h2",null,t("panel.snapshot_details")));
+   const found=snapshot?.state==="AVAILABLE"&&safeObject(snapshot.snapshot)&&validString(snapshot.snapshot.name,128)&&Number.isSafeInteger(snapshot.snapshot.version)&&snapshot.snapshot.version>0;
+   evidence.append(recordList([["panel.snapshot_name",found?snapshot.snapshot.name:t("data.no_value")],["panel.snapshot_version",found?String(snapshot.snapshot.version):t("data.no_value")]]));
+   evidence.append(el("p",null,t("panel.snapshot_unknown")));
+   grid.append(acct,evidence);content.append(grid);
+ }
+ function render(){
+   if(disposed)return;document.documentElement.lang=locale;
+   skip.textContent=t("panel.skip");subtitle.textContent=t("app.customer");lang.setAttribute("aria-label",t("language.label"));
+   for(const code of ["tr","en"]){langButtons[code].setAttribute("aria-pressed",String(locale===code));langButtons[code].setAttribute("aria-label",t("language."+code))}
+   refreshButton.textContent=t("action.refresh");refreshButton.disabled=loading||authBusy;main.setAttribute("aria-busy",String(loading));
+   authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||logoutPending||typeof session?.[account?"signOut":"signIn"]!=="function";
+   sidebar.setAttribute("aria-label",t("panel.navigation"));
+   for(const name of VIEWS)navButtons[name].title.textContent=t("nav."+name);
+   stateRow("service",loading?"LOADING":health.state,loading?t("state.loading"):label(health.state));
+   stateRow("readiness",loading?"LOADING":ready.state,loading?t("state.loading"):label(ready.state));
+   stateRow("connected_account",loading?"LOADING":account?"READY":"AUTH_REQUIRED",loading?t("state.loading"):logoutPending?t("panel.logout_pending"):account?.name||t("panel.unconnected"));
+   footer.textContent=t("panel.service_notice");renderContent();
+ }
+ async function verifyLogout(){
+   if(disposed||authBusy||!logoutPending||!logoutConfirmed)return;
+   const ticket=++generation;
+   const result=await boundedResult(()=>session?.getAccount());
+   if(disposed||!logoutPending||ticket!==generation)return;
+   // Only the provider's explicit account-absent resolution is confirmation.
+   // Timeout, rejection, malformed state and undefined must keep the gate.
+   if(!result.ok||result.value!==null){render();return;}
+   logoutPending=false;logoutConfirmed=false;await refresh();
+ }
+ async function refresh(){
+   if(disposed||authBusy)return;
+   if(logoutPending){await verifyLogout();return;}
+   const ticket=++generation;loading=true;account=null;snapshot=null;render();
+   const [h,r,a]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(()=>session?.getAccount())]);
+   if(disposed||ticket!==generation)return;
+   let nextAccount=null,nextSnapshot=null;
+   if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
+      nextAccount={name:a.displayName,id:a.displayId};
+      const ref=await bounded(()=>session?.getSnapshotReference());
+      if(disposed||ticket!==generation)return;
+      if(safeObject(ref)&&validString(ref.name,128)&&Number.isSafeInteger(ref.version)&&ref.version>0){
+        nextSnapshot=await bounded(()=>client?.snapshot(ref.name,ref.version));
+        if(disposed||ticket!==generation)return;
+      }
+   }
+   if(disposed||ticket!==generation||logoutPending)return;
+   // Commit a complete generation atomically; late prior-session reads cannot
+   // mutate state even when locale/navigation causes an unrelated rerender.
+   health=safeObject(h)&&typeof h.state==="string"?h:unknown();
+   ready=safeObject(r)&&typeof r.state==="string"?r:unknown();
+   account=nextAccount;snapshot=nextSnapshot;loading=false;render();
+ }
+ if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
+ render();void refresh();
+ return Object.freeze({refresh,destroy(){disposed=true;generation++;try{unsubscribe?.()}finally{root.replaceChildren();}}});
+}
