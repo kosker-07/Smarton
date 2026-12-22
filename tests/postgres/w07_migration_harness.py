@@ -10,6 +10,10 @@ from internal.db.migration_authority import migrate,MigrationBlocked,_PLAN
 
 def main():
     pg.ROLES.update(queue_runtime="synthetic_queue_runtime",queue_reviewer="synthetic_queue_reviewer",session_issuer="synthetic_session_issuer",session_resolver="synthetic_session_resolver",session_revoker="synthetic_session_revoker")
+    pg.ROLES.update(connector_reader="fixture_connector_reader",connector_seed="fixture_connector_seed",
+                    connector_revoker="fixture_connector_revoker",connector_audit="fixture_connector_audit",
+                    connector_audit_review="fixture_connector_audit_review")
+    pg.ROLES.update({r:"synthetic_"+r for r in ("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,actual,expected):

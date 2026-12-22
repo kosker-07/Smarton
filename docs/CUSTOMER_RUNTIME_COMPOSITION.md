@@ -61,3 +61,47 @@ regressions deliberately introduce direct membership/queue grant, reference,
 trigger, sibling-execute and insecure function-path privileges: readiness
 must become 503, then recover to 200 after restoration. This is runtime
 readiness, not a substitute for deploy-time full catalog fingerprint checks.
+
+
+## Next provisional integration: 006 plus signed identity and sweep
+
+Stacked on #21 9737db6eef6248edfe42e919a3ed37cc39a726c8; merges exact #20
+069baf3ebc88982933f87009d41e3056d50be219 (006 connector data), #22
+be5965cddc8466130814196db06b24c530573099 (bounded sweep), and #23
+7a5d5bd5a43f0f23510cdc140a46530be7200428 (signed OIDC verifier).
+Runtime now requires eight role factories including connector_reader and
+connector_audit. Broker readiness validates exact column ACL across canonical
+relations, FORCE RLS, and actual read query relation/column resolution without
+reading or writing business rows. Internal broker uses a freshly verified
+session; no new public route or provider action is exposed.
+The old computed-identity session issuance path at the runtime boundary is
+disabled. The new trusted completed callback requires an exact reviewed
+OIDCIdentityVerifier, explicit actual provider readiness, valid signed
+ID token, MFA and consumed nonce before creating a restricted DB session.
+No actual identity provider, state/PKCE code exchange, durable nonce store,
+browser credential transport or real IdP readiness callback is supplied.
+Synthetic CI uses a fixture RSA key and nonce consumption in memory, never
+a production grant. Readiness cannot report success without both an installed
+verifier and the separately trusted provider readiness callback. The PG/HTTP
+composition harness exercises canonical 006, signed fixture identity,
+nonce replay denial, verified session scoped aggregates, durable audit,
+revoked grants and connector permission drift. The W08 sweep harness now
+provisions required connector roles for canonical 006 while retaining old
+queue assertions. Production deployment and all external integrations remain
+unperformed.
+
+Later provisional source-only integrations: exact #24
+8419faaee161bd2386deb85d6141f4414b8e49ca (reviewed skill contracts; no
+teacher/model/provider activation) and #25 7bdf5a88f292ac5f328672d91acf6acff34ae046
+(007 budget authority; independent actual CI still pending). Composite
+fixture verifies canonical 006+007, signed session context to actual
+budget authority for zero-ad and stopped-operation denial, and no public
+budget route. It launches no budget or provider action. W08 sweep harness
+provisions 007 role additions while retaining original assertions.
+
+Connector readiness also rejects execute permission on any routine in the
+canonical schema for both connector roles. Actual disposable PG fixture
+temporarily grants session/routine EXECUTE to the connector reader and budget
+routine EXECUTE to the connector audit role; each must force /ready=503,
+revoke must restore 200. A real session revocation also denies the internal
+broker and produces no successful aggregate-disclosure audit.

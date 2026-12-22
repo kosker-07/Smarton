@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "review": "PENDING",
+  "activated": false,
+  "candidates": [
+    {
+      "skill": "marketing-marketing-plan",
+      "role": "GM",
+      "version": "w10-v1",
+      "candidate_sha256": "ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-marketing-plan/SKILL.md",
+        "blob": "ffdebaebf1d4b03bf53ffbce5fb9219318c21875",
+        "license": "SMARTon-original"
+      },
+      "review": "PENDING",
+      "activated": false
+    },
+    {
+      "skill": "marketing-copywriting",
+      "role": "A06",
+      "version": "w10-v1",
+      "candidate_sha256": "dbe0691666329f85137c0d88d4e9070145ce41cd5fd7267ab4114bfe723c5288",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/marketing-copywriting/SKILL.md",
+        "blob": "36afaba606bfdded0cb161756e35e8b055019112",
+        "license": "SMARTon-original"
+      },
+      "review": "PENDING",
+      "activated": false
+    },
+    {
+      "skill": "agentkits-brand-voice-guardian",
+      "role": "A15",
+      "version": "w10-v1",
+      "candidate_sha256": "b4dfbb48ec6b3ced0f96818c2b35c008830a96eddfac526f31da7c19186437d1",
+      "source": {
+        "repository": "kosker-07/Smarton",
+        "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+        "path": "prep/skill-library/skills/agentkits-brand-voice-guardian/SKILL.md",
+        "blob": "0c3fb455a0e4e6cd7224e75e6e37c138094c6791",
+        "license": "SMARTon-original"
+      },
+      "review": "PENDING",
+      "activated": false
+    }
+  ]
+}

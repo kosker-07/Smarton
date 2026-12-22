@@ -7,9 +7,18 @@ on:
       - 'internal/auth/**'
       - 'internal/contracts/**'
       - 'internal/queue/**'
+      - 'internal/connectors/**'
+      - 'internal/skills/**'
+      - 'internal/budget/**'
       - 'internal/db/**'
       - 'web/customer/**'
       - 'tests/runtime/**'
+      - 'tests/connectors/**'
+      - 'tests/queue/**'
+      - 'tests/migrations/**'
+      - 'tests/budget/**'
+      - 'tests/skills/**'
+      - 'tests/identity/**'
       - 'tests/postgres/**'
       - '.github/workflows/smarton-customer-runtime.yml'
 permissions: {}
@@ -45,14 +54,17 @@ jobs:
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           git checkout -q --detach FETCH_HEAD
-          python3 -B -m unittest discover -s tests/runtime -v
           python3 -B -m unittest discover -s tests/connectors -v
           python3 -B -m unittest discover -s tests/queue -v
           python3 -B -m unittest discover -s tests/migrations -v
+          python3 -B -m unittest discover -s tests/budget -v
+          python3 -B -m unittest discover -s tests/skills -v
       - name: Install disposable PostgreSQL test driver
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-psycopg
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          /usr/bin/python3 -B -m unittest discover -s tests/runtime -v
+          /usr/bin/python3 -B -m unittest discover -s tests/identity -v
       - name: Actual localhost HTTP and disposable PostgreSQL composition
         env:
           PGHOST: 127.0.0.1
