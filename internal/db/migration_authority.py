@@ -21,6 +21,8 @@ _PLAN = (
      "c49b2456de427ca61842fede15c2d0e7a494a4d94ce2f43786a30f46f5af8b06"),
     ("005_customer_session", "005_customer_session_up.sql",
      "48f00fc4d5523b964c1274593f4534a07d19f037a56dcc1d190425238a9abcc0"),
+    ("006_connector_aggregate","006_connector_aggregate_up.sql",
+     "76f421cf07ee1015fa951334fdfb341723bd94292f29644854125b90acc50a03"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -55,6 +57,8 @@ def _runtime_roles(conn, version):
     expected=("budget_fixture","queue_reviewer","queue_runtime","snapshot_reader","snapshot_revoke","snapshot_seed")
     if version >= "005":
         expected=tuple(sorted(expected+("session_issuer","session_resolver","session_revoker")))
+    if version >= "006":
+        expected=tuple(sorted(expected+("connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -106,6 +110,8 @@ def _catalog_fingerprint(conn, version=None):
 
 def _verify_schema(conn, version):
     required_tables=_REQUIRED | ({"customer_session"} if version >= "005" else set())
+    if version >= "006":
+        required_tables |= {"connector_grant","connector_aggregate","connector_audit"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -122,6 +128,9 @@ def _verify_schema(conn, version):
         required.update({("membership","session_member_read"),("queue_grant","session_grant_read"),
                          ("customer_session","session_insert_guard"),("customer_session","session_revoke_guard"),
                          ("customer_session","session_delete_guard")})
+    if version >= "006":
+        required.update({("connector_grant","connector_grant_insert"),("connector_grant","connector_grant_revoke"),
+                         ("membership","connector_membership_read"),("connector_aggregate","connector_aggregate_grant")})
     if set(policies)!=required:
         _blocked("policy_drift")
 

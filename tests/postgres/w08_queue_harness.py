@@ -12,6 +12,9 @@ from internal.queue.postgres import PostgresQueue,Lease
 
 def main():
     pg.ROLES.update(queue_runtime="synthetic_queue_runtime",queue_reviewer="synthetic_queue_reviewer",session_issuer="synthetic_session_issuer",session_resolver="synthetic_session_resolver",session_revoker="synthetic_session_revoker")
+    pg.ROLES.update(connector_reader="fixture_connector_reader",connector_seed="fixture_connector_seed",
+                    connector_revoker="fixture_connector_revoker",connector_audit="fixture_connector_audit",
+                    connector_audit_review="fixture_connector_audit_review")
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,actual,expected):
@@ -31,7 +34,7 @@ def main():
     with pg.connect("snapshot_owner",pg.ROLES["snapshot_owner"]) as conn:
         ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     with pg.connect("snapshot_owner",pg.ROLES["snapshot_owner"]) as conn:
-        expect("upgrade_only_004",migrate(conn,expected_database=pg.DB)["applied"],["004_snapshot_queue","005_customer_session"])
+        expect("upgrade_only_004",migrate(conn,expected_database=pg.DB)["applied"],["004_snapshot_queue","005_customer_session","006_connector_aggregate"])
     with pg.connect("snapshot_owner",pg.ROLES["snapshot_owner"]) as conn:
         expect("upgrade_preserves_ledger",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:2],ledger)
     with pg.connect("snapshot_owner",pg.ROLES["snapshot_owner"]) as conn:
