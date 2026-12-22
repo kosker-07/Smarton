@@ -13,15 +13,19 @@ CREATE TABLE snapshot_v1.customer_session (
 ALTER TABLE snapshot_v1.customer_session ENABLE ROW LEVEL SECURITY;
 ALTER TABLE snapshot_v1.customer_session FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_boundary ON snapshot_v1.customer_session TO snapshot_owner
- USING(tenant_id=nullif(current_setting('smarton.tenant',true),'')
-   OR encode(token_digest,'hex')=current_setting('smarton.session_digest',true))
- WITH CHECK(tenant_id=nullif(current_setting('smarton.tenant',true),''));
+ USING((session_user IN ('snapshot_owner','session_issuer','session_revoker')
+          AND tenant_id=nullif(current_setting('smarton.tenant',true),''))
+   OR (session_user='session_resolver' AND encode(token_digest,'hex')=current_setting('smarton.session_digest',true)))
+ WITH CHECK(session_user IN ('snapshot_owner','session_issuer','session_revoker')
+            AND tenant_id=nullif(current_setting('smarton.tenant',true),''));
 CREATE POLICY session_member_read ON snapshot_v1.membership FOR SELECT TO snapshot_owner
- USING(tenant_id=nullif(current_setting('smarton.tenant',true),'') OR EXISTS (
+ USING((session_user IN ('snapshot_owner','session_issuer','session_revoker')
+          AND tenant_id=nullif(current_setting('smarton.tenant',true),'')) OR
+      (session_user='session_resolver' AND EXISTS (
  SELECT 1 FROM snapshot_v1.customer_session s WHERE s.tenant_id=membership.tenant_id AND s.subject=membership.subject
- AND encode(s.token_digest,'hex')=current_setting('smarton.session_digest',true)));
+ AND encode(s.token_digest,'hex')=current_setting('smarton.session_digest',true))));
 CREATE POLICY session_grant_read ON snapshot_v1.queue_grant FOR SELECT TO snapshot_owner
- USING(EXISTS (SELECT 1 FROM snapshot_v1.customer_session s
+ USING(session_user='session_resolver' AND EXISTS (SELECT 1 FROM snapshot_v1.customer_session s
  WHERE s.tenant_id=queue_grant.tenant_id AND s.subject=queue_grant.subject
  AND encode(s.token_digest,'hex')=current_setting('smarton.session_digest',true)));
 CREATE POLICY session_insert_guard ON snapshot_v1.customer_session AS RESTRICTIVE FOR INSERT TO snapshot_owner
@@ -34,10 +38,15 @@ REVOKE ALL ON snapshot_v1.customer_session FROM PUBLIC;
 CREATE FUNCTION snapshot_v1.resolve_customer_session(d bytea)
  RETURNS TABLE(tenant text, subject text, mfa boolean, can_submit boolean)
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER
- SET search_path=pg_catalog,pg_temp SET smarton.tenant='' SET smarton.session_digest=''
+ SET search_path=pg_catalog,pg_temp
  AS $fn$
+ DECLARE previous_digest text;
  BEGIN
    IF session_user<>'session_resolver' OR d IS NULL OR octet_length(d)<>32 THEN RETURN; END IF;
+   -- PostgreSQL rejects SET clauses for unregistered custom parameters in
+   -- non-superuser CREATE FUNCTION. Local GUC restoration is explicit on
+   -- success; statement/subtransaction rollback restores it on error.
+   previous_digest := current_setting('smarton.session_digest',true);
    PERFORM set_config('smarton.session_digest',encode(d,'hex'),true);
    RETURN QUERY SELECT s.tenant_id::text,s.subject::text,s.mfa,
      EXISTS(SELECT 1 FROM snapshot_v1.queue_grant g WHERE g.tenant_id=s.tenant_id AND g.subject=s.subject
@@ -47,11 +56,12 @@ CREATE FUNCTION snapshot_v1.resolve_customer_session(d bytea)
    WHERE s.token_digest=d AND s.revoked_at IS NULL AND s.mfa
     AND s.issued_at<=statement_timestamp() AND s.expires_at>statement_timestamp()
     AND m.active AND m.member_role='viewer';
+   PERFORM set_config('smarton.session_digest',coalesce(previous_digest,''),true);
  END;
  $fn$;
 CREATE FUNCTION snapshot_v1.issue_customer_session(d bytea,t text,sub text,verified_mfa boolean,ttl integer)
  RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
- SET search_path=pg_catalog,pg_temp SET smarton.session_digest=''
+ SET search_path=pg_catalog,pg_temp
  AS $fn$
  BEGIN
    IF session_user<>'session_issuer' OR d IS NULL OR octet_length(d)<>32 OR verified_mfa IS DISTINCT FROM true
@@ -67,7 +77,7 @@ CREATE FUNCTION snapshot_v1.issue_customer_session(d bytea,t text,sub text,verif
  $fn$;
 CREATE FUNCTION snapshot_v1.revoke_customer_session(d bytea,t text,sub text)
  RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
- SET search_path=pg_catalog,pg_temp SET smarton.session_digest=''
+ SET search_path=pg_catalog,pg_temp
  AS $fn$
  BEGIN
    IF session_user<>'session_revoker' OR d IS NULL OR octet_length(d)<>32

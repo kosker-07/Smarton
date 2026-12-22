@@ -16,6 +16,13 @@ class PlanTest(unittest.TestCase):
             ["snapshot_v1.queue_grant","snapshot_v1.queue_job","snapshot_v1.queue_event"])
         self.assertNotRegex(sql,r"\b(?:REFERENCES|ON|ALTER TABLE) (?:membership|queue_job|queue_event|queue_grant)\b")
         self.assertNotRegex(sql,r"(?<![.\w])label\b")
+    def test_session_no_custom_guc_set_clause(self):
+        sql=_read_plan()[-1][2]
+        self.assertNotRegex(sql,r"(?i)\bSET\s+smarton\.")
+        self.assertEqual(sql.count("SET search_path=pg_catalog,pg_temp"),3)
+        self.assertIn("previous_digest := current_setting",sql)
+        self.assertIn("set_config('smarton.session_digest',coalesce(previous_digest,''),true)",sql)
+        self.assertIn("session_user='session_resolver' AND encode(token_digest",sql)
     def test_tampered_pin_denied(self):
         bad=list(_PLAN);v,name,_=bad[0];bad[0]=(v,name,"0"*64)
         with patch("internal.db.migration_authority._PLAN",tuple(bad)):

@@ -69,6 +69,24 @@ def main():
         return int(status[0].split()[0]),json.loads(b"".join(payload))
     expect("http_lale",http(lt),(200,{"name":"özet","version":1,"total":12}))
     expect("http_cam",http(ct),(200,{"name":"özet","version":1,"total":37}))
+    # Direct resolver invocation with hostile caller settings still uses only
+    # the argument digest. The original GUCs survive success/no-result.
+    ld=sha256(lt.encode()).digest();cd=sha256(ct.encode()).digest()
+    with connect("session_resolver") as conn:
+        pg.bind(conn,"Çam")
+        conn.execute("SELECT set_config('smarton.session_digest',%s,true)",(cd.hex(),))
+        expect("resolver_digest_only",conn.execute("SELECT * FROM snapshot_v1.resolve_customer_session(%s)",(ld,)).fetchall(),
+               [("Lale","Okur",True,True)])
+        expect("resolver_restore",conn.execute("SELECT current_setting('smarton.tenant'),current_setting('smarton.session_digest')").fetchone(),("Çam",cd.hex()))
+        expect("resolver_missing",conn.execute("SELECT * FROM snapshot_v1.resolve_customer_session(%s)",(b"0"*32,)).fetchall(),[])
+        expect("resolver_missing_restore",conn.execute("SELECT current_setting('smarton.session_digest')").fetchone(),(cd.hex(),))
+    for role,stmt in (
+        ("session_issuer","SELECT snapshot_v1.issue_customer_session(%s,'Çam','Okur',true,60)"),
+        ("session_revoker","SELECT snapshot_v1.revoke_customer_session(%s,'Çam','Okur')")):
+        with connect(role) as conn:
+            pg.bind(conn,"Lale")
+            conn.execute("SELECT set_config('smarton.session_digest',%s,true)",(cd.hex(),))
+            expect(role+"_cross_tenant_contamination",conn.execute(stmt,(cd,)).fetchone(),(False,))
     expect("unknown",a.verify("a"*43),None)
     expect("invalid",a.verify("bad"),None)
     # Database persists only exact digest with DB timestamps and valid MFA.

@@ -16,7 +16,13 @@ Read membership and current can_submit grant once at each authenticated
 request; existing snapshot/queue adapters independently re-check their policy
 inside data transactions. The resolver is digest-only, the issuer/revoker
 are restricted to one respective function each. All use a fixed security
-definer search path and independent login role validation.
+definer search path and independent login role validation. The database treats
+tenant and digest GUC values as untrusted: resolver-only policy branches use
+the supplied digest; issuer/revoker branches use their bound tenant only.
+PostgreSQL validates undeclared custom GUCs in CREATE FUNCTION SET clauses
+as privileged placeholders; no such clauses are used. The resolver restores
+the transaction-local prior digest after a successful query (rollback restores
+it on error). Unknown prior values normalize to empty, a denied lookup.
 
 The three restricted login roles must be provisioned by a trusted operator:
 LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS,
