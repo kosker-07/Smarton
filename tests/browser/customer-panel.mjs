@@ -17,7 +17,7 @@ const profile=mkdtempSync(join(tmpdir(),"smarton-customer-chrome-"));
 const chrome=spawn(process.env.CHROME_PATH||"/usr/bin/chromium",[
  "--headless","--remote-debugging-pipe",`--user-data-dir=${profile}`,
  "--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run",
- "--host-resolver-rules=MAP * ~NOTFOUND","--disable-dev-shm-usage","about:blank"
+ "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--disable-dev-shm-usage","about:blank"
 ],{stdio:["ignore","ignore","inherit","pipe","pipe"]});
 const closed=once(chrome,"close");
 let sessionId,seq=0,buf="";const pending=new Map(),outside=[];
@@ -48,7 +48,8 @@ try{
    await send("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:false});
    await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
    await send("Page.navigate",{url});let loaded=false;
-   for(let i=0;i<80;i++){await paint();if(await evaluate("document.readyState==='complete' && !!document.querySelector('h1') && document.querySelector('main').getAttribute('aria-busy')==='false'")){loaded=true;break}}
+   for(let i=0;i<80;i++){await paint();if(await evaluate("document.readyState==='complete' && !!document.querySelector('h1') && document.querySelector('main')?.getAttribute('aria-busy')==='false'")){loaded=true;break}}
+   if(!loaded)console.log(JSON.stringify(await evaluate("({title:document.title,protocol:location.protocol,root:!!document.querySelector('#customer-root'),main:!!document.querySelector('main')})")));
    check(loaded,"initial product shell");
    for(const lang of ["TR","EN"]){
      await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
