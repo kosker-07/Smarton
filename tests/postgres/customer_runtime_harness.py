@@ -35,12 +35,13 @@ def main():
                     oidc_challenge_runtime="synthetic_oidc_challenge_runtime",
                     artifact_writer="synthetic_artifact_writer",artifact_evidence_writer="synthetic_artifact_evidence_writer",
                     artifact_reviewer="synthetic_artifact_reviewer",artifact_reader="synthetic_artifact_reader",
-                    artifact_audit_review="synthetic_artifact_audit_review")
+                    artifact_audit_review="synthetic_artifact_audit_review",
+                    recovery_operator="synthetic_recovery_operator",recovery_auditor="synthetic_recovery_auditor")
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as owner:
         versions=migrate(owner,expected_database=pg.DB)["applied"]
-    if versions[-5:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke"]:
+    if versions[-6:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine"]:
         raise AssertionError("canonical_006_010_required")
     pg.seed()
     for tenant in ("Lale","Çam"):

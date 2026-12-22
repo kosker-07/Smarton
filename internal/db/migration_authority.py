@@ -31,6 +31,8 @@ _PLAN = (
      "de55ecc76051fa56aa0cafc91d6680c3a7675cb3879c9b1d46c959ee6f45211b"),
     ("010_session_digest_revoke","010_session_digest_revoke_up.sql",
      "5018f8e3c2f61912ac836589d38fe1fb256d66e30f973195d9ba07605526b1ad"),
+    ("011_recovery_quarantine","011_recovery_quarantine_up.sql",
+     "61aca83eb02ec8552403160eb5135b636eefa7828ab80e333b1435cf4c7a1a6e"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -73,6 +75,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("oidc_challenge_runtime",)))
     if version >= "009":
         expected=tuple(sorted(expected+("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")))
+    if version >= "011":
+        expected=tuple(sorted(expected+("recovery_operator","recovery_auditor")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -132,6 +136,8 @@ def _verify_schema(conn, version):
         required_tables |= {"oidc_challenge"}
     if version >= "009":
         required_tables |= {"artifact_receipt","artifact_audit"}
+    if version >= "011":
+        required_tables |= {"recovery_control"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -157,6 +163,12 @@ def _verify_schema(conn, version):
         required.update({("membership","artifact_member_read"),("membership","artifact_member_lock"),
                          ("queue_job","artifact_job_read"),("queue_job","artifact_job_lock"),
                          ("queue_grant","artifact_grant_read"),("queue_grant","artifact_grant_lock")})
+    if version >= "011":
+        required.update({("customer_session","recovery_session_read_gate"),
+                         ("customer_session","recovery_session_issue_gate"),
+                         ("oidc_challenge","recovery_challenge_gate"),
+                         ("queue_job","recovery_queue_insert_gate"),("queue_job","recovery_queue_update_gate"),
+                         ("queue_event","recovery_queue_event_gate")})
     if set(policies)!=required:
         _blocked("policy_drift")
 
