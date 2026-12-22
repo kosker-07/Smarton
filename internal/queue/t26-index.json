@@ -1,0 +1,12 @@
+{
+  "test": "T26",
+  "scope": "synthetic policy probes only",
+  "producer_commit": "f51953212fe2d4afff35d1ef2bebb0aad7ffd89c",
+  "producer_path": "internal/queue/t26.py",
+  "case_symbol": "CASE",
+  "artifact_commit": "35621f9e08e4f23680d93653f6013a3e1c308d04",
+  "raw_role_pair": "internal/queue/t26-f519532.stdout.json",
+  "command_exit_and_raw_digest": "internal/queue/t26-f519532.run.json",
+  "digest_input": "Git blob bytes of raw_role_pair including final newline",
+  "replay": "Use recorded command at producer_commit. Compare role, sha, fixture, observed and external_actions. Contexts must be distinct and are regenerated per execution."
+}

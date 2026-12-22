@@ -1,0 +1,8 @@
+[100,"Lale","/v1/snapshots/özet/versions/1",false,["snapshot:read"],300,["RECONNECT_REQUIRED"],403,{},{"Cache-Control":"no-store"},[]]
+[100,"Çam","/v1/snapshots/özet/versions/1",true,["snapshot:read"],300,["READ_ONLY"],200,{"name":"özet","version":1,"total":37},{"Cache-Control":"no-store"},[]]
+[100,"Lale","/v1/snapshots/özet/versions/1",false,["snapshot:read"],300,["RECONNECT_REQUIRED"],403,{},{"Cache-Control":"no-store"},[]]
+[100,"Lale","/v1/snapshots/özet/versions/1",true,["snapshot:read","write"],300,["DENIED"],403,{},{"Cache-Control":"no-store"},[]]
+[100,"Lale","/v1/snapshots/özet/versions/1",true,["snapshot:read"],400,["READ_ONLY"],200,{"name":"özet","version":1,"total":12},{"Cache-Control":"no-store"},[]]
+[199,"Lale","/v1/snapshots/price-cents/versions/1",true,["snapshot:read"],300,["READ_ONLY"],200,{"name":"price-cents","version":1,"total":450},{"Cache-Control":"no-store"},[]]
+[200,"Lale","/v1/snapshots/price-cents/versions/1",true,["snapshot:read"],300,["READ_ONLY"],409,{"status":"UNKNOWN"},{"Cache-Control":"no-store"},[]]
+[201,"Lale","/v1/snapshots/price-cents/versions/1",true,["snapshot:read"],300,["READ_ONLY"],409,{"status":"UNKNOWN"},{"Cache-Control":"no-store"},[]]

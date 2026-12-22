@@ -1,0 +1,48 @@
+{
+  "D02": [
+    "cfb35854b455a9705daba3db5e294a93fdefd9bc",
+    [
+      "contracts/dry_run.py",
+      "contracts/dry_run_v1.json"
+    ]
+  ],
+  "D04": [
+    "972e6c1b1bd139b837e9b44ee2ffd7e2a4fdf54a",
+    [
+      "auth/snapshots.py"
+    ]
+  ],
+  "D05": [
+    "9d0bfe6586faf575a65a20e5d8fcc2dad8eefde9",
+    [
+      "connectors/mock_metrics.py"
+    ]
+  ],
+  "D06": [
+    "338be6147311f12ad2c664cbd7077a0e4ba30c87",
+    [
+      "budget/ledger.py"
+    ]
+  ],
+  "D07": [
+    "a0cdce11d130bc54c0e4a8db1b1704286d846055",
+    [
+      "shell/index.html",
+      "shell/shell.css"
+    ]
+  ],
+  "D08": [
+    "9e38a00fbee9dba2ebc9528973351b5d5c2acf5d",
+    [
+      "workflows/mock_reads.py"
+    ]
+  ],
+  "D09": [
+    "29a29de09dca9f83381665826df52e4825269e17",
+    [
+      "queue/fixture.py",
+      "queue/mock_gpt.py",
+      "queue/t26.py"
+    ]
+  ]
+}

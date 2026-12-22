@@ -1,0 +1,52 @@
+<section class="glass lead" aria-labelledby="title">
+  <div class="bar">
+    <div>
+      <b class="eyebrow">Marketing workspace</b>
+      <h1 id="title">Campaign review</h1>
+    </div>
+    <span id="outcome" role="status" aria-live="polite"></span>
+  </div>
+  <div class="controls">
+    <label for="case">Scenario
+      <select id="case"></select>
+    </label>
+    <button type="button" id="run" class="primary">Run simulation</button>
+  </div>
+  <p class="muted" id="mode"></p>
+</section>
+<section class="glass" id="strategy" tabindex="-1">
+  <b class="eyebrow">General Manager</b>
+  <h2>Strategy</h2>
+  <p id="proposal" role="status"></p>
+  <p id="basis" class="muted"></p>
+  <div id="drafts"></div>
+  <div class="route" id="route"></div>
+</section>
+<section class="glass" id="activity" tabindex="-1">
+  <b class="eyebrow">Decision history</b>
+  <h2>Review steps</h2>
+  <ol id="steps"></ol>
+  <p id="reason" role="status"></p>
+</section>
+<section class="glass" id="channels" tabindex="-1">
+  <div class="bar"><h2>Channels</h2><span id="connection"></span></div>
+  <p class="muted" role="status" id="period"></p>
+  <ul id="sources"></ul>
+</section>
+<section class="glass" id="report" tabindex="-1">
+  <h2>Budget report</h2>
+  <p id="summary" role="status"></p>
+  <div id="money"></div>
+  <details>
+    <summary>View ledger entries</summary>
+    <div id="entries"></div>
+  </details>
+  <button type="button" id="export">Download decision record</button>
+</section>
+<footer>
+  <p>All data is synthetic. No account is connected. Nothing can be published or spent.</p>
+  <details>
+    <summary>Component versions</summary>
+    <ul id="versions"></ul>
+  </details>
+</footer>
