@@ -14,6 +14,7 @@ from internal.db.migration_authority import migrate
 def main():
     pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -33,7 +34,7 @@ def main():
         ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     pg.seed()
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_006",migrate(conn,expected_database=pg.DB)["applied"],["006_connector_aggregate"])
+        expect("upgrade_only_006",migrate(conn,expected_database=pg.DB)["applied"],["006_connector_aggregate","007_budget_authority"])
         expect("ledger_005_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:4],ledger)
     with db("snapshot_owner") as conn:
         expect("idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
