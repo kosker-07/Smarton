@@ -13,16 +13,44 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", re.ASCII)
 _SHA = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ROLES = frozenset({"GM", *(f"A{i:02}" for i in range(1,16))})
-_STEPS = frozenset({"inspect_authorized_evidence","compare_evidence","draft_strategy",
-                    "draft_copy","review_exact_artifact","summarize_aggregate",
-                    "identify_blockers","propose_next_task"})
-_ACTIONS = frozenset({"draft_strategy","draft_copy","review_exact_artifact","read_authorized_aggregate"})
-_ROLE_ACTIONS = MappingProxyType({
-    "GM": frozenset(("draft_strategy","read_authorized_aggregate")),
-    "A06": frozenset(("draft_copy",)),
-    "A13": frozenset(("read_authorized_aggregate",)),
-    "A15": frozenset(("review_exact_artifact",)),
+_ROLE_STEPS = MappingProxyType({
+    "GM": frozenset(('inspect_authorized_evidence', 'compare_evidence', 'draft_strategy', 'identify_blockers', 'propose_next_task')),
+    "A01": frozenset(('inspect_authorized_evidence', 'compare_dated_public_offers', 'separate_observed_inferred_claims', 'draft_competitor_profile', 'identify_blockers')),
+    "A02": frozenset(('inspect_authorized_evidence', 'segment_aggregate_adult_needs', 'compare_market_demand_and_seasonality', 'draft_market_opportunity', 'identify_blockers')),
+    "A03": frozenset(('inspect_authorized_evidence', 'map_brief_to_channel_locale', 'align_approved_assets_and_copy', 'draft_social_calendar', 'define_post_measurement_hypothesis', 'identify_blockers')),
+    "A04": frozenset(('inspect_authorized_evidence', 'lock_original_brand_identity', 'define_image_ratio_and_layout', 'check_reference_rights_and_cap', 'draft_image_brief', 'identify_blockers')),
+    "A05": frozenset(('inspect_authorized_evidence', 'map_script_to_timed_shots', 'check_visual_continuity_and_audio_rights', 'define_subtitle_and_aspect_requirements', 'draft_video_storyboard', 'identify_blockers')),
+    "A06": frozenset(('inspect_authorized_evidence', 'draft_copy', 'identify_blockers', 'propose_next_task')),
+    "A07": frozenset(('inspect_authorized_evidence', 'evaluate_search_intent_metadata', 'check_public_crawl_and_index_signals', 'rank_source_backed_seo_fixes', 'draft_seo_audit', 'identify_blockers')),
+    "A08": frozenset(('inspect_authorized_evidence', 'compare_localized_store_metadata', 'evaluate_store_conversion_funnel', 'draft_aso_audit', 'define_listing_experiment', 'identify_blockers')),
+    "A09": frozenset(('inspect_authorized_evidence', 'record_dated_prompt_locale_sample', 'verify_citations_and_brand_facts', 'draft_geo_audit', 'identify_blockers')),
+    "A10": frozenset(('inspect_authorized_evidence', 'evaluate_adult_referral_terms', 'check_disclosure_and_eligibility', 'define_aggregate_referral_attribution', 'draft_referral_plan', 'identify_blockers')),
+    "A11": frozenset(('inspect_authorized_evidence', 'compare_apple_ads_cost_conversion_windows', 'check_zero_initial_spend_and_caps', 'draft_paid_acquisition_plan', 'identify_blockers')),
+    "A12": frozenset(('inspect_authorized_evidence', 'screen_adult_facing_partner_fit', 'compare_mutual_value_and_placement_risks', 'define_rights_disclosures_kpis', 'draft_partnership_brief', 'identify_blockers')),
+    "A13": frozenset(('inspect_authorized_evidence', 'align_metric_currency_period_and_windows', 'deduplicate_aggregate_evidence', 'separate_measured_simulated_and_correlation', 'check_refunds_costs_and_missing_net_evidence', 'draft_attribution_evidence', 'identify_blockers')),
+    "A14": frozenset(('inspect_authorized_evidence', 'validate_source_timestamp_denominator', 'calculate_defined_funnel_metrics', 'compare_matching_periods_and_uncertainty', 'draft_performance_report', 'propose_experiment_hypothesis', 'identify_blockers')),
+    "A15": frozenset(('inspect_authorized_evidence', 'review_exact_artifact', 'identify_blockers')),
 })
+_STEPS = frozenset().union(*_ROLE_STEPS.values())
+_ROLE_ACTIONS = MappingProxyType({
+    "GM": frozenset(('draft_strategy', 'read_authorized_aggregate')),
+    "A01": frozenset(('draft_competitor_profile',)),
+    "A02": frozenset(('draft_market_opportunity',)),
+    "A03": frozenset(('draft_social_calendar',)),
+    "A04": frozenset(('draft_image_brief',)),
+    "A05": frozenset(('draft_video_storyboard',)),
+    "A06": frozenset(('draft_copy',)),
+    "A07": frozenset(('draft_seo_audit',)),
+    "A08": frozenset(('draft_aso_audit',)),
+    "A09": frozenset(('draft_geo_audit',)),
+    "A10": frozenset(('draft_referral_plan',)),
+    "A11": frozenset(('draft_paid_acquisition_plan', 'read_authorized_aggregate')),
+    "A12": frozenset(('draft_partnership_brief',)),
+    "A13": frozenset(('draft_attribution_evidence', 'read_authorized_aggregate')),
+    "A14": frozenset(('draft_performance_report', 'read_authorized_aggregate')),
+    "A15": frozenset(('review_exact_artifact',)),
+})
+_ACTIONS = frozenset().union(*_ROLE_ACTIONS.values())
 _MAX_BYTES = 64*1024
 
 class ContractDenied(PermissionError):
@@ -150,6 +178,7 @@ class ReviewedSkillLoader:
         if not _set(document["steps"],lambda x:type(x) is str and x in _STEPS,16): raise ContractDenied("contract_steps")
         proposals=_set(document["allowed_proposals"],lambda x:type(x) is str and x in _ACTIONS)
         if not proposals <= _ROLE_ACTIONS.get(role,frozenset()): raise ContractDenied("role_proposal_scope")
+        if not set(document["steps"]) <= _ROLE_STEPS.get(role,frozenset()): raise ContractDenied("role_step_scope")
         next_seen=seen|{skill}
         for d in entry["dependencies"]:
             self._check_entry(d["skill"],role,d["digest"],next_seen,done,trace)
