@@ -9,7 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"reliability"))
 import w07_service_harness as pg
 from restore_evidence import fixture_ports,summary
-from internal.db.migration_authority import migrate,_PLAN
+from internal.db.migration_authority import migrate,_PLAN,_catalog_fingerprint
 from internal.contracts.service import Context,Submission
 from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity
 from internal.auth.postgres import PostgresSnapshotReader
@@ -175,6 +175,61 @@ def main():
             expect("restored_exact_hashes",snapshot(target),captured)
     finally:os.umask(mode)
     expect("dump_removed",archive_path is not None and not archive_path.exists(),True)
+    # Diagnose exact fingerprint query rows without exporting their content.
+    # ACL sets are normalized for diagnosis only, NEVER acceptance.
+    categories=("namespace","relation","column","constraint","index","trigger","policy","routine")
+    acl_index={0:2,1:5,2:7,7:6}
+    def capture_catalog(port):
+        with db(port,"snapshot_owner") as conn:
+            conn.execute("SET LOCAL search_path=pg_catalog,snapshot_v1")
+            rows=[]
+            class Capture:
+                def execute(self,query):
+                    values=conn.execute(query).fetchall();rows.append(values)
+                    class Result:
+                        def fetchall(self):return values
+                    return Result()
+            exact=_catalog_fingerprint(Capture(),_PLAN[-1][0])
+            normalized=[]
+            for i,category in enumerate(rows):
+                if i not in acl_index:normalized.append(category);continue
+                ix=acl_index[i];out=[]
+                for row in category:
+                    if row[ix] is None:
+                        acl=None   # Do not conflate implicit default and empty ACL.
+                    else:
+                        acl=conn.execute("""SELECT pg_get_userbyid(grantor),
+                            CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END,
+                            privilege_type,is_grantable FROM aclexplode(%s::aclitem[])
+                            ORDER BY 1,2,3,4""",(row[ix],)).fetchall()
+                    out.append((*row[:ix],acl,*row[ix+1:]))
+                normalized.append(out)
+            ledger=conn.execute("SELECT catalog_sha256 FROM snapshot_v1.schema_migrations ORDER BY version DESC LIMIT 1").fetchone()[0]
+            return exact,ledger,rows,normalized
+    def hash_meta(value):
+        return sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    source_fp,source_ledger,source_meta,source_normalized=capture_catalog(source)
+    target_fp,target_ledger,target_meta,target_normalized=capture_catalog(target)
+    diagnostics=[]
+    for i,category in enumerate(categories):
+        a,b=source_meta[i],target_meta[i];an,bn=source_normalized[i],target_normalized[i]
+        diff=[]
+        for j in range(max(len(a),len(b))):
+            x=a[j] if j<len(a) else None;y=b[j] if j<len(b) else None
+            if x==y:continue
+            # Names are schema metadata, constrained to ordinary safe labels.
+            label=(x or y)[0]
+            if not isinstance(label,str) or not __import__("re").fullmatch(r"[A-Za-z0-9_]{1,128}",label):
+                label=hash_meta(label)
+            diff.append({"schema_object":label,"ordinal":j,"source_row_sha256":hash_meta(x),
+                         "target_row_sha256":hash_meta(y),"acl_normalized_equal":
+                         j<len(an) and j<len(bn) and an[j]==bn[j]})
+        diagnostics.append({"category":category,"source_rows":len(a),"target_rows":len(b),
+            "exact_equal":a==b,"acl_sets_equal":an==bn,"source_category_sha256":hash_meta(a),
+            "target_category_sha256":hash_meta(b),"differences":diff[:30],"difference_count":len(diff)})
+    print(json.dumps({"catalog_diagnostic_only":True,"source_fingerprint":source_fp,"target_fingerprint":target_fp,
+         "source_matches_ledger":source_fp==source_ledger,"target_matches_ledger":target_fp==target_ledger,
+         "ledger_matches":source_ledger==target_ledger,"categories":diagnostics},sort_keys=True),flush=True)
     # Canonical verifier compares restored actual catalog + ACL fingerprints to
     # pinned ledger. A logical but differently fingerprinted dump is a failure.
     with db(target,"snapshot_owner") as conn:

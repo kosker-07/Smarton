@@ -73,3 +73,11 @@ restored ACL text differs only in ordering, it still fails until separately
 reviewed semantic evidence establishes equivalence and the canonical
 fingerprint contract is explicitly revised. Do not relax either migration
 or restore validation merely to obtain a green test.
+
+If the canonical gate rejects a restored catalog, exact existing fingerprint
+query rows are captured in memory on each cluster with the identical
+search_path. CI prints only schema category, sanitized schema object label,
+counts, hashed rows and equality flags. ACL ordering is separately normalized
+via pg_catalog aclexplode to compare role names, privilege and grant option
+sets; this diagnostic does not alter catalog, ledger or acceptance criteria.
+The actual canonical migration verifier still runs and must pass.
