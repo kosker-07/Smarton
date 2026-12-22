@@ -7,11 +7,15 @@ import hashlib
 import http.client
 import json
 import os
+from pathlib import Path
+import sys
 from threading import Thread
 from urllib.parse import quote
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 
 import psycopg
+# -I intentionally excludes the script directory; add only our pinned harness.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
 from internal.auth.postgres import PostgresSnapshotReader
 from internal.contracts.http_boundary import HttpBoundary
@@ -119,6 +123,15 @@ def main():
             pg.revoke_execute("İptal", "UPDATE snapshot_v1.read_grant SET active=false "
                               "WHERE tenant_id=%s AND subject=%s AND source_ref=%s RETURNING active", ("İptal","Okur","özet"))
             checks.append("scoped_fixture_revocation")
+            with pg.connect("snapshot_revoke", pg.ROLES["snapshot_revoke"]) as revoker:
+                with revoker.transaction():
+                    pg.bind(revoker,"İptal")
+                    expect("revoked_state_readback",revoker.execute(
+                        "SELECT active FROM snapshot_v1.read_grant WHERE tenant_id=%s AND subject=%s AND source_ref=%s",
+                        ("İptal","Okur","özet")).fetchall(),[(False,)])
+                    expect("reactivation_rejected",revoker.execute(
+                        "UPDATE snapshot_v1.read_grant SET active=true WHERE tenant_id=%s AND subject=%s AND source_ref=%s",
+                        ("İptal","Okur","özet")).rowcount,0)
             expect("grant_revoked",request("GET",PATH,R),(403,{}))
             expect("grant_before_expiry",request("GET",PATH,K)[0],200)
             clock[0]=200
