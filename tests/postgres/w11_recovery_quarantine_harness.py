@@ -18,6 +18,7 @@ def main():
       "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
       "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review",
       "recovery_operator","recovery_auditor")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     def factory(role):return lambda:db(role)
@@ -69,7 +70,7 @@ def main():
         if time.monotonic()>end:raise AssertionError("fixture_expiry")
         time.sleep(.1)
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine"])
+        expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine","012_role_attempt_authority"])
         expect("prior_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger)
     expect("open_assessment",q.ready(),True)
     # Actual post-upgrade writes by both roles must still create matching

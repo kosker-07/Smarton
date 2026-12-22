@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "b4dfbb48ec6b3ced0f96818c2b35c008830a96eddfac526f31da7c19186437d1",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "25f651c56ce3108d2d634629b200fccc1632ed73659e979ddbd99a12940e515e",
+  "roles": [
+    "A15"
+  ],
+  "skill": "agentkits-brand-voice-guardian",
+  "source": {
+    "blob": "0c3fb455a0e4e6cd7224e75e6e37c138094c6791",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/agentkits-brand-voice-guardian/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}
