@@ -83,7 +83,7 @@ def error_code(fn):
     return None
 
 
-def schema_signature(db, owner=ROLES["snapshot_owner"]):
+def schema_signature(db=DB, owner=ROLES["snapshot_owner"]):
     with connect("snapshot_owner", owner, db=db, autocommit=True) as conn:
         tables = conn.execute("""
             SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
