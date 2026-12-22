@@ -1,0 +1,33 @@
+name: SMARTon W09 aggregate tool broker
+on:
+  pull_request:
+    branches: [main, 'recovery/w08-durable-queue']
+    paths:
+      - 'internal/connectors/**'
+      - 'internal/contracts/**'
+      - 'tests/connectors/**'
+      - 'tests/offline/**'
+      - '.github/workflows/smarton-w09-broker.yml'
+permissions: {}
+concurrency:
+  group: smarton-w09-broker-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  broker:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+          python3 -B -m unittest discover -s tests/connectors -v
+          python3 -B -m unittest discover -s tests/offline/d05 -v
