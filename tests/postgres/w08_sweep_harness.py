@@ -18,7 +18,8 @@ def main():
                     connector_revoker="synthetic_connector_revoker",connector_audit="synthetic_connector_audit",
                     connector_audit_review="synthetic_connector_audit_review",
                     budget_runtime="synthetic_budget_runtime",budget_receipt_issuer="synthetic_budget_receipt_issuer",
-                    budget_reconciler="synthetic_budget_reconciler",budget_audit_review="synthetic_budget_audit_review")
+                    budget_reconciler="synthetic_budget_reconciler",budget_audit_review="synthetic_budget_audit_review",
+                    oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:migrate(db,expected_database=pg.DB)

@@ -105,3 +105,25 @@ temporarily grants session/routine EXECUTE to the connector reader and budget
 routine EXECUTE to the connector audit role; each must force /ready=503,
 revoke must restore 200. A real session revocation also denies the internal
 broker and produces no successful aggregate-disclosure audit.
+
+## Launch + role pack + canonical 008 (provisional composite)
+
+Base #27 exact 450f1aa5b064aac1077fd1242e2b58f71d787fc5; merges #26
+02376f24e8ca175312540b9588ef0d012ecaad8b, #28
+45ed9a1cbabd606cf68f475b84d0c97f743e4eb4 and #29
+3fa7d0e11bbd3d8b558e19e7ca745978134bb772. Candidate still HOLD for real IdP.
+Role contracts are source-only; historical P05 pinned commit is fetched read-only
+for provenance regression. Runtime launch still requires only eight restricted
+connections and deliberately blocks protected requests when identity is not
+configured; no challenge role is injected into production launch. Dockerfile
+allowlist includes only the two required connector Python modules. Loopback
+image smoke supplies all eight synthetic TLS-format role DSNs to an isolated
+network-disabled container, without connecting to any database/provider.
+Canonical 008 fixture provisions the separate OIDC challenge runtime role,
+claims two durable authorization challenges, feeds their one-time database
+redeem closures to signed synthetic OIDC verifier, verifies replay denial
+and exact two persisted redemption timestamps. No browser callback/real
+provider integration is implied by this synthetic composition. Extra nonce
+routine grants to connector or session roles force readiness failure, and the
+public challenge endpoint remains absent. W08 sweep harness provisions the
+008 role without altering earlier queue tests.
