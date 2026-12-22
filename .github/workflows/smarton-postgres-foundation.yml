@@ -1,0 +1,62 @@
+name: SMARTon W07 PostgreSQL foundation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'internal/db/**'
+      - 'tests/postgres/**'
+      - '.github/workflows/smarton-postgres-foundation.yml'
+permissions: {}
+concurrency:
+  group: smarton-pg-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  tenant-foundation:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd 'pg_isready -U smarton_ci -d smarton_ci'
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Verify migration, restricted role, rollback and repeat
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: smarton_ci
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+        run: |
+          set -euo pipefail
+          command -v psql
+          psql -X -v ON_ERROR_STOP=1 -c 'SELECT version();'
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE smarton_app LOGIN PASSWORD 'smarton_runtime_disposable_test_only' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;"
+          for round in 1 2; do
+            psql -X -v ON_ERROR_STOP=1 -f internal/db/001_tenant_foundation_up.sql
+            psql -X -v ON_ERROR_STOP=1 -f tests/postgres/fixture.sql
+            PGUSER=smarton_app PGPASSWORD=smarton_runtime_disposable_test_only psql -X -v ON_ERROR_STOP=1 -f tests/postgres/tenant_foundation.sql
+            psql -X -v ON_ERROR_STOP=1 -f internal/db/001_tenant_foundation_down.sql
+            test "$(psql -X -At -c "SELECT count(*) FROM pg_namespace WHERE nspname='smarton'")" = 0
+            echo "Migration + tenant tests + rollback round $round PASS"
+          done
+          echo "Exact candidate $(git rev-parse HEAD): W07 foundation slice, two migration/revert rounds PASS" >> "$GITHUB_STEP_SUMMARY"
