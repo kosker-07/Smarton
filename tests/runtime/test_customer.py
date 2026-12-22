@@ -9,7 +9,7 @@ ORIGIN="https://panel.example.invalid"
 class CustomerRuntimeTests(unittest.TestCase):
     def setUp(self):
         def never():self.fail("unexpected database call")
-        self.factories=ConnectionFactories(*([never]*6))
+        self.factories=ConnectionFactories(*([never]*8))
         self.runtime=CustomerRuntime(self.factories,expected_database="synthetic",allowed_origin=ORIGIN)
     def wsgi(self,path,method="GET",**kwargs):
         env={"REQUEST_METHOD":method,"PATH_INFO":path,"QUERY_STRING":"","CONTENT_LENGTH":"0",
@@ -43,6 +43,7 @@ class CustomerRuntimeTests(unittest.TestCase):
         self.assertEqual(self.wsgi("/customer/",HTTP_ORIGIN="https://evil.invalid")[0],403)
     def test_no_identity_provider_means_no_session_issue(self):
         self.assertIsNone(self.runtime.issue_verified_session(VerifiedIdentity("t","s",True)))
+        self.assertIsNone(self.runtime.issue_oidc_session("fake",expected_nonce="invalid"))
         self.assertEqual(self.wsgi("/health")[0],200)
         self.assertEqual(self.wsgi("/ready")[0],503)
         self.assertEqual(self.wsgi("/v1/jobs","POST")[0],401)

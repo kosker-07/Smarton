@@ -17,6 +17,9 @@ from internal.auth.session import PostgresSessionAuthority, VerifiedIdentity, Se
 from internal.contracts.http_boundary import HttpBoundary, _path, _decode_body, _SPOOF, BadInput
 from internal.contracts.service import Service
 from internal.queue.postgres import PostgresQueue
+from internal.connectors.postgres import PostgresReadBroker
+from internal.connectors.read_broker import Result,Decision
+from internal.auth.oidc_identity import OIDCIdentityVerifier
 
 _ASSET_ROOT=Path(__file__).resolve().parents[2]/"web"/"customer"
 _ASSETS={
@@ -45,6 +48,8 @@ class ConnectionFactories:
     session_resolver: Callable
     session_issuer: Callable
     session_revoker: Callable
+    connector_reader: Callable
+    connector_audit: Callable
 
 
 def _guard(factory,role,database):
@@ -62,11 +67,12 @@ def _guard(factory,role,database):
                 row=conn.execute("""SELECT current_database(),current_user,session_user,
                     pg_my_temp_schema()=0,nullif(current_setting('smarton.tenant',true),''),
                     nullif(current_setting('smarton.session_digest',true),''),
+                    nullif(current_setting('smarton.connector_subject',true),''),
                     NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AND NOT r.rolcreatedb
                     AND NOT r.rolinherit AND NOT r.rolreplication AND r.rolcanlogin,
                     NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
                     FROM pg_catalog.pg_roles r WHERE r.rolname=current_user""").fetchone()
-                if row!=(database,role,role,True,None,None,True,True):raise ValueError("connection")
+                if row!=(database,role,role,True,None,None,None,True,True):raise ValueError("connection")
             return conn
         except Exception:
             if conn is not None:
@@ -125,39 +131,56 @@ def _sessions_ready(factories):
 class CustomerRuntime:
     """WSGI callable; session management methods are trusted server-only APIs."""
     def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
-                 snapshot_clock=None):
+                 snapshot_clock=None, oidc_verifier=None):
         if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
                 for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
                 or not 1<=len(expected_database)<=63 or "\x00" in expected_database
-                or (identity_provider_ready is not None and not callable(identity_provider_ready))):
+                or (identity_provider_ready is not None and not callable(identity_provider_ready))
+                or (oidc_verifier is not None and type(oidc_verifier) is not OIDCIdentityVerifier)):
             raise ValueError("runtime configuration")
         origin=urlsplit(allowed_origin)
         if origin.scheme!="https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
             raise ValueError("runtime origin")
         self._origin=allowed_origin
         self._idp_ready=identity_provider_ready
+        self._oidc=oidc_verifier
         guarded={name:_guard(getattr(factories,name),name,expected_database) for name in ConnectionFactories.__dataclass_fields__}
         self._authority=PostgresSessionAuthority(guarded["session_resolver"],guarded["session_issuer"],
                                                 guarded["session_revoker"],expected_database=expected_database)
         reader_options={} if snapshot_clock is None else {"clock":snapshot_clock}
         reader=PostgresSnapshotReader(guarded["snapshot_reader"],**reader_options)
         queue=PostgresQueue(guarded["queue_runtime"],guarded["queue_reviewer"])
+        self._broker=PostgresReadBroker(guarded["connector_reader"],guarded["connector_audit"],
+                                       expected_database=expected_database)
         def all_ready():
             return (self._identity_ready() and _sessions_ready(guarded)
-                    and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready())
+                    and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready() and self._broker.ready())
         self._boundary=HttpBoundary(Service.from_reader(reader,submit=queue.submit,queue_ready=all_ready),
                                     self._authority.verify,allowed_origin)
         # Read exact, shipped assets at composition. No runtime path-to-file translation.
         self._assets={route:(media,(_ASSET_ROOT/name).read_bytes()) for route,(name,media) in _ASSETS.items()}
 
     def _identity_ready(self):
-        try:return self._idp_ready is not None and self._idp_ready() is True
+        try:return self._oidc is not None and self._idp_ready is not None and self._idp_ready() is True
         except Exception:return False
 
     def issue_verified_session(self,identity,ttl=900):
-        """Only for independently authenticated server IdP integration; not WSGI."""
-        if not self._identity_ready() or type(identity) is not VerifiedIdentity:return None
-        return self._authority.issue(identity,ttl)
+        """Legacy computed-identity route intentionally disabled at this boundary."""
+        return None
+
+    def issue_oidc_session(self,id_token,*,expected_nonce,ttl=900):
+        """Trusted completed code/PKCE callback only; no public HTTP route."""
+        if not self._identity_ready():return None
+        if type(ttl) is not int or not 1<=ttl<=900:return None
+        identity=self._oidc.verify(id_token,expected_nonce=expected_nonce)
+        return self._authority.issue(identity,ttl) if type(identity) is VerifiedIdentity else None
+
+    def read_verified_aggregate(self,token,request):
+        """Internal broker call from a verified session only; no new web endpoint."""
+        try:
+            context=self._authority.verify(token)
+            return self._broker.handle(context,request)
+        except Exception:return Result(Decision.UNAVAILABLE)
 
     def revoke_verified_session(self,identity,token):
         """Allow trusted verified identity to revoke even during IdP outage."""

@@ -24,6 +24,16 @@ def _key(x): return type(x) is str and bool(_KEY.fullmatch(x))
 class Lease:
     generation: int
 
+@dataclass(frozen=True,repr=False)
+class ClaimedJob:
+    key: str
+    lease: Lease
+
+@dataclass(frozen=True,repr=False)
+class SweepResult:
+    failed: int
+    unknown_external: int
+
 class QueueStorageError(RuntimeError):
     """Fixed code, no DB diagnostics."""
 
@@ -156,6 +166,79 @@ class PostgresQueue:
             if row is None:return None
             self._event(conn,tenant,subject,key,row[:2])
             result=Lease(row[2])
+        return result
+
+    def dispatch(self,tenant,subject,worker,*,limit=1,seconds=30):
+        """Claim a bounded batch for a trusted, already authenticated worker.
+
+        Only metadata is returned; no model, provider, or execution callback.
+        Never retry an uncertain transaction: reconcile committed lease state.
+        """
+        if not (_label(tenant) and _label(subject) and _label(worker)
+                and type(limit) is int and 1<=limit<=8
+                and type(seconds) is int and 1<=seconds<=60):
+            raise ValueError("dispatch")
+        with self._tx(tenant) as conn:
+            rows=conn.execute("""WITH candidates AS (
+              SELECT j.tenant_id,j.subject,j.request_key,j.revision
+              FROM snapshot_v1.queue_job j WHERE j.tenant_id=%s AND j.subject=%s
+              AND j.state IN ('PLANNED','RETRY_WAIT') AND j.generation<2
+              AND j.deadline>statement_timestamp()
+              AND (j.retry_at IS NULL OR j.retry_at<=statement_timestamp())
+              AND (j.predecessor IS NULL OR EXISTS(
+                 SELECT 1 FROM snapshot_v1.queue_job p
+                 WHERE (p.tenant_id,p.subject,p.request_key)=(j.tenant_id,j.subject,j.predecessor)
+                   AND p.state='ACCEPTED'))
+              AND """+_AUTH+"""
+              ORDER BY j.created_at,j.request_key LIMIT %s FOR UPDATE OF j SKIP LOCKED
+            )
+            UPDATE snapshot_v1.queue_job j SET state='RUNNING',revision=j.revision+1,
+                 generation=j.generation+1,lease_owner=%s,
+                 lease_until=least(j.deadline,statement_timestamp()+(%s*interval '1 second')),
+                 retry_at=NULL FROM candidates c
+            WHERE (j.tenant_id,j.subject,j.request_key,j.revision)=(c.tenant_id,c.subject,c.request_key,c.revision)
+            RETURNING j.request_key,j.revision,j.state,j.generation""",
+            (tenant,subject,tenant,subject,limit,worker,seconds)).fetchall()
+            result=[]
+            for key,revision,state,generation in rows:
+                self._event(conn,tenant,subject,key,(revision,state))
+                result.append(ClaimedJob(key,Lease(generation)))
+        return tuple(result)
+
+    def sweep(self,tenant,subject,*,limit=16):
+        """Bounded trusted scheduler cleanup for exactly one tenant/subject.
+
+        Expired running leases are UNKNOWN_EXTERNAL; no blind retry. Jobs
+        with expired deadline, revoked grant, or terminal failed dependency
+        cannot be executed. Review-pending drafts are not accepted implicitly.
+        """
+        if not (_label(tenant) and _label(subject) and type(limit) is int and 1<=limit<=32):
+            raise ValueError("sweep")
+        with self._tx(tenant) as conn:
+            rows=conn.execute("""WITH candidates AS (
+              SELECT j.tenant_id,j.subject,j.request_key,j.revision,j.state
+              FROM snapshot_v1.queue_job j WHERE j.tenant_id=%s AND j.subject=%s
+              AND ((j.state='RUNNING' AND j.lease_until<=statement_timestamp()) OR
+                   (j.state IN ('PLANNED','RETRY_WAIT','REVIEW_PENDING') AND
+                    (j.deadline<=statement_timestamp() OR NOT ("""+_AUTH+""") OR
+                      (j.state IN ('PLANNED','RETRY_WAIT') AND EXISTS(
+                        SELECT 1 FROM snapshot_v1.queue_job p
+                        WHERE (p.tenant_id,p.subject,p.request_key)=(j.tenant_id,j.subject,j.predecessor)
+                          AND p.state IN ('FAILED','UNKNOWN_EXTERNAL'))))))
+              ORDER BY j.deadline,j.request_key LIMIT %s FOR UPDATE OF j SKIP LOCKED
+            )
+            UPDATE snapshot_v1.queue_job j SET
+                state=CASE WHEN c.state='RUNNING' THEN 'UNKNOWN_EXTERNAL' ELSE 'FAILED' END,
+                revision=j.revision+1,lease_owner=NULL,lease_until=NULL,retry_at=NULL,
+                producer=NULL,draft_sha256=NULL
+            FROM candidates c
+            WHERE (j.tenant_id,j.subject,j.request_key,j.revision)=(c.tenant_id,c.subject,c.request_key,c.revision)
+            RETURNING j.request_key,j.revision,j.state""",
+            (tenant,subject,tenant,subject,limit)).fetchall()
+            for key,revision,state in rows:
+                self._event(conn,tenant,subject,key,(revision,state))
+            result=SweepResult(sum(state=="FAILED" for _,_,state in rows),
+                               sum(state=="UNKNOWN_EXTERNAL" for _,_,state in rows))
         return result
 
     def finish(self, tenant, subject, key, worker, generation, digest):
