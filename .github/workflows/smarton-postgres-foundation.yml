@@ -109,6 +109,18 @@ jobs:
         run: |
           set -euo pipefail
           /usr/bin/python3 -IB tests/postgres/w07_harness.py
+      - name: Run pinned reader and service against PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -IB tests/postgres/w07_service_harness.py
       - name: Retain sanitized W07 PostgreSQL evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -117,3 +129,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           path: w07-evidence.json
+      - name: Retain sanitized W07 reader and service evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: SMARTon-w07-service-${{ github.event.pull_request.head.sha }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: w07-service-evidence.json
