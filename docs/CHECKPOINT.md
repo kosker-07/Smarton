@@ -2,6 +2,38 @@
 
 ## 22 December 2026 · Internal pilot
 
+### 14:39 TRT · Internal pilot accepted
+
+[D02 closed W04](https://github.com/kosker-07/Smarton/issues/1#issuecomment-7949296570) after reviewing all three [merge receipts](https://github.com/kosker-07/Smarton/pull/5#issuecomment-7949256773). D03 and D11 independently reconciled the commits and checks. W01–W05 are complete for the synthetic pilot. The other 42 cards remain open.
+
+**Resume:** start W06 isolation and dependency review and W07 tenant persistence work from `e803efe00cb9f2748f55694fe4e699c1b2587979` under the [execution plan](P17_EXECUTION_PLAN.md). Preserve the pilot evidence. Customer access, live providers, spending and deployment remain outside this acceptance.
+
+Starting at `861fcf57a4c7c6cc3e3ad9453ea5de766ed35d9c`, each reviewed PR was merged after its predecessor's base check passed.
+
+| PR | Resulting main commit | Main plan check |
+| --- | --- | --- |
+| #3 | `fd0d1cd574f8a56cbcf28d7e1d497bc7e568e098` | [Passed](https://github.com/kosker-07/Smarton/actions/runs/51046512502) |
+| #4 | `4213af4b0ea70cc8ff3c70a73a897369b6ecb9f0` | [Passed](https://github.com/kosker-07/Smarton/actions/runs/51046775790) |
+| #5 | `e803efe00cb9f2748f55694fe4e699c1b2587979` | [Passed](https://github.com/kosker-07/Smarton/actions/runs/51047120428) |
+
+The final tree contains all 69 candidate files. Its only difference from the tested #5 head is the previously reviewed CI workflow. Each main check verified the plan's 47 cards, 12 owners and 40 test IDs. Product test counts below apply to the candidate.
+
+### 14:30 TRT · Independent acceptance of the synthetic pilot
+
+[D03 accepted W01, W02, W03 and W05](https://github.com/kosker-07/Smarton/pull/5#issuecomment-7948962963) for the following commits. [D02 reviewed the decision and cleared sequential integration](https://github.com/kosker-07/Smarton/pull/5#issuecomment-7948997655).
+
+| PR | Reviewed head | Evidence |
+| --- | --- | --- |
+| [#3](https://github.com/kosker-07/Smarton/pull/3) | `a2fba9230202e779a920e2b1608123fccc4caa66` | [W02](https://github.com/kosker-07/Smarton/actions/runs/51008835634) passed. Two successful synthetic reads, sixteen stops and ten individually recorded channel deliveries in the integrated run. |
+| [#4](https://github.com/kosker-07/Smarton/pull/4) | `92881c055220f80330e2e4bc8b678c739510bd31` | [Four source checks](https://github.com/kosker-07/Smarton/actions/runs/51044062579) and [independent T22 review](https://github.com/kosker-07/Smarton/pull/4#issuecomment-7948963050). The shell and its test files match #5 exactly. |
+| [#5](https://github.com/kosker-07/Smarton/pull/5) | `743369acacf646c8faeaac6c7ec4a35e6ec06efa` | [274 passed, zero failures and zero skips](https://github.com/kosker-07/Smarton/actions/runs/51044593026) across 13 Python suites, including the four shell tests. GM and A15 allowed preliminary documentation only. |
+
+Open `SMARTon.html` in the [GitHub artifact](https://github.com/kosker-07/Smarton/actions/runs/51044433192/artifacts/17539499294) or follow [PILOT.md](../PILOT.md) to build it after the seven-day retention window. HTML SHA-256: `4e6e41002d96f39a5343aa8aaabab31102ffb692f6b831d5d56e6f642faea59b`. Seven synthetic scenarios produced two drafts and five stops. The browser measured the standalone replay. A separate integration suite exercised the HTTP engine. GPT responses were scripted. No live action, spend or deployment was authorized.
+
+The [approved dashboard profile](https://github.com/kosker-07/Smarton/issues/1#issuecomment-7944940158) maps all 29 original findings to checks on the operator interface. [Chrome](https://github.com/kosker-07/Smarton/actions/runs/51044433192) verified two surfaces at six widths with disclosures closed and open, 42 scenario replays, keyboard navigation, reduced motion and minimum measured text contrast of 5.13:1. Four deliberately overlapping layouts were rejected. The `collision-*` images document those failures. ID 28 covers disclosure summaries; individual lines in the expanded component version list were not measured. The original landing-page assessment retains its [29 failures](https://github.com/kosker-07/Smarton/pull/4#issuecomment-7944230008).
+
+The following entries describe previous candidates and their historical blockers.
+
 ### 12:03 TRT · Independent review of the frozen pilot
 
 The [integrated candidate](https://github.com/kosker-07/Smarton/pull/5) is `0b8382c26187e2e36588a646c40040d91b08d2b5`. [PILOT.md](../PILOT.md) describes the loopback engine and standalone replay. Two of seven synthetic scenarios produce drafts. The other five stop at access, an expired grant, an unknown model response, an unsupported claim or the advertising cap. No live model calls, account access, publication, spend or deployment occurred.
@@ -13,7 +45,7 @@ The [integrated candidate](https://github.com/kosker-07/Smarton/pull/5) is `0b83
 | Browser | [Chrome evidence](https://github.com/kosker-07/Smarton/actions/runs/51014629784): six widths, seven replays and ten keyboard stops per width. Focused skip and replay text measured 9.69:1 and 6.48:1 at both 1440 and 390. The earlier cold start timed out. The delivered HTML SHA-256 is `4e6e41002d96f39a5343aa8aaabab31102ffb692f6b831d5d56e6f642faea59b`. |
 | W03 and W05 | D03 verified 13 panel evidence checks. [#4](https://github.com/kosker-07/Smarton/pull/4) `755167e2b3d66df0e3448dd2a95889620a7ed1f0` still fails T22. The separate shell assessment had 14 passes and one failed checker with [29 findings](https://github.com/kosker-07/Smarton/pull/4#issuecomment-7944230008). D02 reviewed the decision. No waiver. W05 and W04 remain blocked. |
 
-**Resume:** record the [owner's decision on the conflicting design checks](https://github.com/kosker-07/Smarton/issues/1#issuecomment-7944240944). Preserve the approved dashboard, reference captures, accessibility thresholds and failed results. D07 supplies any affected evidence, D03 reassesses W03 and W05 on the exact heads, then D02 reviews. Require green CI and independent acceptance before merging any product branch. W06 and W07 depend on W04 and W05.
+The [earlier escalation](https://github.com/kosker-07/Smarton/issues/1#issuecomment-7944240944) was resolved by the owner's dashboard decision above.
 
 ### Browser and replay checkpoint
 
