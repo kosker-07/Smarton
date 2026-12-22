@@ -117,7 +117,7 @@ function validateTransport(origin,fetchImpl,timeoutMs){
 }
 export function createCookieSession({origin,fetchImpl=globalThis.fetch,timeoutMs=8000}){
  validateTransport(origin,fetchImpl,timeoutMs);
- let current=null, pending=null,generation=0;
+ let current=null, pending=null,generation=0,loginAvailable=false;
  async function sessionRequest(path,method,tag=null){
    const c=new AbortController(),timer=setTimeout(()=>c.abort(),timeoutMs);
    try{
@@ -135,21 +135,35 @@ export function createCookieSession({origin,fetchImpl=globalThis.fetch,timeoutMs
    }finally{clearTimeout(timer);}
  }
  const readStatus=()=>sessionRequest("/v1/session/status","GET");
+ const checkLogin=async()=>{
+   const c=new AbortController(),timer=setTimeout(()=>c.abort(),timeoutMs);
+   try{
+     const response=await bounded(fetchImpl(origin+"/login/status",{method:"GET",headers:{Accept:"application/json"},
+       cache:"no-store",mode:"same-origin",credentials:"same-origin",redirect:"error",signal:c.signal}),c.signal);
+     if(response.status!==200)return false;
+     const value=await bounded(jsonBounded(response),c.signal);
+     return exact(value,["available"])&&value.available===true;
+   }catch{return false;}finally{clearTimeout(timer);}
+ };
  return Object.freeze({
    mode:"cookie",
    getAccount:async()=>{
-     const ticket=++generation;current=null;const tag=await readStatus();
+     const ticket=++generation;current=null;loginAvailable=false;const tag=await readStatus();
      if(ticket!==generation)throw new Error("stale_status");
      // Pending logout never silently adopts another tab's account.
      if(pending!==null&&tag!==null)throw new Error("logout_pending");
      current=tag;
+     if(tag===null&&pending===null){const available=await checkLogin();if(ticket!==generation)throw new Error("stale_status");loginAvailable=available;}
      return tag===null?null:Object.freeze({verified:true,verifiedSession:true});
    },
+   get canSignIn(){return loginAvailable&&pending===null&&current===null;},
+   signIn:()=>{if(!loginAvailable||pending!==null||current!==null||globalThis.location?.origin!==origin)return false;
+     loginAvailable=false;globalThis.location.assign(origin+"/login");return true;},
    getViewTag:()=>current,
    verifyViewTag:async tag=>typeof tag==="string"&&VIEW_TAG.test(tag)&&current===tag&&
        pending===null&&await readStatus()===tag&&current===tag&&pending===null,
    signOut:async()=>{
-     generation++;
+     generation++;loginAvailable=false;
      if(pending===null)pending=current;
      current=null;
      if(pending===null)return false;

@@ -24,6 +24,22 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             c.connections[_ROLES[0]]["user"]="owner"
 
+    def test_oidc_enabled_requires_separate_challenge_role(self):
+        self.assertFalse(self.load().identity_enabled)
+        self.env["SMARTON_OIDC_ENABLE"]="1"
+        with self.assertRaises(LaunchConfigurationError):self.load()
+        role="oidc_challenge_runtime";key="dsn-"+role
+        self.env["SMARTON_DB_"+role.upper()]=key
+        self.parsed[key]={**self.parsed["dsn-"+_ROLES[0]],"user":role,"password":"fixture-"+role}
+        with self.assertRaises(LaunchConfigurationError):self.load()
+        role="browser_session_runtime";key="dsn-"+role
+        self.env["SMARTON_DB_"+role.upper()]=key
+        self.parsed[key]={**self.parsed["dsn-"+_ROLES[0]],"user":role,"password":"fixture-"+role}
+        self.assertTrue(self.load().identity_enabled)
+        self.assertIn(role,self.load().connections)
+        self.env["SMARTON_OIDC_ENABLE"]="yes"
+        with self.assertRaises(LaunchConfigurationError):self.load()
+
     def test_missing_role_fail_closed(self):
         del self.env["SMARTON_DB_"+_ROLES[0].upper()]
         with self.assertRaisesRegex(LaunchConfigurationError,"configuration unavailable"):

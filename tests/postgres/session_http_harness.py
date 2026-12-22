@@ -4,7 +4,11 @@ from datetime import datetime,timezone,timedelta,date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-from urllib.parse import quote
+from urllib.parse import quote,urlsplit,parse_qs,urlencode
+from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
+from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
+from internal.auth.session import _digest
+from internal.runtime.launch import UnconfiguredIdentityRuntime
 from wsgiref.simple_server import make_server,WSGIRequestHandler
 import jwt
 from cryptography import x509
@@ -53,7 +57,9 @@ def main():
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
-    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer","browser_session_runtime")})
+
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -87,11 +93,36 @@ def main():
         expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority"])
         expect("prior_011_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_011)
         ledger_012=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+    for version in ("013_budget_read_authority","014_production_provider_authority","015_ga4_observation"):
+        with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)), db("snapshot_owner") as conn:
+            before=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+            expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
+            expect("previous_ledger_preserved_"+version[:3],conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],before)
+    generations=BrowserGenerations(lambda:db("browser_session_runtime"),expected_database=pg.DB)
+    expect("pre_016_production_hold",generations.ready(),False)
+    generation_source=(pg.ROOT/"internal/db/016_browser_session_generation_up.sql").read_bytes()
+    from hashlib import sha256 as generation_sha
+    expect("browser_016_exact_source",generation_sha(generation_source).hexdigest(),"8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee")
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_013",migrate(conn,expected_database=pg.DB)["applied"],["013_budget_read_authority"])
-        expect("prior_012_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_012)
-    with db("snapshot_owner") as conn:
-        expect("canonical_013_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
+        before=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+        expect("upgrade_only_016",migrate(conn,expected_database=pg.DB)["applied"],["016_browser_session_generation"])
+        expect("prior_015_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],before)
+        expect("canonical_016_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
+    expect("canonical_016_ready",generations.ready(),True)
+    browser=generations.bootstrap();expect("browser_016_bootstrap",type(browser) is str,True)
+    ga=generations.begin(browser,0);gb=generations.begin(browser,ga.generation)
+    expect("browser_generation_monotonic",(ga.generation,gb.generation),(1,2))
+    old_digest=_digest(prior.issue(VerifiedIdentity("Lale","Okur",True)))
+    current_digest=_digest(prior.issue(VerifiedIdentity("Lale","Okur",True)))
+    expect("browser_stale_commit_denied",generations.commit(browser,ga.generation,old_digest),None)
+    expect("browser_current_commit",generations.commit(browser,gb.generation,current_digest),BrowserPointer(2,current_digest))
+    expect("browser_old_clear_denied",generations.clear(browser,ga.generation,old_digest),None)
+    expect("browser_pointer_unchanged",generations.read(browser),BrowserPointer(2,current_digest))
+    with db("browser_session_runtime") as conn:
+        try:conn.execute("SELECT * FROM snapshot_v1.browser_session_binding")
+        except Exception as error:
+            expect("browser_no_direct_table",getattr(error,"sqlstate",None),"42501");conn.rollback()
+        else:raise AssertionError("unexpected_browser_acl")
     expect("prior_session_preserved",prior.verify(historical_token) is not None,True)
     expect("prior_session_digest_revocation",prior.revoke_token(historical_token),True)
     expect("prior_session_denied",prior.verify(historical_token),None)
@@ -132,13 +163,13 @@ def main():
         client_tls=ssl.create_default_context(cafile=cert)
         # Test-only route closes over server-produced callback result; no such
         # route exists in shipping bridge, runtime or launcher.
-        pending=[None];bridge_ref=[]
+        pending=[None];bridge_ref=[];app_ref=[]
         def fixture_app(env,start):
             bridge=bridge_ref[0]
             if env.get("PATH_INFO")=="/__fixture_callback":
                 result=pending.pop() if pending else None
                 return bridge.complete_callback(result,env,start)
-            return bridge(env,start)
+            return app_ref[0](env,start)
         with make_server("127.0.0.1",0,fixture_app,handler_class=TLSQuiet) as server:
             server.socket=tls.wrap_socket(server.socket,server_side=True)
             origin="https://127.0.0.1:"+str(server.server_port)
@@ -179,6 +210,10 @@ def main():
             expect("callback_replay_denied",coordinator.callback(**args).session_token,None)
             expect("single_fixture_exchange",exchange_calls,["fixture"])
             pending[0]=result
+            public=GenerationOIDC(runtime,generations=generations,policy=ProviderPolicy(issuer,issuer+"/authorize",issuer+"/token",issuer+"/jwks",
+                audience,"fixture-public",policy["keys"],policy["bindings"],frozenset(policy["mfa_acr"])),
+                challenges=store,cookie_key=secrets.token_bytes(32),view_key=secrets.token_bytes(32),exchange=exchange,enabled=lambda:active[0])
+            app_ref.append(UnconfiguredIdentityRuntime(runtime))
             thread=Thread(target=server.serve_forever,daemon=True);thread.start()
             def request(method,path,cookie=None,body=None,extra=None):
                 h=dict(extra or {})
@@ -192,6 +227,43 @@ def main():
                     return res.status,res.getheaders(),res.read()
                 finally:client.close()
             try:
+                expect("unconfigured_public_login_denied",request("GET","/login")[0],404)
+                app_ref[0]=public
+                expect("public_login_available",request("GET","/login/status")[0],200)
+                expect("public_login_cross_site_denied",request("GET","/login",extra={"Sec-Fetch-Site":"cross-site"})[0],403)
+                code,headers,body=request("GET","/login",extra={"Sec-Fetch-Site":"same-origin"})
+                expect("public_login_redirect_no_body",(code,body),(303,b""))
+                expect("bootstrap_empty_redirect",dict(headers)["Location"],"/login")
+                boot_headers=[v for k,v in headers if k.lower()=="set-cookie"]
+                expect("strict_browser_credential",any(v.startswith("__Host-smarton-browser-session=") and "SameSite=Strict" in v and "HttpOnly" in v for v in boot_headers),True)
+                boot_cookie="; ".join(v.split(";",1)[0] for v in boot_headers)
+                code,headers,body=request("GET","/login",boot_cookie,extra={"Sec-Fetch-Site":"same-origin"})
+                expect("public_challenge_redirect",code,303)
+                redirect=dict(headers)["Location"]
+                u=urlsplit(redirect);params=parse_qs(u.query)
+                expect("public_exact_authorization_endpoint",u.scheme+"://"+u.netloc+u.path,issuer+"/authorize")
+                expect("public_login_pkce",params["code_challenge_method"],["S256"])
+                signed_nonce.append(params["nonce"][0])
+                browser_cookie=boot_cookie+"; "+"; ".join(v.split(";",1)[0] for k,v in headers if k.lower()=="set-cookie")
+                callback="/oidc/callback?"+urlencode({"state":params["state"][0],"code":"synthetic-code","iss":issuer})
+                expect("public_callback_missing_binding",request("GET",callback)[0],403)
+                expect("public_callback_wrong_state",request("GET","/oidc/callback?"+urlencode({"state":"x"*43,"code":"synthetic-code"}),browser_cookie)[0],403)
+                expect("public_callback_duplicate_code",request("GET",callback+"&code=again",browser_cookie)[0],400)
+                expect("public_callback_wrong_issuer",request("GET","/oidc/callback?"+urlencode({"state":params["state"][0],"code":"synthetic-code","iss":"https://wrong.invalid"}),browser_cookie)[0],403)
+                code,headers,body=request("GET",callback,browser_cookie,extra={"Sec-Fetch-Site":"cross-site"})
+                expect("public_callback_session_redirect",(code,body),(303,b""))
+                expect("callback_has_no_cookie_mutation",not any(k.lower()=="set-cookie" for k,v in headers),True)
+                public_cookie=next(v.split(";",1)[0] for v in boot_headers if v.startswith("__Host-smarton-browser-session="))
+                code,_,body=request("GET","/v1/session/status",public_cookie)
+                expect("public_session_authenticated",code,200)
+                public_tag=json.loads(body)["viewTag"]
+                expect("public_generation_snapshot",request("GET","/v1/snapshots/"+quote("özet")+"/versions/1",public_cookie,
+                    extra={"X-SMARTON-Session-View":public_tag})[0],200)
+                expect("public_callback_replay",request("GET",callback,browser_cookie)[0],409)
+                old_headers={"X-SMARTON-Session-View":public_tag,"X-SMARTON-CSRF":"1","Origin":origin}
+                expect("public_generation_logout",request("POST","/v1/session/logout",public_cookie,extra=old_headers)[0],200)
+                app_ref[0]=bridge
+                expect("exactly_one_public_exchange",exchange_calls,["fixture","fixture"])
                 code,headers,body=request("GET","/__fixture_callback")
                 expect("callback_fixed_redirect",code,303);expect("callback_body_empty",body,b"")
                 cookies=[v for k,v in headers if k.lower()=="set-cookie"]
@@ -258,7 +330,7 @@ def main():
                 expect("cookie_job_admitted",request("POST","/v1/jobs",cookie,job,same)[0],202)
                 expect("status_planned_exact",status(cookie,view),(200,counts(planned=1)))
                 expect("cookie_job_duplicate",request("POST","/v1/jobs",cookie,job,same)[0],409)
-                expect("no_public_login",request("GET","/oidc/callback")[0],404)
+                expect("legacy_fixture_no_public_callback",request("GET","/oidc/callback")[0],404)
                 # Membership inactivity hides a still-live session from the
                 # resolver. Digest-only logout must revoke it anyway.
                 with db("snapshot_revoke") as conn:
@@ -368,6 +440,9 @@ def main():
                 guard=RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB)
                 expect("explicit_recovery_quarantine",guard.quarantine(),True)
                 expect("quarantine_readiness_hold",request("GET","/ready")[0],503)
+                app_ref[0]=public
+                expect("quarantine_login_hold",request("GET","/login")[0],503)
+                app_ref[0]=bridge
                 expect("quarantine_direct_stale_context_status_denied",fixture_queue.status(stale_context).status,503)
                 expect("quarantine_http_job_status_denied",status(replacement_cookie,replacement_view),(401,{}))
                 expect("quarantine_replacement_status_denied",request("GET","/v1/session/status",replacement_cookie)[0],401)

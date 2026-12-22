@@ -11,7 +11,12 @@ import os
 import re
 
 from .customer import ConnectionFactories, CustomerRuntime, _SECURITY
+from .public_oidc import GenerationOIDC,load_provider_files
+from internal.auth.browser_generation import BrowserGenerations
+from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
+from internal.auth.oidc_identity import OIDCIdentityVerifier
 from internal.contracts.http_boundary import _path, BadInput
+from internal.connectors.ga4_live import load_live_ga4_factory
 
 _ROLES = tuple(ConnectionFactories.__dataclass_fields__)
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", re.ASCII)
@@ -29,6 +34,7 @@ class RuntimeConfiguration:
     origin: str
     database: str
     connections: object
+    identity_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -46,8 +52,11 @@ def load_configuration(environ, parse_conninfo):
             parsed.username or parsed.password or parsed.port not in (None, 443) or
             parsed.path or parsed.query or parsed.fragment or any(ord(c) < 33 for c in origin)):
             raise ValueError("configuration")
+        enabled=environ.get("SMARTON_OIDC_ENABLE","0")
+        if enabled not in ("0","1"):raise ValueError("configuration")
+        roles=(*_ROLES,"oidc_challenge_runtime","browser_session_runtime") if enabled=="1" else _ROLES
         configs = {}
-        for role in _ROLES:
+        for role in roles:
             dsn = environ[_PREFIX + role.upper()]
             if type(dsn) is not str or not 1 <= len(dsn) <= 4096:
                 raise ValueError("configuration")
@@ -65,11 +74,11 @@ def load_configuration(environ, parse_conninfo):
                 values.get("sslrootcert") not in ("/etc/ssl/certs/ca-certificates.crt", "/run/secrets/smarton-db-ca.pem")):
                 raise ValueError("configuration")
             configs[role] = MappingProxyType({**values, "port":port, "connect_timeout":timeout})
-        if len({conf["password"] for conf in configs.values()}) != len(_ROLES):
+        if len({conf["password"] for conf in configs.values()}) != len(roles):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs))
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -97,6 +106,7 @@ def create_application():
         import psycopg
         from psycopg.conninfo import conninfo_to_dict
         config = load_configuration(os.environ, conninfo_to_dict)
+        ga4_factory = load_live_ga4_factory(os.environ, conninfo_to_dict, psycopg.connect, expected_database=config.database,existing_connections=config.connections)
         # Each request gets its own exclusive, explicitly configured role
         # connection; the lower runtime independently verifies db/role/ACLs.
         def factory(role):
@@ -104,8 +114,19 @@ def create_application():
                 return psycopg.connect(**config.connections[role], autocommit=False,
                                        application_name="smarton-customer-"+role)
             return connect
-        return UnconfiguredIdentityRuntime(CustomerRuntime(ConnectionFactories(**{role:factory(role) for role in _ROLES}),
-                               expected_database=config.database, allowed_origin=config.origin,
-                               identity_provider_ready=None))
+        factories=ConnectionFactories(**{role:factory(role) for role in _ROLES})
+        if not config.identity_enabled:
+            return UnconfiguredIdentityRuntime(CustomerRuntime(factories,expected_database=config.database,
+                 allowed_origin=config.origin,identity_provider_ready=None,ga4_broker_factory=ga4_factory))
+        policy,cookie_key,view_key,exchange=load_provider_files()
+        verifier=OIDCIdentityVerifier(issuer=policy.issuer,audience=policy.client_id,keys=policy.keys,
+            bindings=policy.bindings,mfa_acr=policy.mfa_acr,redeem_nonce=lambda _:False)
+        challenges=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=config.database)
+        generations=BrowserGenerations(factory("browser_session_runtime"),expected_database=config.database)
+        runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory)
+        return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
+            cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
+
     except Exception:
         raise LaunchConfigurationError("customer runtime startup rejected") from None

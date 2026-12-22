@@ -18,7 +18,9 @@ from internal.contracts.http_boundary import HttpBoundary, _path, _decode_body, 
 from internal.contracts.service import Service
 from internal.queue.postgres import PostgresQueue
 from internal.connectors.postgres import PostgresReadBroker
+from internal.connectors.ga4_live import GA4LiveBroker
 from internal.connectors.read_broker import Result,Decision
+from internal.contracts.service import Context
 from internal.auth.oidc_identity import OIDCIdentityVerifier
 from internal.budget.http_adapter import BudgetHttpAdapter
 
@@ -134,13 +136,14 @@ def _sessions_ready(factories):
 class CustomerRuntime:
     """WSGI callable; session management methods are trusted server-only APIs."""
     def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
-                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None):
+                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None):
         if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
                 for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
                 or not 1<=len(expected_database)<=63 or "\x00" in expected_database
                 or (identity_provider_ready is not None and not callable(identity_provider_ready))
                 or (oidc_verifier is not None and type(oidc_verifier) is not OIDCIdentityVerifier)
-                or (budget_adapter is not None and type(budget_adapter) is not BudgetHttpAdapter)):
+                or (budget_adapter is not None and type(budget_adapter) is not BudgetHttpAdapter)
+                or (ga4_broker_factory is not None and not callable(ga4_broker_factory))):
             raise ValueError("runtime configuration")
         origin=urlsplit(allowed_origin)
         if origin.scheme!="https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
@@ -156,6 +159,8 @@ class CustomerRuntime:
         queue=PostgresQueue(guarded["queue_runtime"],guarded["queue_reviewer"])
         self._broker=PostgresReadBroker(guarded["connector_reader"],guarded["connector_audit"],
                                        expected_database=expected_database)
+        self._ga4_live=ga4_broker_factory(self._broker) if ga4_broker_factory is not None else None
+        if self._ga4_live is not None and type(self._ga4_live) is not GA4LiveBroker:raise ValueError("runtime configuration")
         def all_ready():
             return (self._identity_ready() and _sessions_ready(guarded)
                     and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready() and self._broker.ready())
@@ -184,6 +189,13 @@ class CustomerRuntime:
         """Internal broker call from a verified session only; no new web endpoint."""
         try:
             context=self._authority.verify(token)
+            if type(request) is dict and request.get("source")=="ga4_firebase":
+                if context is None or type(context) is not Context or context.mfa is not True:return Result(Decision.UNAUTHORIZED)
+                if self._ga4_live is None:return Result(Decision.UNAVAILABLE)
+                result=self._ga4_live.handle(context,request)
+                if result.decision is Decision.OK and self._authority.verify(token)!=context:
+                    return Result(Decision.UNAUTHORIZED)
+                return result
             return self._broker.handle(context,request)
         except Exception:return Result(Decision.UNAVAILABLE)
 

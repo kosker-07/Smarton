@@ -1,7 +1,7 @@
-"""Fixture-only durable repository for exact W10 coordinator contracts.
+"""Durable repository for exact W10 coordinator contracts.
 
 No network transport, private evidence loader, output content store or production
-permission issuance. The default (and all actual runtime composition) is disabled.
+permission issuance here. Explicit mode and separate production authority required. Default disabled.
 """
 from contextlib import closing
 from dataclasses import asdict
@@ -37,19 +37,21 @@ class RoleAttemptRepository:
     is explicit opt-in for disposable PG tests only. No real provider transport
     is included or should be connected to these synthetic-authority rows.
     """
-    def __init__(self,connections,key,role_job_loader,*,expected_database,fixture_mode=False):
+    def __init__(self,connections,key,role_job_loader,*,expected_database,fixture_mode=False,production_mode=False):
         if (not callable(connections) or not callable(role_job_loader) or not _key_ok(key)
             or not _id(key.subject) or type(expected_database) is not str or not expected_database
-            or type(fixture_mode) is not bool):
+            or type(fixture_mode) is not bool or type(production_mode) is not bool or (fixture_mode and production_mode)):
             raise ValueError("attempt repository configuration")
         self._connections=connections
         self._key=key
         self._role_job=role_job_loader
         self._database=expected_database
         self._fixture_mode=fixture_mode
+        self._production_mode=production_mode
+        self._enabled=fixture_mode or production_mode
 
     def _run(self,sql,args):
-        if not self._fixture_mode:raise AttemptUnavailable("fixture execution disabled")
+        if not self._enabled:raise AttemptUnavailable("execution disabled")
         try:
             with closing(self._connections()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!="IDLE":raise ValueError("connection")
@@ -78,7 +80,7 @@ class RoleAttemptRepository:
             raise AttemptUnavailable("attempt transaction unconfirmed") from None
 
     def current(self,key):
-        if not self._fixture_mode or type(key) is not ExecutionKey or key!=self._key:return None
+        if not self._enabled or type(key) is not ExecutionKey or key!=self._key:return None
         try:
             job=self._role_job(key)
             if type(job) is not RoleJob or job.tenant!=key.tenant or job.actor_id!=key.worker_actor:return None
@@ -86,7 +88,8 @@ class RoleAttemptRepository:
             if len(rows)!=1 or len(rows[0])!=len(_COLUMNS):return None
             r=dict(zip(_COLUMNS,rows[0]))
             if ((r["tenant_id"],r["subject"],r["job_id"],r["worker_actor"],r["lease_generation"])!=_key_tuple(key)
-                or any(r[k] is not True for k in ("fixture_only","active","kill_switch_clear","inputs_reviewed"))
+                or r["fixture_only"] is not self._fixture_mode
+                or any(r[k] is not True for k in ("active","kill_switch_clear","inputs_reviewed"))
                 or r["role_job_sha256"]!=_digest(job) or r["manifest_sha256"]!=REVIEWED_MANIFEST):return None
             a=Authority(key=key,role=r["role"],skill=r["skill"],version=r["version"],skill_sha256=r["skill_sha256"],
               envelope_sha256=r["envelope_sha256"],manifest_sha256=r["manifest_sha256"],role_job=job,
@@ -98,14 +101,13 @@ class RoleAttemptRepository:
               max_input_tokens=r["max_input_tokens"],max_output_tokens=r["max_output_tokens"],phase="AUTHORIZED_PILOT",
               provider_authorized=True,reservation_active=True,kill_switch_clear=True,inputs_reviewed=True,
               attempt_limit=1,scope_action="model_inference",reservation_purpose="model_inference")
-            # Structural synthetic contract only: never materialize this as
-            # real provider authorization outside the explicit fixture mode.
+            # Exact row mode and authority digest must match reviewed binding.
             return a if _digest(a)==r["authority_sha256"] else None
         except (AttemptUnavailable,ValueError,TypeError,AttributeError):
             return None
 
     def audit(self,event):
-        if not self._fixture_mode or type(event) is not AuditEvent:return False
+        if not self._enabled or type(event) is not AuditEvent:return False
         try:
             # Only fixed decision and approved digest pins. Never raw model or
             # provider data, tokens, URLs, reviewer messages or evidence bytes.
@@ -116,7 +118,7 @@ class RoleAttemptRepository:
         except (AttemptUnavailable,TypeError,ValueError):return False
 
     def claim(self,binding):
-        if (not self._fixture_mode or type(binding) is not AttemptBinding or type(binding.authority) is not Authority
+        if (not self._enabled or type(binding) is not AttemptBinding or type(binding.authority) is not Authority
             or binding.authority.key!=self._key or not _hex(binding.request_sha256)):return None
         if self.current(self._key)!=binding.authority:return None
         attempt_id=secrets.token_hex(16)
@@ -127,7 +129,7 @@ class RoleAttemptRepository:
         return AttemptClaim(self._key,binding.request_sha256,binding.authority.reservation_id,attempt_id)
 
     def finish(self,claim,binding,completion):
-        if (not self._fixture_mode or type(claim) is not AttemptClaim or type(binding) is not AttemptBinding
+        if (not self._enabled or type(claim) is not AttemptClaim or type(binding) is not AttemptBinding
             or type(binding.authority) is not Authority or type(completion) is not Completion
             or claim.key!=self._key or binding.authority.key!=self._key or claim.reservation_id!=binding.authority.reservation_id
             or claim.request_sha256!=binding.request_sha256 or completion.request_sha256!=binding.request_sha256
@@ -148,3 +150,23 @@ class RoleAttemptRepository:
         if rows==[(None,)]:return None
         if len(rows)!=1 or len(rows[0])!=1 or rows[0][0] not in _RECORD_STATES:raise AttemptUnavailable("finish unconfirmed")
         return State(rows[0][0])
+
+
+    def _dispatch(self,request,payload_sha256,*,reverify=False):
+        """One exact production permit after durable presend; no fixture send."""
+        from internal.skills.openai_transport import DispatchPermit
+        from internal.skills.role_execution import TransportRequest
+        if not self._production_mode or type(request) is not TransportRequest or not _hex(payload_sha256):return None
+        function="reverify_production_dispatch" if reverify else "consume_production_dispatch"
+        rows=self._run("SELECT * FROM snapshot_v1."+function+"(%s,%s,%s,%s,%s,%s,%s,%s)",
+            (*_key_tuple(self._key),request.request_sha256,payload_sha256,request.model))
+        if len(rows)!=1 or len(rows[0])!=7:return None
+        ref,config,deadline,input_count,input_rate,output_rate,cap=rows[0]
+        return DispatchPermit(request.request_sha256,payload_sha256,request.model,ref,config,deadline,input_count,input_rate,output_rate,cap)
+
+
+    def consume_dispatch(self,request,payload_sha256):
+        return self._dispatch(request,payload_sha256)
+
+    def reverify_dispatch(self,request,payload_sha256):
+        return self._dispatch(request,payload_sha256,reverify=True)

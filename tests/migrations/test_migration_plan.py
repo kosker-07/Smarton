@@ -4,8 +4,8 @@ from internal.db.migration_authority import _read_plan,_PLAN,MigrationBlocked,mi
 
 class PlanTest(unittest.TestCase):
     def test_pinned_forward_only(self):
-        plan=_read_plan();self.assertEqual(len(plan),12)
-        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority","013_budget_read_authority"])
+        plan=_read_plan();self.assertEqual(len(plan),15)
+        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority","013_budget_read_authority","014_production_provider_authority","015_ga4_observation","016_browser_session_generation"])
         self.assertFalse(any("DROP SCHEMA" in sql for _,_,sql in plan))
         self.assertTrue(all("\nBEGIN;\n" not in sql and "\nCOMMIT;\n" not in sql for _,_,sql in plan))
     def test_queue_ddl_qualified_with_catalog_first(self):

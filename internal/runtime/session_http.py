@@ -23,9 +23,9 @@ _NAME=re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}",re.ASCII)
 _VALUE=re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{0,2048}",re.ASCII)
 
 
-def _cookie(raw):
+def _cookie_map(raw):
     """Strict single header parser; reject any repeated or malformed name."""
-    if raw is None:return None
+    if raw is None:return {}
     if type(raw) is not str or not 1<=len(raw)<=4096:raise BadInput()
     seen={}
     for part in raw.split(";"):
@@ -34,7 +34,10 @@ def _cookie(raw):
         if (not sep or not _NAME.fullmatch(name) or not _VALUE.fullmatch(value)
                 or name in seen):raise BadInput()
         seen[name]=value
-    token=seen.get(SESSION_COOKIE)
+    return seen
+
+def _cookie(raw):
+    token=_cookie_map(raw).get(SESSION_COOKIE)
     if token is not None and not _TOKEN.fullmatch(token):raise BadInput()
     return token
 

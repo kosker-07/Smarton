@@ -1,0 +1,16 @@
+# Separate non-root worker process, no legacy demo or test fixtures.
+FROM python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd
+RUN apt-get update -qq && apt-get install --no-install-recommends -y -qq python3-psycopg ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY internal/queue/postgres.py /app/internal/queue/
+COPY internal/contracts/service.py /app/internal/contracts/
+COPY internal/artifacts/postgres.py /app/internal/artifacts/
+COPY internal/connectors/*.py /app/internal/connectors/
+COPY internal/skills/*.py /app/internal/skills/
+COPY internal/skills/candidates/ /app/internal/skills/candidates/
+COPY internal/skills/static_envelope_review/ /app/internal/skills/static_envelope_review/
+COPY internal/runtime/worker*.py /app/internal/runtime/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+RUN install -d -o 65534 -g 65534 -m 0700 /var/lib/smarton/private-drafts
+USER 65534:65534
+CMD ["/usr/bin/python3","-B","-m","internal.runtime.worker_launch"]

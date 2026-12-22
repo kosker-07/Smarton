@@ -89,6 +89,44 @@ class PostgresAuthorizationChallenges:
         except Exception:
             return False
 
+    def ready(self):
+        """Read-only exact challenge role/catalog gate; no challenge creation."""
+        signatures=("snapshot_v1.issue_oidc_challenge(bytea,bytea,bytea,bytea,bytea,integer)",
+          "snapshot_v1.claim_oidc_challenge(bytea,bytea,bytea,bytea,bytea,bytea)",
+          "snapshot_v1.redeem_oidc_nonce(bytea,bytea,bytea,bytea,bytea)")
+        try:
+            with closing(self._connections()) as db:
+                if db.autocommit is not False or db.info.transaction_status.name!="IDLE":return False
+                with db.transaction():
+                    db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY")
+                    db.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+                    db.execute("SET LOCAL statement_timeout='5s'")
+                    row=db.execute("""SELECT current_database(),current_user,session_user,pg_my_temp_schema()=0,
+                     nullif(current_setting('smarton.tenant',true),''),nullif(current_setting('smarton.session_digest',true),''),
+                     NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolinherit
+                      AND NOT r.rolreplication AND r.rolcanlogin,
+                     NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid),
+                     has_schema_privilege(current_user,'snapshot_v1','USAGE') AND NOT has_schema_privilege(current_user,'snapshot_v1','CREATE')
+                     FROM pg_catalog.pg_roles r WHERE r.rolname=current_user""").fetchone()
+                    if row!=(self._database,"oidc_challenge_runtime","oidc_challenge_runtime",True,None,None,True,True,True):return False
+                    for signature in signatures:
+                        row=db.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),p.prosecdef,
+                          pg_get_userbyid(p.proowner),p.provolatile='v' AND cardinality(p.proconfig)=1
+                          AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+                          FROM pg_catalog.pg_proc p WHERE p.oid=to_regprocedure(%s)""",(signature,)).fetchone()
+                        if row!=(True,True,"snapshot_owner",True):return False
+                    if db.execute("""SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+                        WHERE n.nspname='snapshot_v1' AND p.oid NOT IN (SELECT to_regprocedure(s)::oid FROM unnest(%s::text[]) AS s)
+                          AND has_function_privilege(current_user,p.oid,'EXECUTE'))""",(list(signatures),)).fetchone()!=(True,):return False
+                    if db.execute("""SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                        WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','p','v','m','f') AND
+                          (has_any_column_privilege(current_user,c.oid,'SELECT') OR has_any_column_privilege(current_user,c.oid,'INSERT')
+                           OR has_any_column_privilege(current_user,c.oid,'UPDATE') OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
+                           OR has_table_privilege(current_user,c.oid,'DELETE') OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+                           OR has_table_privilege(current_user,c.oid,'TRIGGER')))""").fetchone()!=(True,):return False
+            return True
+        except Exception:return False
+
     def begin(self,provider_ref,browser_binding,*,ttl=300):
         if not _provider(provider_ref) or not _token(browser_binding) or type(ttl) is not int or not 1<=ttl<=600:
             return None

@@ -53,7 +53,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  const refreshButton=el("button","action");refreshButton.type="button";refreshButton.addEventListener("click",refresh);
  const authButton=el("button","action primary");authButton.type="button";authButton.addEventListener("click",async()=>{
    const method=account||logoutPending?"signOut":"signIn";
-   if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function")return;
+   if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function"||(method==="signIn"&&session?.mode==="cookie"&&session.canSignIn!==true))return;
    authBusy=true;generation++;loading=false;
    if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);activeBinding=null;}
    render();
@@ -183,7 +183,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    skip.textContent=t("panel.skip");subtitle.textContent=t("app.customer");lang.setAttribute("aria-label",t("language.label"));
    for(const code of ["tr","en"]){langButtons[code].setAttribute("aria-pressed",String(locale===code));langButtons[code].setAttribute("aria-label",t("language."+code))}
    refreshButton.textContent=t("action.refresh");refreshButton.disabled=loading||authBusy;main.setAttribute("aria-busy",String(loading));
-   authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[account||logoutPending?"signOut":"signIn"]!=="function";
+   authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[account||logoutPending?"signOut":"signIn"]!=="function"||(!account&&!logoutPending&&session?.mode==="cookie"&&session.canSignIn!==true);
    sidebar.setAttribute("aria-label",t("panel.navigation"));
    for(const name of VIEWS)navButtons[name].title.textContent=t("nav."+name);
    stateRow("service",loading?"LOADING":health.state,loading?t("state.loading"):label(health.state));
