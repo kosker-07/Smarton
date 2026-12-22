@@ -25,7 +25,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd 'pg_isready -U smarton_ci -d smarton_ci'
+          --health-cmd=pg_isready
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout exact candidate without credentials
