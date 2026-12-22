@@ -1,5 +1,6 @@
 """Bounded synthetic capacity measurement over real local HTTP + PostgreSQL."""
-import http.client,json,os,sys,time,secrets,resource
+import json,os,sys,time,secrets,resource
+from http.client import HTTPConnection
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timezone
 from hashlib import sha256
@@ -96,7 +97,7 @@ def main():
             headers={"Authorization":"Bearer "+token}
             if body is not None:headers["Content-Type"]="application/json"
             begin=time.perf_counter()
-            client=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=20)
+            client=HTTPConnection("127.0.0.1",server.server_port,timeout=20)
             try:
                 client.request(method,path,headers=headers,body=body)
                 response=client.getresponse();payload=json.loads(response.read())
