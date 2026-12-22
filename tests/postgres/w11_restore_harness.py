@@ -259,11 +259,17 @@ def main():
     print(json.dumps({"catalog_diagnostic_only":True,"source_fingerprint":source_fp,"target_fingerprint":target_fp,
          "source_matches_ledger":source_fp==source_ledger,"target_matches_ledger":target_fp==target_ledger,
          "ledger_matches":source_ledger==target_ledger,"categories":diagnostics},sort_keys=True),flush=True)
-    # Exact restore exception: only the seven observed owner-only table
+    # Exact restore exception: only the observed owner-only table
     # ACLs serialized as NULL by pg_restore. Never modify the ledger or
     # accept semantic normalization as a substitute for the strict hash.
     repair_tables={"artifact_receipt","budget","customer_session","oidc_challenge",
                    "outbox","reservation","schema_migrations"}
+    # Exact 012 diagnostic run 51196645900/job 158128977642 proved only
+    # role_attempt additionally differs (explicit owner ACL vs NULL, with
+    # zero effective privilege differences and exact non-ACL metadata).
+    if ("012_role_attempt_authority","012_role_attempt_authority_up.sql",
+        "873c1e63d1388d05a14cf01061123935d4ac5b6741e5d94a01b9682730230f17") in _PLAN:
+        repair_tables.add("role_attempt")
     def normalize_owner_acl(conn):
         fp,ledger,meta,_,effective=capture_catalog_on(conn)
         if source_fp!=source_ledger or ledger!=source_ledger:
@@ -313,6 +319,16 @@ def main():
         expect("rejected_drift_catalog_unchanged",capture_catalog_on(conn),before)
         conn.rollback()
     expect("negative_test_rollback",capture_catalog(target), (target_fp,target_ledger,target_meta,target_normalized,target_effective))
+    if "role_attempt" in repair_tables:
+        with db(target,"snapshot_owner") as conn:
+            conn.execute("GRANT SELECT ON snapshot_v1.role_attempt TO queue_runtime")
+            before=capture_catalog_on(conn)
+            try:normalize_owner_acl(conn)
+            except ValueError as error:expect("role_attempt_unauthorized_drift_rejected",str(error),"restore_unapproved_acl_drift")
+            else:raise AssertionError("role_attempt_unauthorized_drift_accepted")
+            expect("role_attempt_rejected_catalog_unchanged",capture_catalog_on(conn),before)
+            conn.rollback()
+        expect("role_attempt_negative_rollback",capture_catalog(target),(target_fp,target_ledger,target_meta,target_normalized,target_effective))
     with db(target,"snapshot_owner") as conn:
         repaired=normalize_owner_acl(conn)
         expect("only_verified_owner_acls_materialized",repaired,0 if target_fp==source_fp else len(repair_tables))

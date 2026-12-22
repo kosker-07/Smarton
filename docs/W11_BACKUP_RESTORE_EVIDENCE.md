@@ -127,3 +127,19 @@ are denied. Queue event count and unknown held budget are unchanged; strict
 canonical migration remains idempotent. No external reconciliation,
 production recovery release, verified RPO/RTO, or provider/spend activation
 is proved; the production HOLD remains.
+
+## Exact canonical 012 narrow extension
+
+Actual #51 candidate f9b676d620c81f9c2a52e08de078b021e8b20474,
+run 51196645900/job 158128977642, independently diagnosed the same seven
+ACL representations plus **role_attempt** only. All eight had non-ACL
+metadata identical and zero effective privilege differences; each source
+ACL was explicit owner-default and target NULL. Every other catalog
+category was byte-identical and source fingerprint/target ledger matched.
+For the exact reviewed 012 migration pin only, the fixture allowlist now
+includes role_attempt. All exact table-set, owner-default, original
+fingerprint, role/effective ACL, row-hash and rollback checks remain.
+An additional negative grant on role_attempt is rejected unchanged and
+rolled back. No other 012 object is added; later unexpected differences
+must be separately diagnosed and reviewed. No migration or production
+permission changes, no release or external reconciliation.
