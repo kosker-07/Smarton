@@ -4,8 +4,8 @@ from internal.db.migration_authority import _read_plan,_PLAN,MigrationBlocked,mi
 
 class PlanTest(unittest.TestCase):
     def test_pinned_forward_only(self):
-        plan=_read_plan();self.assertEqual(len(plan),7)
-        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge"])
+        plan=_read_plan();self.assertEqual(len(plan),8)
+        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts"])
         self.assertFalse(any("DROP SCHEMA" in sql for _,_,sql in plan))
         self.assertTrue(all("\nBEGIN;\n" not in sql and "\nCOMMIT;\n" not in sql for _,_,sql in plan))
     def test_queue_ddl_qualified_with_catalog_first(self):
