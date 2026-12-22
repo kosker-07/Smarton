@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -IB - <<'PY'
-          import os, subprocess, sys
+          import json, os, subprocess, sys, tempfile
           from pathlib import Path
           groups = {'core': (2,3,4,5,6,11), 'scenarios': (7,8,9,10,12),
                     'w02': (4,), 'w03': (7,)}
@@ -66,31 +66,50 @@ jobs:
           if group == 'pilot':
               group = os.environ['SUITE']
           run_suite = '''
-          import sys, unittest
+          import json, sys, unittest
+          class CountedResult(unittest.TextTestResult):
+              passed = 0
+              def addSuccess(self, test):
+                  super().addSuccess(test)
+                  self.passed += 1
+
           suite = unittest.defaultTestLoader.discover(sys.argv[1],pattern="test_*.py")
-          result = unittest.TextTestRunner(verbosity=1).run(suite)
-          if not result.testsRun or not result.wasSuccessful() or result.skipped or result.expectedFailures:
+          result = unittest.TextTestRunner(verbosity=1, resultclass=CountedResult).run(suite)
+          with open(sys.argv[2], 'x') as counts:
+              json.dump(dict(run=result.testsRun, passed=result.passed, failures=len(result.failures),
+                             errors=len(result.errors), skipped=len(result.skipped),
+                             expectedFailures=len(result.expectedFailures),
+                             unexpectedSuccesses=len(result.unexpectedSuccesses)), counts)
+          if (not result.testsRun or not result.wasSuccessful() or result.skipped
+                  or result.expectedFailures or result.passed != result.testsRun):
               raise SystemExit(1)
           '''
           failed = []
-          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+          totals = {}
+          with tempfile.TemporaryDirectory() as temp, open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
               print(f"Offline regression · {os.environ['CANDIDATE']}",file=f)
               folders = [f'tests/offline/d{i:02}' for i in groups[group]]
               if group == 'core':
                   folders.append('review/offline')
               if group == 'scenarios':
                   folders.append('tests/integration')
-              for name in folders:
+              for index, name in enumerate(folders):
                   folder = Path(name)
+                  output = Path(temp) / f'{index}.json'
                   ok = folder.is_dir() and not folder.is_symlink()
                   print('Running', name, flush=True)
                   if ok:
-                      ok = subprocess.run([sys.executable,'-B','-c',run_suite,str(folder)],
+                      ok = subprocess.run([sys.executable,'-B','-c',run_suite,str(folder),str(output)],
                                           env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8',
-                                               'HOME':'/tmp','PYTHONNOUSERSITE':'1'}).returncode == 0
-                  print(f"- {name}: {'PASS' if ok else 'FAIL or missing'}",file=f)
+                                                'HOME':'/tmp','PYTHONNOUSERSITE':'1'}).returncode == 0
+                  counts = json.loads(output.read_text()) if output.is_file() else None
+                  ok = ok and bool(counts) and counts['run'] == counts['passed'] > 0
+                  totals[name] = counts
+                  print(f"- {name}: {'PASS' if ok else 'FAIL or missing'} `{json.dumps(counts)}`",file=f)
                   if not ok:
                       failed.append(name)
+          receipt = dict(sha=os.environ['CANDIDATE'], group=group, suites=totals, failed=failed)
+          print('::notice title=Offline counts::' + json.dumps(receipt, separators=(',', ':')))
           if failed:
               raise SystemExit(f"Incomplete or failing groups: {failed}")
           PY
