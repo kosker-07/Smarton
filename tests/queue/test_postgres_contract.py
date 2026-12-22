@@ -53,3 +53,17 @@ class QueueConnectionTests(unittest.TestCase):
         queue._ready_role=lambda *_:True
         self.assertFalse(queue.ready())
         self.assertEqual(calls,[False,True])
+
+class QueueSchedulerInputTests(unittest.TestCase):
+    def setUp(self):
+        def never():self.fail("invalid scheduler scope accessed database")
+        self.queue=PostgresQueue(never,never)
+    def test_dispatch_rejects_bad_scope_or_batch(self):
+        for args,kw in ((("", "s","w"),{}),(("t","","w"),{}),(("t","s",""),{}),
+                        (("t","s","w"),{"limit":True}),(("t","s","w"),{"limit":9}),
+                        (("t","s","w"),{"seconds":0}),(("t","s","w"),{"seconds":61})):
+            with self.assertRaises(ValueError):self.queue.dispatch(*args,**kw)
+    def test_sweep_rejects_bad_scope_or_batch(self):
+        for args,kw in ((("","s"),{}),(("t",""),{}),(("t","s"),{"limit":True}),
+                        (("t","s"),{"limit":33}),(("t","s"),{"limit":0})):
+            with self.assertRaises(ValueError):self.queue.sweep(*args,**kw)
