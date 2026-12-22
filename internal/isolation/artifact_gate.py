@@ -18,6 +18,7 @@ _MAX_FILES = 32
 _MAX_BYTES = 2 * 1024 * 1024
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(?:json|html|txt|md)")
 _HEX = re.compile(r"[0-9a-f]{64}")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _CREDENTIAL = re.compile(
     r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
     r"|\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -51,11 +52,11 @@ def _unique(pairs):
 def _scan_text(value):
     # Decode HTML entities before inspecting; bounded expansion fails closed.
     for _ in range(4):
-        if "\x00" in value or _CREDENTIAL.search(value):
+        if _CONTROL.search(value) or _CREDENTIAL.search(value):
             _reject("credential_or_control")
         decoded = unescape(value)
         if decoded == value:
-            return
+            return value
         value = decoded
     _reject("encoded_depth")
 
@@ -64,8 +65,8 @@ def _scan_json(value, depth=0):
         _reject("json_depth")
     if isinstance(value, dict):
         for key, item in value.items():
-            _scan_text(key)
-            if re.sub(r"[^a-z0-9]", "", key.lower()) in _SENSITIVE_KEYS:
+            decoded_key = _scan_text(key)
+            if re.sub(r"[^a-z0-9]", "", decoded_key.lower()) in _SENSITIVE_KEYS:
                 _reject("credential_field")
             _scan_json(item, depth+1)
     elif isinstance(value, list):
@@ -78,7 +79,8 @@ def _read(directory_fd, name, pin):
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
         with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 _reject("not_regular")
             data = f.read(_MAX_BYTES + 1)
     except OSError:

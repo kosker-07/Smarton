@@ -11,7 +11,7 @@ patterns, including escaped JSON/HTML. It returns only exact approved bytes so
 the uploader must not reopen the source paths. Log errors contain fixed codes
 only. No production account, credential, network provider, or upload is used.
 
-Local: 19/19 real filesystem tests and 274/274 existing offline/integration tests passed; zero skips or failures on the clean Git checkout. An initial archive-only run lacked Git metadata for three integration evidence records; clean checkout resolved all three. Separate exact-head CI required.
+Local: 26/26 real filesystem tests and 274/274 existing offline/integration tests passed; zero skips or failures on the clean Git checkout. An initial archive-only run lacked Git metadata for three integration evidence records; clean checkout resolved all three. Independent review of the initial CI identified a hard-link acceptance, HTML-entity-encoded JSON credential field gap and a control-character gap; all now have regression tests. Separate exact-head CI required.
 This is partial T23 evidence, not full W06/T17/T23/T32 acceptance. It does not
 prove absence of all secrets or personal data, handle binary/media, revoke real
 credentials, enforce artifact rights, produce a real runtime SBOM or establish

@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -64,12 +65,40 @@ class ArtifactGate(unittest.TestCase):
         with self.assertRaises(GateRejected):
             approve_artifacts(stage, expected_sha256={"report.txt": pin(b"data")})
 
+    def test_hard_link(self):
+        original = self.root/"source"
+        original.write_bytes(b"fixture")
+        stage = self.root/"stage"
+        stage.mkdir()
+        os.link(original, stage/"report.txt")
+        with self.assertRaisesRegex(GateRejected, "^not_regular$"):
+            approve_artifacts(stage, expected_sha256={"report.txt": pin(b"fixture")})
+
+    def test_html_escaped_credential_field(self):
+        self.deny("report.json", b'{"api&#95;key":"fixture"}')
+
+    def test_nested_html_escaped_credential_field(self):
+        self.deny("report.json", b'{"nested":[{"api&amp;#95;key":"fixture"}]}')
+
     def test_traversal(self):
         with self.assertRaisesRegex(GateRejected, "^manifest$"):
             approve_artifacts(self.root, expected_sha256={"../report.txt": pin(b"data")})
 
     def test_binary(self):
         self.deny("report.txt", b"\xff\x00")
+
+    def test_raw_control(self):
+        self.deny("report.txt", b"prefix\x01end")
+
+    def test_json_escaped_control(self):
+        self.deny("report.json", b'{"text":"prefix\\u0001end"}')
+
+    def test_c1_control(self):
+        self.deny("report.txt", "prefix\u0085end".encode())
+
+    def test_normal_whitespace(self):
+        pins = self.put("report.txt", b"line\t1\r\nline 2")
+        self.assertEqual(len(approve_artifacts(self.root, expected_sha256=pins)), 1)
 
     def test_unknown_format(self):
         self.deny("report.png", b"not-an-image")
