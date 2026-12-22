@@ -128,7 +128,8 @@ def check(name, fn):
                   "at": traceback.format_exc().splitlines()[-3:]}
         record(name, False, detail)
         return None
-    record(name, True, detail)
+    # A returned false predicate is a failure, not merely an executed case.
+    record(name, type(detail) is dict and detail.get("pass") is True, detail)
     return detail
 
 
@@ -658,7 +659,7 @@ def main():
     ensure_roles_and_database()
     apply_up()
     seed()
-    check("w07_seed_fixture", lambda: {"database": DB})
+    check("w07_seed_fixture", lambda: {"pass": True, "database": DB})
     check("t18_membership_loss_at_lookup", t18_membership_loss_at_lookup)
     check("t18_grant_revocation_sequence_through_service",
           t18_grant_revocation_sequence_through_service)

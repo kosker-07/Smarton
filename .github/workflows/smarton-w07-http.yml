@@ -1,0 +1,103 @@
+name: SMARTon W07 HTTP and strict evidence
+on:
+  pull_request:
+    branches: [main, 'recovery/w07-postgres']
+    paths:
+      - 'internal/auth/**'
+      - 'internal/contracts/**'
+      - 'internal/db/**'
+      - 'internal/budget/**'
+      - 'tests/http/**'
+      - 'tests/postgres/**'
+      - '.github/workflows/smarton-w07-http.yml'
+permissions: {}
+concurrency:
+  group: smarton-w07-http-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  transport:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Localhost HTTP and strict receipt regression
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" LANG=C.UTF-8 python3 -B -m unittest discover -s tests/http -v
+  postgres:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [http, strict]
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Install disposable test driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg
+          /usr/bin/python3 -c 'import psycopg; print("psycopg",psycopg.__version__)'
+      - name: Execute actual PostgreSQL suite
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          case "$SUITE" in
+            http) /usr/bin/python3 -IB tests/postgres/w07_http_harness.py ;;
+            strict) /usr/bin/python3 -IB tests/postgres/w07_service_harness.py ;;
+            *) exit 1 ;;
+          esac
+      - name: Publish strictly counted synthetic case status
+        if: always() && matrix.suite == 'strict'
+        run: |
+          set -euo pipefail
+          test -f w07-service-evidence.json
+          /usr/bin/python3 -I - <<'PY'
+          import json
+          data=json.load(open('w07-service-evidence.json'))
+          print(json.dumps({"candidate":data["candidate"],"passed":data["passed"],
+            "failed":data["failed"],"case_status":[[c["name"],c["pass"]] for c in data["checks"]]}))
+          PY
