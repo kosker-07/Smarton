@@ -15,6 +15,9 @@ def main():
     pg.ROLES.update(queue_runtime="synthetic_queue_runtime",queue_reviewer="synthetic_queue_reviewer",
                     session_issuer="synthetic_session_issuer",session_resolver="synthetic_session_resolver",
                     session_revoker="synthetic_session_revoker")
+    pg.ROLES.update(connector_reader="fixture_connector_reader",connector_seed="fixture_connector_seed",
+                    connector_revoker="fixture_connector_revoker",connector_audit="fixture_connector_audit",
+                    connector_audit_review="fixture_connector_audit_review")
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -44,7 +47,7 @@ def main():
             pg.bind(conn,t)
             conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES (%s,'Okur',true,statement_timestamp()+interval '1 hour')",(t,))
     with owner() as conn:
-        expect("upgrade_only_005",migrate(conn,expected_database=pg.DB)["applied"],["005_customer_session"])
+        expect("upgrade_only_005",migrate(conn,expected_database=pg.DB)["applied"],["005_customer_session","006_connector_aggregate"])
         expect("old_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:3],old_rows)
     with owner() as conn:
         expect("idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
