@@ -13,3 +13,5 @@ The sample identity, permissions, dates and balances exist only for this exercis
 ## Review
 
 Owner-dispatched CI checks a complete candidate SHA against its in-repository branch before executing the offline suites. The integration suite verifies the dashboard API, connector counts, isolation, simulated role decisions and packaging. Source-level shell checks are separate from browser and design acceptance. D03 reviews evidence before D02 can merge the product.
+
+The separate `browser` dispatch uses the same `pilot/integrated` SHA on standard GitHub-hosted Ubuntu. It builds the ZIP, opens the packaged HTML in Chrome with network requests blocked, exercises the scenario controls and download, and saves full-page captures and `shots/browser.json` with the HTML digest. The generated file and the shell have different main content. Review both before recording T22.

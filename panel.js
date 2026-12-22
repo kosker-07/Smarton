@@ -89,7 +89,7 @@
       $("sources").append(li);
     }
     $("summary").textContent = run.budget
-      ? "USD · Simulated ledger for this run only."
+      ? "USD · Simulated ledger for this run only. No verified revenue is available."
       : "The simulation stopped before the budget check.";
     if (run.budget) {
       const {operating,ads} = run.budget.balances;

@@ -17,16 +17,17 @@ nav a::before {content:"";width:.52rem;height:.52rem;border-radius:50%;border:2p
 nav a[aria-current] {background:#e0d9ff;color:#362183}
 nav a[aria-current]::before {background:currentColor}
 .lead {background:linear-gradient(110deg,#ffffffe0 5%,#f6f3ffbb 60%,#e6dbff99)}
-h1 {font-size:clamp(1.9rem,3.1vw,2.65rem);line-height:1.12;margin:.3rem 0;letter-spacing:-.045em}
+h1 {font-size:clamp(1.9rem,3.1vw,2.65rem);line-height:1.25;margin:.3rem 0;letter-spacing:-.045em}
 h2 {font-size:1.42rem;letter-spacing:-.035em}
-.eyebrow {text-transform:uppercase;letter-spacing:.13em;font-size:.74rem}
+.eyebrow {text-transform:uppercase;letter-spacing:.13em;font-size:.78rem}
 .controls {margin-top:1.3rem;align-items:flex-end;justify-content:flex-start}
 label {font-weight:650;font-size:.92rem;flex:1}
 button,select {font:inherit;font-weight:600;border-radius:14px;color:inherit;padding:.66rem 1rem;min-height:48px;cursor:pointer}
-select {display:block;width:100%;margin-top:.32rem;font-size:1rem;border:1px solid #827c99;background:#ffffffdb}
+select {display:block;width:100%;margin-top:.32rem;font-size:1rem;border:1px solid #706980;background:#ffffffdb}
 button {background:#ffffffd9;border:1px solid #8c84a7;color:#3d2a8d}
-button.primary {margin:0;border:1px solid #f6c63a;background:linear-gradient(#ffe790,#ffcf42);padding-inline:1.55rem;box-shadow:0 4px 9px #c49a241c}
-button:disabled {cursor:wait;opacity:.7}
+button.primary {margin:0;border:1px solid #f6c63a;background:linear-gradient(#ffe790,#ffcf42);color:var(--ink);border-radius:14px;padding-inline:1.55rem;box-shadow:0 4px 9px #c49a241c}
+button:disabled {cursor:wait;background:#eeeef6;color:#575569}
+button:focus-visible,select:focus-visible {outline:3px solid var(--accent);outline-offset:3px}
 button:hover:not(:disabled) {box-shadow:0 3px 9px #564b7f25}
 .muted,footer p {font-size:.9rem;color:#505163}
 #outcome {font-size:.93rem;font-weight:700;padding:.42rem .9rem;border-radius:1.2rem}
@@ -71,6 +72,8 @@ code {overflow-wrap:anywhere;font-size:.82rem}
   header.glass {padding-inline:1rem}
   header strong {font-size:1.35rem}
   mark {font-size:.78rem;padding:.4rem .6rem}
+  select {padding-inline:.45rem}
+  .line {flex-wrap:wrap}
 }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   button:not(:focus-visible) {transition:transform 140ms cubic-bezier(.2,.75,.25,1)}
