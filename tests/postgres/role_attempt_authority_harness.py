@@ -25,7 +25,7 @@ def main():
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review","budget_runtime",
       "budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime","artifact_writer","artifact_evidence_writer",
       "artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor",
-      "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
+      "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -49,7 +49,7 @@ def main():
             conn.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_producer_GM',true)",(t,worker))
             conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES(%s,'Okur',true,statement_timestamp()+interval '1 hour')",(t,))
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority"])
+        expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority","013_budget_read_authority"])
         expect("ledger_011_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:10],ledger)
     queue=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
     budget=BudgetAuthority(factory("budget_runtime"),factory("budget_receipt_issuer"),factory("budget_reconciler"),expected_database=pg.DB)

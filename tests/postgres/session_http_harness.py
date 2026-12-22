@@ -48,7 +48,7 @@ def main():
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
-    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -67,7 +67,7 @@ def main():
                                    lambda:db("session_revoker"),expected_database=pg.DB)
     historical_token=prior.issue(VerifiedIdentity("Lale","Okur",True))
     expect("prior_session_issued",type(historical_token) is str,True)
-    for version in ("010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority"):
+    for version in ("010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority","013_budget_read_authority"):
         with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)):
             with db("snapshot_owner") as conn:
                 expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
