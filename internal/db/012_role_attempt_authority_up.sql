@@ -291,15 +291,15 @@ CREATE FUNCTION snapshot_v1.attempt_settlement_guard() RETURNS trigger
  $fn$;
 CREATE TRIGGER role_attempt_settlement_guard BEFORE UPDATE OF state ON snapshot_v1.outbox
  FOR EACH ROW EXECUTE FUNCTION snapshot_v1.attempt_settlement_guard();
-CREATE FUNCTION snapshot_v1.attempt_hold_unknown(t text,reservation text) RETURNS void
+CREATE FUNCTION snapshot_v1.attempt_hold_unknown(t text,reservation_value text) RETURNS void
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp
  AS $fn$
  DECLARE h snapshot_v1.reservation%ROWTYPE;
  BEGIN
-   SELECT * INTO h FROM snapshot_v1.reservation WHERE tenant_id=t AND request_key=reservation;
+   SELECT r.* INTO h FROM snapshot_v1.reservation AS r WHERE r.tenant_id=t AND r.request_key=reservation_value;
    IF NOT FOUND OR h.kind<>'operating' OR h.currency<>'USD' THEN RAISE EXCEPTION 'reservation unavailable'; END IF;
    PERFORM 1 FROM snapshot_v1.budget WHERE tenant_id=t AND kind=h.kind AND period_start=h.period_start AND currency=h.currency FOR SHARE;
-   UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' WHERE tenant_id=t AND request_key=reservation AND state='HELD';
+   UPDATE snapshot_v1.outbox AS o SET state='UNKNOWN_EXTERNAL' WHERE o.tenant_id=t AND o.request_key=reservation_value AND o.state='HELD';
  END;
  $fn$;
 CREATE FUNCTION snapshot_v1.finish_role_attempt(t text,sub text,jk text,worker text,gen bigint,

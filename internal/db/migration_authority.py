@@ -34,7 +34,7 @@ _PLAN = (
     ("011_recovery_quarantine","011_recovery_quarantine_up.sql",
      "61aca83eb02ec8552403160eb5135b636eefa7828ab80e333b1435cf4c7a1a6e"),
     ("012_role_attempt_authority","012_role_attempt_authority_up.sql",
-     "8a82e9a5cb29c794b834de4181dc40854c86419d442bae6d5516296033090e79"),
+     "873c1e63d1388d05a14cf01061123935d4ac5b6741e5d94a01b9682730230f17"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091

@@ -259,4 +259,14 @@ def main():
     with db("snapshot_owner") as conn:
         expect("idempotent_012",migrate(conn,expected_database=pg.DB)["applied"],[])
     print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"passed":len(checks),"checks":checks,"failed":[]}))
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:main()
+    except AttemptUnavailable as e:
+        cause=e.__context__
+        # This harness uses only fixed synthetic fixture data. Preserve the
+        # DB SQLSTATE and exact synthetic SQL diagnostic for CI triage without
+        # changing the sanitized production-facing repository exception.
+        print(json.dumps({"synthetic_sqlstate":getattr(cause,"sqlstate",None),
+            "synthetic_primary":getattr(getattr(cause,"diag",None),"message_primary",None),
+            "synthetic_context":getattr(getattr(cause,"diag",None),"context",None)}),file=sys.stderr)
+        raise
