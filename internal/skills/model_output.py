@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 from .loader import (LoadedContract, ContractDenied, _fields, _hex, _id,
                      _set, checked_json, _ROLES, _ROLE_ACTIONS, _STEPS, _ROLE_STEPS)
+from .role_envelope import RoleJob, valid_envelope, validate_job
 
 _ROUTES=frozenset(("gpt-primary","gpt-fallback","gpt-repair"))
 _BLOCKERS=frozenset(("MISSING_EVIDENCE","MISSING_RIGHTS","SCOPE_DENIED","BUDGET_UNAVAILABLE",
@@ -29,7 +30,8 @@ def _validate_contract(contract):
         or not set(contract.steps) <= _ROLE_STEPS.get(contract.role,frozenset())
         or type(contract.dependency_digests) is not tuple or len(contract.dependency_digests)>16
         or any(not _hex(x) for x in contract.dependency_digests)
-        or len(set(contract.dependency_digests))!=len(contract.dependency_digests)):
+        or len(set(contract.dependency_digests))!=len(contract.dependency_digests)
+        or not valid_envelope(contract.envelope,contract.role,contract.skill,contract.version,contract.digest)):
         raise ContractDenied("output_policy")
 
 @dataclass(frozen=True,slots=True)
@@ -39,6 +41,7 @@ class OutputPolicy:
     artifact_hashes: frozenset
     next_task_ids: frozenset
     routes: frozenset
+    job: RoleJob | None = None
 
     def __post_init__(self):
         _validate_contract(self.contract)
@@ -47,6 +50,8 @@ class OutputPolicy:
             if type(v) is not frozenset or len(v)>128 or any(not validator(x) for x in v):
                 raise ContractDenied("output_policy")
         if "gpt-primary" not in self.routes: raise ContractDenied("output_policy")
+        try: validate_job(self.contract.envelope,self.job,self.evidence_ids,self.artifact_hashes,self.next_task_ids)
+        except ValueError as e: raise ContractDenied(str(e)) from None
 
 @dataclass(frozen=True,slots=True)
 class Usage:
@@ -87,6 +92,7 @@ def normalize_reply(raw,policy,*,route,usage=None):
     if type(policy) is not OutputPolicy or type(route) is not str or route not in policy.routes or (usage is not None and type(usage) is not Usage):
         raise ContractDenied("route_or_usage")
     policy.__post_init__()
+    required_evidence,review_target=validate_job(policy.contract.envelope,policy.job,policy.evidence_ids,policy.artifact_hashes,policy.next_task_ids)
     doc=checked_json(raw);_fields(doc,_MODEL_KEYS)
     if type(doc["result_schema_version"]) is not int or doc["result_schema_version"]!=1 or doc["status"] not in ("DRAFT","BLOCKED"):
         raise ContractDenied("output_status")
@@ -108,17 +114,17 @@ def normalize_reply(raw,policy,*,route,usage=None):
         if (type(name) is not str or name not in _ROLE_ACTIONS.get(policy.contract.role,frozenset())
             or name not in policy.contract.allowed_proposals
             or (digest is not None and (not _hex(digest) or digest not in artifacts))
-            or (name=="review_exact_artifact" and digest is None)
+            or (name=="review_exact_artifact" and (digest is None or digest!=review_target))
             or (name,digest) in seen):
             raise ContractDenied("proposal_scope")
         seen.add((name,digest))
     if doc["status"]=="BLOCKED":
         if not blockers or actions or doc["next_task_proposals"]: raise ContractDenied("blocked_output")
-    elif not evidence or blockers:
+    elif not evidence or blockers or not required_evidence<=evidence:
         raise ContractDenied("draft_evidence")
     # Canonical serialization is detached from provider objects. Route and
     # usage are server-owned telemetry, never self-reported in the reply.
     return {**doc,"route":route,"usage":None if usage is None else {
         "input_tokens":usage.input_tokens,"output_tokens":usage.output_tokens,"cost_microusd":usage.cost_microusd},
         "skill":policy.contract.skill,"skill_sha256":policy.contract.digest,
-        "role":policy.contract.role}
+        "role":policy.contract.role,"role_envelope_sha256":policy.contract.envelope.digest}

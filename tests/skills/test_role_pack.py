@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from internal.skills.loader import ContractDenied, _ROLE_ACTIONS, _ROLE_STEPS
 from internal.skills.model_output import OutputPolicy, normalize_reply
-from test_contracts import Harness, raw, pin
+from test_contracts import Harness, raw, pin, fixture_policy
 
 ROOT=Path(__file__).resolve().parents[2]
 CANDIDATES=ROOT/"internal/skills/candidates"
@@ -38,6 +38,13 @@ class RolePackTest(unittest.TestCase):
                 blob=(CANDIDATES/(e["skill"]+".json")).read_bytes()
                 d=json.loads(blob)
                 self.assertEqual(pin(blob),e["candidate_sha256"])
+                envelope=(CANDIDATES/(e["skill"]+".envelope.json")).read_bytes()
+                self.assertEqual(pin(envelope),e["role_envelope_sha256"])
+                env=json.loads(envelope)
+                self.assertEqual([x["kind"] for x in env["inputs"]],e["required_input_kinds"])
+                self.assertEqual([x["kind"] for x in env["inputs"] if not x["required"]],e["optional_input_kinds"])
+                self.assertEqual(env["handoff_roles"],e["handoff_roles"])
+                self.assertEqual(env["acceptance"],e["acceptance"])
                 self.assertEqual(d["skill"],e["skill"]);self.assertEqual(d["version"],e["version"])
                 self.assertEqual(set(d["steps"]),_ROLE_STEPS[e["role"]])
                 self.assertEqual(set(d["allowed_proposals"]),_ROLE_ACTIONS[e["role"]])
@@ -86,17 +93,18 @@ class RolePackTest(unittest.TestCase):
             with self.subTest(role=e["role"]):
                 h,fixture=self.fixture(e)
                 contract=h.load(fixture,e["role"])
-                policy=OutputPolicy(contract,frozenset({"synthetic-evidence"}),frozenset({"a"*64}),
-                                    frozenset(),frozenset({"gpt-primary","gpt-fallback"}))
+                policy=fixture_policy(contract)
+                artifact=policy.job.inputs[0].digest
                 d=json.loads((CANDIDATES/(e["skill"]+".json")).read_bytes())
                 action=d["allowed_proposals"][0]
-                reply={"result_schema_version":1,"status":"DRAFT","evidence_ids":["synthetic-evidence"],
-                       "proposed_actions":[{"action":action,"artifact_hash":"a"*64}],"artifact_hashes":["a"*64],
+                reply={"result_schema_version":1,"status":"DRAFT","evidence_ids":sorted(policy.evidence_ids),
+                       "proposed_actions":[{"action":action,"artifact_hash":artifact}],"artifact_hashes":[artifact],
                        "confidence":.7,"blockers":[],"next_task_proposals":[]}
                 a=normalize_reply(raw(reply),policy,route="gpt-primary")
                 b=normalize_reply(raw(reply),policy,route="gpt-fallback")
                 self.assertEqual(a["skill_sha256"],b["skill_sha256"])
                 self.assertEqual(a["skill_sha256"],e["candidate_sha256"])
+                self.assertEqual(a["role_envelope_sha256"],e["role_envelope_sha256"])
                 self.assertIsNone(a["usage"])
                 wrong=next(r for r in ROLES if r!=e["role"])
                 with self.assertRaisesRegex(ContractDenied,"skill_scope"):h.load(fixture,wrong)

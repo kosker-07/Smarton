@@ -1,0 +1,26 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true
+  },
+  "dependencies": [],
+  "digest": "dbe0691666329f85137c0d88d4e9070145ce41cd5fd7267ab4114bfe723c5288",
+  "reviewer": "roky-independent-w07",
+  "roles": [
+    "A06"
+  ],
+  "skill": "marketing-copywriting",
+  "source": {
+    "blob": "36afaba606bfdded0cb161756e35e8b055019112",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-copywriting/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}
