@@ -1,0 +1,111 @@
+"""Fail-closed process configuration for the actual customer WSGI runtime.
+
+No provider callback is registered here. A valid database config is not a
+working customer login. /ready remains false until a later genuine trusted
+identity composition is integrated. Importing this module makes no connection.
+"""
+from dataclasses import dataclass
+from types import MappingProxyType
+from urllib.parse import urlsplit
+import os
+import re
+
+from .customer import ConnectionFactories, CustomerRuntime, _SECURITY
+from internal.contracts.http_boundary import _path, BadInput
+
+_ROLES = tuple(ConnectionFactories.__dataclass_fields__)
+_HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", re.ASCII)
+_DB = re.compile(r"[A-Za-z0-9_]{1,63}", re.ASCII)
+_EXPECTED = {"host", "port", "dbname", "user", "password", "sslmode", "sslrootcert", "connect_timeout"}
+_PREFIX = "SMARTON_DB_"
+
+
+class LaunchConfigurationError(RuntimeError):
+    """Never reveal connection strings or driver diagnostics."""
+
+
+@dataclass(frozen=True, repr=False)
+class RuntimeConfiguration:
+    origin: str
+    database: str
+    connections: object
+
+
+def load_configuration(environ, parse_conninfo):
+    try:
+        # libpq has numerous implicit PG* overrides. Refuse rather than use a
+        # hidden second configuration source (including service files/options).
+        if any(type(k) is str and k.startswith("PG") for k in environ):
+            raise ValueError("configuration")
+        origin = environ["SMARTON_ORIGIN"]
+        dbname = environ["SMARTON_DATABASE"]
+        if type(origin) is not str or type(dbname) is not str or not _DB.fullmatch(dbname):
+            raise ValueError("configuration")
+        parsed = urlsplit(origin)
+        if (parsed.scheme != "https" or not parsed.hostname or not _HOST.fullmatch(parsed.hostname) or
+            parsed.username or parsed.password or parsed.port not in (None, 443) or
+            parsed.path or parsed.query or parsed.fragment or any(ord(c) < 33 for c in origin)):
+            raise ValueError("configuration")
+        configs = {}
+        for role in _ROLES:
+            dsn = environ[_PREFIX + role.upper()]
+            if type(dsn) is not str or not 1 <= len(dsn) <= 4096:
+                raise ValueError("configuration")
+            values = parse_conninfo(dsn)
+            if type(values) is not dict or set(values) - _EXPECTED:
+                raise ValueError("configuration")
+            host, password = values.get("host"), values.get("password")
+            port, timeout = values.get("port", "5432"), values.get("connect_timeout", "5")
+            if (type(host) is not str or not _HOST.fullmatch(host) or ".." in host or
+                type(password) is not str or not 1 <= len(password) <= 1024 or "\0" in password or
+                type(port) is not str or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535 or
+                type(timeout) is not str or timeout not in ("2","3","4","5") or
+                values.get("dbname") != dbname or values.get("user") != role or
+                values.get("sslmode") != "verify-full" or
+                values.get("sslrootcert") not in ("/etc/ssl/certs/ca-certificates.crt", "/run/secrets/smarton-db-ca.pem")):
+                raise ValueError("configuration")
+            configs[role] = MappingProxyType({**values, "port":port, "connect_timeout":timeout})
+        if len({conf["password"] for conf in configs.values()}) != len(_ROLES):
+            raise ValueError("configuration")  # credential reuse across roles disallowed
+        if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
+            raise ValueError("configuration")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs))
+    except Exception:
+        raise LaunchConfigurationError("customer runtime configuration unavailable") from None
+
+
+
+class UnconfiguredIdentityRuntime:
+    """Deny customer API operations until the real identity integration exists."""
+    def __init__(self, runtime):
+        self._runtime = runtime
+
+    def __call__(self, environ, start_response):
+        try:
+            path = _path(environ)
+        except BadInput:
+            return self._runtime(environ,start_response)
+        if path == "/v1/jobs" or path.startswith("/v1/snapshots/"):
+            start_response("503 Service Unavailable", [("Content-Type","application/json"),
+                           ("Cache-Control","no-store"), ("X-Content-Type-Options","nosniff"),
+                           ("Content-Length","2"), *_SECURITY])
+            return [b"{}"]
+        return self._runtime(environ,start_response)
+
+def create_application():
+    try:
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+        config = load_configuration(os.environ, conninfo_to_dict)
+        # Each request gets its own exclusive, explicitly configured role
+        # connection; the lower runtime independently verifies db/role/ACLs.
+        def factory(role):
+            def connect():
+                return psycopg.connect(**config.connections[role], autocommit=False,
+                                       application_name="smarton-customer-"+role)
+            return connect
+        return UnconfiguredIdentityRuntime(CustomerRuntime(ConnectionFactories(**{role:factory(role) for role in _ROLES}),
+                               expected_database=config.database, allowed_origin=config.origin,
+                               identity_provider_ready=None))
+    except Exception:
+        raise LaunchConfigurationError("customer runtime startup rejected") from None
