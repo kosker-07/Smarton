@@ -80,6 +80,30 @@ jobs:
           trap - EXIT
           if docker inspect "$cid" >/dev/null 2>&1; then exit 1; fi
           echo "disposable container removed"
+          # Failure diagnostics use only fixed rule names, bounded integers and
+          # allowlisted exception classes/known source line numbers. Never log
+          # raw stdout/stderr or release a failed artifact.
+          if [ "$rc" -ne 0 ] || [ "$code" -ne 0 ] || [ -s "$RUNNER_TEMP/w06-stderr" ]; then
+            python3 -I - "$RUNNER_TEMP/w06-receipt/receipt.json" "$RUNNER_TEMP/w06-stderr" "$rc" "$code" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          stdout,stderr=map(Path,sys.argv[1:3])
+          with stderr.open("rb") as f: err=f.read(200001).decode("utf-8",errors="replace")
+          lines=[int(v) for v in re.findall(r'File "/app/tests/security/isolated_runner.py", line ([0-9]{1,4})',err)]
+          classes=[n for n in ("PermissionError","FileNotFoundError","AttributeError","TypeError","ValueError","RuntimeError","ModuleNotFoundError","ImportError","OSError","CalledProcessError","KeyError","AssertionError") if re.search(r'^'+n+r':',err,re.M)]
+          safe={"container_exit":int(sys.argv[4]),"client_exit":int(sys.argv[3]),"stderr_bytes":stderr.stat().st_size,"runner_lines":lines,"exception_classes":classes}
+          with stdout.open("rb") as f: raw=f.read(200001)
+          try:
+              data=json.loads(raw)
+              probes=data.get("probes",{})
+              safe["failed_probes"]=[k for k in ("nonroot","zero_caps","no_new_privileges","readonly_source","private_tmp","network_denied","no_default_route","clean_environment") if probes.get(k) is not True]
+              safe["group_counts"]={k:{field:groups.get(field) if type(groups.get(field)) is int else None for field in ("run","pass","fail","skip")} for k in ("connector","skills","isolation","quarantine") if type(groups:=data.get("groups",{}).get(k)) is dict}
+          except Exception:
+              safe["receipt_parseable"]=False
+          print(json.dumps(safe,sort_keys=True))
+          PY
+            exit 1
+          fi
           test "$rc" -eq 0 && test "$code" -eq 0
           test ! -s "$RUNNER_TEMP/w06-stderr" # never leak unscanned stderr
           python3 -B tests/security/isolated_receipt.py "$RUNNER_TEMP/w06-receipt" "$CANDIDATE" "$RUNNER_TEMP/approved-w06-receipt.json"
