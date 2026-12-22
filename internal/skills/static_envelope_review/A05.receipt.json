@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "a1f18626bfe69c022de3a563acc647c6b980574424c7ff3bc040cb5d0f07683e",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "28ee855ea248189d14417c46c983891b4c26a23528247e091cf71ff20be0ee25",
+  "roles": [
+    "A05"
+  ],
+  "skill": "marketing-video",
+  "source": {
+    "blob": "0eec996f0b1ed3b7b13de5afe4f095872785d1b4",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-video/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}
