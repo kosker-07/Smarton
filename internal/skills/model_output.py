@@ -6,7 +6,7 @@ draft work only; broker authority and independent verdict remain separate.
 from dataclasses import dataclass
 import math
 from .loader import (LoadedContract, ContractDenied, _fields, _hex, _id,
-                     _set, checked_json, _ROLES, _ROLE_ACTIONS, _STEPS)
+                     _set, checked_json, _ROLES, _ROLE_ACTIONS, _STEPS, _ROLE_STEPS)
 
 _ROUTES=frozenset(("gpt-primary","gpt-fallback","gpt-repair"))
 _BLOCKERS=frozenset(("MISSING_EVIDENCE","MISSING_RIGHTS","SCOPE_DENIED","BUDGET_UNAVAILABLE",
@@ -26,6 +26,7 @@ def _validate_contract(contract):
         or type(contract.steps) is not tuple or not 1<=len(contract.steps)<=16
         or any(type(x) is not str or x not in _STEPS for x in contract.steps)
         or len(set(contract.steps))!=len(contract.steps)
+        or not set(contract.steps) <= _ROLE_STEPS.get(contract.role,frozenset())
         or type(contract.dependency_digests) is not tuple or len(contract.dependency_digests)>16
         or any(not _hex(x) for x in contract.dependency_digests)
         or len(set(contract.dependency_digests))!=len(contract.dependency_digests)):

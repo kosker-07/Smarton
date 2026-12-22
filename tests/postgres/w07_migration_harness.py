@@ -14,6 +14,7 @@ def main():
                     connector_revoker="fixture_connector_revoker",connector_audit="fixture_connector_audit",
                     connector_audit_review="fixture_connector_audit_review")
     pg.ROLES.update({r:"synthetic_"+r for r in ("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
+    pg.ROLES.update(oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,actual,expected):

@@ -9,12 +9,44 @@ at 11cd3087b2640a27bccc4608ed41dab376896860 has SHA-256
 39 original draft entries are pending, not runtime-cleared. No upstream
 script, prompt, executable, installer or dependency is imported.
 
-Three P05-derived original, inert candidate workflows are staged under
-internal/skills/candidates (GM strategy, A06 copy, A15 independent review
-proposal). Their exact original P05 blob and candidate bytes are indexed.
-They remain **PENDING, not activated**. A13 aggregate proposal is a permitted
-future role capability, not an active contract. Additional roles require
-independent scoped reviews and explicit role proposal allowances.
+Sixteen P05-derived original, inert candidate workflows now cover GM and
+all 15 specialists in internal/skills/candidates. Exact source blobs and
+candidate bytes are indexed with required input artifact kinds, handoff roles,
+P03 tests and blocking gates. These are job-planning dependencies: the
+scheduler and broker must independently authorize, fetch and validate the
+applicable artifacts, rather than treating the list as an executable skill
+dependency graph. Optional media, absent historical evidence and explicitly
+conditional caps must be handled as unavailable/not applicable by downstream
+policy, not invented or automatically requested. The manifest loader
+separately validates recursive *skill* dependency receipts.
+
+All 16 remain **PENDING, not activated**. Each role has its own declarative
+step ceiling and proposal ceiling:
+
+| Role | Workflow draft/proposal |
+|---|---|
+| GM | Strategy; authorized aggregate proposal |
+| A01 | Dated competitor profile and evidence distinction |
+| A02 | Adult aggregate market opportunity |
+| A03 | Social calendar and measurement hypothesis |
+| A04 | Rights-bounded image brief |
+| A05 | Timed video storyboard, rights and continuity |
+| A06 | Fact-checked localized copy |
+| A07 | Prioritized public SEO audit |
+| A08 | Localized store/ASO audit and experiment |
+| A09 | Dated GEO citation and sample audit |
+| A10 | Adult referral plan with disclosure and attribution |
+| A11 | Apple Ads plan and authorized aggregate proposal, no spend |
+| A12 | Partner placement brief and risk/rights checks |
+| A13 | Attribution/budget evidence and authorized aggregate proposal |
+| A14 | Performance report and authorized aggregate proposal |
+| A15 | Exact artifact review proposal, not a signed verdict |
+
+These proposal identifiers are inert result fields, not executable commands
+or tool grants. No publishing, outreach, provider generation, ad edit,
+payout or spend is permitted through the contract. New steps, actions or
+roles beyond the static ceilings require reviewed code changes. None of
+the remaining 23 original P05 skill references are imported or cleared.
 
 ## Composition contract
 A trusted server release config passes ReviewedSkillLoader the approved
@@ -52,10 +84,12 @@ not tool calls. Existing W09 broker remains mandatory for any future tool
 execution and must independently enforce current tenant/grant/scope.
 
 ## Evidence and remaining gates
-29 local tests cover dependency/manifest tamper, missing clearances, cycles,
+33 local tests cover dependency/manifest tamper, missing clearances, cycles,
 role boundaries, safe audit, pending inventory, same-contract GPT primary/
 fallback normalization, policy violations, usage and malformed output.
-Tests use explicitly fake fixture author/reviewer evidence and model replies;
+The expanded role pack checks all 16 exact candidate hashes, original P05
+role mappings and blob IDs, and cross-role/forbidden proposals against both
+GPT fixture routes. Tests use explicitly fake fixture author/reviewer evidence and model replies;
 they do not certify real skills, provider authentication, model quality,
 actual billable telemetry, independent reviewer role, unattended deployment
 or T27 live execution. T32 bounded loader negatives are executed locally;

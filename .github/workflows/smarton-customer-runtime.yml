@@ -54,6 +54,8 @@ jobs:
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           git checkout -q --detach FETCH_HEAD
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
+          test "$(git rev-parse FETCH_HEAD)" = 11cd3087b2640a27bccc4608ed41dab376896860
           python3 -B -m unittest discover -s tests/connectors -v
           python3 -B -m unittest discover -s tests/queue -v
           python3 -B -m unittest discover -s tests/migrations -v

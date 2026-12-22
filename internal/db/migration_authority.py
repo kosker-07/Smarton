@@ -25,6 +25,8 @@ _PLAN = (
      "76f421cf07ee1015fa951334fdfb341723bd94292f29644854125b90acc50a03"),
     ("007_budget_authority","007_budget_authority_up.sql",
      "9f7ec215b0bba71cce86715eaa7143ddbfe08ba3cb3dd233e95c072d46265a31"),
+    ("008_oidc_challenge","008_oidc_challenge_up.sql",
+     "38da361da84116a03f54b365f743334dc326381fb128172e55e4bb64254386df"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -63,6 +65,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review")))
     if version >= "007":
         expected=tuple(sorted(expected+("budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")))
+    if version >= "008":
+        expected=tuple(sorted(expected+("oidc_challenge_runtime",)))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -118,6 +122,8 @@ def _verify_schema(conn, version):
         required_tables |= {"connector_grant","connector_aggregate","connector_audit"}
     if version >= "007":
         required_tables |= {"budget_receipt","budget_audit"}
+    if version >= "008":
+        required_tables |= {"oidc_challenge"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()

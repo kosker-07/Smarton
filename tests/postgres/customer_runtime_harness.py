@@ -1,5 +1,5 @@
 """Actual localhost WSGI + PostgreSQL composition, synthetic IdP only."""
-import http.client,json,os,sys,time
+import http.client,json,os,sys,time,secrets
 from datetime import datetime,timezone,date
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -12,6 +12,7 @@ import w07_service_harness as pg
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.auth.session import VerifiedIdentity
 from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
+from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
 from internal.connectors.read_broker import Decision
 from internal.budget.authority import BudgetAuthority
 from internal.budget.postgres import Request
@@ -30,13 +31,14 @@ def main():
                     connector_revoker="synthetic_connector_revoker",connector_audit="synthetic_connector_audit",
                     connector_audit_review="synthetic_connector_audit_review",
                     budget_runtime="synthetic_budget_runtime",budget_receipt_issuer="synthetic_budget_receipt_issuer",
-                    budget_reconciler="synthetic_budget_reconciler",budget_audit_review="synthetic_budget_audit_review")
+                    budget_reconciler="synthetic_budget_reconciler",budget_audit_review="synthetic_budget_audit_review",
+                    oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as owner:
         versions=migrate(owner,expected_database=pg.DB)["applied"]
-    if versions[-2:]!=["006_connector_aggregate","007_budget_authority"]:
-        raise AssertionError("canonical_006_007_required")
+    if versions[-3:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge"]:
+        raise AssertionError("canonical_006_007_008_required")
     pg.seed()
     for tenant in ("Lale","Çam"):
         with conn("snapshot_seed") as db:
@@ -51,13 +53,22 @@ def main():
             db.execute("""INSERT INTO snapshot_v1.connector_grant(tenant_id,subject,source,account,scope,generation,expires_at)
                        VALUES(%s,'Okur','ga4_firebase','shared','property:read:sessions',1,%s)""",(tenant,now+3600))
             db.execute("INSERT INTO snapshot_v1.connector_aggregate VALUES(%s,'ga4_firebase','shared','sessions',%s,%s,%s)",(tenant,day,now,total))
-    # Signed, isolated test ID tokens with explicit replay fixture. Real code
-    # exchange, state/PKCE, durable nonce and actual OIDC provider remain absent.
+    # Actual durable challenge consumption with a signed synthetic ID token.
+    # No real browser binding, redirect, code exchange or provider is wired.
     key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-    used=set()
+    challenge_store=PostgresAuthorizationChallenges(lambda:conn("oidc_challenge_runtime"),expected_database=pg.DB)
+    provider="fixture_composite_idp";binding=secrets.token_urlsafe(32)
+    challenges={}
+    for _ in range(2):
+        challenge=challenge_store.begin(provider,binding)
+        if challenge is None:raise AssertionError("008_challenge_issue")
+        claim=challenge_store.claim(provider,binding,state=challenge.state,expected_nonce=challenge.nonce,
+                                     pkce_verifier=challenge.pkce_verifier)
+        if claim is None:raise AssertionError("008_challenge_claim")
+        challenges[challenge.nonce]=claim
     def redeem(nonce):
-        if nonce in used:return False
-        used.add(nonce);return True
+        claim=challenges.get(nonce)
+        return claim is not None and claim.redeem_nonce(nonce)
     issuer="https://identity.example.invalid/tenant";audience="smarton-fixture"
     verifier=OIDCIdentityVerifier(issuer=issuer,audience=audience,keys={"fixture":key.public_key()},
         bindings={"ext-lale":SubjectBinding("Lale","Okur"),"ext-cam":SubjectBinding("Çam","Okur")},
@@ -68,8 +79,7 @@ def main():
                     exp=ts+120,acr="fixture:mfa",amr=["pwd","mfa"])
         claims.update(changes)
         return jwt.encode(claims,key,algorithm="RS256",headers={"kid":"fixture"})
-    nonce1="nonce_fixture_customer_runtime_lale_01"
-    nonce2="nonce_fixture_customer_runtime_cam_02"
+    nonce1,nonce2=tuple(challenges)
     def factory(role):return lambda:conn(role)
     factories=ConnectionFactories(**{role:factory(role) for role in ConnectionFactories.__dataclass_fields__})
     ready=[False];origin="https://panel.example.invalid"
@@ -135,6 +145,12 @@ def main():
                 ("broker_audit_budget_execute",
                  "GRANT EXECUTE ON FUNCTION snapshot_v1.budget_apply(text,text,text,text,date,text,bigint,text,boolean,bytea,bigint) TO connector_audit",
                  "REVOKE EXECUTE ON FUNCTION snapshot_v1.budget_apply(text,text,text,text,date,text,bigint,text,boolean,bytea,bigint) FROM connector_audit"),
+                ("broker_reader_challenge_execute",
+                 "GRANT EXECUTE ON FUNCTION snapshot_v1.issue_oidc_challenge(bytea,bytea,bytea,bytea,bytea,integer) TO connector_reader",
+                 "REVOKE EXECUTE ON FUNCTION snapshot_v1.issue_oidc_challenge(bytea,bytea,bytea,bytea,bytea,integer) FROM connector_reader"),
+                ("session_resolver_challenge_execute",
+                 "GRANT EXECUTE ON FUNCTION snapshot_v1.redeem_oidc_nonce(bytea,bytea,bytea,bytea,bytea) TO session_resolver",
+                 "REVOKE EXECUTE ON FUNCTION snapshot_v1.redeem_oidc_nonce(bytea,bytea,bytea,bytea,bytea) FROM session_resolver"),
             ):
                 with conn("snapshot_owner") as db:db.execute(grant)
                 try:expect(label+"_readiness_denied",request("GET","/ready"),(503,{}))
@@ -147,6 +163,9 @@ def main():
             token=runtime.issue_oidc_session(lale_id,expected_nonce=nonce1)
             other=runtime.issue_oidc_session(signed("ext-cam",nonce2),expected_nonce=nonce2)
             expect("verified_nonce_replay_denied",runtime.issue_oidc_session(lale_id,expected_nonce=nonce1),None)
+            with pg.admin_connect(pg.DB) as admin:
+                expect("durable_008_two_redeemed",admin.execute("""SELECT count(*) FROM snapshot_v1.oidc_challenge
+                    WHERE claimed_at IS NOT NULL AND redeemed_at IS NOT NULL""").fetchone()[0],2)
             expect("valid_synthetic_sessions",type(token) is str and type(other) is str and token!=other,True)
             path="/v1/snapshots/"+quote("özet")+"/versions/1"
             expect("verified_tenant_lale",request("GET",path,token),(200,{"name":"özet","version":1,"total":12}))
@@ -213,6 +232,7 @@ def main():
                 expect("static_"+route,status==200 and fragment in content,True)
             expect("arbitrary_file_denied",request("GET","/customer/../../AGENTS.md")[0],404)
             expect("no_public_login_endpoint",request("POST","/v1/sessions",body=b'{}')[0],404)
+            expect("no_public_challenge_endpoint",request("POST","/v1/oidc/challenge",body=b'{}')[0],404)
             expect("cross_origin_denied",request("GET","/customer/",headers={"Origin":"https://evil.invalid"})[0],403)
             ready[0]=False
             expect("idp_outage_readiness",request("GET","/ready"),(503,{}))
