@@ -220,7 +220,7 @@
         "T38"
       ],
       "title": "Connect shell to job, strategy and connection-state mock APIs",
-      "evidence": "English UI truthful simulated/unknown states; tenant-safe requests",
+      "evidence": "TR/EN customer UI truthful measured/simulated/unknown states; tenant-safe requests",
       "status": "PLANNED_HOLD",
       "reviewer": "D03 independent; D02 technical merge"
     },

@@ -1,0 +1,39 @@
+name: SMARTon customer TR EN locale contract
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'web/customer/**'
+      - 'tests/customer/**'
+      - 'docs/SPECIFICATION.md'
+      - 'docs/WORK_PLAN.md'
+      - 'docs/MARKETING_AGENCY_BENCHMARK.md'
+      - 'docs/P02_AGENT_MAPPING.md'
+      - 'docs/P12_PANEL_API_CONTRACT.md'
+      - 'docs/P03_OFFLINE_QA_MATRIX.md'
+      - 'docs/P17_EXECUTION_PLAN.md'
+      - 'docs/P17_TASK_QUEUE.json'
+      - '.github/workflows/smarton-customer-locale.yml'
+permissions: {}
+jobs:
+  locale:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact public candidate
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Run actual TR EN locale contract
+        run: |
+          set -euo pipefail
+          node --version
+          node --test tests/customer/locale.test.mjs
