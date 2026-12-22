@@ -24,7 +24,7 @@ def main():
                     artifact_reviewer="synthetic_artifact_reviewer",artifact_reader="synthetic_artifact_reader",
                     artifact_audit_review="synthetic_artifact_audit_review",
                     recovery_operator="synthetic_recovery_operator",recovery_auditor="synthetic_recovery_auditor")
-    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:migrate(db,expected_database=pg.DB)

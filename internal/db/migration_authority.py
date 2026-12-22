@@ -35,6 +35,8 @@ _PLAN = (
      "61aca83eb02ec8552403160eb5135b636eefa7828ab80e333b1435cf4c7a1a6e"),
     ("012_role_attempt_authority","012_role_attempt_authority_up.sql",
      "873c1e63d1388d05a14cf01061123935d4ac5b6741e5d94a01b9682730230f17"),
+    ("013_budget_read_authority","013_budget_read_authority_up.sql",
+     "6b6d2719f1d76b1f4a724673e3dd5edb4b8360078b1a01e0c0f8fde828d6d96b"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -81,6 +83,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("recovery_operator","recovery_auditor")))
     if version >= "012":
         expected=tuple(sorted(expected+("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")))
+    if version >= "013":
+        expected=tuple(sorted(expected+("budget_report_reader","budget_read_fixture_seed","budget_read_revoker")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -144,6 +148,8 @@ def _verify_schema(conn, version):
         required_tables |= {"recovery_control"}
     if version >= "012":
         required_tables |= {"role_attempt_grant","role_attempt","role_attempt_audit"}
+    if version >= "013":
+        required_tables |= {"budget_read_grant"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -179,6 +185,9 @@ def _verify_schema(conn, version):
         required.update({("role_attempt_grant","attempt_scope_insert"),("role_attempt_grant","attempt_scope_revoke"),
           ("membership","attempt_member_read"),("membership","attempt_member_lock"),("queue_job","attempt_job_read"),("queue_job","attempt_job_lock"),
           ("queue_grant","attempt_grant_read"),("queue_grant","attempt_grant_lock"),("role_attempt","attempt_budget_reconcile_read")})
+    if version >= "013":
+        required.update({("budget_read_grant","budget_read_insert"),("budget_read_grant","budget_read_revoke"),
+                         ("membership","budget_read_member"),("membership","budget_read_member_lock")})
     if set(policies)!=required:
         _blocked("policy_drift")
 
