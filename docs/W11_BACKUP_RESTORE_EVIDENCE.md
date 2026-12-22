@@ -81,3 +81,10 @@ counts, hashed rows and equality flags. ACL ordering is separately normalized
 via pg_catalog aclexplode to compare role names, privilege and grant option
 sets; this diagnostic does not alter catalog, ledger or acceptance criteria.
 The actual canonical migration verifier still runs and must pass.
+
+Second diagnostic additionally checks byte-identical non-ACL metadata for
+each differing row, raw null-vs-explicit ACL flags, and effective relation
+privilege sets after substituting PostgreSQL owner-default relation ACL via
+acldefault only for NULL. Both catalogs use identical search_path and UTC.
+This is diagnostic-only (including hashed effective ACLs and difference
+counts); no direct permission changes, no fingerprint or ledger rewrite.

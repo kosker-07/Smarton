@@ -182,6 +182,7 @@ def main():
     def capture_catalog(port):
         with db(port,"snapshot_owner") as conn:
             conn.execute("SET LOCAL search_path=pg_catalog,snapshot_v1")
+            conn.execute("SET LOCAL TIME ZONE 'UTC'")
             rows=[]
             class Capture:
                 def execute(self,query):
@@ -190,7 +191,7 @@ def main():
                         def fetchall(self):return values
                     return Result()
             exact=_catalog_fingerprint(Capture(),_PLAN[-1][0])
-            normalized=[]
+            normalized=[];effective_relations={}
             for i,category in enumerate(rows):
                 if i not in acl_index:normalized.append(category);continue
                 ix=acl_index[i];out=[]
@@ -203,13 +204,21 @@ def main():
                             privilege_type,is_grantable FROM aclexplode(%s::aclitem[])
                             ORDER BY 1,2,3,4""",(row[ix],)).fetchall()
                     out.append((*row[:ix],acl,*row[ix+1:]))
+                    if i==1:
+                        # Relation default only: explicitly preserve null/raw
+                        # status alongside effective privileges for diagnosis.
+                        effective_relations[row[0]]=conn.execute("""SELECT pg_get_userbyid(grantor),
+                            CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END,
+                            privilege_type,is_grantable
+                            FROM aclexplode(coalesce(%s::aclitem[],acldefault('r',%s::regrole)))
+                            ORDER BY 1,2,3,4""",(row[ix],row[2])).fetchall()
                 normalized.append(out)
             ledger=conn.execute("SELECT catalog_sha256 FROM snapshot_v1.schema_migrations ORDER BY version DESC LIMIT 1").fetchone()[0]
-            return exact,ledger,rows,normalized
+            return exact,ledger,rows,normalized,effective_relations
     def hash_meta(value):
         return sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-    source_fp,source_ledger,source_meta,source_normalized=capture_catalog(source)
-    target_fp,target_ledger,target_meta,target_normalized=capture_catalog(target)
+    source_fp,source_ledger,source_meta,source_normalized,source_effective=capture_catalog(source)
+    target_fp,target_ledger,target_meta,target_normalized,target_effective=capture_catalog(target)
     diagnostics=[]
     for i,category in enumerate(categories):
         a,b=source_meta[i],target_meta[i];an,bn=source_normalized[i],target_normalized[i]
@@ -221,9 +230,19 @@ def main():
             label=(x or y)[0]
             if not isinstance(label,str) or not __import__("re").fullmatch(r"[A-Za-z0-9_]{1,128}",label):
                 label=hash_meta(label)
-            diff.append({"schema_object":label,"ordinal":j,"source_row_sha256":hash_meta(x),
+            detail={"schema_object":label,"ordinal":j,"source_row_sha256":hash_meta(x),
                          "target_row_sha256":hash_meta(y),"acl_normalized_equal":
-                         j<len(an) and j<len(bn) and an[j]==bn[j]})
+                         j<len(an) and j<len(bn) and an[j]==bn[j]}
+            if i in acl_index and x is not None and y is not None:
+                ix=acl_index[i]
+                detail.update({"non_acl_fields_equal":x[:ix]+x[ix+1:]==y[:ix]+y[ix+1:],
+                               "source_acl_null":x[ix] is None,"target_acl_null":y[ix] is None})
+                if i==1 and x[0]==y[0]:
+                    ae,be=source_effective[x[0]],target_effective[y[0]]
+                    detail.update({"effective_owner_default_acl_equal":ae==be,
+                                   "source_effective_acl_sha256":hash_meta(ae),"target_effective_acl_sha256":hash_meta(be),
+                                   "effective_privilege_difference_count":len(set(ae).symmetric_difference(set(be)))})
+            diff.append(detail)
         diagnostics.append({"category":category,"source_rows":len(a),"target_rows":len(b),
             "exact_equal":a==b,"acl_sets_equal":an==bn,"source_category_sha256":hash_meta(a),
             "target_category_sha256":hash_meta(b),"differences":diff[:30],"difference_count":len(diff)})
