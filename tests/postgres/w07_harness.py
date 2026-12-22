@@ -40,8 +40,10 @@ def check(name, fn):
     try:
         detail = fn()
     except Exception as error:  # Retain failure and stop only this assertion group.
+        import traceback
         detail = {"error": type(error).__name__,
-                  "sqlstate": getattr(error, "sqlstate", None)}
+                  "sqlstate": getattr(error, "sqlstate", None),
+                  "at": traceback.format_exc().splitlines()[-3:]}
         record(name, False, detail)
         return None
     record(name, True, detail)
