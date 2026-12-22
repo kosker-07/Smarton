@@ -1,0 +1,189 @@
+"""Trusted WSGI composition for the customer shell and existing restricted APIs.
+
+No process starts, credentials are read, or external identity is assumed here.
+The deployment composition must supply dedicated exclusive PostgreSQL factories
+and actual trusted identity-provider readiness; no public login route exists.
+"""
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlsplit
+from http import HTTPStatus
+import secrets
+
+from internal.auth.postgres import PostgresSnapshotReader
+from internal.auth.session import PostgresSessionAuthority, VerifiedIdentity, SessionUnavailable
+from internal.contracts.http_boundary import HttpBoundary, _path, _decode_body, _SPOOF, BadInput
+from internal.contracts.service import Service
+from internal.queue.postgres import PostgresQueue
+
+_ASSET_ROOT=Path(__file__).resolve().parents[2]/"web"/"customer"
+_ASSETS={
+    "/customer/":("index.html","text/html; charset=utf-8"),
+    "/customer/index.html":("index.html","text/html; charset=utf-8"),
+    "/customer/panel.css":("panel.css","text/css; charset=utf-8"),
+    "/customer/main.mjs":("main.mjs","text/javascript; charset=utf-8"),
+    "/customer/api.mjs":("api.mjs","text/javascript; charset=utf-8"),
+    "/customer/panel.mjs":("panel.mjs","text/javascript; charset=utf-8"),
+    "/customer/locale.mjs":("locale.mjs","text/javascript; charset=utf-8"),
+}
+_CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+_SECURITY=(("Content-Security-Policy",_CSP),("Referrer-Policy","no-referrer"),
+          ("X-Frame-Options","DENY"),("Permissions-Policy","camera=(), microphone=(), geolocation=()"))
+_SIGNATURES=("snapshot_v1.resolve_customer_session(bytea)",
+             "snapshot_v1.issue_customer_session(bytea,text,text,boolean,integer)",
+             "snapshot_v1.revoke_customer_session(bytea,text,text)")
+_SESSION_ROLES=("session_resolver","session_issuer","session_revoker")
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class ConnectionFactories:
+    snapshot_reader: Callable
+    queue_runtime: Callable
+    queue_reviewer: Callable
+    session_resolver: Callable
+    session_issuer: Callable
+    session_revoker: Callable
+
+
+def _guard(factory,role,database):
+    """Verify connection identity without returning a connection on ambiguity."""
+    def connect():
+        conn=None
+        try:
+            conn=factory()
+            if conn.autocommit is not False or conn.info.transaction_status.name!="IDLE":
+                raise ValueError("connection")
+            with conn.transaction():
+                conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY")
+                conn.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+                conn.execute("SET LOCAL statement_timeout='5s'")
+                row=conn.execute("""SELECT current_database(),current_user,session_user,
+                    pg_my_temp_schema()=0,nullif(current_setting('smarton.tenant',true),''),
+                    nullif(current_setting('smarton.session_digest',true),''),
+                    NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AND NOT r.rolcreatedb
+                    AND NOT r.rolinherit AND NOT r.rolreplication AND r.rolcanlogin,
+                    NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
+                    FROM pg_catalog.pg_roles r WHERE r.rolname=current_user""").fetchone()
+                if row!=(database,role,role,True,None,None,True,True):raise ValueError("connection")
+            return conn
+        except Exception:
+            if conn is not None:
+                try:conn.close()
+                except Exception:pass
+            raise SessionUnavailable("runtime connection unavailable") from None
+    return connect
+
+
+def _sessions_ready(factories):
+    """Check all session identities and exact permitted function, no user data."""
+    for index,role in enumerate(_SESSION_ROLES):
+        with closing(factories[role]()) as conn:
+            with conn.transaction():
+                conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY")
+                conn.execute("SET LOCAL statement_timeout='5s'")
+                conn.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+                row=conn.execute("""SELECT
+                    has_schema_privilege(current_user,'snapshot_v1','USAGE'),
+                    NOT has_schema_privilege(current_user,'snapshot_v1','CREATE'),
+                    c.relrowsecurity AND c.relforcerowsecurity
+                    FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('snapshot_v1.customer_session')""").fetchone()
+                if row!=(True,)*3:return False
+                # Session logins are execute-only across the entire canonical
+                # schema, including grants, membership, queue and migration ledger.
+                row=conn.execute("""SELECT NOT EXISTS(
+                    SELECT 1 FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','p','v','m','f')
+                    AND (has_any_column_privilege(current_user,c.oid,'SELECT')
+                      OR has_any_column_privilege(current_user,c.oid,'INSERT')
+                      OR has_any_column_privilege(current_user,c.oid,'UPDATE')
+                      OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
+                      OR has_table_privilege(current_user,c.oid,'DELETE')
+                      OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+                      OR has_table_privilege(current_user,c.oid,'TRIGGER')))""").fetchone()
+                if row!=(True,):return False
+                # An unexpected new executable routine would also expand scope.
+                row=conn.execute("""SELECT NOT EXISTS(
+                    SELECT 1 FROM pg_catalog.pg_proc p
+                    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname='snapshot_v1' AND p.oid<>to_regprocedure(%s)
+                    AND has_function_privilege(current_user,p.oid,'EXECUTE'))""",
+                    (_SIGNATURES[index],)).fetchone()
+                if row!=(True,):return False
+                for position,signature in enumerate(_SIGNATURES):
+                    row=conn.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),
+                        p.prosecdef,pg_get_userbyid(p.proowner),
+                        p.prokind='f' AND p.provolatile='v' AND cardinality(p.proconfig)=1
+                        AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+                        FROM pg_catalog.pg_proc p WHERE p.oid=to_regprocedure(%s)""",(signature,)).fetchone()
+                    if row!=(index==position,True,"snapshot_owner",True):return False
+    return True
+
+
+class CustomerRuntime:
+    """WSGI callable; session management methods are trusted server-only APIs."""
+    def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
+                 snapshot_clock=None):
+        if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
+                for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
+                or not 1<=len(expected_database)<=63 or "\x00" in expected_database
+                or (identity_provider_ready is not None and not callable(identity_provider_ready))):
+            raise ValueError("runtime configuration")
+        origin=urlsplit(allowed_origin)
+        if origin.scheme!="https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
+            raise ValueError("runtime origin")
+        self._origin=allowed_origin
+        self._idp_ready=identity_provider_ready
+        guarded={name:_guard(getattr(factories,name),name,expected_database) for name in ConnectionFactories.__dataclass_fields__}
+        self._authority=PostgresSessionAuthority(guarded["session_resolver"],guarded["session_issuer"],
+                                                guarded["session_revoker"],expected_database=expected_database)
+        reader_options={} if snapshot_clock is None else {"clock":snapshot_clock}
+        reader=PostgresSnapshotReader(guarded["snapshot_reader"],**reader_options)
+        queue=PostgresQueue(guarded["queue_runtime"],guarded["queue_reviewer"])
+        def all_ready():
+            return (self._identity_ready() and _sessions_ready(guarded)
+                    and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready())
+        self._boundary=HttpBoundary(Service.from_reader(reader,submit=queue.submit,queue_ready=all_ready),
+                                    self._authority.verify,allowed_origin)
+        # Read exact, shipped assets at composition. No runtime path-to-file translation.
+        self._assets={route:(media,(_ASSET_ROOT/name).read_bytes()) for route,(name,media) in _ASSETS.items()}
+
+    def _identity_ready(self):
+        try:return self._idp_ready is not None and self._idp_ready() is True
+        except Exception:return False
+
+    def issue_verified_session(self,identity,ttl=900):
+        """Only for independently authenticated server IdP integration; not WSGI."""
+        if not self._identity_ready() or type(identity) is not VerifiedIdentity:return None
+        return self._authority.issue(identity,ttl)
+
+    def revoke_verified_session(self,identity,token):
+        """Allow trusted verified identity to revoke even during IdP outage."""
+        return self._authority.revoke(identity,token)
+
+    def __call__(self,environ,start_response):
+        def secure_start(status,headers,exc_info=None):
+            return start_response(status,[*headers,*_SECURITY],exc_info) if exc_info is not None else start_response(status,[*headers,*_SECURITY])
+        try:
+            path=_path(environ)
+        except BadInput:
+            return self._boundary(environ,secure_start)
+        if path!="/customer" and path not in self._assets:
+            return self._boundary(environ,secure_start)
+        method=environ.get("REQUEST_METHOD")
+        status=200;media="text/plain; charset=utf-8";payload=b"";extra=[]
+        try:
+            if method not in ("GET","HEAD"):status=405
+            elif _decode_body(environ,method) is not None:status=400
+            elif any(name in environ for name in _SPOOF):status=400
+            elif environ.get("HTTP_ORIGIN") not in (None,self._origin):status=403
+            elif path=="/customer":
+                status=308;extra=[("Location","/customer/")]
+            else:
+                media,payload=self._assets[path]
+        except BadInput:status=400
+        secure_start(f"{status} {HTTPStatus(status).phrase}",[("Content-Type",media),("Cache-Control","no-store"),
+                     ("X-Content-Type-Options","nosniff"),("Content-Length",str(len(payload))),*extra])
+        return [b"" if method=="HEAD" else payload]
