@@ -1,0 +1,40 @@
+name: SMARTon W06 artifact quarantine
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'internal/isolation/artifact_gate.py'
+      - 'tests/security/test_artifact_gate.py'
+      - '.github/workflows/smarton-artifact-gate.yml'
+permissions: {}
+concurrency:
+  group: smarton-artifact-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  text-quarantine:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Test real file quarantine using synthetic credentials only
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" LANG=C.UTF-8 PYTHONNOUSERSITE=1 python3 -B - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover('tests/security', pattern='test_artifact_gate.py')
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.testsRun or not result.wasSuccessful() or result.skipped or result.expectedFailures:
+              raise SystemExit(1)
+          print(f"quarantine checks: {result.testsRun} passed, 0 skipped, 0 failures")
+          PY
