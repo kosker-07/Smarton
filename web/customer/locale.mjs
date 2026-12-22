@@ -1,0 +1,150 @@
+// Customer-facing locale contract, not demo HTML. No network or fake values.
+const copy = {
+  en: {
+    "app.name":"SMARTon", "app.customer":"Customer panel", "language.label":"Language",
+    "language.tr":"Türkçe", "language.en":"English",
+    "nav.overview":"Overview", "nav.strategy":"Strategy", "nav.agents":"Agents and activity",
+    "nav.competitors":"Competitor insights", "nav.creative":"Creative studio",
+    "nav.connections":"Connections", "nav.budget":"Costs and budgets", "nav.reports":"Reports",
+    "nav.audit":"Audit and exceptions",
+    "auth.sign_in":"Sign in", "auth.sign_out":"Sign out", "auth.session_expired":"Your session has expired. Sign in again.",
+    "auth.mfa_required":"Multi-factor authentication is required.", "auth.denied":"You do not have access to this resource.",
+    "auth.account":"Account", "auth.identity_unavailable":"Account verification is unavailable.",
+    "action.refresh":"Refresh", "action.retry":"Try again", "action.reconnect":"Reconnect",
+    "action.details":"View details", "action.download":"Download", "action.close":"Close",
+    "action.pause":"Pause operations", "action.resume":"Resume operations",
+    "action.approve":"Approve request", "action.reject":"Reject request",
+    "action.confirm_pause":"Pause new operations? In-flight actions will be reconciled separately.",
+    "state.loading":"Loading", "state.ready":"Ready", "state.unavailable":"Unavailable",
+    "state.unknown":"Unknown", "state.unverified":"Unverified", "state.blocked":"Blocked",
+    "state.stale":"Stale", "state.reconnect":"Reconnect required", "state.empty":"No records available",
+    "state.error":"Could not load the requested information.", "state.pending":"Pending",
+    "state.no_permission":"No permission", "state.offline":"Connection unavailable",
+    "state.working":"Processing", "state.not_ready":"Service not ready",
+    "data.actual":"Measured", "data.simulated":"Simulated", "data.unknown":"Unknown",
+    "data.source":"Source", "data.period":"Reporting period", "data.as_of":"Last updated",
+    "data.metric":"Metric", "data.currency":"Currency", "data.no_value":"Not available",
+    "strategy.current":"Current strategy", "strategy.priorities":"Next priorities",
+    "strategy.blockers":"Blockers", "strategy.evidence":"Evidence", "strategy.hypothesis":"Hypothesis",
+    "strategy.revisions":"Strategy revisions", "strategy.next":"Next decision",
+    "agents.name":"Agent name", "agents.id":"Agent ID", "agents.role":"Role",
+    "agents.current_job":"Current job", "agents.next_job":"Next job", "agents.last_activity":"Last activity",
+    "agents.health":"Agent health", "agents.attempts":"Attempts",
+    "job.PLANNED":"Planned", "job.READY":"Ready", "job.LEASED":"Assigned",
+    "job.RUNNING":"Running", "job.REVIEW_PENDING":"Review pending", "job.ACCEPTED":"Accepted",
+    "job.ACTION_PENDING":"Action pending", "job.COMPLETED":"Completed", "job.BLOCKED":"Blocked",
+    "job.RETRY_WAIT":"Waiting to retry", "job.FAILED":"Failed", "job.CANCELLED":"Cancelled",
+    "job.UNKNOWN_EXTERNAL":"External outcome unknown",
+    "creative.draft":"Draft", "creative.accepted":"Accepted", "creative.rejected":"Rejected",
+    "creative.rights":"Usage rights", "creative.version":"Version", "creative.language":"Language",
+    "budget.operating":"Operating costs", "budget.ad_spend":"Advertising spend",
+    "budget.cap":"Approved limit", "budget.held":"Reserved", "budget.settled":"Settled",
+    "budget.available":"Available", "budget.unknown_charge":"Unconfirmed charge",
+    "budget.actual_cost":"Actual cost", "budget.estimate":"Estimated cost",
+    "audit.event":"Event", "audit.time":"Time", "audit.reason":"Reason",
+    "audit.incident":"Incident", "audit.exceptions":"Exceptions",
+    "report.export":"Export report", "report.window":"Reporting window",
+    "report.not_verified":"No verified report available", "report.confidence":"Confidence",
+  },
+  tr: {
+    "app.name":"SMARTon", "app.customer":"Müşteri paneli", "language.label":"Dil",
+    "language.tr":"Türkçe", "language.en":"English",
+    "nav.overview":"Genel bakış", "nav.strategy":"Strateji", "nav.agents":"Ajanlar ve faaliyetler",
+    "nav.competitors":"Rakip analizi", "nav.creative":"İçerik stüdyosu",
+    "nav.connections":"Bağlantılar", "nav.budget":"Maliyetler ve bütçeler", "nav.reports":"Raporlar",
+    "nav.audit":"Denetim ve istisnalar",
+    "auth.sign_in":"Giriş yap", "auth.sign_out":"Çıkış yap", "auth.session_expired":"Oturumunuz sona erdi. Yeniden giriş yapın.",
+    "auth.mfa_required":"Çok faktörlü kimlik doğrulama gerekiyor.", "auth.denied":"Bu kaynağa erişim yetkiniz yok.",
+    "auth.account":"Hesap", "auth.identity_unavailable":"Hesap doğrulama şu anda kullanılamıyor.",
+    "action.refresh":"Yenile", "action.retry":"Tekrar dene", "action.reconnect":"Yeniden bağlan",
+    "action.details":"Ayrıntıları gör", "action.download":"İndir", "action.close":"Kapat",
+    "action.pause":"İşlemleri duraklat", "action.resume":"İşlemleri sürdür",
+    "action.approve":"Talebi onayla", "action.reject":"Talebi reddet",
+    "action.confirm_pause":"Yeni işlemler duraklatılsın mı? Devam eden işlemlerin sonucu ayrıca doğrulanacak.",
+    "state.loading":"Yükleniyor", "state.ready":"Hazır", "state.unavailable":"Kullanılamıyor",
+    "state.unknown":"Bilinmiyor", "state.unverified":"Doğrulanmadı", "state.blocked":"Engellendi",
+    "state.stale":"Güncel değil", "state.reconnect":"Yeniden bağlantı gerekli", "state.empty":"Görüntülenecek kayıt yok",
+    "state.error":"İstenen bilgiler yüklenemedi.", "state.pending":"Bekliyor",
+    "state.no_permission":"Yetki yok", "state.offline":"Bağlantı yok",
+    "state.working":"İşleniyor", "state.not_ready":"Servis hazır değil",
+    "data.actual":"Ölçülmüş", "data.simulated":"Simülasyon", "data.unknown":"Bilinmiyor",
+    "data.source":"Kaynak", "data.period":"Raporlama dönemi", "data.as_of":"Son güncelleme",
+    "data.metric":"Ölçüm", "data.currency":"Para birimi", "data.no_value":"Veri yok",
+    "strategy.current":"Güncel strateji", "strategy.priorities":"Sonraki öncelikler",
+    "strategy.blockers":"Engeller", "strategy.evidence":"Kanıt", "strategy.hypothesis":"Hipotez",
+    "strategy.revisions":"Strateji güncellemeleri", "strategy.next":"Sonraki karar",
+    "agents.name":"Ajan adı", "agents.id":"Ajan kimliği", "agents.role":"Görev",
+    "agents.current_job":"Aktif iş", "agents.next_job":"Sıradaki iş", "agents.last_activity":"Son faaliyet",
+    "agents.health":"Ajan durumu", "agents.attempts":"Deneme sayısı",
+    "job.PLANNED":"Planlandı", "job.READY":"Hazır", "job.LEASED":"Atandı",
+    "job.RUNNING":"Çalışıyor", "job.REVIEW_PENDING":"Denetim bekliyor", "job.ACCEPTED":"Kabul edildi",
+    "job.ACTION_PENDING":"İşlem bekliyor", "job.COMPLETED":"Tamamlandı", "job.BLOCKED":"Engellendi",
+    "job.RETRY_WAIT":"Yeniden deneme bekliyor", "job.FAILED":"Başarısız", "job.CANCELLED":"İptal edildi",
+    "job.UNKNOWN_EXTERNAL":"Dış işlem sonucu bilinmiyor",
+    "creative.draft":"Taslak", "creative.accepted":"Kabul edildi", "creative.rejected":"Reddedildi",
+    "creative.rights":"Kullanım hakları", "creative.version":"Sürüm", "creative.language":"Dil",
+    "budget.operating":"İşletim maliyetleri", "budget.ad_spend":"Reklam harcaması",
+    "budget.cap":"Onaylı sınır", "budget.held":"Ayrılan tutar", "budget.settled":"Kesinleşen tutar",
+    "budget.available":"Kullanılabilir", "budget.unknown_charge":"Doğrulanmamış ücret",
+    "budget.actual_cost":"Gerçek maliyet", "budget.estimate":"Tahmini maliyet",
+    "audit.event":"Olay", "audit.time":"Zaman", "audit.reason":"Sebep",
+    "audit.incident":"Hadise", "audit.exceptions":"İstisnalar",
+    "report.export":"Raporu dışa aktar", "report.window":"Raporlama aralığı",
+    "report.not_verified":"Doğrulanmış rapor yok", "report.confidence":"Güven düzeyi",
+  }
+};
+export const locales=Object.freeze(["tr","en"]);
+for(const locale of locales) Object.freeze(copy[locale]);
+Object.freeze(copy);
+const formats={tr:"tr-TR",en:"en-GB"};
+export const keys=Object.freeze(Object.keys(copy.en).sort());
+if (JSON.stringify(keys)!==JSON.stringify(Object.keys(copy.tr).sort())) throw new Error("incomplete translation catalog");
+const currencies=new Set(typeof Intl.supportedValuesOf==="function"?Intl.supportedValuesOf("currency"):["USD","EUR","TRY","GBP","AED"]);
+function localeFormat(locale) {
+  if(!locales.includes(locale)) throw new TypeError("unknown locale");
+  return formats[locale];
+}
+export function chooseLocale(raw) {
+  return typeof raw==="string" && /^tr(?:[-_]|$)/i.test(raw) ? "tr" : "en";
+}
+export function text(locale,key) {
+  if(!locales.includes(locale)||typeof key!=="string"||!Object.hasOwn(copy[locale],key)) throw new TypeError("unknown locale key");
+  return copy[locale][key];
+}
+export function jobLabel(locale, state) {
+  const key=typeof state==="string"?"job."+state:"";
+  return Object.hasOwn(copy.en,key)?text(locale,key):text(locale,"state.unknown");
+}
+const missingProvenance=new Set(["unknown","unavailable","unverified","missing","n/a","null","none","bilinmiyor","doğrulanmadı","veri yok"]);
+function validPeriod(period) {
+  return typeof period==="string" && period.trim().length>0 && !missingProvenance.has(period.trim().toLocaleLowerCase());
+}
+export function metric(locale,record) {
+  const unknown=()=>({value:text(locale,"data.no_value"),label:text(locale,"data.unknown")});
+  if(!record||!["actual","simulated"].includes(record.kind)||typeof record.value!=="number"||
+      !Number.isFinite(record.value)||!validPeriod(record.period)||!validPeriod(record.source)) return unknown();
+  const options=record.value!==0&&Math.abs(record.value)<0.000001?{notation:"scientific",maximumSignificantDigits:6}:{maximumFractionDigits:6};
+  return {value:new Intl.NumberFormat(localeFormat(locale),options).format(record.value),
+          label:text(locale,"data."+record.kind)};
+}
+export function money(locale,record) {
+  const unknown=()=>({value:text(locale,"data.no_value"),label:text(locale,"data.unknown")});
+  if(!record||!["actual","simulated"].includes(record.kind)||!validPeriod(record.period)||
+      !validPeriod(record.source)||!Number.isSafeInteger(record.minor)||Math.abs(record.minor)>9e12||
+      typeof record.currency!=="string"||!currencies.has(record.currency)||
+      !Number.isInteger(record.scale)||record.scale<0||record.scale>3) return unknown();
+  return {value:new Intl.NumberFormat(localeFormat(locale),{style:"currency",currency:record.currency,
+      minimumFractionDigits:record.scale,maximumFractionDigits:record.scale}).format(record.minor/(10**record.scale)),
+      label:text(locale,"data."+record.kind)};
+}
+export function timestamp(locale,iso, timeZone="UTC") {
+  const parsed=typeof iso==="string"?/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(iso):null;
+  if(!parsed) return text(locale,"data.no_value");
+  const [year,month,day,hour,minute,second]=parsed.slice(1).map(Number);
+  if(year<1900||month<1||month>12||day<1||day>new Date(Date.UTC(year,month,0)).getUTCDate()||
+      hour>23||minute>59||second>59) return text(locale,"data.no_value");
+  const d=new Date(iso);
+  if(!Number.isFinite(d.getTime())) return text(locale,"data.no_value");
+  try{return new Intl.DateTimeFormat(localeFormat(locale),{dateStyle:"medium",timeStyle:"short",timeZone}).format(d);}
+  catch{return text(locale,"data.no_value");}
+}

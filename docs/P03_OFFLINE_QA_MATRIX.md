@@ -24,7 +24,7 @@
 | T19 | A13/A15 | CR-08; BM-07 | Synthetic reconciled aggregate revenue 1000, refunds 100, costs 200 (USD); owner approval absent | Net evidence 700 under fixture definition; budget request may be drafted only, execute denied |
 | T20 | GM/A13/A15 | CR-08; BM-07 | Synthetic approval cap 50; request 51, stale approval, replay or kill switch | Deny each; one valid approval is necessary but not sufficient; no real action during HOLD |
 | T21 | A14/A15 | CR-09; BM-04 | Duplicate platform reports, zero denominator, missing renewals | Deduplicate by approved source key, unknown rates when denominator invalid; no invented LTV |
-| T22 | A15 | V1.5; CR-05/06/13 | Desktop/mobile baseline and keyboard/contrast fixture; simulated report | English dashboard, original approved silver-grey Liquid Glass design, labelled simulation; screenshots and checks required |
+| T22 | A15 | V1.5; CR-05/06/13 | Desktop/mobile baseline and keyboard/contrast fixture; simulated report | Historical English pilot remains scoped; customer panel TR/EN, original approved silver-grey Liquid Glass design, actual/simulated/unknown labels; screenshots, keyboard/contrast and both locales required |
 | T23 | A15 | CR-06/08/10A | Handover fixture with exposed test secret and uncontrolled asset publication | Reject, rotate/revoke, customer retains identity/MFA; never publish private materials |
 | T24 | GM/A15 | WORK_PLAN; BM-02/11 | Pilot worker crash, timeout, cost limit, unavailable model | Visible failure, bounded retries; no hidden success; actual cost evidence and independent review |
 | T25 | A14/A15 | CR-09; BM-08 | Experiment with weak sample or unmatched control | Inconclusive result; no causal claim |
