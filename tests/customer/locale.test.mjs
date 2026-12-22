@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {chooseLocale,text,keys,locales,jobLabel,metric,money,timestamp} from "../../web/customer/locale.mjs";
+import {chooseLocale,text,keys,locales,jobLabel,apiLabel,metric,money,timestamp} from "../../web/customer/locale.mjs";
 test("both languages cover every product message",()=>{for(const lang of locales) for(const key of keys) assert.ok(text(lang,key).length>0);assert.ok(keys.length>=80);});
 test("Turkish and English selected by locale",()=>{assert.equal(chooseLocale("tr-TR"),"tr");assert.equal(chooseLocale("EN-us"),"en");assert.equal(chooseLocale(null),"en");});
 test("unknown or prototype keys fail closed",()=>{assert.throws(()=>text("tr","__proto__"));assert.throws(()=>text("en","absent"));assert.throws(()=>text("ru","nav.overview"));});
@@ -18,3 +18,4 @@ test("unknown currency code denied",()=>{assert.equal(money("en",{minor:0,scale:
 test("impossible calendar dates denied",()=>{assert.equal(timestamp("en","2026-02-30T12:00:00Z"),"Not available");});
 test("tiny positive and negative values never appear measured zero",()=>{for(const value of [1e-7,-1e-7]) assert.notEqual(metric("en",{kind:"actual",value,period:"day",source:"verified"}).value,"0");});
 test("unknown provenance sentinels do not display actual",()=>{assert.equal(metric("tr",{kind:"actual",value:100,period:"unknown",source:"s"}).label,"Bilinmiyor");assert.equal(money("en",{minor:0,scale:2,currency:"USD",kind:"actual",period:"day",source:"unverified"}).label,"Unknown");});
+test("API uncertainty and authorization are distinct in both languages",()=>{for(const locale of locales){assert.notEqual(apiLabel(locale,"QUEUED"),apiLabel(locale,"UNKNOWN_EXTERNAL"));assert.notEqual(apiLabel(locale,"AUTH_REQUIRED"),apiLabel(locale,"DENIED"));assert.equal(apiLabel(locale,"<script>"),text(locale,"state.unknown"));}});
