@@ -1,0 +1,92 @@
+name: SMARTon W06 real isolated fixture execution
+on:
+  pull_request:
+    branches: [main, 'recovery/w06-artifact-gate']
+    paths:
+      - 'internal/isolation/**'
+      - 'internal/connectors/**'
+      - 'internal/roles/**'
+      - 'tests/security/**'
+      - 'tests/offline/d05/**'
+      - 'tests/offline/d10/**'
+      - 'tests/offline/d11/**'
+      - 'docs/parallel-kickoff/**'
+      - '.github/workflows/smarton-w06-isolated.yml'
+permissions: {}
+concurrency:
+  group: smarton-w06-isolated-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  isolated-fixtures:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CANDIDATE: ${{ github.event.pull_request.head.sha }}
+      BASE_IMAGE: python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd
+    steps:
+      - name: Checkout exact public candidate
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Test strict host collector
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" LANG=C.UTF-8 python3 -B -m unittest discover -s tests/security -p test_isolated_receipt.py -v
+      - name: Build pinned test image without networked build instructions
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/w06-src/project" "$RUNNER_TEMP/w06-receipt"
+          git archive "$CANDIDATE" internal tests docs/parallel-kickoff | tar -xf - -C "$RUNNER_TEMP/w06-src/project"
+          printf 'FROM %s\nWORKDIR /app\nCOPY project/ /app/\n' "$BASE_IMAGE" > "$RUNNER_TEMP/w06-src/Dockerfile"
+          docker pull --platform linux/amd64 "$BASE_IMAGE"
+          docker build --platform linux/amd64 --network none --pull=false -t smarton-w06-fixture "$RUNNER_TEMP/w06-src"
+      - name: Run actual restricted synthetic fixtures and verify cleanup
+        run: |
+          set -euo pipefail
+          cid="$(docker create --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 --pids-limit 64 \
+            --memory 512m --cpus 1 --log-driver local --log-opt max-size=1m --log-opt max-file=1 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777 \
+            --entrypoint /usr/bin/env smarton-w06-fixture -i \
+            PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            python -B tests/security/isolated_runner.py "$CANDIDATE")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker inspect --format='{{json .HostConfig}}' "$cid" > "$RUNNER_TEMP/w06-host.json"
+          python3 -I - "$RUNNER_TEMP/w06-host.json" <<'PY'
+          import json,sys
+          h=json.load(open(sys.argv[1]))
+          checks={"network_none":h["NetworkMode"]=="none","not_privileged":h["Privileged"] is False,
+                  "read_only":h["ReadonlyRootfs"] is True,"cap_drop_all":"ALL" in h["CapDrop"],
+                  "no_new_privileges":any(x.startswith("no-new-privileges") for x in h["SecurityOpt"]),
+                  "no_host_mounts":not h.get("Binds") and not h.get("Mounts"),
+                  "tmpfs_only":set(h["Tmpfs"])=={"/tmp"},"no_devices":not h.get("Devices"),
+                  "pids":h["PidsLimit"]==64,"memory":h["Memory"]==512*1024*1024}
+          if not all(checks.values()): raise SystemExit("restricted container profile failed")
+          print(json.dumps(checks,sort_keys=True))
+          PY
+          test "$(docker inspect --format='{{.Config.User}}' "$cid")" = "65534:65534"
+          set +e
+          (ulimit -f 256; timeout 90 docker start -a "$cid") > "$RUNNER_TEMP/w06-receipt/receipt.json" 2> "$RUNNER_TEMP/w06-stderr"
+          rc=$?
+          set -e
+          code="$(docker inspect --format='{{.State.ExitCode}}' "$cid")"
+          docker rm "$cid" >/dev/null
+          trap - EXIT
+          if docker inspect "$cid" >/dev/null 2>&1; then exit 1; fi
+          echo "disposable container removed"
+          test "$rc" -eq 0 && test "$code" -eq 0
+          test ! -s "$RUNNER_TEMP/w06-stderr" # never leak unscanned stderr
+          python3 -B tests/security/isolated_receipt.py "$RUNNER_TEMP/w06-receipt" "$CANDIDATE" "$RUNNER_TEMP/approved-w06-receipt.json"
+      - name: Retain only host-validated, scanned synthetic receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w06-isolation-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/approved-w06-receipt.json
+          retention-days: 7
+          if-no-files-found: error
