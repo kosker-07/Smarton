@@ -22,7 +22,7 @@ from unittest.mock import patch
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.session_http import SessionCookieBridge,SESSION_COOKIE
 from internal.contracts.service import Context, Submission, JOB_STATES
-from internal.queue.postgres import PostgresQueue, Lease
+from internal.queue.postgres import PostgresQueue, Lease, QueueStorageError
 
 
 class TLSQuiet(WSGIRequestHandler):
@@ -90,6 +90,17 @@ def main():
     expect("other_subject_job",fixture_queue.submit(Context("Lale","Other",True,True),"other-subject"),Submission.COMMITTED)
     expect("other_tenant_job",fixture_queue.submit(Context("Çam","Okur",True,True),"other-tenant"),Submission.COMMITTED)
     expect("other_tenant_running",fixture_queue.claim("Çam","Okur","other-tenant","fixture",seconds=60),Lease(1))
+    # Exercise actual PostgreSQL aggregate before transport. Report only
+    # fixed status or SQLSTATE on failure, not driver messages/SQL/credentials.
+    try:
+        direct=fixture_queue.status(Context("Lale","Okur",True,True))
+    except QueueStorageError as error:
+        sqlstate=getattr(error.__context__,"sqlstate",None)
+        if type(sqlstate) is not str or len(sqlstate)!=5 or not sqlstate.isalnum():
+            sqlstate="unavailable"
+        raise AssertionError("queue_status_direct_sqlstate_"+sqlstate) from None
+    expect("direct_authorized_zero", (direct.status,direct.body),
+           (200,{"counts":{state:0 for state in JOB_STATES}}))
     with TemporaryDirectory() as directory:
         cert,keyfile=pem_files(directory)
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,keyfile)
@@ -189,7 +200,10 @@ def main():
                 expect("status_missing_session",status(None,{}),(401,{}))
                 expect("status_missing_hmac",status(cookie,{}),(409,{}))
                 expect("status_wrong_hmac",status(cookie,{"X-SMARTON-Session-View":"0"*64}),(409,{}))
-                expect("authorized_zero_not_unavailable",status(cookie,view),(200,counts()))
+                zero_response=status(cookie,view)
+                if zero_response!=(200,counts()):
+                    raise AssertionError("authorized_zero_http_status_"+str(zero_response[0]))
+                checks.append("authorized_zero_not_unavailable")
                 expect("status_foreign_origin",request("GET",status_path,cookie,extra={**view,"Origin":"https://foreign.invalid"})[0],403)
                 expect("status_query_rejected",request("GET",status_path+"?tenant=Cam",cookie,extra=view)[0],400)
                 expect("status_spoof_rejected",request("GET",status_path,cookie,extra={**view,"X-Tenant":"Cam"})[0],400)

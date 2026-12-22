@@ -146,7 +146,7 @@ class PostgresQueue:
                 AND row_security_active('snapshot_v1.queue_grant')
                 AND row_security_active('snapshot_v1.queue_job')""").fetchone()!=(True,):
                 return Response(503)
-            row=conn.execute("""WITH authorization AS (
+            row=conn.execute("""WITH queue_scope AS (
                 SELECT """+_STATUS_AUTH+""" AS granted
               )
               SELECT a.granted,count(j.request_key),
@@ -157,7 +157,7 @@ class PostgresQueue:
                 count(j.state) FILTER(WHERE j.state='RETRY_WAIT'),
                 count(j.state) FILTER(WHERE j.state='FAILED'),
                 count(j.state) FILTER(WHERE j.state='UNKNOWN_EXTERNAL')
-              FROM authorization a LEFT JOIN snapshot_v1.queue_job j
+              FROM queue_scope a LEFT JOIN snapshot_v1.queue_job j
                 ON a.granted AND j.tenant_id=%s AND j.subject=%s
               GROUP BY a.granted""",(tenant,subject,tenant,subject)).fetchone()
             if row is None or len(row)!=9 or type(row[0]) is not bool:
