@@ -21,6 +21,14 @@ const copy = {
     "state.error":"Could not load the requested information.", "state.pending":"Pending",
     "state.no_permission":"No permission", "state.offline":"Connection unavailable",
     "state.working":"Processing", "state.not_ready":"Service not ready",
+    "api.AUTH_REQUIRED":"Sign in required", "api.DENIED":"Access denied",
+    "api.NOT_FOUND":"Requested data not found", "api.STALE":"Data is stale",
+    "api.UNVERIFIED":"Response could not be verified", "api.INVALID_REQUEST":"Invalid request",
+    "api.UNKNOWN_EXTERNAL":"Job outcome unknown. Do not submit again with a new key.",
+    "api.EXISTING_REQUEST":"Request already exists. Check its status.",
+    "api.QUEUED":"Draft job queued", "api.AVAILABLE":"Snapshot available",
+    "api.UNAVAILABLE":"Service unavailable", "api.READY":"Service ready", "api.HEALTHY":"Service responding",
+    "api.SOURCE_UNAVAILABLE":"Source is unverified or data is stale",
     "data.actual":"Measured", "data.simulated":"Simulated", "data.unknown":"Unknown",
     "data.source":"Source", "data.period":"Reporting period", "data.as_of":"Last updated",
     "data.metric":"Metric", "data.currency":"Currency", "data.no_value":"Not available",
@@ -67,6 +75,14 @@ const copy = {
     "state.error":"İstenen bilgiler yüklenemedi.", "state.pending":"Bekliyor",
     "state.no_permission":"Yetki yok", "state.offline":"Bağlantı yok",
     "state.working":"İşleniyor", "state.not_ready":"Servis hazır değil",
+    "api.AUTH_REQUIRED":"Giriş yapmanız gerekiyor", "api.DENIED":"Erişim reddedildi",
+    "api.NOT_FOUND":"İstenen veri bulunamadı", "api.STALE":"Veri güncel değil",
+    "api.UNVERIFIED":"Yanıt doğrulanamadı", "api.INVALID_REQUEST":"Geçersiz istek",
+    "api.UNKNOWN_EXTERNAL":"İşin sonucu bilinmiyor. Yeni anahtarla yeniden göndermeyin.",
+    "api.EXISTING_REQUEST":"İstek zaten mevcut. Durumunu kontrol edin.",
+    "api.QUEUED":"Taslak işi kuyruğa alındı", "api.AVAILABLE":"Veri anlık görüntüsü mevcut",
+    "api.UNAVAILABLE":"Servis kullanılamıyor", "api.READY":"Servis hazır", "api.HEALTHY":"Servis yanıt veriyor",
+    "api.SOURCE_UNAVAILABLE":"Kaynak doğrulanmadı veya veri güncel değil",
     "data.actual":"Ölçülmüş", "data.simulated":"Simülasyon", "data.unknown":"Bilinmiyor",
     "data.source":"Kaynak", "data.period":"Raporlama dönemi", "data.as_of":"Son güncelleme",
     "data.metric":"Ölçüm", "data.currency":"Para birimi", "data.no_value":"Veri yok",
@@ -116,6 +132,10 @@ export function jobLabel(locale, state) {
   return Object.hasOwn(copy.en,key)?text(locale,key):text(locale,"state.unknown");
 }
 const missingProvenance=new Set(["unknown","unavailable","unverified","missing","n/a","null","none","bilinmiyor","doğrulanmadı","veri yok"]);
+export function apiLabel(locale,state) {
+  const key=typeof state==="string"?"api."+state:"";
+  return Object.hasOwn(copy.en,key)?text(locale,key):text(locale,"state.unknown");
+}
 function validPeriod(period) {
   return typeof period==="string" && period.trim().length>0 && !missingProvenance.has(period.trim().toLocaleLowerCase());
 }
