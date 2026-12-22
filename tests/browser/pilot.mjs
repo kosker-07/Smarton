@@ -69,9 +69,10 @@ async function open(width,height) {
   }
   assert.fail('Dashboard did not initialize');
 }
-async function keyboard() {
+async function keyboard(width,height) {
   const order = ['.skip','nav a[href="#strategy"]','nav a[href="#activity"]','nav a[href="#channels"]',
     'nav a[href="#report"]','#case','#run','#report summary','#export','footer summary'];
+  const focused = [];
   for (const selector of order) {
     for (const type of ['keyDown','keyUp'])
       await send('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
@@ -83,8 +84,19 @@ async function keyboard() {
         r.bottom>0 && r.top<innerHeight && s.transitionDuration==='0s' &&
         (!el.matches('.skip') || (r.top>=6 && r.bottom<=innerHeight-6));
     })()`), 'Keyboard focus: '+selector);
+    if ([1440,390].includes(width) && ['.skip','#run'].includes(selector)) {
+      const name = selector.slice(1);
+      const {data} = await send('Page.captureScreenshot');
+      const png = Buffer.from(data,'base64');
+      assert.equal(png.readUInt32BE(16),width);
+      assert.equal(png.readUInt32BE(20),height);
+      writeFileSync(`shots/focus-${name}-${width}.png`,png);
+      const sample = await contrast(width,height,selector);
+      focused.push({name,sha256:hash(png),...sample});
+      assert(await evaluate(`document.activeElement.matches('${selector}:focus-visible')`));
+    }
   }
-  return order.length;
+  return {tabs:order.length,focused};
 }
 async function scenarios(width) {
   const cases = [];
@@ -129,10 +141,10 @@ async function capture(width) {
   return {height,sha256:hash(png)};
 }
 // Compare text with the pixels underneath it. Keep the page's CSP in force.
-async function contrast(width,height) {
+async function contrast(width,height,selector='body') {
   const samples = await evaluate(`(() => {
     const samples=[];
-    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    const walker=document.createTreeWalker(document.querySelector('${selector}'),NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node=walker.currentNode, el=node.parentElement;
       if (!node.textContent.trim() || el.closest('script,svg,select') ||
@@ -146,16 +158,17 @@ async function contrast(width,height) {
     for (const el of document.querySelectorAll('body,body *')) {
       if (el instanceof HTMLElement) el.style.webkitTextFillColor='transparent';
     }
-    for (const el of document.querySelectorAll('main *,header *,nav *'))
+    for (const el of document.querySelectorAll('.skip,main *,header *,nav *'))
       if (el instanceof HTMLElement && getComputedStyle(el).webkitTextFillColor!=='rgba(0, 0, 0, 0)')
         throw Error('Foreground still visible: '+el.tagName);
     return samples;
   })()`);
-  assert(samples.length>20);
+  const full = selector==='body';
+  assert(samples.length>(full?20:0), `Missing visible text: ${selector}`);
   await paint();
-  const {data} = await send('Page.captureScreenshot',{
+  const {data} = await send('Page.captureScreenshot',full?{
     captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}
-  });
+  }:{});
   const result = await evaluate(`(async()=>{
     const bytes=Uint8Array.from(atob('${data}'),c=>c.charCodeAt(0));
     const img=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
@@ -218,15 +231,21 @@ try {
       'Simulation label, objectives, controls or background missing');
     const captureResult = await capture(width);
     const contrastResult = await contrast(width,captureResult.height);
-    const tabs = await keyboard();
+    const {tabs,focused} = await keyboard(width,height);
+    assert(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      document.getAnimations().length===0 &&
+      [...document.querySelectorAll('a,summary,select,button')].every(el=>
+        getComputedStyle(el).transitionDuration==='0s')`));
     const cases = await scenarios(width);
-    report.views.push({width,height,tabs,cases,capture:captureResult,contrast:contrastResult});
+    report.views.push({width,height,tabs,cases,focused,capture:captureResult,contrast:contrastResult});
   }
   report.download = await download();
   assert.equal(networkCalls,0);
   report.networkCalls = networkCalls;
   writeFileSync('shots/browser.json',JSON.stringify(report,null,2)+'\n');
-  console.log('::notice title=SMARTon browser::'+JSON.stringify(report));
+  for (const view of report.views)
+    console.log(`::notice title=SMARTon browser ${view.width}::`+
+      JSON.stringify({sha,html:report.html,view}));
 } catch (error) {
   console.log('::error title=SMARTon browser::'+String(error.message).slice(0,600).replaceAll('\n',' '));
   throw error;
