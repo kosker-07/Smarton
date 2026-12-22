@@ -1,0 +1,26 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true
+  },
+  "dependencies": [],
+  "digest": "12737abae7a82312d9c96d892e7dcbb2f019c01680ea4517a92bb897a22477ad",
+  "reviewer": "roky-independent-w07",
+  "roles": [
+    "A03"
+  ],
+  "skill": "marketing-social",
+  "source": {
+    "blob": "02ea3d9daf0dd2f006fc53c27f92596afa9f79ed",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-social/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

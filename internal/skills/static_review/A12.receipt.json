@@ -1,0 +1,26 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true
+  },
+  "dependencies": [],
+  "digest": "c8329c476e8f42156062653eeaf4ea633db3f3bc109effa1aeb806d67b03d39d",
+  "reviewer": "roky-independent-w07",
+  "roles": [
+    "A12"
+  ],
+  "skill": "marketing-co-marketing",
+  "source": {
+    "blob": "0669267bfd229d5f39a65823fce3b6f1456cf428",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-co-marketing/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}
