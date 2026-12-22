@@ -21,6 +21,8 @@ from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity
 from unittest.mock import patch
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.session_http import SessionCookieBridge,SESSION_COOKIE
+from internal.contracts.service import Context, Submission, JOB_STATES
+from internal.queue.postgres import PostgresQueue, Lease
 
 
 class TLSQuiet(WSGIRequestHandler):
@@ -77,6 +79,17 @@ def main():
     with db("snapshot_seed") as conn:
         pg.bind(conn,"Lale")
         conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES ('Lale','Okur',true,statement_timestamp()+interval '1 hour')")
+    with db("snapshot_seed") as conn:
+        pg.bind(conn,"Lale")
+        conn.execute("INSERT INTO snapshot_v1.membership VALUES ('Lale','Other','viewer',true)")
+        conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES ('Lale','Other',true,statement_timestamp()+interval '1 hour')")
+    with db("snapshot_seed") as conn:
+        pg.bind(conn,"Çam")
+        conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES ('Çam','Okur',true,statement_timestamp()+interval '1 hour')")
+    fixture_queue=PostgresQueue(lambda:db("queue_runtime"),lambda:db("queue_reviewer"))
+    expect("other_subject_job",fixture_queue.submit(Context("Lale","Other",True,True),"other-subject"),Submission.COMMITTED)
+    expect("other_tenant_job",fixture_queue.submit(Context("Çam","Okur",True,True),"other-tenant"),Submission.COMMITTED)
+    expect("other_tenant_running",fixture_queue.claim("Çam","Okur","other-tenant","fixture",seconds=60),Lease(1))
     with TemporaryDirectory() as directory:
         cert,keyfile=pem_files(directory)
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,keyfile)
@@ -165,7 +178,32 @@ def main():
                 expect("csrf_required",request("POST","/v1/jobs",cookie,body=job)[0],403)
                 expect("foreign_origin",request("POST","/v1/jobs",cookie,body=job,extra={"Origin":"https://evil.invalid","X-SMARTON-CSRF":"1"})[0],403)
                 same={**view,"Origin":origin,"X-SMARTON-CSRF":"1","Sec-Fetch-Site":"same-origin"}
+                status_path="/v1/jobs/status"
+                def counts(**changes):
+                    return {"counts":{state:changes.get(state,0) for state in JOB_STATES}}
+                def status(cookie,view):
+                    code,headers,data=request("GET",status_path,cookie,extra=view)
+                    if code==200:
+                        expect("status_response_view_fence",dict((k.lower(),v) for k,v in headers).get("x-smarton-session-view"),view["X-SMARTON-Session-View"])
+                    return code,json.loads(data)
+                expect("status_missing_session",status(None,{}),(401,{}))
+                expect("status_missing_hmac",status(cookie,{}),(409,{}))
+                expect("status_wrong_hmac",status(cookie,{"X-SMARTON-Session-View":"0"*64}),(409,{}))
+                expect("authorized_zero_not_unavailable",status(cookie,view),(200,counts()))
+                expect("status_foreign_origin",request("GET",status_path,cookie,extra={**view,"Origin":"https://foreign.invalid"})[0],403)
+                expect("status_query_rejected",request("GET",status_path+"?tenant=Cam",cookie,extra=view)[0],400)
+                expect("status_spoof_rejected",request("GET",status_path,cookie,extra={**view,"X-Tenant":"Cam"})[0],400)
+                expect("status_body_rejected",request("GET",status_path,cookie,body=b"{}",extra=view)[0],400)
+                expect("status_no_post",request("POST",status_path,cookie,extra=same)[0],405)
+                cam_token=runtime._authority.issue(VerifiedIdentity("Çam","Okur",True))
+                cam_cookie=SESSION_COOKIE+"="+cam_token
+                code,_,body=request("GET","/v1/session/status",cam_cookie)
+                expect("status_other_tenant_session",code,200)
+                cam_view={"X-SMARTON-Session-View":json.loads(body)["viewTag"]}
+                expect("status_cross_tenant_isolation",status(cam_cookie,cam_view),(200,counts(running=1)))
+                expect("status_cross_session_hmac_rejected",status(cam_cookie,view),(409,{}))
                 expect("cookie_job_admitted",request("POST","/v1/jobs",cookie,job,same)[0],202)
+                expect("status_planned_exact",status(cookie,view),(200,counts(planned=1)))
                 expect("cookie_job_duplicate",request("POST","/v1/jobs",cookie,job,same)[0],409)
                 expect("no_public_login",request("GET","/oidc/callback")[0],404)
                 # Membership inactivity hides a still-live session from the
@@ -209,6 +247,44 @@ def main():
                 expect("revoked_db_session",runtime._authority.verify(result.session_token),None)
                 expect("unknown_digest_same_ack",runtime._authority.revoke_token(secrets.token_urlsafe(32)),True)
                 expect("already_revoked_same_ack",runtime._authority.revoke_token(result.session_token),True)
+                replacement_view={"X-SMARTON-Session-View":replacement_tag}
+                expect("status_revoked_cookie_denied",status(cookie,view),(401,{}))
+                expect("status_replacement_current",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
+                fresh_cam=runtime._authority.verify(cam_token)
+                with pg.admin_connect(pg.DB) as admin:
+                    admin.execute("UPDATE snapshot_v1.queue_grant SET expires_at=statement_timestamp()-interval '1 second' WHERE tenant_id='Çam' AND subject='Okur'")
+                expect("status_expired_grant",status(cam_cookie,cam_view),(403,{}))
+                expect("status_fresh_grant_with_stale_context",fixture_queue.status(fresh_cam).status,403)
+                with db("snapshot_revoke") as conn:
+                    pg.bind(conn,"Lale")
+                    conn.execute("UPDATE snapshot_v1.queue_grant SET active=false WHERE subject='Okur'")
+                expect("status_revoked_grant",status(replacement_cookie,replacement_view),(403,{}))
+                with pg.admin_connect(pg.DB) as admin:
+                    admin.execute("UPDATE snapshot_v1.queue_grant SET active=true WHERE tenant_id='Lale' AND subject='Okur'")
+                    admin.execute("REVOKE SELECT ON snapshot_v1.queue_job FROM queue_runtime")
+                expect("status_db_unavailable_not_zero",status(replacement_cookie,replacement_view),(503,{}))
+                with pg.admin_connect(pg.DB) as admin:
+                    admin.execute("GRANT SELECT ON snapshot_v1.queue_job TO queue_runtime")
+                expect("status_restored_db",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
+                # Synthetic catalog drift only, isolated fixture: prove an
+                # unrecognized state is 503, not omitted as a false zero.
+                allowed="('PLANNED','RUNNING','REVIEW_PENDING','ACCEPTED','RETRY_WAIT','FAILED','UNKNOWN_EXTERNAL')"
+                with pg.admin_connect(pg.DB) as admin:
+                    for table in ("queue_job","queue_event"):
+                        admin.execute(f"ALTER TABLE snapshot_v1.{table} DROP CONSTRAINT {table}_state_check")
+                    for table in ("queue_event","queue_job"):
+                        admin.execute(f"""UPDATE snapshot_v1.{table} SET state='FUTURE'
+                          WHERE tenant_id='Lale' AND subject='Okur' AND request_key='cookie-fixture'""")
+                try:
+                    expect("status_unknown_state_not_omitted",status(replacement_cookie,replacement_view),(503,{}))
+                finally:
+                    with pg.admin_connect(pg.DB) as admin:
+                        for table in ("queue_event","queue_job"):
+                            admin.execute(f"""UPDATE snapshot_v1.{table} SET state='PLANNED'
+                              WHERE tenant_id='Lale' AND subject='Okur' AND request_key='cookie-fixture'""")
+                        for table in ("queue_job","queue_event"):
+                            admin.execute(f"ALTER TABLE snapshot_v1.{table} ADD CONSTRAINT {table}_state_check CHECK(state IN {allowed})")
+                expect("status_after_unknown_state_cleanup",status(replacement_cookie,replacement_view),(200,counts(planned=1)))
                 with pg.admin_connect(pg.DB) as admin:
                     from hashlib import sha256
                     expect("actual_revocation_persisted",admin.execute("""SELECT revoked_at IS NOT NULL

@@ -15,11 +15,24 @@ const fixtureTag=createHmac("sha256",Buffer.alloc(32,7)).update(fixtureToken).di
 const replacementToken="u".repeat(43),replacementCookie="__Host-smarton-session="+replacementToken;
 const replacementTag=createHmac("sha256",Buffer.alloc(32,7)).update(replacementToken).digest("hex");
 let cookieEnabled=false,replacementEnabled=false,fixtureLogoutFail=false,fixtureLogoutCalls=0,holdLogout=false,releaseLogout=null;
+let queueMode="unavailable",holdQueue=false,releaseQueue=null;
+const queueKeys=["planned","running","review_pending","accepted","retry_wait","failed","unknown_external"];
+const queueCounts=n=>Object.fromEntries(queueKeys.map((k,i)=>[k,n===0?0:n+i]));
 const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:readFileSync(join(tlsDir,"cert.pem"))},(req,res)=>{
  const json=(status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store",...headers});res.end(JSON.stringify(value))};
  if(req.url==="/v1/session/status"){
    if(replacementEnabled&&req.headers.cookie===replacementCookie)return json(200,{authenticated:true,viewTag:replacementTag});
    return cookieEnabled&&req.headers.cookie===fixtureCookie?json(200,{authenticated:true,viewTag:fixtureTag}):json(401,{authenticated:false});
+ }
+ if(req.url==="/v1/jobs/status"){
+   const isA=cookieEnabled&&req.headers.cookie===fixtureCookie;
+   const isB=replacementEnabled&&req.headers.cookie===replacementCookie;
+   const tag=isA?fixtureTag:isB?replacementTag:null;
+   if(!tag||req.method!=="GET"||req.headers.authorization||req.headers["x-smarton-session-view"]!==tag)return json(401,{});
+   const headers={"X-SMARTON-Session-View":tag};
+   if(holdQueue&&isA){releaseQueue=()=>json(200,{counts:queueCounts(77)},headers);return;}
+   if(queueMode==="unavailable")return json(503,{},headers);
+   return json(200,{counts:queueCounts(isB?31:queueMode==="zero"?0:7)},headers);
  }
  if(req.url==="/v1/session/logout"){
    fixtureLogoutCalls++;
@@ -166,6 +179,7 @@ try{
  await evaluate("window.panelTest.destroy();true");
  for(const [w,h] of [[1440,900],[390,844],[320,720]]){
    await send("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:false});
+   queueMode="zero";
    await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
    await send("Page.navigate",{url});
    for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
@@ -174,7 +188,27 @@ try{
      await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
      check(await evaluate("document.querySelector('.status-strip').innerText.includes('"+(lang==="TR"?"Doğrulanmış oturum":"Verified session")+"')"),"cookie session status "+w+" "+lang);
      check(await evaluate("!document.querySelector('.primary').disabled&&document.documentElement.scrollWidth<=innerWidth"),"cookie logout control and viewport");
+     await evaluate("document.querySelector('nav button:nth-child(3)').click()");await paint();
+     check(await evaluate("document.querySelectorAll('.queue-cell').length===7&&[...document.querySelectorAll('.queue-cell dd')].every(x=>x.textContent==='0')"),"verified zero queue counts "+w+" "+lang);
+     check(await evaluate("document.documentElement.scrollWidth<=innerWidth&&document.querySelectorAll('.queue-heading [role=status]').length===1"),"queue mobile ledger and single local status");
+     check(await evaluate("document.querySelector('.queue-note').textContent.includes('"+(lang==="TR"?"aktif ajan sayısı":"active-agent counts")+"')"),"not active agent claim");
    }
+   queueMode="positive";
+   await evaluate("document.querySelector('.controls .action').click()");
+   for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('[data-queue-key=planned] dd')?.textContent==='7'"))break;}
+   for(const lang of ["TR","EN"]){
+     await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
+     check(await evaluate("document.querySelector('[data-queue-key=planned] dd').textContent==='7'&&document.querySelector('[data-queue-key=unknown_external] dd').textContent==='13'&&document.documentElement.scrollWidth<=innerWidth"),"verified positive queue "+w+" "+lang);
+   }
+   queueMode="unavailable";
+   await evaluate("document.querySelector('.controls .action').click()");
+   for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('main')?.getAttribute('aria-busy')==='false'"))break;}
+   for(const lang of ["TR","EN"]){
+     await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
+     check(await evaluate("[...document.querySelectorAll('.queue-cell dd')].every(x=>x.textContent==='"+(lang==="TR"?"Veri yok":"Not available")+"')&&document.querySelector('.queue-badge').textContent==='"+
+       (lang==="TR"?"Kuyruk durumu bilinmiyor":"Queue status unavailable")+"'"),"unavailable is unknown not zero "+w+" "+lang);
+   }
+   await evaluate("document.querySelector('nav button:nth-child(1)').click()");
    fixtureLogoutFail=true;
    const before=fixtureLogoutCalls;
    await evaluate("document.querySelector('.primary').click()");
@@ -185,6 +219,29 @@ try{
    for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.status-strip').innerText.includes('Account not connected')&&!document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')"))break;}
    check(fixtureLogoutCalls===before+2&&await evaluate("document.querySelector('.primary').disabled&&document.querySelector('.status-strip').innerText.includes('Account not connected')&&!document.querySelector('.status-strip').innerText.includes('Sign-out confirmation pending')"),"explicit logout and unconfigured sign-in");
  }
+ // Actual local HTTPS cookie session race: delay A queue response, issue
+ // replacement B cookie, refresh then deliver A. B's count must survive.
+ queueMode="positive";holdQueue=true;releaseQueue=null;
+ await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
+ await send("Page.navigate",{url});
+ for(let i=0;i<80&&!releaseQueue;i++)await paint();
+ check(typeof releaseQueue==="function","A queue response held");
+ await evaluate("fetch('/__fixture_replacement',{credentials:'same-origin'}).then(r=>r.ok)");
+ // Refresh button is disabled while loading; browser focus is the real
+ // cross-tab refresh signal used by the production cookie provider.
+ holdQueue=false;
+ await evaluate("window.dispatchEvent(new Event('focus'));document.querySelector('nav button:nth-child(3)').click()");
+ for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('[data-queue-key=planned] dd')?.textContent==='31'"))break;}
+ check(await evaluate("document.querySelector('[data-queue-key=planned] dd').textContent==='31'"),"B scoped queue committed");
+ releaseQueue();
+ for(let i=0;i<20;i++)await paint();
+ for(const lang of ["TR","EN"]){
+   await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);
+   await evaluate("document.querySelector('nav button:nth-child(1)').click();document.querySelector('nav button:nth-child(3)').click()");
+   await paint();
+   check(await evaluate("document.querySelector('[data-queue-key=planned] dd').textContent==='31'&&!document.querySelector('.queue-grid').textContent.includes('77')"),"late A cannot replace B queue "+lang);
+ }
+ queueMode="unavailable";
  // Simulate another tab receiving a new session while old A logout is
  // already committed but the response is held. A cannot delete B's cookie.
  await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");

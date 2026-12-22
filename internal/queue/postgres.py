@@ -7,7 +7,7 @@ terminal UNKNOWN_EXTERNAL until a later reviewed reconciliation design.
 from dataclasses import dataclass
 from contextlib import contextmanager
 import re
-from internal.contracts.service import Context, Submission
+from internal.contracts.service import Context, Submission, Response, JOB_STATES, MAX_SAFE_COUNT
 
 _KEY=re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA=re.compile(r"[a-f0-9]{64}")
@@ -15,6 +15,10 @@ _AUTH="""EXISTS(SELECT 1 FROM snapshot_v1.membership m JOIN snapshot_v1.queue_gr
  ON (m.tenant_id,m.subject)=(g.tenant_id,g.subject)
  WHERE m.tenant_id=%s AND m.subject=%s AND m.active AND g.active
  AND g.expires_at>statement_timestamp())"""
+_STATUS_AUTH="""EXISTS(SELECT 1 FROM snapshot_v1.membership m JOIN snapshot_v1.queue_grant g
+ ON (m.tenant_id,m.subject)=(g.tenant_id,g.subject)
+ WHERE m.tenant_id=%s AND m.subject=%s AND m.active AND m.member_role='viewer'
+ AND g.active AND g.expires_at>statement_timestamp())"""
 _WHERE="tenant_id=%s AND subject=%s AND request_key=%s"
 
 def _label(x): return type(x) is str and 0<len(x)<=256 and bool(x.strip()) and '\x00' not in x
@@ -43,14 +47,15 @@ class PostgresQueue:
         self._review_connect=review_connect
 
     @contextmanager
-    def _tx(self, tenant, review=False):
+    def _tx(self, tenant, review=False, *, read_only=False):
         if not _label(tenant): raise ValueError("tenant")
         try:
             with (self._review_connect if review else self._connect)() as conn:
                 expected="queue_reviewer" if review else "queue_runtime"
                 if conn.autocommit is not False or conn.info.transaction_status.name!="IDLE":
                     raise QueueStorageError("connection")
-                conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
+                conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY" if read_only else
+                             "SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
                 conn.execute("SET LOCAL search_path=pg_catalog,snapshot_v1")
                 row=conn.execute("""SELECT current_user,session_user,
                     nullif(current_setting('smarton.tenant',true),''),
@@ -60,7 +65,7 @@ class PostgresQueue:
                     pg_my_temp_schema()=0,
                     current_setting('transaction_isolation'),current_setting('transaction_read_only')
                     FROM pg_catalog.pg_roles r WHERE r.rolname=current_user""").fetchone()
-                if row!=(expected,expected,None,False,False,False,False,False,False,True,True,"read committed","off"): raise QueueStorageError("connection")
+                if row!=(expected,expected,None,False,False,False,False,False,False,True,True,"read committed","on" if read_only else "off"): raise QueueStorageError("connection")
                 conn.execute("SET LOCAL statement_timeout='5s'")
                 conn.execute("SET LOCAL lock_timeout='3s'")
                 conn.execute("SELECT set_config('smarton.tenant',%s,true)",(tenant,))
@@ -127,6 +132,45 @@ class PostgresQueue:
         conn.execute("""INSERT INTO snapshot_v1.queue_event
            (tenant_id,subject,request_key,revision,state) VALUES (%s,%s,%s,%s,%s)""",
            (tenant,subject,key,revision,state))
+
+    def status(self, context):
+        if (type(context) is not Context or context.mfa is not True or context.can_submit is not True
+                or not _label(context.tenant) or not _label(context.subject)):
+            return Response(403)
+        tenant,subject=context.tenant,context.subject
+        with self._tx(tenant,read_only=True) as conn:
+            # Fresh policy and aggregate share one READ COMMITTED statement
+            # snapshot. Explicit tenant/subject scope is in addition to RLS.
+            # No row identities, job payloads, spend or provider metadata.
+            if conn.execute("""SELECT row_security_active('snapshot_v1.membership')
+                AND row_security_active('snapshot_v1.queue_grant')
+                AND row_security_active('snapshot_v1.queue_job')""").fetchone()!=(True,):
+                return Response(503)
+            row=conn.execute("""WITH authorization AS (
+                SELECT """+_STATUS_AUTH+""" AS granted
+              )
+              SELECT a.granted,count(j.request_key),
+                count(j.state) FILTER(WHERE j.state='PLANNED'),
+                count(j.state) FILTER(WHERE j.state='RUNNING'),
+                count(j.state) FILTER(WHERE j.state='REVIEW_PENDING'),
+                count(j.state) FILTER(WHERE j.state='ACCEPTED'),
+                count(j.state) FILTER(WHERE j.state='RETRY_WAIT'),
+                count(j.state) FILTER(WHERE j.state='FAILED'),
+                count(j.state) FILTER(WHERE j.state='UNKNOWN_EXTERNAL')
+              FROM authorization a LEFT JOIN snapshot_v1.queue_job j
+                ON a.granted AND j.tenant_id=%s AND j.subject=%s
+              GROUP BY a.granted""",(tenant,subject,tenant,subject)).fetchone()
+            if row is None or len(row)!=9 or type(row[0]) is not bool:
+                return Response(503)
+            if not row[0]:
+                return Response(403)
+            if any(type(n) is not int or not 0<=n<=MAX_SAFE_COUNT for n in row[1:]):
+                return Response(503)
+            # An unexpected state (including null due to catalog drift)
+            # must not disappear from the aggregate as a false zero.
+            if row[1]!=sum(row[2:]):
+                return Response(503)
+            return Response(200,{"counts":dict(zip(JOB_STATES,row[2:]))})
 
     def submit(self, context, key, *, predecessor=None):
         if (type(context) is not Context or context.mfa is not True or context.can_submit is not True

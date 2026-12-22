@@ -85,7 +85,7 @@ class UnconfiguredIdentityRuntime:
             path = _path(environ)
         except BadInput:
             return self._runtime(environ,start_response)
-        if path == "/v1/jobs" or path.startswith("/v1/snapshots/"):
+        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith("/v1/snapshots/"):
             start_response("503 Service Unavailable", [("Content-Type","application/json"),
                            ("Cache-Control","no-store"), ("X-Content-Type-Options","nosniff"),
                            ("Content-Length","2"), *_SECURITY])

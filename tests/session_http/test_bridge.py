@@ -58,6 +58,13 @@ class BridgeTests(unittest.TestCase):
         code,headers,_=self.call("/v1/snapshots/a/versions/1")
         self.assertIn(("X-SMARTON-Session-View",tag),headers)
         self.assertNotIn("HTTP_X_SMARTON_SESSION_VIEW",self.forwarded[-1])
+    def test_queue_status_is_protected_get_only_and_view_bound(self):
+        self.assertEqual(self.call("/v1/jobs/status",HTTP_X_SMARTON_SESSION_VIEW=None)[0],409)
+        self.assertEqual(self.call("/v1/jobs/status","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")[0],405)
+        code,headers,_=self.call("/v1/jobs/status")
+        self.assertEqual(code,200)
+        self.assertIn(("X-SMARTON-Session-View",self.bridge._view(TOKEN)),headers)
+        self.assertEqual(self.forwarded[-1]["HTTP_AUTHORIZATION"],"Bearer "+TOKEN)
     def test_duplicate_cookies_queries_and_authorization(self):
         for extra in ({"HTTP_COOKIE":f"{SESSION_COOKIE}={TOKEN}; {SESSION_COOKIE}={TOKEN}"},
                       {"HTTP_COOKIE":f"x=1; x=2; {SESSION_COOKIE}={TOKEN}"},
