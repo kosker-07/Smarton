@@ -1,5 +1,5 @@
-import {QUEUE_KEYS,validQueueCounts} from "./api.mjs";
-import {chooseLocale,text,apiLabel,jobLabel} from "./locale.mjs";
+import {QUEUE_KEYS,validQueueCounts,BUDGET_KINDS,BUDGET_CURRENCIES,validBudgetScope,projectBudgetReport} from "./api.mjs";
+import {chooseLocale,text,apiLabel,jobLabel,budgetMinor} from "./locale.mjs";
 
 const VIEWS=["overview","strategy","agents","competitors","creative","connections","budget","reports","audit"];
 const ICONS={
@@ -40,6 +40,8 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  try{saved=localStorage.getItem("smarton-customer-locale")}catch{}
  let locale=chooseLocale(saved||navigator.language);
  let view="overview",generation=0,account=null,snapshot=null,queue=unknown(),health=unknown(),ready=unknown(),loading=false;
+ let budget=unknown(),budgetLoading=false,budgetRevision=0,budgetRender=null,activeBinding=null;
+ let budgetSelection={kind:"",periodStart:"",currency:""};
  let disposed=false,unsubscribe=null,authBusy=false,logoutPending=false,logoutConfirmed=false;
  const t=k=>text(locale,k), label=s=>apiLabel(locale,s);
  root.replaceChildren();
@@ -53,7 +55,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const method=account||logoutPending?"signOut":"signIn";
    if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function")return;
    authBusy=true;generation++;loading=false;
-   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();}
+   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);activeBinding=null;}
    render();
    // Login/logout is initiated only by the customer. A trusted provider must
    // confirm signout (or signal signedOut) before we read account state again.
@@ -79,10 +81,73 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  }
  function stateRow(name,state,value){const row=status[name];row.dt.textContent=t("panel."+name);row.dd.dataset.state=state;row.value.textContent=value}
  function recordList(rows){const dl=el("dl");for(const [k,v] of rows){const div=el("div");div.append(el("dt",null,t(k)),el("dd",null,v));dl.append(div)}return dl}
+ function clearBudget(clearSelection=false){
+   budgetRevision++;budget=unknown();budgetLoading=false;
+   if(clearSelection)budgetSelection={kind:"",periodStart:"",currency:""};
+ }
+ async function readBudget(){
+   if(disposed||loading||authBusy||logoutPending||!account||!activeBinding||budgetLoading||
+      typeof client?.budgetReport!=="function"||!validBudgetScope(budgetSelection))return;
+   const scope=Object.freeze({...budgetSelection}),binding=activeBinding,ticket=generation,revision=++budgetRevision;
+   budget=unknown();budgetLoading=true;budgetRender?.();
+   const before=await bounded(()=>session?.mode==="cookie"?session.getViewTag?.():session?.getSessionToken());
+   let reply=null;
+   if(before===binding&&ticket===generation&&revision===budgetRevision&&!logoutPending)
+      reply=await bounded(()=>client.budgetReport(scope,binding));
+   const after=await bounded(()=>session?.mode==="cookie"?session.getViewTag?.():session?.getSessionToken());
+   if(disposed||ticket!==generation||revision!==budgetRevision||logoutPending)return;
+   const projected=after===binding&&activeBinding===binding&&reply?.state==="AVAILABLE"?projectBudgetReport(scope,reply.report):null;
+   budget=projected?{state:"AVAILABLE",report:projected}:unknown();budgetLoading=false;budgetRender?.();
+ }
+ function renderBudget(){
+   const section=el("section","queue-block budget-block");
+   const head=el("div","queue-heading"),summary=el("div");
+   summary.append(el("h2",null,t("budget.report_title")),el("p","subline",t("budget.report_scope")));
+   const badge=el("span","queue-badge");badge.setAttribute("role","status");head.append(summary,badge);section.append(head);
+   const form=el("form","budget-scope"),kind=el("select"),month=el("input"),currency=el("select");
+   kind.name="kind";month.name="period";currency.name="currency";month.type="month";month.min="2000-01";month.max="9999-12";
+   for(const [control,key] of [[kind,"budget.select_kind"],[month,"budget.select_period"],[currency,"budget.select_currency"]]){
+     const field=el("label","budget-field");field.append(el("span",null,t(key)),control);form.append(field);
+     control.required=true;control.disabled=!account||loading||authBusy||logoutPending||typeof client?.budgetReport!=="function";
+   }
+   function option(select,value,title){const item=el("option",null,title);item.value=value;select.append(item)}
+   option(kind,"",t("budget.choose"));for(const item of BUDGET_KINDS)option(kind,item,t(item==="operating"?"budget.operating":"budget.ad_spend"));
+   option(currency,"",t("budget.choose"));for(const item of BUDGET_CURRENCIES)option(currency,item,item);
+   kind.value=budgetSelection.kind;month.value=budgetSelection.periodStart.slice(0,7);currency.value=budgetSelection.currency;
+   const submit=el("button","action",t("budget.read"));submit.type="submit";form.append(submit);
+   const grid=el("dl","queue-grid budget-grid"),cells={};
+   for(const [key,labelKey] of [["capMinor","budget.cap"],["heldMinor","budget.held"],["settledMinor","budget.settled_ledger"],
+                             ["availableMinor","budget.available"],["unknownHeldMinor","budget.unknown_held"],["unknownHoldCount","budget.unknown_count"]]){
+     const card=el("div","queue-cell");card.dataset.budgetKey=key;const amount=el("dd");cells[key]=amount;
+     card.append(el("dt",null,t(labelKey)),amount);grid.append(card);
+   }
+   const warning=el("p","queue-note"),qualification=el("p","queue-note",t("budget.report_not_provider"));
+   section.append(form,grid,warning,qualification);content.append(section);
+   budgetRender=()=>{
+     const report=!!account&&budget?.state==="AVAILABLE"?projectBudgetReport(budgetSelection,budget.report):null;
+     const pending=loading||budgetLoading;
+     badge.textContent=t(pending?"state.loading":report?"budget.report_verified":"budget.report_unavailable");
+     badge.dataset.state=report?"AVAILABLE":"UNKNOWN";grid.setAttribute("aria-busy",String(pending));
+     submit.disabled=kind.disabled||pending||!validBudgetScope(budgetSelection);
+     for(const key of Object.keys(cells))cells[key].textContent=report
+       ?key==="unknownHoldCount"?new Intl.NumberFormat(locale==="tr"?"tr-TR":"en-GB").format(report[key]):budgetMinor(locale,report[key],report.currency)
+       :t("data.no_value");
+     warning.textContent=t(report?"budget.unknown_explanation":"budget.report_unknown");
+   };
+   function updateScope(){
+     budgetSelection={kind:kind.value,periodStart:month.value?month.value+"-01":"",currency:currency.value};
+     clearBudget();budgetRender?.();
+   }
+   form.addEventListener("change",updateScope);
+   form.addEventListener("submit",event=>{event.preventDefault();void readBudget();});
+   budgetRender();
+ }
  function renderContent(){
+   budgetRender=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";
    content.append(title,el("p","subline",t("panel.connection_notice")));
+   if(view==="budget"){renderBudget();return;}
    if(view==="agents"){
      const section=el("section","queue-block");
      const head=el("div","queue-heading"),summary=el("div");
@@ -149,7 +214,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  async function refresh(){
    if(disposed||authBusy)return;
    if(logoutPending){await verifyLogout();return;}
-   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();render();
+   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();clearBudget();activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
    const a=identity?.value;
    if(disposed||ticket!==generation)return;
@@ -176,7 +241,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    // mutate state even when locale/navigation causes an unrelated rerender.
    health=safeObject(h)&&typeof h.state==="string"?h:unknown();
    ready=safeObject(r)&&typeof r.state==="string"?r:unknown();
-   account=nextAccount;snapshot=nextSnapshot;queue=nextQueue;loading=false;render();
+   account=nextAccount;snapshot=nextSnapshot;queue=nextQueue;activeBinding=nextAccount&&typeof identity?.binding==="string"?identity.binding:null;loading=false;render();
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  render();void refresh();

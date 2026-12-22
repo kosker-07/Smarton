@@ -1,6 +1,8 @@
 """Real disposable PostgreSQL and local HTTPS cookie bridge, no actual IdP calls."""
 import http.client,ipaddress,json,os,secrets,ssl,sys,time
-from datetime import datetime,timezone,timedelta
+from datetime import datetime,timezone,timedelta,date
+from internal.budget.http_adapter import BudgetHttpAdapter
+from internal.budget.report import ReportScope
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -51,7 +53,7 @@ def main():
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
-    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -81,11 +83,15 @@ def main():
             expect("upgrade_only_011",migrate(conn,expected_database=pg.DB)["applied"],["011_recovery_quarantine"])
             ledger_011=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
             expect("prior_010_ledger_preserved",ledger_011[:-1],ledger_010)
-    with db("snapshot_owner") as conn:
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="012")), db("snapshot_owner") as conn:
         expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority"])
         expect("prior_011_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_011)
+        ledger_012=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     with db("snapshot_owner") as conn:
-        expect("canonical_012_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
+        expect("upgrade_only_013",migrate(conn,expected_database=pg.DB)["applied"],["013_budget_read_authority"])
+        expect("prior_012_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_012)
+    with db("snapshot_owner") as conn:
+        expect("canonical_013_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("prior_session_preserved",prior.verify(historical_token) is not None,True)
     expect("prior_session_digest_revocation",prior.revoke_token(historical_token),True)
     expect("prior_session_denied",prior.verify(historical_token),None)
@@ -114,6 +120,12 @@ def main():
         raise AssertionError("queue_status_direct_sqlstate_"+sqlstate) from None
     expect("direct_authorized_zero", (direct.status,direct.body),
            (200,{"counts":{state:0 for state in JOB_STATES}}))
+    budget_scope=ReportScope("Lale","Okur","https-budget",1,"operating",date(2026,12,1),"USD")
+    with db("budget_read_fixture_seed") as conn:
+        pg.bind(conn,"Lale")
+        conn.execute("""INSERT INTO snapshot_v1.budget_read_grant
+            (tenant_id,subject,grant_id,generation,kind,period_start,currency,expires_at,fixture_only)
+            VALUES('Lale','Okur','https-budget',1,'operating','2026-12-01','USD',clock_timestamp()+interval '10 minutes',true)""")
     with TemporaryDirectory() as directory:
         cert,keyfile=pem_files(directory)
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,keyfile)
@@ -139,7 +151,10 @@ def main():
             verifier=OIDCIdentityVerifier(**policy,redeem_nonce=lambda _:False)
             runtime=CustomerRuntime(ConnectionFactories(**{r:factory(r) for r in ConnectionFactories.__dataclass_fields__}),
                 expected_database=pg.DB,allowed_origin=origin,identity_provider_ready=lambda:active[0],
-                oidc_verifier=verifier,snapshot_clock=lambda:1000)
+                oidc_verifier=verifier,snapshot_clock=lambda:1000,budget_adapter=BudgetHttpAdapter(
+                  factory("budget_report_reader"),lambda ctx,kind,period,currency:budget_scope
+                  if (ctx.tenant,ctx.subject,kind,period,currency)==("Lale","Okur","operating",date(2026,12,1),"USD") else None,
+                  expected_database=pg.DB,fixture_mode=True))
             bridge=SessionCookieBridge(runtime,origin=origin,enabled=lambda:active[0],view_key=secrets.token_bytes(32));bridge_ref.append(bridge)
             store=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=pg.DB)
             signed_nonce=[];exchange_calls=[]
@@ -190,6 +205,17 @@ def main():
                 value=json.loads(body);tag=value.get("viewTag")
                 expect("session_status",(code,value.get("authenticated"),type(tag) is str and len(tag)==64),(200,True,True))
                 view={"X-SMARTON-Session-View":tag}
+                budget_path="/v1/budgets/operating/2026-12-01/USD"
+                code,headers,body=request("GET",budget_path,cookie,extra=view)
+                expect("actual_budget_cookie_report",(code,json.loads(body)),(200,{"schemaVersion":1,"kind":"operating",
+                    "periodStart":"2026-12-01","currency":"USD","unit":"minor_currency_unit",
+                    "capMinor":100,"heldMinor":0,"settledMinor":0,"unknownHeldMinor":0,"unknownHoldCount":0,"availableMinor":100}))
+                expect("actual_budget_response_tag",dict(headers).get("X-SMARTON-Session-View"),tag)
+                expect("budget_missing_tag_denied",request("GET",budget_path,cookie)[0],409)
+                expect("budget_wrong_tag_denied",request("GET",budget_path,cookie,extra={"X-SMARTON-Session-View":"0"*64})[0],409)
+                for bad_path in (budget_path,"/v1/budgets/malformed"):
+                    expect("budget_bearer_bypass_denied",request("GET",bad_path,extra={"Authorization":"Bearer "+result.session_token})[0],400)
+                expect("budget_scope_denied",request("GET","/v1/budgets/ads/2026-12-01/USD",cookie,extra=view)[0],403)
                 expect("tag_missing_denied",request("GET",path,cookie)[0],409)
                 expect("tag_wrong_denied",request("GET",path,cookie,extra={"X-SMARTON-Session-View":"0"*64})[0],409)
                 code,_,body=request("GET",path,cookie,extra=view)

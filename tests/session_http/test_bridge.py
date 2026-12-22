@@ -65,6 +65,19 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(code,200)
         self.assertIn(("X-SMARTON-Session-View",self.bridge._view(TOKEN)),headers)
         self.assertEqual(self.forwarded[-1]["HTTP_AUTHORIZATION"],"Bearer "+TOKEN)
+    def test_budget_report_exact_get_is_session_view_bound(self):
+        path="/v1/budgets/operating/2026-12-01/USD"
+        self.assertEqual(self.call(path,HTTP_X_SMARTON_SESSION_VIEW=None)[0],409)
+        code,_,body=self.call(path,HTTP_COOKIE=None)
+        self.assertEqual((code,body),(401,b"{}"))
+        self.assertEqual(self.call(path,"POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")[0],405)
+        self.assertEqual(self.call(path,QUERY_STRING="tenant=foreign")[0],400)
+        for route in (path,"/v1/budgets/malformed"):
+            self.assertEqual(self.call(route,HTTP_AUTHORIZATION="Bearer "+TOKEN)[0],400)
+        self.assertEqual(self.forwarded,[])
+        code,headers,_=self.call(path)
+        self.assertEqual(code,200);self.assertIn(("X-SMARTON-Session-View",self.bridge._view(TOKEN)),headers)
+        self.assertEqual(self.forwarded[-1]["HTTP_AUTHORIZATION"],"Bearer "+TOKEN)
     def test_duplicate_cookies_queries_and_authorization(self):
         for extra in ({"HTTP_COOKIE":f"{SESSION_COOKIE}={TOKEN}; {SESSION_COOKIE}={TOKEN}"},
                       {"HTTP_COOKIE":f"x=1; x=2; {SESSION_COOKIE}={TOKEN}"},

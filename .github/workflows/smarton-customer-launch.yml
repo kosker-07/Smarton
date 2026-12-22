@@ -8,6 +8,8 @@ on:
       - 'internal/runtime/**'
       - 'internal/auth/**'
       - 'internal/contracts/**'
+      - 'internal/budget/report.py'
+      - 'internal/budget/http_adapter.py'
       - 'internal/connectors/**'
       - 'internal/queue/**'
       - 'web/customer/**'

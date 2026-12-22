@@ -3,6 +3,9 @@
 !internal/
 !internal/auth/
 !internal/auth/*.py
+!internal/budget/
+!internal/budget/report.py
+!internal/budget/http_adapter.py
 !internal/contracts/
 !internal/contracts/*.py
 !internal/connectors/

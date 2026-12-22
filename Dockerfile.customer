@@ -5,6 +5,7 @@ RUN apt-get update -qq && apt-get install --no-install-recommends -y -qq \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY internal/auth/ /app/internal/auth/
+COPY internal/budget/report.py internal/budget/http_adapter.py /app/internal/budget/
 COPY internal/contracts/ /app/internal/contracts/
 COPY internal/connectors/postgres.py internal/connectors/read_broker.py /app/internal/connectors/
 COPY internal/queue/ /app/internal/queue/
