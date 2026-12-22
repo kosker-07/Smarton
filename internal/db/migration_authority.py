@@ -17,8 +17,10 @@ _PLAN = (
      "2117f9b46fb2041c5c8b9e77a45c098d16881f1eb6467a5a31e093c02b8acf16"),
     ("003_snapshot_revocation", "003_snapshot_revocation_up.sql",
      "76f7f2ca5cab3a4be02b78c0618ee989e67ad9840f33082d2d93b6741b3a6692"),
+    ("004_snapshot_queue", "004_snapshot_queue_up.sql",
+     "c49b2456de427ca61842fede15c2d0e7a494a4d94ce2f43786a30f46f5af8b06"),
 )
-_REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox"}
+_REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
 
 def _blocked(reason):
@@ -48,7 +50,7 @@ def _exists(conn,schema):
     return conn.execute("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=%s)",(schema,)).fetchone()[0]
 
 def _runtime_roles(conn):
-    expected=("budget_fixture","snapshot_reader","snapshot_revoke","snapshot_seed")
+    expected=("budget_fixture","queue_reviewer","queue_runtime","snapshot_reader","snapshot_revoke","snapshot_seed")
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -103,7 +105,8 @@ def _verify_schema(conn):
       WHERE schemaname='snapshot_v1'""").fetchall()
     required={(table,"tenant_boundary") for table in _REQUIRED}
     required.update({("membership","revoke_membership_read"),("membership","revoke_membership_write"),
-                     ("read_grant","revoke_grant_read"),("read_grant","revoke_grant_write")})
+                     ("read_grant","revoke_grant_read"),("read_grant","revoke_grant_write"),
+                     ("membership","queue_membership_read"),("queue_grant","queue_grant_revoke_guard")})
     if set(policies)!=required:
         _blocked("policy_drift")
 
