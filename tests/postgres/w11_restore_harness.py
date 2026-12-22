@@ -272,6 +272,20 @@ def main():
     if ("012_role_attempt_authority","012_role_attempt_authority_up.sql",
         "873c1e63d1388d05a14cf01061123935d4ac5b6741e5d94a01b9682730230f17") in _PLAN:
         repair_tables.add("role_attempt")
+    # Actual exact #53 run 51201208894 / job 158144462015 confirmed
+    # four additional explicit owner-default -> NULL ACL representations
+    # (effective privileges identical; all other metadata byte exact).
+    known_extensions=(
+      (("014_production_provider_authority","014_production_provider_authority_up.sql",
+        "2dd405aff6eceb5a677dee34a4e8b40664e7837a756b12937b4cd91d45ce5ac2"),("production_dispatch",)),
+      (("015_ga4_observation","015_ga4_observation_up.sql",
+        "c9757ac79a2df36dd349facd783b858a16ffddb37281909fe42ee104962ba215"),("ga4_live_observation","ga4_live_ok")),
+      (("016_browser_session_generation","016_browser_session_generation_up.sql",
+        "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),("browser_session_binding",)))
+    extra_tables=set()
+    for pin,tables in known_extensions:
+        if pin in _PLAN:extra_tables.update(tables)
+    repair_tables.update(extra_tables)
     def normalize_owner_acl(conn):
         fp,ledger,meta,_,effective=capture_catalog_on(conn)
         if source_fp!=source_ledger or ledger!=source_ledger:
@@ -331,6 +345,16 @@ def main():
             expect("role_attempt_rejected_catalog_unchanged",capture_catalog_on(conn),before)
             conn.rollback()
         expect("role_attempt_negative_rollback",capture_catalog(target),(target_fp,target_ledger,target_meta,target_normalized,target_effective))
+    for table in sorted(extra_tables):
+        with db(target,"snapshot_owner") as conn:
+            conn.execute(sql.SQL("GRANT SELECT ON snapshot_v1.{} TO queue_runtime").format(sql.Identifier(table)))
+            before=capture_catalog_on(conn)
+            try:normalize_owner_acl(conn)
+            except ValueError as error:expect(table+"_unauthorized_drift_rejected",str(error),"restore_unapproved_acl_drift")
+            else:raise AssertionError("new_owner_acl_unauthorized_drift_accepted")
+            expect(table+"_rejected_catalog_unchanged",capture_catalog_on(conn),before)
+            conn.rollback()
+        expect(table+"_negative_rollback",capture_catalog(target),(target_fp,target_ledger,target_meta,target_normalized,target_effective))
     with db(target,"snapshot_owner") as conn:
         repaired=normalize_owner_acl(conn)
         expect("only_verified_owner_acls_materialized",repaired,0 if target_fp==source_fp else len(repair_tables))

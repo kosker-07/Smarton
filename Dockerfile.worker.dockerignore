@@ -5,6 +5,8 @@
 !internal/queue/*.py
 !internal/contracts/
 !internal/contracts/service.py
+!internal/budget/
+!internal/budget/report.py
 !internal/skills/
 !internal/skills/*.py
 !internal/skills/candidates/

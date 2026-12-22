@@ -4,6 +4,7 @@ RUN apt-get update -qq && apt-get install --no-install-recommends -y -qq python3
 WORKDIR /app
 COPY internal/queue/postgres.py /app/internal/queue/
 COPY internal/contracts/service.py /app/internal/contracts/
+COPY internal/budget/report.py /app/internal/budget/
 COPY internal/artifacts/postgres.py /app/internal/artifacts/
 COPY internal/connectors/*.py /app/internal/connectors/
 COPY internal/skills/*.py /app/internal/skills/

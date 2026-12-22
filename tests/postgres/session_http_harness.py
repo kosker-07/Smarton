@@ -5,10 +5,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import quote,urlsplit,parse_qs,urlencode
-from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
-from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
-from internal.auth.session import _digest
-from internal.runtime.launch import UnconfiguredIdentityRuntime
 from wsgiref.simple_server import make_server,WSGIRequestHandler
 import jwt
 from cryptography import x509
@@ -17,6 +13,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
+from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
+from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
+from internal.auth.session import _digest
+from internal.runtime.launch import UnconfiguredIdentityRuntime
 from internal.budget.http_adapter import BudgetHttpAdapter
 from internal.budget.report import ReportScope
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
