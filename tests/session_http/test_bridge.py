@@ -1,7 +1,8 @@
 import unittest
+import json
 from io import BytesIO
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
-from internal.runtime.session_http import SessionCookieBridge,SESSION_COOKIE,_CLEAR
+from internal.runtime.session_http import SessionCookieBridge,SESSION_COOKIE
 from internal.auth.oidc_callback import CallbackResult
 from internal.contracts.service import Context
 
@@ -25,7 +26,7 @@ class BridgeTests(unittest.TestCase):
         self.runtime=CustomerRuntime(ConnectionFactories(*([never]*8)),expected_database="fixture",allowed_origin=ORIGIN)
         self.authority=FixtureAuthority();self.runtime._authority=self.authority
         self.runtime._oidc=object();self.runtime._idp_ready=lambda:True
-        self.enabled=True;self.bridge=SessionCookieBridge(self.runtime,origin=ORIGIN,enabled=lambda:self.enabled)
+        self.enabled=True;self.bridge=SessionCookieBridge(self.runtime,origin=ORIGIN,enabled=lambda:self.enabled,view_key=b"v"*32)
         self.forwarded=[]
         def boundary(env,start):
             self.forwarded.append(dict(env))
@@ -34,18 +35,29 @@ class BridgeTests(unittest.TestCase):
     def env(self,path,method="GET",**extra):
         return {"REQUEST_METHOD":method,"PATH_INFO":path,"QUERY_STRING":"","CONTENT_LENGTH":"0",
                 "wsgi.input":BytesIO(b""),"wsgi.url_scheme":"https","HTTP_HOST":"example.invalid",
-                "HTTP_COOKIE":SESSION_COOKIE+"="+TOKEN,**extra}
+                "HTTP_COOKIE":SESSION_COOKIE+"="+TOKEN,"HTTP_X_SMARTON_SESSION_VIEW":self.bridge._view(TOKEN),**extra}
     def call(self,path,method="GET",**extra):
         headers=[]
         body=b"".join(self.bridge(self.env(path,method,**extra),lambda s,h:headers.append((s,h))))
         return int(headers[0][0].split()[0]),headers[0][1],body
     def test_status_and_protected_forward(self):
         code,headers,body=self.call("/v1/session/status")
-        self.assertEqual((code,body),(200,b'{"authenticated":true}'))
+        self.assertEqual((code,json.loads(body)),(200,{"authenticated":True,"viewTag":self.bridge._view(TOKEN)}))
         self.assertNotIn(TOKEN,body.decode())
         self.assertEqual(self.call("/v1/snapshots/a/versions/1")[0],200)
         self.assertEqual(self.forwarded[-1]["HTTP_AUTHORIZATION"],"Bearer "+TOKEN)
         self.assertNotIn("HTTP_COOKIE",self.forwarded[-1])
+    def test_view_tag_binds_session_and_origin_and_separate_secret(self):
+        tag=self.bridge._view(TOKEN)
+        self.assertNotEqual(tag,self.bridge._view("b"*43))
+        self.assertNotEqual(tag,SessionCookieBridge(self.runtime,origin=ORIGIN,enabled=lambda:True,view_key=b"w"*32)._view(TOKEN))
+        for bad in (None,"0"*64,"bad",self.bridge._view("b"*43)):
+            self.assertEqual(self.call("/v1/snapshots/a/versions/1",HTTP_X_SMARTON_SESSION_VIEW=bad)[0],409)
+            self.assertEqual(self.call("/v1/session/logout","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1",HTTP_X_SMARTON_SESSION_VIEW=bad)[0],409)
+        self.assertEqual(self.forwarded,[]);self.assertEqual(self.authority.revoke_calls,0)
+        code,headers,_=self.call("/v1/snapshots/a/versions/1")
+        self.assertIn(("X-SMARTON-Session-View",tag),headers)
+        self.assertNotIn("HTTP_X_SMARTON_SESSION_VIEW",self.forwarded[-1])
     def test_duplicate_cookies_queries_and_authorization(self):
         for extra in ({"HTTP_COOKIE":f"{SESSION_COOKIE}={TOKEN}; {SESSION_COOKIE}={TOKEN}"},
                       {"HTTP_COOKIE":f"x=1; x=2; {SESSION_COOKIE}={TOKEN}"},
@@ -62,15 +74,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.call("/v1/jobs","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")[0],200)
         self.assertEqual(self.call("/v1/session/status",HTTP_HOST="evil.invalid")[0],403)
         self.assertEqual(self.call("/v1/session/status",**{"wsgi.url_scheme":"http","HTTP_X_FORWARDED_PROTO":"https"})[0],403)
-    def test_logout_revokes_and_clears(self):
+    def test_logout_revokes_without_cookie_mutation(self):
         code,headers,body=self.call("/v1/session/logout","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")
         self.assertEqual((code,body),(200,b'{"authenticated":false}'))
-        self.assertIn(("Set-Cookie",_CLEAR),headers);self.assertEqual(self.authority.revoke_calls,1)
+        self.assertFalse(any(k.lower()=="set-cookie" for k,v in headers));self.assertEqual(self.authority.revoke_calls,1)
         self.assertEqual(self.call("/v1/session/status")[0],401)
     def test_logout_uncertain_preserves_retry_cookie(self):
         self.authority.fail=True
         code,headers,_=self.call("/v1/session/logout","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")
-        self.assertEqual(code,503);self.assertNotIn(("Set-Cookie",_CLEAR),headers)
+        self.assertEqual(code,503);self.assertFalse(any(k.lower()=="set-cookie" for k,v in headers))
     def test_hold_and_callback_result(self):
         self.enabled=False
         self.assertEqual(self.call("/v1/snapshots/a/versions/1")[0],503)
@@ -82,17 +94,22 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("Secure; HttpOnly; SameSite=Strict",cookie)
         self.assertNotIn("Domain=",cookie)
         self.assertIn(("Location","/customer/"),headers[0][1])
+    def test_failed_callback_does_not_erase_existing_session(self):
+        for result,enabled in ((None,True),(CallbackResult(TOKEN),False),(CallbackResult("b"*43),True)):
+            self.enabled=enabled;headers=[]
+            self.bridge.complete_callback(result,self.env("/fixture"),lambda s,h:headers.extend(h))
+            self.assertEqual([v.split("=")[0] for k,v in headers if k=="Set-Cookie"],["__Host-smarton-oidc"])
     def test_unresolved_protected_cookie_preserved(self):
         def boundary(env,start):start("401 Unauthorized",[]);return[b"{}"]
         self.runtime._boundary=boundary
         code,headers,_=self.call("/v1/snapshots/a/versions/1")
-        self.assertEqual(code,401);self.assertNotIn(("Set-Cookie",_CLEAR),headers)
+        self.assertEqual(code,401);self.assertFalse(any(k.lower()=="set-cookie" for k,v in headers))
 
     def test_unresolved_valid_token_revoked_by_digest(self):
         self.authority.active=False
         code,headers,_=self.call("/v1/session/logout","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")
         self.assertEqual(code,200)
-        self.assertIn(("Set-Cookie",_CLEAR),headers)
+        self.assertFalse(any(k.lower()=="set-cookie" for k,v in headers))
         self.assertEqual(self.authority.revoke_calls,1)
         self.assertEqual(self.authority.verify_calls,0)
 
@@ -103,4 +120,4 @@ class BridgeTests(unittest.TestCase):
         self.authority.revoke_token=lost_membership
         code,headers,_=self.call("/v1/session/logout","POST",HTTP_ORIGIN=ORIGIN,HTTP_X_SMARTON_CSRF="1")
         self.assertEqual(code,503)
-        self.assertNotIn(("Set-Cookie",_CLEAR),headers)
+        self.assertFalse(any(k.lower()=="set-cookie" for k,v in headers))

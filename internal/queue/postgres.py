@@ -99,6 +99,7 @@ class PostgresQueue:
             if ({name for name,i,_ in rows if i}!=insert or {name for name,_,u in rows if u}!=update):
                 return False
         return conn.execute("""SELECT
+            snapshot_v1.recovery_is_open() AND
             row_security_active('snapshot_v1.membership') AND
             has_column_privilege(current_user,'snapshot_v1.membership','tenant_id','SELECT') AND
             has_column_privilege(current_user,'snapshot_v1.membership','subject','SELECT') AND
