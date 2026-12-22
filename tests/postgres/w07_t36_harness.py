@@ -90,6 +90,9 @@ class TraceCursor:
     def close(self):
         return self._cursor.close()
 
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
     def __enter__(self):
         return self
 
