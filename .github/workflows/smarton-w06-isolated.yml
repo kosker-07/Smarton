@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           cid="$(docker create --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --user 65534:65534 --pids-limit 64 \
-            --memory 512m --cpus 1 --log-driver local --log-opt max-size=1m --log-opt max-file=1 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777 \
+            --memory 512m --cpus 1 --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777 \
             --entrypoint /usr/bin/env smarton-w06-fixture -i \
             PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
             python -B tests/security/isolated_runner.py "$CANDIDATE")"
