@@ -1,0 +1,173 @@
+"""Single forward migration authority for the reviewed snapshot_v1 model.
+
+Only a trusted deployer using the dedicated, non-superuser owner connection
+may call this. Never run on startup or adopt an existing untracked database.
+The older smarton schema is fixture-only; competing schema fails closed.
+"""
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+class MigrationBlocked(RuntimeError):
+    """Fixed reason codes only; no connection strings or SQL diagnostics."""
+
+_PLAN = (
+    ("002_snapshot_v1", "002_snapshot_v1_up.sql",
+     "2117f9b46fb2041c5c8b9e77a45c098d16881f1eb6467a5a31e093c02b8acf16"),
+    ("003_snapshot_revocation", "003_snapshot_revocation_up.sql",
+     "76f7f2ca5cab3a4be02b78c0618ee989e67ad9840f33082d2d93b6741b3a6692"),
+)
+_REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox"}
+_LOCK=7162857602340091
+
+def _blocked(reason):
+    raise MigrationBlocked(reason)
+
+def _read_plan():
+    result=[]
+    for version,name,pin in _PLAN:
+        path=Path(__file__).resolve().parent/name
+        try:
+            raw=path.read_bytes()
+            if sha256(raw).hexdigest()!=pin:
+                _blocked("migration_pin")
+            sql=raw.decode("utf-8")
+        except (OSError,UnicodeError):
+            _blocked("migration_file")
+        # Reviewed immutable files have one outer BEGIN/COMMIT. The driver
+        # owns one atomic transaction for the full chain and migration ledger.
+        if len(re.findall(r"^BEGIN;\s*$",sql,re.M))!=1 or len(re.findall(r"^COMMIT;\s*$",sql,re.M))!=1:
+            _blocked("migration_wrapper")
+        sql=re.sub(r"^BEGIN;[^\S\n]*\n","",sql,count=1,flags=re.M)
+        sql=re.sub(r"^COMMIT;[^\S\n]*\n?\Z","",sql,count=1,flags=re.M)
+        result.append((version,pin,sql))
+    return result
+
+def _exists(conn,schema):
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=%s)",(schema,)).fetchone()[0]
+
+def _runtime_roles(conn):
+    expected=("budget_fixture","snapshot_reader","snapshot_revoke","snapshot_seed")
+    rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
+           r.rolcreatedb,r.rolinherit,r.rolreplication,
+           NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
+         FROM pg_catalog.pg_roles r WHERE r.rolname=ANY(%s) ORDER BY r.rolname""",(list(expected),)).fetchall()
+    if rows != [(name,True,False,False,False,False,False,False,True) for name in expected]:
+        _blocked("runtime_role_drift")
+
+def _catalog_fingerprint(conn):
+    # Snapshot deterministic reviewed metadata only; never business rows.
+    queries=(
+        """SELECT n.nspname,pg_get_userbyid(n.nspowner),n.nspacl::text FROM pg_catalog.pg_namespace n
+             WHERE n.nspname='snapshot_v1'""",
+        """SELECT c.relname,c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,
+                  c.relforcerowsecurity,c.relacl::text
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','p','v','m','S','f')
+             ORDER BY c.relname""",
+        """SELECT c.relname,a.attnum,a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),
+                  a.attnotnull,a.attidentity,a.attgenerated,a.attacl::text,
+                  pg_get_expr(d.adbin,d.adrelid)
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+             LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
+             WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','p','v','m','f')
+                AND a.attnum>0 AND NOT a.attisdropped ORDER BY c.relname,a.attnum""",
+        """SELECT co.conname,co.contype,co.convalidated,pg_get_constraintdef(co.oid,true)
+             FROM pg_catalog.pg_constraint co JOIN pg_catalog.pg_namespace n ON n.oid=co.connamespace
+             WHERE n.nspname='snapshot_v1' ORDER BY co.conname,pg_get_constraintdef(co.oid,true)""",
+        """SELECT c.relname,i.indisunique,i.indisvalid,pg_get_indexdef(i.indexrelid)
+             FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indrelid
+             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='snapshot_v1' ORDER BY c.relname,pg_get_indexdef(i.indexrelid)""",
+        """SELECT c.relname,t.tgname,t.tgenabled,pg_get_triggerdef(t.oid,true)
+             FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='snapshot_v1' AND NOT t.tgisinternal ORDER BY c.relname,t.tgname""",
+        """SELECT tablename,policyname,permissive,roles::text,cmd,qual,with_check
+             FROM pg_catalog.pg_policies WHERE schemaname='snapshot_v1'
+             ORDER BY tablename,policyname""",
+    )
+    metadata=[conn.execute(q).fetchall() for q in queries]
+    return sha256(json.dumps(metadata,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def _verify_schema(conn):
+    rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
+       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
+    flags={name:(rls,force) for name,rls,force in rows}
+    if set(flags)!=_REQUIRED|{"schema_migrations"} or any(flags[name]!=(True,True) for name in _REQUIRED):
+        _blocked("schema_drift")
+    policies=conn.execute("""SELECT tablename,policyname FROM pg_catalog.pg_policies
+      WHERE schemaname='snapshot_v1'""").fetchall()
+    required={(table,"tenant_boundary") for table in _REQUIRED}
+    required.update({("membership","revoke_membership_read"),("membership","revoke_membership_write"),
+                     ("read_grant","revoke_grant_read"),("read_grant","revoke_grant_write")})
+    if set(policies)!=required:
+        _blocked("policy_drift")
+
+def migrate(conn, *, expected_database):
+    """Apply only pinned forward migrations atomically; do not drop data.
+
+    Existing untracked/legacy schema or mismatched ledger requires a separately
+    reviewed migration/import plan, never reset. Caller must provide backups,
+    approved owner role, deployment release authority and actual DB identity.
+    The connection remains caller-owned; no passwords/env/remote provisioning.
+    """
+    if (type(expected_database) is not str or not expected_database or
+            len(expected_database)>63 or "\x00" in expected_database):
+        _blocked("database")
+    plan=_read_plan()
+    try:
+        if conn.autocommit is not False or conn.info.transaction_status.name!="IDLE":
+            _blocked("not_idle")
+        with conn.transaction():
+            identity=conn.execute("""SELECT current_database(),current_user,session_user,
+                 r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolinherit,r.rolreplication,
+                 NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
+               FROM pg_catalog.pg_roles r WHERE r.rolname=current_user""").fetchone()
+            if identity!=(expected_database,"snapshot_owner","snapshot_owner",False,False,False,False,False,False,True):
+                _blocked("database_or_role")
+            if conn.execute("SELECT pg_catalog.pg_my_temp_schema() = 0").fetchone()!=(True,):
+                _blocked("session_temp_schema")
+            conn.execute("SET LOCAL search_path = pg_catalog, snapshot_v1")
+            conn.execute("SET LOCAL lock_timeout = '5s'")
+            conn.execute("SET LOCAL statement_timeout = '30s'")
+            conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)",(_LOCK,))
+            _runtime_roles(conn)
+            if _exists(conn,"smarton"):
+                _blocked("competing_schema")
+            previous=[]
+            if _exists(conn,"snapshot_v1"):
+                if conn.execute("SELECT to_regclass('snapshot_v1.schema_migrations')").fetchone()[0] is None:
+                    _blocked("untracked_schema")
+                previous=conn.execute("SELECT version,sha256 FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+                if not previous:
+                    _blocked("untracked_schema")
+            expected=[(v,pin) for v,pin,_ in plan]
+            if previous!=expected[:len(previous)]:
+                _blocked("migration_history")
+            if previous:
+                if len(previous)==len(plan):
+                    _verify_schema(conn)
+                stored=conn.execute("SELECT catalog_sha256 FROM snapshot_v1.schema_migrations WHERE version=%s",(previous[-1][0],)).fetchone()
+                if stored!=(_catalog_fingerprint(conn),):
+                    _blocked("catalog_fingerprint")
+            applied=[]
+            for version,pin,sql in plan[len(previous):]:
+                conn.execute(sql,prepare=False)
+                if not previous and not applied:
+                    conn.execute("""CREATE TABLE snapshot_v1.schema_migrations (
+                        version text PRIMARY KEY, sha256 text NOT NULL, catalog_sha256 text NOT NULL,
+                        applied_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+                    conn.execute("REVOKE ALL ON snapshot_v1.schema_migrations FROM PUBLIC")
+                conn.execute("INSERT INTO snapshot_v1.schema_migrations (version,sha256,catalog_sha256) VALUES (%s,%s,%s)",(version,pin,_catalog_fingerprint(conn)))
+                applied.append(version)
+            _verify_schema(conn)
+        # Exiting context committed. Never report applied if commit failed.
+        return {"current":[version for version,_,_ in plan],"applied":applied}
+    except MigrationBlocked:
+        raise
+    except Exception:
+        _blocked("migration_transaction")
