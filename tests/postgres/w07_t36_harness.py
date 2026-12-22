@@ -6,6 +6,7 @@ seeded databases cover the same-key (A) and fresh-key (B) Çam controls.
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 import json
@@ -136,6 +137,8 @@ class TraceConn:
 def safe(value):
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else str(value)
     if isinstance(value, tuple):
         return [safe(item) for item in value]
     if isinstance(value, list):
