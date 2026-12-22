@@ -19,6 +19,8 @@ _PLAN = (
      "76f7f2ca5cab3a4be02b78c0618ee989e67ad9840f33082d2d93b6741b3a6692"),
     ("004_snapshot_queue", "004_snapshot_queue_up.sql",
      "c49b2456de427ca61842fede15c2d0e7a494a4d94ce2f43786a30f46f5af8b06"),
+    ("005_customer_session", "005_customer_session_up.sql",
+     "34a1a9037c08dbaaf0675e5b5c13139cecfaaffe452854478f70d1ffe5b0deb6"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -49,8 +51,10 @@ def _read_plan():
 def _exists(conn,schema):
     return conn.execute("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=%s)",(schema,)).fetchone()[0]
 
-def _runtime_roles(conn):
+def _runtime_roles(conn, version):
     expected=("budget_fixture","queue_reviewer","queue_runtime","snapshot_reader","snapshot_revoke","snapshot_seed")
+    if version >= "005":
+        expected=tuple(sorted(expected+("session_issuer","session_resolver","session_revoker")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -58,7 +62,7 @@ def _runtime_roles(conn):
     if rows != [(name,True,False,False,False,False,False,False,True) for name in expected]:
         _blocked("runtime_role_drift")
 
-def _catalog_fingerprint(conn):
+def _catalog_fingerprint(conn, version=None):
     # Snapshot deterministic reviewed metadata only; never business rows.
     queries=(
         """SELECT n.nspname,pg_get_userbyid(n.nspowner),n.nspacl::text FROM pg_catalog.pg_namespace n
@@ -91,22 +95,33 @@ def _catalog_fingerprint(conn):
              FROM pg_catalog.pg_policies WHERE schemaname='snapshot_v1'
              ORDER BY tablename,policyname""",
     )
+    if version is not None and version >= "005":
+        queries += ("""SELECT p.proname,pg_get_function_identity_arguments(p.oid),
+             pg_get_userbyid(p.proowner),p.prosecdef,p.provolatile,p.proconfig::text,p.proacl::text,
+             pg_get_functiondef(p.oid) FROM pg_catalog.pg_proc p
+             JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+             WHERE n.nspname='snapshot_v1' ORDER BY p.proname,pg_get_function_identity_arguments(p.oid)""",)
     metadata=[conn.execute(q).fetchall() for q in queries]
     return sha256(json.dumps(metadata,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
-def _verify_schema(conn):
+def _verify_schema(conn, version):
+    required_tables=_REQUIRED | ({"customer_session"} if version >= "005" else set())
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
     flags={name:(rls,force) for name,rls,force in rows}
-    if set(flags)!=_REQUIRED|{"schema_migrations"} or any(flags[name]!=(True,True) for name in _REQUIRED):
+    if set(flags)!=required_tables|{"schema_migrations"} or any(flags[name]!=(True,True) for name in required_tables):
         _blocked("schema_drift")
     policies=conn.execute("""SELECT tablename,policyname FROM pg_catalog.pg_policies
       WHERE schemaname='snapshot_v1'""").fetchall()
-    required={(table,"tenant_boundary") for table in _REQUIRED}
+    required={(table,"tenant_boundary") for table in required_tables}
     required.update({("membership","revoke_membership_read"),("membership","revoke_membership_write"),
                      ("read_grant","revoke_grant_read"),("read_grant","revoke_grant_write"),
                      ("membership","queue_membership_read"),("queue_grant","queue_grant_revoke_guard")})
+    if version >= "005":
+        required.update({("membership","session_member_read"),("queue_grant","session_grant_read"),
+                         ("customer_session","session_insert_guard"),("customer_session","session_revoke_guard"),
+                         ("customer_session","session_delete_guard")})
     if set(policies)!=required:
         _blocked("policy_drift")
 
@@ -138,7 +153,7 @@ def migrate(conn, *, expected_database):
             conn.execute("SET LOCAL lock_timeout = '5s'")
             conn.execute("SET LOCAL statement_timeout = '30s'")
             conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)",(_LOCK,))
-            _runtime_roles(conn)
+            _runtime_roles(conn, plan[-1][0])
             if _exists(conn,"smarton"):
                 _blocked("competing_schema")
             previous=[]
@@ -153,9 +168,9 @@ def migrate(conn, *, expected_database):
                 _blocked("migration_history")
             if previous:
                 if len(previous)==len(plan):
-                    _verify_schema(conn)
+                    _verify_schema(conn, plan[-1][0])
                 stored=conn.execute("SELECT catalog_sha256 FROM snapshot_v1.schema_migrations WHERE version=%s",(previous[-1][0],)).fetchone()
-                if stored!=(_catalog_fingerprint(conn),):
+                if stored!=(_catalog_fingerprint(conn,previous[-1][0]),):
                     _blocked("catalog_fingerprint")
             applied=[]
             for version,pin,sql in plan[len(previous):]:
@@ -165,9 +180,9 @@ def migrate(conn, *, expected_database):
                         version text PRIMARY KEY, sha256 text NOT NULL, catalog_sha256 text NOT NULL,
                         applied_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
                     conn.execute("REVOKE ALL ON snapshot_v1.schema_migrations FROM PUBLIC")
-                conn.execute("INSERT INTO snapshot_v1.schema_migrations (version,sha256,catalog_sha256) VALUES (%s,%s,%s)",(version,pin,_catalog_fingerprint(conn)))
+                conn.execute("INSERT INTO snapshot_v1.schema_migrations (version,sha256,catalog_sha256) VALUES (%s,%s,%s)",(version,pin,_catalog_fingerprint(conn,version)))
                 applied.append(version)
-            _verify_schema(conn)
+            _verify_schema(conn, plan[-1][0])
         # Exiting context committed. Never report applied if commit failed.
         return {"current":[version for version,_,_ in plan],"applied":applied}
     except MigrationBlocked:

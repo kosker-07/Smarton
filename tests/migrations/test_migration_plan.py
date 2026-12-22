@@ -4,13 +4,13 @@ from internal.db.migration_authority import _read_plan,_PLAN,MigrationBlocked,mi
 
 class PlanTest(unittest.TestCase):
     def test_pinned_forward_only(self):
-        plan=_read_plan();self.assertEqual(len(plan),3)
-        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue"])
+        plan=_read_plan();self.assertEqual(len(plan),4)
+        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session"])
         self.assertFalse(any("DROP SCHEMA" in sql for _,_,sql in plan))
         self.assertTrue(all("\nBEGIN;\n" not in sql and "\nCOMMIT;\n" not in sql for _,_,sql in plan))
     def test_queue_ddl_qualified_with_catalog_first(self):
         import re
-        sql=_read_plan()[-1][2]
+        sql=_read_plan()[-2][2]
         self.assertIn("SET LOCAL search_path = pg_catalog, snapshot_v1;",sql)
         self.assertEqual(re.findall(r"(?m)^CREATE TABLE ([\w.]+)",sql),
             ["snapshot_v1.queue_grant","snapshot_v1.queue_job","snapshot_v1.queue_event"])
