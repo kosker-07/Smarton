@@ -41,7 +41,9 @@ chrome.stdio[4].setEncoding('utf8').on('data', chunk => {
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
-    const timeout = setTimeout(() => reject(Error(method + ' timeout')), 15000);
+    // Hosted Chrome can spend more than 15s starting on a fresh image.
+    const limit = method === 'Browser.getVersion' ? 60000 : 15000;
+    const timeout = setTimeout(() => reject(Error(method + ' timeout')), limit);
     waiting.set(id, msg => {
       clearTimeout(timeout);
       if (msg.error) reject(Error(msg.error.message));
@@ -252,5 +254,5 @@ try {
 } finally {
   chrome.kill();
   await closed;
-  rmSync(profile,{recursive:true,force:true});
+  rmSync(profile,{recursive:true,force:true,maxRetries:3});
 }
