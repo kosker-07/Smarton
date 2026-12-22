@@ -1,8 +1,6 @@
 """Real disposable PostgreSQL and local HTTPS cookie bridge, no actual IdP calls."""
 import http.client,ipaddress,json,os,secrets,ssl,sys,time
 from datetime import datetime,timezone,timedelta,date
-from internal.budget.http_adapter import BudgetHttpAdapter
-from internal.budget.report import ReportScope
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -15,6 +13,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
+from internal.budget.http_adapter import BudgetHttpAdapter
+from internal.budget.report import ReportScope
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
 from internal.auth.oidc_callback import AuthorizationCoordinator,ExchangeResult
 from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
