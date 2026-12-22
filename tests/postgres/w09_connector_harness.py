@@ -12,7 +12,6 @@ from internal.connectors.read_broker import Decision
 from internal.db.migration_authority import migrate
 
 def main():
-    pg.DB="smarton_w09_connector"
     pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review")})
     pg.ensure_roles_and_database()
