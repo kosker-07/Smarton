@@ -134,16 +134,20 @@ async function contrast(width,height) {
     const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node=walker.currentNode, el=node.parentElement;
-      if (!node.textContent.trim() || el.closest('script,svg,select')) continue;
+      if (!node.textContent.trim() || el.closest('script,svg,select') ||
+          !el.checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})) continue;
       const range=document.createRange();
       range.selectNodeContents(node);
       const rgb=getComputedStyle(el).color.match(/\\d+/g).slice(0,3).map(Number);
       for (const r of range.getClientRects()) if (r.width && r.height && r.bottom>0)
-        samples.push([r.left,r.top,r.right,r.bottom,rgb,el.id||el.tagName]);
+        samples.push([r.left,r.top,r.right,r.bottom,rgb,el.id||el.tagName,node.textContent.trim().slice(0,24)]);
     }
     for (const el of document.querySelectorAll('body,body *')) {
       if (el instanceof HTMLElement) el.style.webkitTextFillColor='transparent';
     }
+    for (const el of document.querySelectorAll('main *,header *,nav *'))
+      if (el instanceof HTMLElement && getComputedStyle(el).webkitTextFillColor!=='rgba(0, 0, 0, 0)')
+        throw Error('Foreground still visible: '+el.tagName);
     return samples;
   })()`);
   assert(samples.length>20);
@@ -160,13 +164,13 @@ async function contrast(width,height) {
     const lin=Array.from({length:256},(_,i)=>i<=10?i/3294.6:((i/255+.055)/1.055)**2.4);
     const lum=([r,g,b])=>.05+.2126*lin[r]+.7152*lin[g]+.0722*lin[b];
     let min=Infinity,where;
-    for(const [left,top,right,bottom,rgb,name] of ${JSON.stringify(samples)}) {
+    for(const [left,top,right,bottom,rgb,name,text] of ${JSON.stringify(samples)}) {
       const fg=lum(rgb);
       for(let y=Math.max(0,Math.ceil(top));y<Math.min(bottom,img.height);y++)
         for(let x=Math.max(0,Math.ceil(left));x<Math.min(right,img.width);x++){
           const offset=4*(y*img.width+x), bg=lum(pixels.subarray(offset,offset+3));
           const ratio=Math.max(bg/fg,fg/bg);
-          if(ratio<min){min=ratio;where=name;}
+          if(ratio<min){min=ratio;where={name,text,rgb,x,y,bg:[...pixels.slice(offset,offset+3)]};}
         }
     }
     for (const el of document.querySelectorAll('body,body *'))
@@ -194,6 +198,7 @@ try {
   const {targetId} = await send('Target.createTarget',{url:'about:blank'});
   ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
   await send('Network.enable');
+  await send('Emulation.setScrollbarsHidden',{hidden:true});
   await send('Network.setBlockedURLs',{urls:['http:*','https:*','ws:*','wss:*']});
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
   await send('Page.bringToFront');
