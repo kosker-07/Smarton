@@ -1,0 +1,28 @@
+name: SMARTon controlled multilingual copy draft
+on:
+  pull_request:
+    branches: [main, 'recovery/**']
+    paths:
+      - 'internal/skills/localized_content.py'
+      - 'tests/content/**'
+      - '.github/workflows/smarton-w20-controlled-localization.yml'
+permissions: {}
+jobs:
+  copy:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Five locale exact approved-fragment and denial tests
+        run: python3 -B -m unittest discover -s tests/content -v
