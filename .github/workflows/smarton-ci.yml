@@ -1,0 +1,95 @@
+name: SMARTon offline regression
+run-name: "${{ inputs.suite }} · ${{ inputs.candidate }}"
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Reviewed commit on the corresponding SMARTon branch (full SHA)
+        type: string
+        required: true
+      suite:
+        description: Reviewed candidate
+        type: choice
+        required: true
+        options: [w02, w03, integrated]
+permissions: {}
+concurrency:
+  group: smarton-ci-${{ inputs.suite }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    if: >-
+      github.repository == 'kosker-07/Smarton' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'kosker-07' && github.triggering_actor == 'kosker-07'
+    runs-on: smarton-ci
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.suite == 'integrated' && '["core","scenarios"]' || '["pilot"]') }}
+    steps:
+      - name: Check out the public SMARTon commit without persisted credentials
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          CANDIDATE: ${{ inputs.candidate }}
+          SUITE: ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          case "$SUITE" in
+            w02|w03|integrated) ;;
+            *) exit 1 ;;
+          esac
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "refs/heads/pilot/$SUITE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Candidate: %H'
+      - name: Run the assigned offline suites and require complete results
+        shell: bash
+        env:
+          GROUP: ${{ matrix.group }}
+          SUITE: ${{ inputs.suite }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          python3 -IB - <<'PY'
+          import os, subprocess, sys
+          from pathlib import Path
+          groups = {'core': (2,3,4,5,6,11), 'scenarios': (7,8,9,10,12),
+                    'w02': (4,), 'w03': (7,)}
+          group = os.environ['GROUP']
+          if group == 'pilot':
+              group = os.environ['SUITE']
+          run_suite = '''
+          import sys, unittest
+          suite = unittest.defaultTestLoader.discover(sys.argv[1],pattern="test_*.py")
+          result = unittest.TextTestRunner(verbosity=1).run(suite)
+          if not result.testsRun or not result.wasSuccessful() or result.skipped or result.expectedFailures:
+              raise SystemExit(1)
+          '''
+          failed = []
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              print(f"Offline regression · {os.environ['CANDIDATE']}",file=f)
+              folders = [f'tests/offline/d{i:02}' for i in groups[group]]
+              if group == 'core':
+                  folders.append('review/offline')
+              if group == 'scenarios':
+                  folders.append('tests/integration')
+              for name in folders:
+                  folder = Path(name)
+                  ok = folder.is_dir() and not folder.is_symlink()
+                  print('Running', name, flush=True)
+                  if ok:
+                      ok = subprocess.run([sys.executable,'-B','-c',run_suite,str(folder)],
+                                          env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8',
+                                               'HOME':'/tmp','PYTHONNOUSERSITE':'1'}).returncode == 0
+                  print(f"- {name}: {'PASS' if ok else 'FAIL or missing'}",file=f)
+                  if not ok:
+                      failed.append(name)
+          if failed:
+              raise SystemExit(f"Incomplete or failing groups: {failed}")
+          PY

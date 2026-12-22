@@ -1,0 +1,46 @@
+name: SMARTon plan checks
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: smarton-ci-light
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: >-
+      github.repository == 'kosker-07/Smarton' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'kosker-07' && github.triggering_actor == 'kosker-07'
+    runs-on: smarton-ci-light
+    timeout-minutes: 5
+    steps:
+      - name: Read the public SMARTon plan at the dispatched commit
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git show FETCH_HEAD:docs/P17_TASK_QUEUE.json > "$RUNNER_TEMP/plan.json"
+      - name: Check owners, dependencies and test coverage
+        shell: bash
+        run: |
+          python3 -IB - <<'PY'
+          import json, os
+          from pathlib import Path
+          tasks = json.loads((Path(os.environ['RUNNER_TEMP'])/'plan.json').read_text())['tasks']
+          seen, owners, tests = {'K00'}, set(), set()
+          for task in tasks:
+              if task['id'] in seen or not set(task['dependsOn']) <= seen:
+                  raise SystemExit('Duplicate card or unresolved prerequisite')
+              seen.add(task['id'])
+              owners.add(task['owner'])
+              tests.update(task['tests'])
+          for prefix, count, found in [('W',47,seen-{'K00'}),('D',12,owners),('T',40,tests)]:
+              if found != {f'{prefix}{i:02}' for i in range(1,count+1)}:
+                  raise SystemExit(f'Incomplete {prefix} coverage')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              print(f"Plan only: 47 cards, 12 owners, 40 test IDs. Commit: {os.environ['GITHUB_SHA']}",file=f)
+          PY
