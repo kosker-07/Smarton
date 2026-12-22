@@ -1,0 +1,202 @@
+"""Bounded durable strategy draft queue; trusted server callers only.
+
+Each invocation owns a fresh dedicated connection. No model/provider invokes.
+Only trusted reconciliation may attest 'not_sent'; all ambiguous outcomes are
+terminal UNKNOWN_EXTERNAL until a later reviewed reconciliation design.
+"""
+from dataclasses import dataclass
+from contextlib import contextmanager
+import re
+from internal.contracts.service import Context, Submission
+
+_KEY=re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SHA=re.compile(r"[a-f0-9]{64}")
+_AUTH="""EXISTS(SELECT 1 FROM snapshot_v1.membership m JOIN snapshot_v1.queue_grant g
+ ON (m.tenant_id,m.subject)=(g.tenant_id,g.subject)
+ WHERE m.tenant_id=%s AND m.subject=%s AND m.active AND g.active
+ AND g.expires_at>statement_timestamp())"""
+_WHERE="tenant_id=%s AND subject=%s AND request_key=%s"
+
+def _label(x): return type(x) is str and 0<len(x)<=256 and bool(x.strip()) and '\x00' not in x
+def _key(x): return type(x) is str and bool(_KEY.fullmatch(x))
+
+@dataclass(frozen=True)
+class Lease:
+    generation: int
+
+class QueueStorageError(RuntimeError):
+    """Fixed code, no DB diagnostics."""
+
+class PostgresQueue:
+    def __init__(self, connect, review_connect):
+        self._connect=connect
+        self._review_connect=review_connect
+
+    @contextmanager
+    def _tx(self, tenant, review=False):
+        if not _label(tenant): raise ValueError("tenant")
+        try:
+            with (self._review_connect if review else self._connect)() as conn:
+                expected="queue_reviewer" if review else "queue_runtime"
+                if conn.autocommit is not False or conn.info.transaction_status.name!="IDLE":
+                    raise QueueStorageError("connection")
+                conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
+                conn.execute("SET LOCAL search_path=pg_catalog,snapshot_v1")
+                row=conn.execute("""SELECT current_user,session_user,
+                    nullif(current_setting('smarton.tenant',true),''),
+                    r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
+                    r.rolinherit,r.rolreplication,
+                    NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid),
+                    pg_my_temp_schema()=0,
+                    current_setting('transaction_isolation'),current_setting('transaction_read_only')
+                    FROM pg_catalog.pg_roles r WHERE r.rolname=current_user""").fetchone()
+                if row!=(expected,expected,None,False,False,False,False,False,False,True,True,"read committed","off"): raise QueueStorageError("connection")
+                conn.execute("SET LOCAL statement_timeout='5s'")
+                conn.execute("SET LOCAL lock_timeout='3s'")
+                conn.execute("SELECT set_config('smarton.tenant',%s,true)",(tenant,))
+                yield conn
+        except QueueStorageError: raise
+        except Exception: raise QueueStorageError("queue_transaction") from None
+
+    @staticmethod
+    def _ready_role(conn, review):
+        # Both service identities must possess exactly the intended mutation columns.
+        # Runtime readiness is not a substitute for deploy-time catalog verification.
+        tables=("queue_job","queue_event","queue_grant")
+        for table in tables:
+            relation="snapshot_v1."+table
+            if conn.execute("""SELECT row_security_active(%s) AND
+                c.relrowsecurity AND c.relforcerowsecurity AND
+                has_schema_privilege(current_user,'snapshot_v1','USAGE') AND
+                NOT has_schema_privilege(current_user,'snapshot_v1','CREATE') AND
+                has_table_privilege(current_user,%s,'SELECT') AND NOT
+                (has_table_privilege(current_user,%s,'INSERT') OR
+                 has_table_privilege(current_user,%s,'UPDATE') OR
+                 has_table_privilege(current_user,%s,'DELETE') OR
+                 has_table_privilege(current_user,%s,'TRUNCATE'))
+                FROM pg_catalog.pg_class c WHERE c.oid=to_regclass(%s)""",
+                (relation,relation,relation,relation,relation,relation,relation)).fetchone()!=(True,):
+                return False
+            insert={"tenant_id","subject","request_key","revision","state"} if table=="queue_event" else (
+                {"tenant_id","subject","request_key","predecessor","deadline"} if table=="queue_job" and not review else set())
+            update=({"state","revision","reviewer"} if review else
+                {"state","revision","generation","lease_owner","lease_until","retry_at","producer","draft_sha256"}) if table=="queue_job" else set()
+            rows=conn.execute("""SELECT a.attname,
+                has_column_privilege(current_user,%s,a.attname,'INSERT'),
+                has_column_privilege(current_user,%s,a.attname,'UPDATE')
+                FROM pg_catalog.pg_attribute a WHERE a.attrelid=to_regclass(%s)
+                AND a.attnum>0 AND NOT a.attisdropped""",(relation,relation,relation)).fetchall()
+            if ({name for name,i,_ in rows if i}!=insert or {name for name,_,u in rows if u}!=update):
+                return False
+        return conn.execute("""SELECT
+            row_security_active('snapshot_v1.membership') AND
+            has_column_privilege(current_user,'snapshot_v1.membership','tenant_id','SELECT') AND
+            has_column_privilege(current_user,'snapshot_v1.membership','subject','SELECT') AND
+            has_column_privilege(current_user,'snapshot_v1.membership','active','SELECT') AND
+            NOT has_any_column_privilege(current_user,'snapshot_v1.membership','UPDATE') AND
+            NOT has_any_column_privilege(current_user,'snapshot_v1.membership','INSERT') AND
+            NOT has_table_privilege(current_user,'snapshot_v1.membership','DELETE') AND
+            EXISTS(SELECT 1 FROM pg_catalog.pg_constraint c
+            WHERE c.conrelid='snapshot_v1.queue_job'::regclass AND c.conname='queue_event_required'
+                AND c.condeferrable AND c.condeferred AND c.convalidated AND c.contype='f'
+                AND c.confrelid='snapshot_v1.queue_event'::regclass
+                AND c.conkey=ARRAY[1,2,3,7,6]::smallint[]
+                AND c.confkey=ARRAY[1,2,3,4,5]::smallint[])""").fetchone()==(True,)
+
+    def ready(self):
+        try:
+            for review in (False,True):
+                with self._tx("readiness",review=review) as conn:
+                    if not self._ready_role(conn,review): return False
+            return True
+        except QueueStorageError: return False
+
+    @staticmethod
+    def _event(conn, tenant, subject, key, row):
+        revision,state=row
+        conn.execute("""INSERT INTO snapshot_v1.queue_event
+           (tenant_id,subject,request_key,revision,state) VALUES (%s,%s,%s,%s,%s)""",
+           (tenant,subject,key,revision,state))
+
+    def submit(self, context, key, *, predecessor=None):
+        if (type(context) is not Context or context.mfa is not True or context.can_submit is not True
+                or not _label(context.tenant) or not _label(context.subject) or not _key(key)
+                or (predecessor is not None and (not _key(predecessor) or predecessor==key))):
+            return Submission.DENIED
+        tenant,subject=context.tenant,context.subject
+        with self._tx(tenant) as conn:
+            # Statement-snapshot admission-point query: only active membership + explicit grant.
+            if conn.execute("SELECT "+_AUTH,(tenant,subject)).fetchone()!=(True,):
+                return Submission.DENIED
+            if predecessor is not None and conn.execute("SELECT 1 FROM snapshot_v1.queue_job WHERE "+_WHERE,(tenant,subject,predecessor)).fetchone() is None:
+                return Submission.DENIED   # Forward/cyclic edges unsupported by design.
+            row=conn.execute("""INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,predecessor,deadline)
+                SELECT %s,%s,%s,%s,statement_timestamp()+interval '5 minutes' WHERE """+_AUTH+"""
+                ON CONFLICT(tenant_id,subject,request_key) DO NOTHING RETURNING revision,state""",
+                (tenant,subject,key,predecessor,tenant,subject)).fetchone()
+            if row is None:
+                if conn.execute("SELECT "+_AUTH,(tenant,subject)).fetchone()!=(True,): return Submission.DENIED
+                existing=conn.execute("SELECT predecessor FROM snapshot_v1.queue_job WHERE "+_WHERE,(tenant,subject,key)).fetchone()
+                return Submission.DUPLICATE if existing==(predecessor,) else Submission.DENIED
+            self._event(conn,tenant,subject,key,row)
+        return Submission.COMMITTED
+
+    def claim(self, tenant, subject, key, worker, seconds=30):
+        if not (_label(subject) and _key(key) and _label(worker) and type(seconds) is int and 1<=seconds<=60): raise ValueError("claim")
+        with self._tx(tenant) as conn:
+            row=conn.execute("""UPDATE snapshot_v1.queue_job AS j SET state='RUNNING',revision=revision+1,
+                generation=generation+1,lease_owner=%s,lease_until=least(deadline,statement_timestamp()+(%s*interval '1 second')),retry_at=NULL
+                WHERE j.tenant_id=%s AND j.subject=%s AND j.request_key=%s
+                AND j.state IN ('PLANNED','RETRY_WAIT') AND generation<2 AND deadline>statement_timestamp()
+                AND (retry_at IS NULL OR retry_at<=statement_timestamp())
+                AND (predecessor IS NULL OR EXISTS(SELECT 1 FROM snapshot_v1.queue_job p
+                  WHERE (p.tenant_id,p.subject,p.request_key)=(j.tenant_id,j.subject,j.predecessor) AND p.state='ACCEPTED'))
+                AND """+_AUTH+" RETURNING revision,state,generation",
+                (worker,seconds,tenant,subject,key,tenant,subject)).fetchone()
+            if row is None:return None
+            self._event(conn,tenant,subject,key,row[:2])
+            result=Lease(row[2])
+        return result
+
+    def finish(self, tenant, subject, key, worker, generation, digest):
+        if not (_label(subject) and _key(key) and _label(worker) and type(generation) is int and 1<=generation<=2
+                and type(digest) is str and _SHA.fullmatch(digest)): raise ValueError("finish")
+        with self._tx(tenant) as conn:
+            row=conn.execute("""UPDATE snapshot_v1.queue_job SET state='REVIEW_PENDING',revision=revision+1,
+                producer=%s,draft_sha256=%s,lease_owner=NULL,lease_until=NULL
+                WHERE """+_WHERE+""" AND state='RUNNING' AND lease_owner=%s AND generation=%s AND lease_until>statement_timestamp()
+                AND """+_AUTH+" RETURNING revision,state",
+                (worker,digest,tenant,subject,key,worker,generation,tenant,subject)).fetchone()
+            if row is None:return False
+            self._event(conn,tenant,subject,key,row)
+        return True
+
+    def reconcile(self, tenant, subject, key, generation, observation):
+        if not (_label(subject) and _key(key) and type(generation) is int and 1<=generation<=2
+                and observation in ("not_sent","unknown")): raise ValueError("reconcile")
+        with self._tx(tenant) as conn:
+            row=conn.execute("""UPDATE snapshot_v1.queue_job SET
+                state=CASE WHEN %s='unknown' THEN 'UNKNOWN_EXTERNAL'
+                    WHEN generation>=2 OR deadline<=statement_timestamp()+interval '1 second' THEN 'FAILED'
+                    ELSE 'RETRY_WAIT' END,
+                retry_at=CASE WHEN %s='not_sent' AND generation<2 AND deadline>statement_timestamp()+interval '1 second'
+                    THEN statement_timestamp()+interval '1 second' ELSE NULL END,
+                revision=revision+1,lease_owner=NULL,lease_until=NULL
+                WHERE """+_WHERE+""" AND state='RUNNING' AND generation=%s AND lease_until<=statement_timestamp()
+                RETURNING revision,state""",
+                (observation,observation,tenant,subject,key,generation)).fetchone()
+            if row is None:return False
+            self._event(conn,tenant,subject,key,row)
+        return True
+
+    def accept(self, tenant, subject, key, reviewer, digest):
+        # Reviewer identity must come from a separately verified internal reviewer,
+        # not the caller or artifact. No self-review and exact artifact only.
+        if not (_label(subject) and _key(key) and _label(reviewer) and type(digest) is str and _SHA.fullmatch(digest)): raise ValueError("review")
+        with self._tx(tenant,review=True) as conn:
+            row=conn.execute("""UPDATE snapshot_v1.queue_job SET state='ACCEPTED',revision=revision+1,reviewer=%s
+                WHERE """+_WHERE+""" AND state='REVIEW_PENDING' AND producer<>%s AND draft_sha256=%s AND deadline>statement_timestamp() AND """+_AUTH+" RETURNING revision,state""",
+                (reviewer,tenant,subject,key,reviewer,digest,tenant,subject)).fetchone()
+            if row is None:return False
+            self._event(conn,tenant,subject,key,row)
+        return True

@@ -1,0 +1,55 @@
+import unittest
+from internal.contracts.service import Context,Submission
+from internal.queue.postgres import PostgresQueue
+
+class QueueInputTests(unittest.TestCase):
+    def setUp(self):
+        def never(): self.fail("invalid input accessed DB")
+        self.queue=PostgresQueue(never,never)
+    def test_unverified_requests_denied(self):
+        self.assertIs(self.queue.submit(None,"a"),Submission.DENIED)
+        self.assertIs(self.queue.submit(Context("t","s",False,True),"a"),Submission.DENIED)
+        self.assertIs(self.queue.submit(Context("t","s",True,False),"a"),Submission.DENIED)
+        self.assertIs(self.queue.submit(Context("t","s",True,True),"a",predecessor="a"),Submission.DENIED)
+    def test_fencing_types(self):
+        with self.assertRaises(ValueError):self.queue.finish("t","s","a","w",True,"a"*64)
+        with self.assertRaises(ValueError):self.queue.claim("t","s","a","w",True)
+        with self.assertRaises(ValueError):self.queue.reconcile("t","s","a",1,"maybe")
+    def test_digest_types(self):
+        with self.assertRaises(ValueError):self.queue.accept("t","s","a","r","invalid")
+
+class QueueConnectionTests(unittest.TestCase):
+    def test_explicit_policy_precedes_identity(self):
+        from types import SimpleNamespace
+        class FakeConnection:
+            autocommit=False
+            info=SimpleNamespace(transaction_status=SimpleNamespace(name="IDLE"))
+            def __init__(self):
+                self.calls=[]
+            def __enter__(self):return self
+            def __exit__(self,*exc):pass
+            def execute(self,query,params=None):
+                self.calls.append(query)
+                return self
+            def fetchone(self):
+                return ("queue_runtime","queue_runtime",None,False,False,False,False,False,False,True,True,"read committed","off")
+        conn=FakeConnection()
+        queue=PostgresQueue(lambda:conn,lambda:conn)
+        with queue._tx("tenant"):pass
+        self.assertEqual(conn.calls[0],"SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
+        self.assertEqual(conn.calls[1],"SET LOCAL search_path=pg_catalog,snapshot_v1")
+        self.assertIn("SELECT current_user",conn.calls[2])
+    def test_missing_review_role_is_not_ready(self):
+        from contextlib import contextmanager
+        from internal.queue.postgres import QueueStorageError
+        queue=PostgresQueue(None,None)
+        calls=[]
+        @contextmanager
+        def tx(tenant,review=False):
+            calls.append(review)
+            if review:raise QueueStorageError("connection")
+            yield None
+        queue._tx=tx
+        queue._ready_role=lambda *_:True
+        self.assertFalse(queue.ready())
+        self.assertEqual(calls,[False,True])
