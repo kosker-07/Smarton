@@ -4,8 +4,8 @@ from internal.db.migration_authority import _read_plan,_PLAN,MigrationBlocked,mi
 
 class PlanTest(unittest.TestCase):
     def test_pinned_forward_only(self):
-        plan=_read_plan();self.assertEqual(len(plan),7)
-        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge"])
+        plan=_read_plan();self.assertEqual(len(plan),9)
+        self.assertEqual([v for v,_,_ in plan],["002_snapshot_v1","003_snapshot_revocation","004_snapshot_queue","005_customer_session","006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke"])
         self.assertFalse(any("DROP SCHEMA" in sql for _,_,sql in plan))
         self.assertTrue(all("\nBEGIN;\n" not in sql and "\nCOMMIT;\n" not in sql for _,_,sql in plan))
     def test_queue_ddl_qualified_with_catalog_first(self):
@@ -23,6 +23,13 @@ class PlanTest(unittest.TestCase):
         self.assertIn("previous_digest := current_setting",sql)
         self.assertIn("set_config('smarton.session_digest',coalesce(previous_digest,''),true)",sql)
         self.assertIn("session_user='session_resolver' AND encode(token_digest",sql)
+    def test_digest_revoke_forward_not_old_pin_mutation(self):
+        sql=next(sql for version,_,sql in _read_plan() if version=="010_session_digest_revoke")
+        self.assertIn("revoke_customer_session_by_digest(d bytea)",sql)
+        self.assertIn("session_user<>'session_revoker'",sql)
+        self.assertNotIn("RETURN FOUND",sql)
+        self.assertNotIn("snapshot_v1.membership",sql)
+        self.assertIn("REVOKE ALL ON FUNCTION",sql)
     def test_tampered_pin_denied(self):
         bad=list(_PLAN);v,name,_=bad[0];bad[0]=(v,name,"0"*64)
         with patch("internal.db.migration_authority._PLAN",tuple(bad)):

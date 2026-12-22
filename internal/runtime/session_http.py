@@ -1,0 +1,139 @@
+"""Optional trusted HTTP cookie bridge; not enabled by the launch factory.
+
+The real IdP callback, TLS edge and browser integration are separate. No
+public callback/login endpoint is mounted by this module. A trusted callback
+may pass a server-only verified CallbackResult to complete_callback().
+"""
+import re
+from urllib.parse import urlsplit
+from http import HTTPStatus
+
+from internal.auth.oidc_callback import CallbackResult,_CLEAR as CLEAR_CHALLENGE
+from internal.contracts.service import Context
+from internal.contracts.http_boundary import _path,_SPOOF,BadInput
+from .customer import CustomerRuntime,_SECURITY
+
+SESSION_COOKIE="__Host-smarton-session"
+_TOKEN=re.compile(r"[A-Za-z0-9_-]{43}",re.ASCII)
+_NAME=re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}",re.ASCII)
+_VALUE=re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{0,2048}",re.ASCII)
+_CLEAR=SESSION_COOKIE+"=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
+
+
+def _cookie(raw):
+    """Strict single header parser; reject any repeated or malformed name."""
+    if raw is None:return None
+    if type(raw) is not str or not 1<=len(raw)<=4096:raise BadInput()
+    seen={}
+    for part in raw.split(";"):
+        segment=part.strip(" ")
+        name,sep,value=segment.partition("=")
+        if (not sep or not _NAME.fullmatch(name) or not _VALUE.fullmatch(value)
+                or name in seen):raise BadInput()
+        seen[name]=value
+    token=seen.get(SESSION_COOKIE)
+    if token is not None and not _TOKEN.fullmatch(token):raise BadInput()
+    return token
+
+
+def _fixed(start,status,payload=b"{}",*,cookies=(),location=None):
+    headers=[("Content-Type","application/json; charset=utf-8"),("Cache-Control","no-store"),
+             ("X-Content-Type-Options","nosniff"),("Content-Length",str(len(payload))),*_SECURITY]
+    headers.extend(("Set-Cookie",cookie) for cookie in cookies)
+    if location is not None:headers.append(("Location",location))
+    start(f"{status} {HTTPStatus(status).phrase}",headers)
+    return [payload]
+
+
+class SessionCookieBridge:
+    """Trusted composition only. No request can enable it or mint a session."""
+    def __init__(self,runtime,*,origin,enabled):
+        if (type(runtime) is not CustomerRuntime or type(origin) is not str
+                or origin!=runtime._origin or not callable(enabled)):
+            raise ValueError("session bridge configuration")
+        self._runtime=runtime
+        self._origin=origin
+        self._host=urlsplit(origin).netloc
+        self._enabled=enabled
+
+    def _active(self):
+        try:return self._enabled() is True and self._runtime._identity_ready()
+        except Exception:return False
+
+    def _transport_ok(self,env):
+        # WSGI scheme is supplied by the trusted TLS server/reverse proxy, never
+        # by arbitrarily accepted forwarding headers. Exact configured host.
+        return env.get("wsgi.url_scheme")=="https" and env.get("HTTP_HOST")==self._host
+
+    def _origin_ok(self,env,method):
+        origin=env.get("HTTP_ORIGIN")
+        site=env.get("HTTP_SEC_FETCH_SITE")
+        if method=="POST":
+            return (origin==self._origin and site in (None,"same-origin")
+                    and env.get("HTTP_X_SMARTON_CSRF")=="1")
+        return origin in (None,self._origin) and site in (None,"same-origin","none")
+
+    def complete_callback(self,result,environ,start_response):
+        """Trusted server callback completion, not a route or user-input DTO.
+
+        The caller has already validated exact provider callback/query,
+        server-owned binding, exchange and signed identity using coordinator.
+        Return only the host cookie and fixed redirect; never token JSON.
+        """
+        if not self._transport_ok(environ) or not self._active():
+            return _fixed(start_response,503,cookies=(CLEAR_CHALLENGE,_CLEAR))
+        if type(result) is not CallbackResult or type(result.session_token) is not str or not _TOKEN.fullmatch(result.session_token):
+            return _fixed(start_response,403,cookies=(CLEAR_CHALLENGE,_CLEAR))
+        try:context=self._runtime._authority.verify(result.session_token)
+        except Exception:return _fixed(start_response,503,cookies=(CLEAR_CHALLENGE,_CLEAR))
+        if type(context) is not Context or context.mfa is not True:
+            return _fixed(start_response,403,cookies=(CLEAR_CHALLENGE,_CLEAR))
+        value=f"{SESSION_COOKIE}={result.session_token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=300"
+        return _fixed(start_response,303,b"",cookies=(CLEAR_CHALLENGE,value),location="/customer/")
+
+    def __call__(self,env,start):
+        try:path=_path(env)
+        except BadInput:
+            return _fixed(start,400)
+        protected=path=="/v1/jobs" or path.startswith("/v1/snapshots/")
+        status=path=="/v1/session/status"
+        logout=path=="/v1/session/logout"
+        if not (protected or status or logout):
+            return self._runtime(env,start)
+        if not self._transport_ok(env):return _fixed(start,403)
+        method=env.get("REQUEST_METHOD")
+        if method not in ("GET","POST") or (status and method!="GET") or (logout and method!="POST"):
+            return _fixed(start,405)
+        if not self._origin_ok(env,method):return _fixed(start,403)
+        if "HTTP_AUTHORIZATION" in env or any(name in env for name in _SPOOF):
+            return _fixed(start,400)
+        try:token=_cookie(env.get("HTTP_COOKIE"))
+        except BadInput:return _fixed(start,400)
+        if status or logout:
+            # No body/query parameters or identity claims on these exact routes.
+            if env.get("HTTP_TRANSFER_ENCODING") or env.get("CONTENT_LENGTH") not in (None,"","0"):
+                return _fixed(start,400)
+        if not logout and not self._active():
+            return _fixed(start,503)
+        if not token:
+            return _fixed(start,200,b'{"authenticated":false}',cookies=(_CLEAR,)) if logout else _fixed(start,401,b'{"authenticated":false}',cookies=(_CLEAR,))
+        if protected:
+            # The existing boundary independently verifies token and fresh
+            # authorization in the normal service. No browser bearer accepted.
+            forwarded=dict(env)
+            forwarded["HTTP_AUTHORIZATION"]="Bearer "+token
+            forwarded.pop("HTTP_COOKIE",None)
+            return self._runtime(forwarded,start)
+        if logout:
+            # Possession is sufficient to revoke this exact opaque digest. No
+            # membership lookup: inactive members must be able to log out too.
+            try:
+                if self._runtime._authority.revoke_token(token) is not True:
+                    return _fixed(start,503)
+            except Exception:return _fixed(start,503)
+            return _fixed(start,200,b'{"authenticated":false}',cookies=(_CLEAR,))
+        try:context=self._runtime._authority.verify(token)
+        except Exception:return _fixed(start,503)
+        if type(context) is not Context or context.mfa is not True:
+            return _fixed(start,401,b'{"authenticated":false}')
+        return _fixed(start,200,b'{"authenticated":true}')

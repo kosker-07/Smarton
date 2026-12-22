@@ -106,3 +106,17 @@ class PostgresSessionAuthority:
             if row not in ((True,),(False,)):
                 raise ValueError("session")
         return row == (True,)
+
+    def revoke_token(self, token):
+        """Idempotently revoke by possession; no membership lookup or identity output.
+
+        True acknowledges a committed revocation request for a valid digest,
+        regardless of whether an active matching row was present. Uncertain DB
+        failures raise SessionUnavailable; caller retains cookie for retry.
+        """
+        digest=_digest(token)
+        if digest is None:return False
+        with self._transaction("session_revoker") as db:
+            row=db.execute("SELECT snapshot_v1.revoke_customer_session_by_digest(%s)",(digest,)).fetchone()
+            if row not in ((True,),(False,)) or type(row[0]) is not bool:raise ValueError("session")
+        return row==(True,)

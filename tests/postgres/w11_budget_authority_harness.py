@@ -17,6 +17,7 @@ def main():
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
       "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review")})
     pg.ROLES.update(oidc_challenge_runtime="synthetic_oidc_challenge_runtime")
+    pg.ROLES.update({r:"synthetic_"+r for r in ("artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -47,7 +48,7 @@ def main():
         conn.execute("INSERT INTO snapshot_v1.reservation VALUES('Lale','historical-ad','ads',%s,'USD',20)",(other,))
         conn.execute("INSERT INTO snapshot_v1.outbox(tenant_id,request_key) VALUES('Lale','historical-ad')")
     with db("snapshot_owner") as conn:
-        expect("upgrade_007",migrate(conn,expected_database=pg.DB)["applied"],["007_budget_authority","008_oidc_challenge"])
+        expect("upgrade_007",migrate(conn,expected_database=pg.DB)["applied"],["007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke"])
         expect("ledger_006_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:5],ledger)
     l=Context("Lale","Okur",True,True);c=Context("Çam","Okur",True,True)
     authority=BudgetAuthority(factory("budget_runtime"),factory("budget_receipt_issuer"),factory("budget_reconciler"),expected_database=pg.DB)
