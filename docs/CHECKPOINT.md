@@ -1,5 +1,31 @@
 # SMARTon — current checkpoint
 
+## Current binding owner decision — 23 December 2026, 02:35 TRT (working MVP)
+This decision supersedes older HOLD/no-kickoff/no-deployment directions for the **restricted MVP only**. Stop building demonstration/simulation substitutes. Deliver an actual, internet-reachable product with:
+- HTTPS customer address `smarton.4you-tech.com` (or approved real production address), Turkish/English customer panel, real authenticated customer login and tenant isolation.
+- Persistent real PostgreSQL, migrations, least-privilege roles, backup/restore, actual readiness and independent acceptance.
+- One genuinely executed GPT strategy draft through a server-side authorized provider integration; record real provider use and cost, but do not publish the draft.
+- One genuine GA4 channel, read-only Data API, exact authorized property/Viewer scope and aggregate permitted metrics; display source/time and no simulated data as real.
+- **No publication, advertising actions, campaign writes or advertising spend.** Other provider channels and extra agents/features do not block this MVP; retain their existing safety gates.
+- Owner explicitly authorizes deployment of this restricted application after required security/acceptance checks. Do not deploy the old presentation/demo as the product. Server + GPT combined monthly ceiling was left blank; **amount pending**. Do not provision a new paid resource or make billable model calls until the owner supplies the amount, then enforce it. Existing infrastructure may be prepared safely. No secret values or customer data in this public repository.
+- Target delivery Friday **25 December 2026, 18:00 TRT**, contingent on access/budget provided in time. Gate completion on an independent real public HTTPS login, persistent PG, one actual GA4 read and one actual GPT draft with cost evidence; test fixtures alone never fulfill MVP acceptance.
+
+### Access and deliverable checklist
+| Missing or unverified | Owner access/decision | Acceptance |
+|---|---|---|
+| Public application and persistent DB | Existing authorized VPS/Railway deployment and DNS control for the SMARTon hostname; no new paid service until ceiling set | HTTPS route, real login, actual PG persistence, role isolation, restore and release readiness |
+| Real customer identity | Authorize a genuine MFA-capable OIDC identity provider, client configuration/client ID and secret via secure server settings, trusted customer membership/tenant mapping | Successful real login/logout, no unauthorized access, revocation |
+| GPT strategy | Restricted SMARTon OpenAI API project credential via secure server settings; approved model and spend ceiling | Actual strategy draft and measured provider usage; no publication or ad spend |
+| GA4 data | Property ID, Google Analytics Data API enabled, account with property Viewer and `analytics.readonly` only; secure credential delivery | Actual aggregate read with scope, provenance and timestamp; no writes |
+| Monthly server + GPT cost | Owner must provide exact total and currency | Hard app/provider request budgeting; prevent new charges before amount confirmed |
+
+### Exact development evidence at this decision
+- Main internal MVP baseline `e803efe00cb9f2748f55694fe4e699c1b2587979`; formal P17 accepted 5/47; historical test/demonstration is not the current owner MVP.
+- #49 exact `e06cac076b85f55c04e1b9c4802d207090cb205d`: real PostgreSQL/HTTPS 134/134, seven CI successes; #50 `2db76d2d4ccf233cb9341e4abd973215c4f2af7e`: actual budget read 36/36, thirteen dedicated matrix jobs green. #51 `efa8181978a26fd5bbf92140d49493ef22081f06`: restore workflow succeeded, one matrix transient checkout; #52 013 integrated candidate remains under actual CI correction. These are component evidence only, not delivery.
+- Active real implementation candidates: customer OIDC, production DB/deployment package, GPT provider authority/transport, persistent worker and GA4 read-only integration. Keep work separate, independently verify exact commits; integrate only after real CI. Actual credentials/production access and live GA4/GPT execution unverified at decision time.
+- Verify budget and credentials without recording values; prioritize externally accessible customer MVP, not unrelated simulations. Stop public actions and advertising spend. Continue 30-minute work rounds; report evidence and blockers, not guessed completion percentages.
+
+
 ## 22 December 2026 · Internal pilot
 
 ### Browser and replay checkpoint
@@ -8,7 +34,7 @@
 - D02 reviewed the CI-only change in #6. [First Chrome run](https://github.com/kosker-07/Smarton/actions/runs/51012735732) failed a 1440px contrast measurement. [Second run](https://github.com/kosker-07/Smarton/actions/runs/51012931969) verified the rendered file at six widths, focusing ten controls per width and exporting the blocked advertising decision. It measures visible text against the background at fixed viewport geometry. This result predates the restored V1.5 artwork and goals.
 - W03 and W05 remain subject to independent review on the updated heads. Compare the supplied operator dashboard with the approved demo on mobile and desktop. Keep the design checker's raw findings separate from the browser test. Require both the integrated and browser runs on the same SHA, validated artifact contents, D03 decision and D02 review before a product merge.
 
-The owner released internal engineering, public SMARTon PRs and isolated GitHub Actions checks. Live accounts, spending and deployment remain outside this pilot. Earlier pre-award instructions below are historical for internal work.
+The owner released internal engineering, public SMARTon PRs and isolated GitHub Actions checks. This section is the historical internal pilot; the 23 December restricted MVP decision above supersedes its deployment hold only for the approved scope.
 
 - Manual workflow bootstrap: #2. [Plan check](https://github.com/kosker-07/Smarton/actions/runs/51008561396), [W02 #3](https://github.com/kosker-07/Smarton/actions/runs/51008835634) and [W03 #4 source checks](https://github.com/kosker-07/Smarton/actions/runs/51008835439) succeeded.
 - PR #5, `0bb0f81461049a56776c2e134a28117a1018f22b`: [both jobs passed](https://github.com/kosker-07/Smarton/actions/runs/51009870656). The scenario annotations capture seven HTTP outcomes, two allowed controls and sixteen stops in the isolation replay, and two restricted role decisions. The next revision records each channel's delivery at append time. Review the exact new head independently.
