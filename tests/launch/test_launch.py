@@ -68,7 +68,7 @@ class IdentityHoldTest(unittest.TestCase):
         def downstream(env,start):
             calls.append(env["PATH_INFO"]);start("200 OK",[]);return [b"ok"]
         runtime=UnconfiguredIdentityRuntime(downstream)
-        for path in ("/v1/jobs","/v1/snapshots/example/versions/1"):
+        for path in ("/v1/jobs","/v1/jobs/status","/v1/snapshots/example/versions/1"):
             res=[]
             body=runtime({"PATH_INFO":path,"QUERY_STRING":"","HTTP_AUTHORIZATION":"Bearer existing"},lambda s,h:res.append((s,h)))
             self.assertEqual(b"".join(body),b"{}")

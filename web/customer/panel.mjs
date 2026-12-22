@@ -1,4 +1,5 @@
-import {chooseLocale,text,apiLabel} from "./locale.mjs";
+import {QUEUE_KEYS,validQueueCounts} from "./api.mjs";
+import {chooseLocale,text,apiLabel,jobLabel} from "./locale.mjs";
 
 const VIEWS=["overview","strategy","agents","competitors","creative","connections","budget","reports","audit"];
 const ICONS={
@@ -38,7 +39,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  let saved;
  try{saved=localStorage.getItem("smarton-customer-locale")}catch{}
  let locale=chooseLocale(saved||navigator.language);
- let view="overview",generation=0,account=null,snapshot=null,health=unknown(),ready=unknown(),loading=false;
+ let view="overview",generation=0,account=null,snapshot=null,queue=unknown(),health=unknown(),ready=unknown(),loading=false;
  let disposed=false,unsubscribe=null,authBusy=false,logoutPending=false,logoutConfirmed=false;
  const t=k=>text(locale,k), label=s=>apiLabel(locale,s);
  root.replaceChildren();
@@ -52,7 +53,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const method=account||logoutPending?"signOut":"signIn";
    if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function")return;
    authBusy=true;generation++;loading=false;
-   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;}
+   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();}
    render();
    // Login/logout is initiated only by the customer. A trusted provider must
    // confirm signout (or signal signedOut) before we read account state again.
@@ -82,6 +83,24 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";
    content.append(title,el("p","subline",t("panel.connection_notice")));
+   if(view==="agents"){
+     const section=el("section","queue-block");
+     const head=el("div","queue-heading"),summary=el("div");
+     summary.append(el("h2",null,t("panel.queue_title")),el("p","subline",t("panel.queue_scope")));
+     const available=!!account&&queue?.state==="AVAILABLE"&&validQueueCounts(queue.counts);
+     const badge=el("span","queue-badge",loading?t("state.loading"):available?t("panel.queue_verified"):t("panel.queue_unknown"));
+     badge.dataset.state=available?"AVAILABLE":"UNKNOWN";badge.setAttribute("role","status");
+     head.append(summary,badge);section.append(head);
+     const grid=el("dl","queue-grid");
+     const numeric=new Intl.NumberFormat(locale==="tr"?"tr-TR":"en-GB",{maximumFractionDigits:0});
+     for(const key of QUEUE_KEYS){
+       const card=el("div","queue-cell");card.dataset.queueKey=key;
+       card.append(el("dt",null,jobLabel(locale,key.toUpperCase())),el("dd",null,available?numeric.format(queue.counts[key]):t("data.no_value")));
+       grid.append(card);
+     }
+     section.append(grid,el("p","queue-note",t(available?"panel.queue_not_agents":"panel.queue_missing")));
+     content.append(section);return;
+   }
    if(view!=="overview"){
      const box=el("div","notice");box.setAttribute("role","status");box.append(el("h2",null,t("panel.section_unavailable")),el("p",null,t("panel.section_unavailable_hint")));content.append(box);return;
    }
@@ -117,13 +136,24 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    if(!result.ok||result.value!==null){render();return;}
    logoutPending=false;logoutConfirmed=false;await refresh();
  }
+ async function accountBinding(){
+   if(session?.mode==="cookie"){
+     const value=await session.getAccount();
+     return {value,binding:await session.getViewTag?.()};
+   }
+   const before=await session?.getSessionToken();
+   const value=await session?.getAccount();
+   const after=await session?.getSessionToken();
+   return {value,binding:before===after?before:null};
+ }
  async function refresh(){
    if(disposed||authBusy)return;
    if(logoutPending){await verifyLogout();return;}
-   const ticket=++generation;loading=true;account=null;snapshot=null;render();
-   const [h,r,a]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(()=>session?.getAccount())]);
+   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();render();
+   const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
+   const a=identity?.value;
    if(disposed||ticket!==generation)return;
-   let nextAccount=null,nextSnapshot=null;
+   let nextAccount=null,nextSnapshot=null,nextQueue=unknown();
    if(session?.mode==="cookie"&&safeObject(a)&&a.verified===true&&a.verifiedSession===true){
       nextAccount={verifiedSession:true};
    }else if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
@@ -135,12 +165,18 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
         if(disposed||ticket!==generation)return;
       }
    }
+   if(nextAccount&&typeof client?.queueStatus==="function"&&typeof identity.binding==="string"&&identity.binding){
+     nextQueue=await bounded(()=>client.queueStatus(identity.binding));
+     const latest=await bounded(()=>session?.mode==="cookie"?session.getViewTag?.():session?.getSessionToken());
+     if(latest!==identity.binding)nextQueue=unknown();
+     if(disposed||ticket!==generation||logoutPending)return;
+   }
    if(disposed||ticket!==generation||logoutPending)return;
    // Commit a complete generation atomically; late prior-session reads cannot
    // mutate state even when locale/navigation causes an unrelated rerender.
    health=safeObject(h)&&typeof h.state==="string"?h:unknown();
    ready=safeObject(r)&&typeof r.state==="string"?r:unknown();
-   account=nextAccount;snapshot=nextSnapshot;loading=false;render();
+   account=nextAccount;snapshot=nextSnapshot;queue=nextQueue;loading=false;render();
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  render();void refresh();

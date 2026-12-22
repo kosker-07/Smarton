@@ -157,7 +157,7 @@ class CustomerRuntime:
         def all_ready():
             return (self._identity_ready() and _sessions_ready(guarded)
                     and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready() and self._broker.ready())
-        self._boundary=HttpBoundary(Service.from_reader(reader,submit=queue.submit,queue_ready=all_ready),
+        self._boundary=HttpBoundary(Service.from_reader(reader,submit=queue.submit,queue_ready=all_ready,job_status=queue.status),
                                     self._authority.verify,allowed_origin)
         # Read exact, shipped assets at composition. No runtime path-to-file translation.
         self._assets={route:(media,(_ASSET_ROOT/name).read_bytes()) for route,(name,media) in _ASSETS.items()}

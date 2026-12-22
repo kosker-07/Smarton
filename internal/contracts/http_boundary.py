@@ -21,7 +21,7 @@ _SPOOF = (
     "HTTP_X_USER", "HTTP_X_USER_ID", "HTTP_X_MFA", "HTTP_X_CAN_SUBMIT",
     "HTTP_X_FORWARDED_USER", "HTTP_X_FORWARDED_EMAIL",
 )
-_SERVICE_ROUTES = ("/health", "/ready", "/v1/jobs")
+_SERVICE_ROUTES = ("/health", "/ready", "/v1/jobs", "/v1/jobs/status")
 _ALLOWED_STATUS = frozenset({200, 202, 400, 401, 403, 404, 405, 409, 503})
 
 
