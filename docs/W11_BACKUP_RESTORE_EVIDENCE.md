@@ -88,3 +88,24 @@ privilege sets after substituting PostgreSQL owner-default relation ACL via
 acldefault only for NULL. Both catalogs use identical search_path and UTC.
 This is diagnostic-only (including hashed effective ACLs and difference
 counts); no direct permission changes, no fingerprint or ledger rewrite.
+
+## Narrow disposable restore normalization
+
+Actual PostgreSQL diagnostic established exactly seven owner-only table ACL
+representations differed: artifact_receipt, budget, customer_session,
+oidc_challenge, outbox, reservation and schema_migrations. Their source
+ACLs were explicit and target NULL (implicit owner default); every other
+catalog field and effective privilege was equal. The isolated restore
+fixture may materialize these explicit defaults as original snapshot_owner
+only, after verifying the exact source/ledger and exact approved table set,
+source ACL equals PostgreSQL owner default, target ACL is NULL and no
+PUBLIC/other principal is included. No permission is granted to any
+application principal. Only GRANT ALL on the exact tables TO snapshot_owner
+is used; no direct catalog writes or ledger changes. Before commit, full
+original fingerprint, exact metadata and effective privilege sets must
+match source. Otherwise the transaction rolls back and restore fails.
+The original strict migration verifier runs again after commit, and
+snapshot row hashes must remain unchanged. A negative fixture injects an
+extra queue_runtime grant and requires rejection without remediation,
+then rolls that grant back. This is not a general production restore
+authority or permission repair tool; production security HOLD remains.

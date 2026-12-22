@@ -179,42 +179,44 @@ def main():
     # ACL sets are normalized for diagnosis only, NEVER acceptance.
     categories=("namespace","relation","column","constraint","index","trigger","policy","routine")
     acl_index={0:2,1:5,2:7,7:6}
+    def capture_catalog_on(conn):
+        conn.execute("SET LOCAL search_path=pg_catalog,snapshot_v1")
+        conn.execute("SET LOCAL TIME ZONE 'UTC'")
+        rows=[]
+        class Capture:
+            def execute(self,query):
+                values=conn.execute(query).fetchall();rows.append(values)
+                class Result:
+                    def fetchall(self):return values
+                return Result()
+        exact=_catalog_fingerprint(Capture(),_PLAN[-1][0])
+        normalized=[];effective_relations={}
+        for i,category in enumerate(rows):
+            if i not in acl_index:normalized.append(category);continue
+            ix=acl_index[i];out=[]
+            for row in category:
+                if row[ix] is None:
+                    acl=None   # Do not conflate implicit default and empty ACL.
+                else:
+                    acl=conn.execute("""SELECT pg_get_userbyid(grantor),
+                        CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END,
+                        privilege_type,is_grantable FROM aclexplode(%s::aclitem[])
+                        ORDER BY 1,2,3,4""",(row[ix],)).fetchall()
+                out.append((*row[:ix],acl,*row[ix+1:]))
+                if i==1:
+                    # Relation default only: explicitly preserve null/raw
+                    # status alongside effective privileges for diagnosis.
+                    effective_relations[row[0]]=conn.execute("""SELECT pg_get_userbyid(grantor),
+                        CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END,
+                        privilege_type,is_grantable
+                        FROM aclexplode(coalesce(%s::aclitem[],acldefault('r',%s::regrole)))
+                        ORDER BY 1,2,3,4""",(row[ix],row[2])).fetchall()
+            normalized.append(out)
+        ledger=conn.execute("SELECT catalog_sha256 FROM snapshot_v1.schema_migrations ORDER BY version DESC LIMIT 1").fetchone()[0]
+        return exact,ledger,rows,normalized,effective_relations
     def capture_catalog(port):
         with db(port,"snapshot_owner") as conn:
-            conn.execute("SET LOCAL search_path=pg_catalog,snapshot_v1")
-            conn.execute("SET LOCAL TIME ZONE 'UTC'")
-            rows=[]
-            class Capture:
-                def execute(self,query):
-                    values=conn.execute(query).fetchall();rows.append(values)
-                    class Result:
-                        def fetchall(self):return values
-                    return Result()
-            exact=_catalog_fingerprint(Capture(),_PLAN[-1][0])
-            normalized=[];effective_relations={}
-            for i,category in enumerate(rows):
-                if i not in acl_index:normalized.append(category);continue
-                ix=acl_index[i];out=[]
-                for row in category:
-                    if row[ix] is None:
-                        acl=None   # Do not conflate implicit default and empty ACL.
-                    else:
-                        acl=conn.execute("""SELECT pg_get_userbyid(grantor),
-                            CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END,
-                            privilege_type,is_grantable FROM aclexplode(%s::aclitem[])
-                            ORDER BY 1,2,3,4""",(row[ix],)).fetchall()
-                    out.append((*row[:ix],acl,*row[ix+1:]))
-                    if i==1:
-                        # Relation default only: explicitly preserve null/raw
-                        # status alongside effective privileges for diagnosis.
-                        effective_relations[row[0]]=conn.execute("""SELECT pg_get_userbyid(grantor),
-                            CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END,
-                            privilege_type,is_grantable
-                            FROM aclexplode(coalesce(%s::aclitem[],acldefault('r',%s::regrole)))
-                            ORDER BY 1,2,3,4""",(row[ix],row[2])).fetchall()
-                normalized.append(out)
-            ledger=conn.execute("SELECT catalog_sha256 FROM snapshot_v1.schema_migrations ORDER BY version DESC LIMIT 1").fetchone()[0]
-            return exact,ledger,rows,normalized,effective_relations
+            return capture_catalog_on(conn)
     def hash_meta(value):
         return sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     source_fp,source_ledger,source_meta,source_normalized,source_effective=capture_catalog(source)
@@ -249,6 +251,66 @@ def main():
     print(json.dumps({"catalog_diagnostic_only":True,"source_fingerprint":source_fp,"target_fingerprint":target_fp,
          "source_matches_ledger":source_fp==source_ledger,"target_matches_ledger":target_fp==target_ledger,
          "ledger_matches":source_ledger==target_ledger,"categories":diagnostics},sort_keys=True),flush=True)
+    # Exact restore exception: only the seven observed owner-only table
+    # ACLs serialized as NULL by pg_restore. Never modify the ledger or
+    # accept semantic normalization as a substitute for the strict hash.
+    repair_tables={"artifact_receipt","budget","customer_session","oidc_challenge",
+                   "outbox","reservation","schema_migrations"}
+    def normalize_owner_acl(conn):
+        fp,ledger,meta,_,effective=capture_catalog_on(conn)
+        if source_fp!=source_ledger or ledger!=source_ledger:
+            raise ValueError("restore_ledger_mismatch")
+        if fp==source_fp:return 0
+        if any(source_meta[i]!=meta[i] for i in range(len(categories)) if i!=1):
+            raise ValueError("restore_other_catalog_drift")
+        if len(source_meta[1])!=len(meta[1]):
+            raise ValueError("restore_relation_count_drift")
+        changed=set()
+        for expected,actual in zip(source_meta[1],meta[1]):
+            if expected==actual:continue
+            name=expected[0]
+            if (name not in repair_tables or expected[:5]!=actual[:5]
+                or expected[1:3]!=("r","snapshot_owner")
+                or expected[5] is None or actual[5] is not None
+                or source_effective[name]!=effective.get(name)
+                or not effective[name]
+                or any(grantor!="snapshot_owner" or grantee!="snapshot_owner"
+                   for grantor,grantee,_,_ in effective[name])):
+                raise ValueError("restore_unapproved_acl_drift")
+            default=conn.execute("SELECT acldefault('r','snapshot_owner'::regrole)::text").fetchone()[0]
+            if expected[5]!=default:
+                raise ValueError("restore_nondefault_source_acl")
+            changed.add(name)
+        if changed!=repair_tables:
+            raise ValueError("restore_unapproved_table_set")
+        # Only original owner on isolated target; no privilege changes to
+        # any application principal, no system catalog writes.
+        if conn.execute("SELECT current_user,session_user").fetchone()!=("snapshot_owner","snapshot_owner"):
+            raise ValueError("restore_not_owner")
+        for name in sorted(changed):
+            conn.execute(sql.SQL("GRANT ALL PRIVILEGES ON TABLE snapshot_v1.{} TO snapshot_owner").format(sql.Identifier(name)))
+        after_fp,after_ledger,after_meta,_,after_effective=capture_catalog_on(conn)
+        if (after_fp!=source_fp or after_ledger!=source_ledger or after_meta!=source_meta
+                or after_effective!=source_effective):
+            raise ValueError("restore_strict_fingerprint_mismatch")
+        return len(changed)
+    # Negative extra grant, same role and transaction as real normalization;
+    # rollback removes deliberately injected test drift. No partial repair.
+    with db(target,"snapshot_owner") as conn:
+        conn.execute("GRANT SELECT ON snapshot_v1.customer_session TO queue_runtime")
+        before=capture_catalog_on(conn)
+        try:normalize_owner_acl(conn)
+        except ValueError as error:expect("unauthorized_drift_rejected",str(error),"restore_unapproved_acl_drift")
+        else:raise AssertionError("unauthorized_drift_accepted")
+        expect("rejected_drift_catalog_unchanged",capture_catalog_on(conn),before)
+        conn.rollback()
+    expect("negative_test_rollback",capture_catalog(target), (target_fp,target_ledger,target_meta,target_normalized,target_effective))
+    with db(target,"snapshot_owner") as conn:
+        repaired=normalize_owner_acl(conn)
+        expect("only_verified_owner_acls_materialized",repaired,0 if target_fp==source_fp else len(repair_tables))
+    expect("strict_catalog_identical_after_commit",capture_catalog(target)[0],source_fp)
+    expect("all_effective_relation_privileges_preserved",capture_catalog(target)[4],target_effective)
+    expect("all_snapshot_rows_unchanged_after_acl_repair",snapshot(target),captured)
     # Canonical verifier compares restored actual catalog + ACL fingerprints to
     # pinned ledger. A logical but differently fingerprinted dump is a failure.
     with db(target,"snapshot_owner") as conn:
