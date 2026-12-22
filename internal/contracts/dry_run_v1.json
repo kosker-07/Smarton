@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "simulation": true,
+  "gates": [
+    {"name": "access", "continue": "ALLOW", "stop": ["DENY"]},
+    {"name": "metrics", "continue": "READY", "stop": ["RECONNECT", "DENIED", "UNKNOWN", "STALE"]},
+    {"name": "strategy", "continue": "GPT_DRAFT", "stop": ["UNAVAILABLE", "INVALID"]},
+    {"name": "review", "continue": "A15_PASS", "stop": ["REJECTED", "UNVERIFIED"]},
+    {"name": "budget", "continue": "ALLOW", "stop": ["BLOCK"]}
+  ]
+}

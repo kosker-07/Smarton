@@ -1,0 +1,4 @@
+[false,["snapshot:read"],["RECONNECT_REQUIRED"],[["snapshot:read"]],403]
+[true,["snapshot:read","write"],["DENIED"],[],403]
+[false,["snapshot:read","write"],["DENIED"],[],403]
+[true,["snapshot:read"],["READ_ONLY"],[],200]

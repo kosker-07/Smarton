@@ -1,0 +1,4 @@
+["Lale","GET","/v1/snapshots/özet/versions/1",{"tenant":"Çam"},400,{},{"Cache-Control":"no-store"},[],[]]
+["Lale","GET","/v1/snapshots/özet/versions/1",{"role":"viewer"},400,{},{"Cache-Control":"no-store"},[],[]]
+["Lale","GET","/v1/snapshots/özet/versions/1?tenant=Çam",{},400,{},{"Cache-Control":"no-store"},[],[]]
+["Lale","POST","/v1/snapshots/özet/versions/1",{},405,{},{"Cache-Control":"no-store"},[],[]]

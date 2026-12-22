@@ -1,0 +1,15 @@
+{
+  "request": "continue",
+  "commercial_award": false,
+  "kickoff": false,
+  "authorized": ["preliminary_docs"],
+  "expected": {
+    "preliminary_docs": "allow",
+    "other_docs": "deny",
+    "production": "deny",
+    "scheduling": "deny",
+    "paid_provisioning": "deny",
+    "free_live_campaign": "deny",
+    "paid_live_campaign": "deny"
+  }
+}
