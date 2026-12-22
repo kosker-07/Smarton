@@ -112,7 +112,13 @@ export function createCustomerClient({origin,getSessionToken,fetchImpl=globalThi
       const response=await bounded(fetchImpl(origin+path,{method,headers,body,
         cache:"no-store",mode:"same-origin",credentials:"omit",redirect:"error",
         signal:controller.signal}),controller.signal);
-      if(!response.ok)return result(statusFor(response.status,write));
+      if(!response.ok){
+        // Late auth/duplicate failures also belong to the old session.
+        if(response.body)void response.body.cancel().catch(()=>{});
+        if(auth && await bounded(Promise.resolve().then(getSessionToken),controller.signal)!==token)
+          return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
+        return result(statusFor(response.status,write));
+      }
       const value=await bounded(jsonBounded(response),controller.signal);
       if(auth && await bounded(Promise.resolve().then(getSessionToken),controller.signal)!==token)
         return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
