@@ -24,8 +24,8 @@ HELLO_SECONDS=5
 
 class Rejected(ValueError):pass
 
-def need(ok):
-    if not ok:raise Rejected("TLS ClientHello rejected")
+def need(ok,reason="parse_bounds"):
+    if not ok:raise Rejected(reason)
 
 class Cursor:
     def __init__(self,data):self.data=data;self.pos=0
@@ -39,36 +39,36 @@ class Cursor:
 def hostname(hello):
     """Strictly parse one complete TLS ClientHello handshake, not arbitrary HTTP."""
     c=Cursor(hello)
-    need(c.number(1)==1 and c.number(3)==c.remaining())
-    need(c.take(2) in (b"\x03\x01",b"\x03\x02",b"\x03\x03"))
+    need(c.number(1)==1 and c.number(3)==c.remaining(),"handshake_length_or_type")
+    need(c.take(2) in (b"\x03\x01",b"\x03\x02",b"\x03\x03"),"legacy_version")
     c.take(32)
-    need(len(c.field(1))<=32)
-    cipher=c.field(2);need(len(cipher)>=2 and len(cipher)%2==0)
-    compression=c.field(1);need(len(compression)>=1 and 0 in compression)
-    ext=Cursor(c.field(2));need(c.remaining()==0)
+    need(len(c.field(1))<=32,"session_id")
+    cipher=c.field(2);need(len(cipher)>=2 and len(cipher)%2==0,"cipher_suites")
+    compression=c.field(1);need(len(compression)>=1 and 0 in compression,"compression")
+    ext=Cursor(c.field(2));need(c.remaining()==0,"extension_length")
     found=None;seen=set()
     while ext.remaining():
         kind=ext.number(2);data=ext.field(2)
-        need(kind not in seen);seen.add(kind)
+        need(kind not in seen,"duplicate_extension");seen.add(kind)
         # Encrypted ClientHello is intentionally unsupported: do not infer an
         # inner hostname that this local relay cannot independently inspect.
-        need(kind!=0xfe0d)
+        need(kind!=0xfe0d,"encrypted_clienthello")
         if kind==0:
-            names=Cursor(data);entries=Cursor(names.field(2));need(names.remaining()==0)
-            need(entries.number(1)==0)
-            raw=entries.field(2);need(entries.remaining()==0 and 0<len(raw)<=253)
+            names=Cursor(data);entries=Cursor(names.field(2));need(names.remaining()==0,"sni_list_length")
+            need(entries.number(1)==0,"sni_type")
+            raw=entries.field(2);need(entries.remaining()==0 and 0<len(raw)<=253,"sni_entry_count_or_length")
             try:found=raw.decode("ascii")
-            except UnicodeDecodeError:raise Rejected("TLS ClientHello rejected") from None
-            need(found in ROUTES)
-    need(found is not None)
+            except UnicodeDecodeError:raise Rejected("sni_non_ascii") from None
+            need(found in ROUTES,"sni_unknown")
+    need(found is not None,"sni_absent")
     return found
 
 def exact(sock,n,deadline):
     data=bytearray()
     while len(data)<n:
-        left=deadline-time.monotonic();need(left>0)
+        left=deadline-time.monotonic();need(left>0,"hello_deadline")
         sock.settimeout(left)
-        chunk=sock.recv(n-len(data));need(bool(chunk));data.extend(chunk)
+        chunk=sock.recv(n-len(data));need(bool(chunk),"hello_eof");data.extend(chunk)
     return bytes(data)
 
 def first_hello(sock):
@@ -77,17 +77,17 @@ def first_hello(sock):
     wire=bytearray();data=bytearray();expected=None
     for _ in range(MAX_RECORDS):
         head=exact(sock,5,deadline)
-        need(head[0]==22 and head[1]==3 and head[2] in (1,2,3))
+        need(head[0]==22 and head[1]==3 and head[2] in (1,2,3),"record_header")
         size=int.from_bytes(head[3:5],"big")
-        need(0<size<=MAX_RECORD and len(data)+size<=MAX_HELLO)
+        need(0<size<=MAX_RECORD and len(data)+size<=MAX_HELLO,"record_bounds")
         part=exact(sock,size,deadline)
         wire.extend(head);wire.extend(part);data.extend(part)
         if len(data)>=4:
-            need(data[0]==1)
+            need(data[0]==1,"handshake_type")
             expected=4+int.from_bytes(data[1:4],"big")
-            need(4<expected<=MAX_HELLO and len(data)<=expected)
+            need(4<expected<=MAX_HELLO and len(data)<=expected,"hello_length")
             if len(data)==expected:return hostname(bytes(data)),bytes(wire)
-    raise Rejected("incomplete TLS ClientHello")
+    raise Rejected("record_count")
 
 def connect_fixed(name):
     # No caller-supplied destination or hostname lookup. Both fixed literals.
@@ -151,3 +151,4 @@ if __name__=="__main__":
     try:main()
     except KeyboardInterrupt:pass
     except Exception:raise SystemExit("fixed private SNI relay HOLD") from None
+
