@@ -6,9 +6,10 @@ One instance per worker attempt. SQL roles distinct from customer/runtime GPT.
 """
 from contextlib import closing
 from uuid import uuid4
+from hashlib import sha256
 import json
 from .higgsfield_transport import (
-    MediaScope, Binding, Record, Observation, _scope_ok, _record_ok, _uuid, _id, HASH, TERMINAL
+    MediaScope, Binding, Record, Observation, _scope_ok, _record_ok, _uuid, _id, _json, _parse, HASH, TERMINAL, MODEL_IMAGE, MODEL_VIDEO
 )
 
 class _MediaDB:
@@ -23,7 +24,7 @@ class _MediaDB:
 
     def _matches(self,r):
         return _record_ok(r,self._scope)
-    def _run(self,op,*,fingerprint=None,record=None,token=None,obs=None,reason=None,cipher=None):
+    def _run(self,op,*,fingerprint=None,record=None,token=None,obs=None,reason=None,cipher=None,model=None,retention=None):
         s=self._scope; role=self._role
         if (role=="media_reconciler") != (op=="settle"):raise ValueError("media_role")
         if record is not None and not self._matches(record):raise ValueError("media_scope")
@@ -48,10 +49,10 @@ class _MediaDB:
                 if db.execute("SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()!=(True,):raise ValueError("media_tls")
                 for key,value in (("smarton.tenant",s.tenant),("smarton.media_subject",s.subject),("smarton.media_worker",self._actor)):
                     if db.execute("SELECT set_config(%s,%s,true)",(key,value)).fetchone()!=(value,):raise ValueError("media_scope")
-                answer=db.execute("""SELECT snapshot_v1.media_apply(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s)""",
+                answer=db.execute("""SELECT snapshot_v1.media_apply(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s)""",
                   (s.tenant,s.subject,s.job,s.intent,s.account_ref,s.role,self._actor,self._generation,op,
                    record.fingerprint if record else fingerprint,record.revision if record else None,record.idempotency_key if record else None,token,
-                   obs.request_id if obs else (record.request_id if op=="settle" else None),obs.state if obs else reason,obs.body_sha256 if obs else None,cipher,obs.output_error if obs else None)).fetchone()
+                   obs.request_id if obs else (record.request_id if op=="settle" else None),obs.state if obs else reason,obs.body_sha256 if obs else None,cipher,obs.output_error if obs else None,model,retention)).fetchone()
                 if type(answer) is not tuple or len(answer)!=1:raise ValueError("media_answer")
                 result=answer[0]
                 if result is None:return None
@@ -75,7 +76,12 @@ class MediaPostgresRepository(_MediaDB):
 
     def prepare(self,binding):
         if type(binding) is not Binding or binding.scope!=self._scope or not HASH.fullmatch(binding.fingerprint):return None
-        r=self._run("prepare",fingerprint=binding.fingerprint)
+        try:
+            if binding.endpoint not in ("/"+MODEL_IMAGE,"/"+MODEL_VIDEO) or type(binding.retention) is not int or not 3600<=binding.retention<=604800:return None
+            body=_parse(binding.body)
+            if binding.body!=_json(body) or binding.fingerprint!=sha256(_json({"endpoint":binding.endpoint,"body":body,"webhook":binding.webhook,"retention":binding.retention})).hexdigest():return None
+        except (ValueError,TypeError):return None
+        r=self._run("prepare",fingerprint=binding.fingerprint,model=binding.endpoint[1:],retention=binding.retention)
         return r[0] if r else None
     def load(self,scope):
         if scope!=self._scope:return None

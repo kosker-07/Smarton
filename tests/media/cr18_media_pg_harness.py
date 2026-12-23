@@ -22,7 +22,7 @@ def main():
     if not ca.is_file():raise AssertionError("fixture_ca")
     sys.path.insert(0,str(pg.ROOT/"deploy/smarton"))
     from roles import CANONICAL
-    extra=("media_runtime","media_reconciler","media_authority","media_receipt_issuer")
+    extra=("media_runtime","media_reconciler","media_authority","media_receipt_issuer","media_owner_approver","media_quote_reviewer","media_rights_reviewer","media_a15_reviewer")
     pg.ROLES.update({r:"fixture_cr18_"+secrets.token_hex(24) for r in CANONICAL})
     pg.ensure_roles_and_database()
     def admin():return pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB)
@@ -55,10 +55,35 @@ def main():
     other=MediaScope("cr18-tenant","cr18-subject","cr18-job","intent-two","acct-one","A05")
     actor="cr18-worker"; brief=Brief(MODEL_VIDEO,"Abstract adult-facing product",5,"9:16")
     allowed=frozenset({MODEL_VIDEO})
-    binding=_make_binding(scope,brief,allowed,None,None)
+    binding=_make_binding(scope,brief,allowed,None,3600)
+    old_month=MediaScope(scope.tenant,scope.subject,scope.job,"old-month",scope.account_ref,scope.role)
+    low=MediaScope("low-prepaid",scope.subject,scope.job,"low-balance",scope.account_ref,scope.role)
+    # Synthetic microUSD amounts and fixture digests only: not owner spend,
+    # actual prepaid funds, real quotes, rights or media approval.
+    period=datetime.now(timezone.utc).date().replace(day=1)
+    approve_roles=(("owner","media_owner_approver"),("quote","media_quote_reviewer"),("rights","media_rights_reviewer"),("a15_preflight","media_a15_reviewer"))
+    def approve(s,limit=4):
+        for idx,(kind,role) in enumerate(approve_roles[:limit]):
+            with tls(role) as c:
+                for k,v in (("smarton.tenant",s.tenant),("smarton.media_subject",s.subject)):c.execute("SELECT set_config(%s,%s,true)",(k,v))
+                params=(s.tenant,s.subject,s.job,s.intent)
+                digest=c.execute("SELECT snapshot_v1.media_binding_digest(%s,%s,%s,%s)",params).fetchone()[0]
+                expiry=datetime.now(timezone.utc)+timedelta(minutes=45)
+                evidence=str(idx+1)*64
+                def call(k,d,e):return c.execute("SELECT snapshot_v1.media_approve(%s,%s,%s,%s,%s,%s,%s,%s)",(*params,k,d,e,expiry)).fetchone()
+                expect("approval_wrong_binding_"+s.intent+"_"+kind,call(kind,"f"*64,evidence),(False,))
+                expect("approval_wrong_role_"+s.intent+"_"+kind,call("quote" if kind!="quote" else "rights",digest,evidence),(False,))
+                expect("approval_exact_"+s.intent+"_"+kind,call(kind,digest,evidence),(True,))
+                expect("approval_same_replay_"+s.intent+"_"+kind,call(kind,digest,evidence),(True,))
+                expect("approval_changed_evidence_"+s.intent+"_"+kind,call(kind,digest,"e"*64),(False,))
+    def seed_budget(c,s,identity,monthly=100,prepaid=100):
+        c.execute("INSERT INTO snapshot_v1.media_cap(tenant_id,period_start,owner_cap_sha256,cap,stopped) VALUES(%s,%s,%s,%s,false)",(s.tenant,period,"a"*64,monthly))
+        c.execute("""INSERT INTO snapshot_v1.media_prepaid(tenant_id,account_ref,account_sha256,balance_evidence_sha256,owner_ceiling_sha256,available_ceiling,valid_until,stopped)
+                     VALUES(%s,%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',false)""",(s.tenant,s.account_ref,identity,"b"*64,"c"*64,prepaid))
+
     with admin() as c:
         # Only disposable superuser can seed fixture parent and exact grants.
-        for tenant in (scope.tenant,"other-tenant"):
+        for tenant in (scope.tenant,"other-tenant",low.tenant):
             c.execute("INSERT INTO snapshot_v1.tenant VALUES(%s)",(tenant,))
             for member in (scope.subject,actor):
                 c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'operator',true)",(tenant,member))
@@ -66,17 +91,63 @@ def main():
         c.execute("""INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,state,revision,generation,lease_owner,lease_until,deadline)
                      VALUES(%s,%s,%s,'RUNNING',1,1,%s,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 hour')""",(scope.tenant,scope.subject,scope.job,actor))
         c.execute("INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(%s,%s,%s,1,'RUNNING')",(scope.tenant,scope.subject,scope.job))
-        c.execute("INSERT INTO snapshot_v1.media_cap VALUES(%s,100,0,0,false)",(scope.tenant,))
+        seed_budget(c,scope,"d"*64,monthly=100,prepaid=1000)
+        past=(period-timedelta(days=1)).replace(day=1)
+        c.execute("INSERT INTO snapshot_v1.media_cap(tenant_id,period_start,owner_cap_sha256,cap,stopped) VALUES(%s,%s,%s,100,false)",(scope.tenant,past,"a"*64))
+        c.execute("""INSERT INTO snapshot_v1.media_grant(tenant_id,subject,job_id,intent,account_ref,role,worker_actor,lease_generation,fingerprint,quote_microusd,period_start,model,retention_seconds,expires_at)
+                     VALUES(%s,%s,%s,%s,%s,%s,%s,1,%s,80,%s,%s,3600,clock_timestamp()+interval '1 hour')""",(old_month.tenant,old_month.subject,old_month.job,old_month.intent,old_month.account_ref,old_month.role,actor,binding.fingerprint,past,MODEL_VIDEO))
+        c.execute("INSERT INTO snapshot_v1.queue_grant(tenant_id,subject,active,expires_at) VALUES(%s,%s,true,clock_timestamp()+interval '1 hour')",(low.tenant,low.subject))
+        c.execute("""INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,state,revision,generation,lease_owner,lease_until,deadline)
+                     VALUES(%s,%s,%s,'RUNNING',1,1,%s,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 hour')""",(low.tenant,low.subject,low.job,actor))
+        c.execute("INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(%s,%s,%s,1,'RUNNING')",(low.tenant,low.subject,low.job))
+        seed_budget(c,low,"f"*64,monthly=1000,prepaid=70)
+        c.execute("""INSERT INTO snapshot_v1.media_grant(tenant_id,subject,job_id,intent,account_ref,role,worker_actor,lease_generation,fingerprint,quote_microusd,period_start,model,retention_seconds,expires_at)
+                     VALUES(%s,%s,%s,%s,%s,%s,%s,1,%s,80,%s,%s,3600,clock_timestamp()+interval '1 hour')""",(low.tenant,low.subject,low.job,low.intent,low.account_ref,low.role,actor,binding.fingerprint,period,MODEL_VIDEO))
+
         for s in (scope,other):
-            c.execute("""INSERT INTO snapshot_v1.media_grant(tenant_id,subject,job_id,intent,account_ref,role,worker_actor,lease_generation,fingerprint,quote_microusd,expires_at)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,1,%s,80,clock_timestamp()+interval '1 hour')""",(s.tenant,s.subject,s.job,s.intent,s.account_ref,s.role,actor,binding.fingerprint))
+            c.execute("""INSERT INTO snapshot_v1.media_grant(tenant_id,subject,job_id,intent,account_ref,role,worker_actor,lease_generation,fingerprint,quote_microusd,period_start,model,retention_seconds,expires_at)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,1,%s,80,%s,%s,3600,clock_timestamp()+interval '1 hour')""",(s.tenant,s.subject,s.job,s.intent,s.account_ref,s.role,actor,binding.fingerprint,period,MODEL_VIDEO))
     def repo(s=scope,worker=actor,generation=1):return MediaPostgresRepository(runtime=lambda:tls("media_runtime"),expected_database=pg.DB,expected_tls_ca=str(ca),scope=s,worker_actor=worker,lease_generation=generation,seal_locator=lambda aad,data:b"fixture-encrypted-opaque-not-real-output"*2)
     def reconcile():return MediaPostgresReconciler(reconciler=lambda:tls("media_reconciler"),expected_database=pg.DB,expected_tls_ca=str(ca),scope=scope,historical_worker_actor=actor,lease_generation=1)
     def cap():
-        with admin() as c:return c.execute("SELECT held,settled FROM snapshot_v1.media_cap WHERE tenant_id=%s",(scope.tenant,)).fetchone()
-    a=repo();r=a.prepare(binding);expect("durable_hold",cap(),(80,0))
+        with admin() as c:return c.execute("SELECT held,settled FROM snapshot_v1.media_cap WHERE tenant_id=%s AND period_start=%s",(scope.tenant,period)).fetchone()
+    a=repo()
+    expect("missing_all_approvals_denied",a.prepare(binding),None)
+    approve(scope,3)
+    expect("missing_a15_preflight_denied",a.prepare(binding),None)
+    # Complete fourth role without changing existing immutable evidence.
+    with tls("media_a15_reviewer") as c:
+        for k,v in (("smarton.tenant",scope.tenant),("smarton.media_subject",scope.subject)):c.execute("SELECT set_config(%s,%s,true)",(k,v))
+        ids=(scope.tenant,scope.subject,scope.job,scope.intent)
+        digest=c.execute("SELECT snapshot_v1.media_binding_digest(%s,%s,%s,%s)",ids).fetchone()[0]
+        expiry=datetime.now(timezone.utc)+timedelta(minutes=45)
+        expect("a15_preflight_exact",c.execute("SELECT snapshot_v1.media_approve(%s,%s,%s,%s,'a15_preflight',%s,%s,%s)",(*ids,digest,"4"*64,expiry)).fetchone(),(True,))
+    approve(other)
+    approve(old_month)
+    approve(low)
+    expect("past_month_denied",repo(old_month).prepare(_make_binding(old_month,brief,allowed,None,3600)),None)
+    expect("prepaid_ceiling_independent_denial",repo(low).prepare(_make_binding(low,brief,allowed,None,3600)),None)
+    with admin() as c:
+        expect("low_prepaid_no_hold",c.execute("SELECT held,settled FROM snapshot_v1.media_prepaid WHERE tenant_id=%s",(low.tenant,)).fetchone(),(0,0))
+        expect("old_month_no_hold",c.execute("SELECT held,settled FROM snapshot_v1.media_cap WHERE tenant_id=%s AND period_start=%s",(scope.tenant,past)).fetchone(),(0,0))
+    with tls("media_authority") as c:
+        expect("authority_cannot_create_cap",c.execute("SELECT has_column_privilege(current_user,'snapshot_v1.media_cap','cap','INSERT')").fetchone(),(False,))
+        expect("authority_cannot_create_prepaid",c.execute("SELECT has_column_privilege(current_user,'snapshot_v1.media_prepaid','available_ceiling','INSERT')").fetchone(),(False,))
+    with tls("media_owner_approver") as c:
+        expect("owner_cannot_silently_reset_cap",c.execute("SELECT has_column_privilege(current_user,'snapshot_v1.media_cap','cap','UPDATE')").fetchone(),(False,))
+        expect("owner_cannot_silently_reset_prepaid",c.execute("SELECT has_column_privilege(current_user,'snapshot_v1.media_prepaid','available_ceiling','UPDATE')").fetchone(),(False,))
+
+    expect("omitted_retention_denied",a.prepare(_make_binding(scope,brief,allowed,None,None)),None)
+    expect("changed_retention_denied",a.prepare(_make_binding(scope,brief,allowed,None,7200)),None)
+    r=a.prepare(binding);expect("durable_hold",cap(),(80,0))
+    def prepaid():
+        with admin() as c:return c.execute("SELECT held,settled FROM snapshot_v1.media_prepaid WHERE tenant_id=%s AND account_ref=%s",(scope.tenant,scope.account_ref)).fetchone()
+    expect("prepaid_reserved_atomically",prepaid(),(80,0))
     expect("same_uuid_after_restart",repo().prepare(binding),r)
-    expect("separate_cap_denial",repo(other).prepare(_make_binding(other,brief,allowed,None,None)),None)
+    expect("separate_cap_denial",repo(other).prepare(_make_binding(other,brief,allowed,None,3600)),None)
+    # In disposable fixture only alter monthly cap evidence? Do not mutate
+    # immutable approvals. A separate third tenant exercises prepaid ceiling.
+
     expect("claim_once",a.authorize_io(r,"submit"),True)
     expect("concurrent_claim_denial",repo().authorize_io(r,"submit"),False)
     expect("wrong_worker_denied",repo(worker="stale-worker").authorize_io(r,"submit"),False)
@@ -85,7 +156,7 @@ def main():
     q=a.record(r,Observation(rid,"queued",body_sha256="1"*64))
     expect("durable_receipt",repo().load(scope),q)
     with admin() as c:c.execute("UPDATE snapshot_v1.media_cap SET stopped=true WHERE tenant_id=%s",(scope.tenant,))
-    expect("stop_new_intent",repo(other).prepare(_make_binding(other,brief,allowed,None,None)),None)
+    expect("stop_new_intent",repo(other).prepare(_make_binding(other,brief,allowed,None,3600)),None)
     with admin() as c:c.execute("UPDATE snapshot_v1.queue_grant SET active=false WHERE tenant_id=%s",(scope.tenant,))
     expect("current_queue_grant_required_for_poll",a.authorize_io(q,"poll"),False)
     expect("current_queue_grant_required_for_cancel",a.authorize_io(q,"cancel"),False)
@@ -107,7 +178,7 @@ def main():
     held=threading.Event()
     def hold_cap():
         with admin() as c:
-            c.execute("SELECT * FROM snapshot_v1.media_cap WHERE tenant_id=%s FOR UPDATE",(scope.tenant,))
+            c.execute("SELECT * FROM snapshot_v1.media_cap WHERE tenant_id=%s AND period_start=%s FOR UPDATE",(scope.tenant,period))
             held.set();time.sleep(1.4)
     th=threading.Thread(target=hold_cap);th.start()
     if not held.wait(3):raise AssertionError("cap_lock")
@@ -153,6 +224,7 @@ def main():
     expect("verified_settle_after_revocation_stop",reconcile().settle_verified(done),True)
     expect("settle_once",reconcile().settle_verified(done),True)
     expect("cost_reconciled_exactly",cap(),(0,30))
+    expect("prepaid_reconciled_exactly",prepaid(),(0,30))
     x=MediaScope("other-tenant",scope.subject,scope.job,scope.intent,scope.account_ref,scope.role)
     expect("cross_tenant_denied",repo(x).load(x),None)
     # Independent tenant with its own valid parent/approval cannot attach the
@@ -162,10 +234,11 @@ def main():
         c.execute("""INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,state,revision,generation,lease_owner,lease_until,deadline)
                      VALUES(%s,%s,%s,'RUNNING',1,1,%s,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 hour')""",(x.tenant,x.subject,x.job,actor))
         c.execute("INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(%s,%s,%s,1,'RUNNING')",(x.tenant,x.subject,x.job))
-        c.execute("INSERT INTO snapshot_v1.media_cap VALUES(%s,100,0,0,false)",(x.tenant,))
-        c.execute("""INSERT INTO snapshot_v1.media_grant(tenant_id,subject,job_id,intent,account_ref,role,worker_actor,lease_generation,fingerprint,quote_microusd,expires_at)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,1,%s,80,clock_timestamp()+interval '1 hour')""",(x.tenant,x.subject,x.job,x.intent,x.account_ref,x.role,actor,binding.fingerprint))
-    second=repo(x);sr=second.prepare(_make_binding(x,brief,allowed,None,None))
+        seed_budget(c,x,"e"*64)
+        c.execute("""INSERT INTO snapshot_v1.media_grant(tenant_id,subject,job_id,intent,account_ref,role,worker_actor,lease_generation,fingerprint,quote_microusd,period_start,model,retention_seconds,expires_at)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,1,%s,80,%s,%s,3600,clock_timestamp()+interval '1 hour')""",(x.tenant,x.subject,x.job,x.intent,x.account_ref,x.role,actor,binding.fingerprint,period,MODEL_VIDEO))
+    approve(x)
+    second=repo(x);sr=second.prepare(_make_binding(x,brief,allowed,None,3600))
     expect("separate_tenant_uuid",sr.idempotency_key!=r.idempotency_key,True)
     expect("second_tenant_claim",second.authorize_io(sr,"submit"),True)
     try:second.record(sr,Observation(rid,"queued",body_sha256="1"*64))
@@ -174,7 +247,7 @@ def main():
     expect("second_tenant_no_foreign_request",second.load(x).request_id,None)
 
     with tls("media_runtime") as c:
-        for table in ("media_cap","media_intent","media_verified_receipt"):
+        for table in ("media_cap","media_prepaid","media_approval","media_intent","media_verified_receipt"):
             expect("no_direct_read_"+table,c.execute("SELECT has_table_privilege(current_user,%s,'SELECT')",("snapshot_v1."+table,)).fetchone(),(False,))
     with admin() as c:
         expect("canonical_ledger_unchanged",c.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall(),ledger)

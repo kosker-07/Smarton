@@ -1,7 +1,7 @@
 name: SMARTon CR18 private media PostgreSQL review only
 on:
   push:
-    branches: ['ops/roky-smarton-cr18-media-pg*']
+    branches: ['ops/roky-smarton-cr18-media-evidence*']
 permissions: {}
 jobs:
   media-pg:
@@ -45,7 +45,7 @@ jobs:
           python3 - "$RUNNER_TEMP/cr18.jsonl" <<'PY'
           import json, sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert result["actualPg16"] and result["actualVerifiedTls"] and result["failed"]==0 and result["passed"]>=20
+          assert result["actualPg16"] and result["actualVerifiedTls"] and result["failed"]==0 and result["passed"]>=100
           assert result["externalProviderCalls"]==0 and not result["canonicalAdopted"]
           PY
       - name: Remove only this disposable cluster
