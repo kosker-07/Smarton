@@ -722,7 +722,7 @@
       "task": "Complete isolated actual PG16 on Railway private DNS/TLS, deny-only boot, proven current service identity, least roles and canonical migrations; never expose DB.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "ready": "IMMEDIATE"
     },
     {
       "id": "MVP-D11-07",
