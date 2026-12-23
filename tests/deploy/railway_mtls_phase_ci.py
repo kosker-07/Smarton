@@ -3,11 +3,21 @@
 import base64,hashlib,json,os,pathlib,secrets,subprocess,sys,tempfile,time
 from pathlib import Path
 STAGE="start"
+DIAG="assertion"
+# Only allowlisted categories, never the actual subprocess diagnostics.
+def diagnostic(data):
+    data=data.lower()
+    categories=(("entry-rejected",b"smarton private mtls postgresql configuration rejected"),("operator-rejected",b"smarton railway operator rejected"),("hba-rejected",b"pg_hba.conf rejects connection"),("hba-no-entry",b"no pg_hba.conf entry"),("password-rejected",b"password authentication failed"),("certificate-identity",b"certificate authentication failed"),("certificate-user-mismatch",b"certificate common name"),("certificate-required",b"valid client certificate"),("certificate-revoked",b"certificate revoked"),("certificate-ca",b"unknown ca"),("certificate-verify",b"certificate verify failed"),("certificate-bad",b"bad certificate"),("tls-key-permissions",b"private key file"),("ssl-initialization",b"could not load server certificate"),("hba-load",b"could not load pg_hba.conf"),("database-startup",b"database system is starting up"),("connection-refused",b"connection refused"),("dns",b"could not translate host name"),("role-missing",b"role does not exist"),("local-password-missing",b"no password supplied"),("pgdata-permissions",b"invalid permissions"),("docker-failure",b"error response from daemon"))
+    return next((label for label,needle in categories if needle in data),"unclassified")
+def failed(diag):
+    global DIAG
+    DIAG=diag
+    raise RuntimeError("assertion failed")
 def ensure(ok):
     if not ok: raise RuntimeError("assertion failed")
 def call(*args,timeout=180,ok=True,input=None):
     r=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,input=input)
-    ensure((r.returncode==0)==ok)
+    if (r.returncode==0)!=ok:failed("subprocess-"+diagnostic(r.stdout+r.stderr))
     return r.stdout
 def write(p,name,s,mode=0o600):
     f=p/name; f.write_text(s); f.chmod(mode); return f
@@ -98,27 +108,41 @@ extendedKeyUsage=clientAuth
                 for _ in range(100 if ok else 20):
                     status=call("docker","inspect","-f","{{.State.Status}}",db).decode().strip()
                     if status=="exited":
-                        ensure(not ok and call("docker","inspect","-f","{{.State.ExitCode}}",db).strip()==b"1")
                         log=subprocess.run(["docker","logs",db],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
-                        ensure(b"SMARTon private mTLS PostgreSQL configuration rejected" in log.stderr+log.stdout); return
+                        if ok:failed("unexpected-exit-"+diagnostic(log.stderr+log.stdout))
+                        if call("docker","inspect","-f","{{.State.ExitCode}}",db).strip()!=b"1":failed("unexpected-rejection-exit-code")
+                        if b"SMARTon private mTLS PostgreSQL configuration rejected" not in log.stderr+log.stdout:failed("wrong-rejection-"+diagnostic(log.stderr+log.stdout))
+                        return
                     r=subprocess.run(["docker","exec",db,"pg_isready","-h","127.0.0.1","-U","smarton_admin"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                     if r.returncode==0:
-                        ensure(ok)
+                        if not ok:failed("unexpected-pg-ready")
                         proof="""set -eu; test "$(cat /proc/1/comm)" = postgres; n=0; while IFS= read -r -d '' item; do name=${item%%=*}; case "$name" in POSTGRES_PASSWORD|POSTGRES_PASSWORD_FILE|PGPASSWORD|SMARTON_RAILWAY_DB_*_KEY_B64|SMARTON_RAILWAY_DB_ADMIN_PASSWORD|SMARTON_RAILWAY_PG_DENY_ONLY|SMARTON_RAILWAY_PG_HBA_B64|SMARTON_RAILWAY_PG_HBA_SHA256) exit 1;; esac; n=$((n+1)); done < /proc/1/environ; test "$n" -gt 0"""
                         call("docker","exec","--user","postgres",db,"/bin/sh","-c",proof,timeout=10)
                         return
                     time.sleep(1)
-                ensure(False)
+                log=subprocess.run(["docker","logs",db],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+                failed("readiness-timeout-"+diagnostic(log.stderr+log.stdout))
             finally:f.unlink(missing_ok=True)
         def stop():call("docker","rm","-f",db)
-        def query(c,role,certname=None,pw="passfile",sslmode="verify-full",ca="server-ca.pem",host="smarton-db.railway.internal",ok=True,reason=None,sql="SELECT current_user,session_user,inet_client_addr(),(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid());"):
+        def query(c,role,certname=None,pw="passfile",sslmode="verify-full",ca="server-ca.pem",host="smarton-db.railway.internal",ok=True,reason=None,cn_mismatch=False,sql="SELECT current_user,session_user,inet_client_addr(),(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid());"):
             args=["docker","exec","-e","PGPASSFILE=/fixtures/"+pw,c,"psql","-XAtw","-v","ON_ERROR_STOP=1"]
             d=f"host={host} port=5432 dbname=smarton user={role} sslmode={sslmode} sslrootcert=/fixtures/{ca} connect_timeout=3"
             if certname is not None:d+=f" sslcert=/fixtures/{certname}.crt sslkey=/fixtures/{certname}.key"
+            # PostgreSQL SCRAM + verify-full reports client CN mismatch as generic
+            # password auth failure. Independently require a NEW exact server
+            # mismatch diagnostic (never reveal actual server log contents).
+            def mismatch_count():
+                l=subprocess.run(["docker","logs",db],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+                ensure(l.returncode==0)
+                needle=f'certificate validation (clientcert=verify-full) failed for user "{role}": CN mismatch'.encode()
+                return (l.stdout+l.stderr).count(needle)
+            previous=mismatch_count() if cn_mismatch else 0
             r=subprocess.run([*args,d,"-c",sql],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
-            ensure((r.returncode==0)==ok)
-            if not ok:
-                ensure(reason is not None and any(x.lower() in r.stderr.lower() for x in reason))
+            if cn_mismatch:
+                ensure(not ok and r.returncode!=0 and b"password authentication failed" in r.stderr.lower())
+                if mismatch_count()<=previous:failed("missing-new-server-cn-mismatch")
+            if (r.returncode==0)!=ok:failed(("unexpected-success" if r.returncode==0 else "query-failed-"+diagnostic(r.stderr)))
+            if not ok and (reason is None or not any(x.lower() in r.stderr.lower() for x in reason)):failed("wrong-query-denial-"+diagnostic(r.stderr))
             return r.stdout.decode().strip()
         def op(mode):
             role="smarton_admin" if mode=="bootstrap" else OWNER
@@ -160,9 +184,25 @@ extendedKeyUsage=clientAuth
         legacy_keys=("SMARTON_RAILWAY_PG_DENY_ONLY","SMARTON_RAILWAY_PG_HBA_B64","SMARTON_RAILWAY_PG_HBA_SHA256")
         tombstones={k:retired for k in legacy_keys}
         later=tombstones|{"SMARTON_RAILWAY_DB_ADMIN_PASSWORD":retired,"SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY":"0"}
+        STAGE="adoption: start with all three retired tombstones"
         start("bootstrap",tombstones|{"SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY":"1"})
-        ensure(query(c1,"smarton_admin","smarton_admin").startswith("smarton_admin|smarton_admin|"));query(c1,"smarton_admin",None,ok=False,reason=cert_reject)
-        query(c2,"smarton_admin",OWNER,ok=False,reason=cert_reject);op("bootstrap");query(c2,OWNER,OWNER,ok=False,reason=reject)
+        STAGE="adoption: actual admin certificate and SCRAM login"
+        qadmin=query(c1,"smarton_admin","smarton_admin")
+        ensure(qadmin.startswith("smarton_admin|smarton_admin|") and qadmin.endswith("|t"))
+        STAGE="adoption: actual admin TLS client DN and serial"
+        serial=int(call("openssl","x509","-in",str(p/"smarton_admin.crt"),"-noout","-serial").decode().strip().split("=")[1],16)
+        ensure(query(c1,"smarton_admin","smarton_admin",sql="SELECT client_dn,client_serial,ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")==f"CN=smarton_admin|{serial}|t")
+        STAGE="adoption: actual HBA exact CN plus SCRAM options"
+        ensure(query(c1,"smarton_admin","smarton_admin",sql="SELECT count(*) FILTER(WHERE error IS NOT NULL),count(*) FILTER(WHERE type='hostssl' AND database=ARRAY['smarton'] AND user_name=ARRAY['smarton_admin'] AND auth_method='scram-sha-256' AND 'clientcert=verify-full'=ANY(options) AND 'clientname=CN'=ANY(options)),count(*) FILTER(WHERE type='hostssl') FROM pg_hba_file_rules")=="0|4|4")
+        STAGE="adoption: no client certificate denied"
+        query(c1,"smarton_admin",None,ok=False,reason=cert_reject)
+        STAGE="adoption: wrong owner certificate CN denied"
+        query(c2,"smarton_admin",OWNER,ok=False,reason=(b"password authentication failed",),cn_mismatch=True)
+        STAGE="adoption: canonical bootstrap operator exact receipt"
+        op("bootstrap")
+        STAGE="adoption: bootstrap role inventory and owner phase denied"
+        ensure(query(c1,"smarton_admin","smarton_admin",sql="SELECT count(*) FROM pg_roles WHERE rolname::text=ANY(ARRAY["+','.join("'"+r+"'" for r in (OWNER,*CANONICAL))+"]::text[])")==str(len((OWNER,*CANONICAL))))
+        query(c2,OWNER,OWNER,ok=False,reason=reject)
         stop();STAGE="migration owner only, same volume"
         start("migrate",later);query(c1,"smarton_admin","smarton_admin",ok=False,reason=reject)
         a=query(c1,OWNER,OWNER);b=query(c2,OWNER,OWNER);ensure(a.split("|")[:2]==[OWNER,OWNER] and b.split("|")[:2]==[OWNER,OWNER] and a.split("|")[2]!=b.split("|")[2] and a.endswith("|t") and b.endswith("|t"))
@@ -195,7 +235,8 @@ extendedKeyUsage=clientAuth
         call("docker","exec",app,"/usr/bin/python3","-c",body_check,timeout=10)
         call("docker","rm","-f",app)
         STAGE="real rejection of wrong cert, CN, role, password, CA, CRL and cleartext"
-        for certname in (None,"queue_runtime","wrong-cn"):query(c1,"snapshot_reader",certname,ok=False,reason=cert_reject)
+        query(c1,"snapshot_reader",None,ok=False,reason=cert_reject)
+        for certname in ("queue_runtime","wrong-cn"):query(c1,"snapshot_reader",certname,ok=False,reason=(b"password authentication failed",),cn_mismatch=True)
         query(c1,"snapshot_reader","wrong-ca-leaf",ok=False,reason=(b"unknown ca",b"certificate verify failed",b"bad certificate"))
         query(c1,"snapshot_reader","revoked",ok=False,reason=(b"certificate revoked",))
         query(c1,"snapshot_reader","snapshot_reader",pw="wrong-passfile",ok=False,reason=(b"password authentication failed",))
@@ -231,4 +272,5 @@ extendedKeyUsage=clientAuth
         for v in (vol,freshvol):subprocess.run(["docker","volume","rm",v],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
 if __name__=="__main__":
     try:main()
-    except Exception:print("FAIL stage: "+STAGE,file=sys.stderr);sys.exit(1)
+    except subprocess.TimeoutExpired:print("FAIL stage: "+STAGE+" category: subprocess-timeout",file=sys.stderr);sys.exit(1)
+    except Exception:print("FAIL stage: "+STAGE+" category: "+DIAG,file=sys.stderr);sys.exit(1)
