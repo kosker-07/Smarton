@@ -75,7 +75,7 @@ def customer():
                 if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o440 or not 0<st.st_size<=16384:
                     raise ValueError("GA4 private mount unavailable")
             finally:os.close(fd)
-    if ga4=="0" and any(Path("/run/secrets").glob("smarton-ga4-*")):
+    if ga4=="0" and any(p.name!="smarton-ga4-customer-reader-password" for p in Path("/run/secrets").glob("smarton-ga4-*")):
         raise ValueError("unexpected GA4 secret mount")
     env.update(SMARTON_ORIGIN=ORIGINS[profile], SMARTON_DATABASE=DB)
     mode=env.get("SMARTON_PROVIDER_MODE","local_chatgpt")
@@ -110,6 +110,16 @@ def customer():
         raise ValueError("unexpected profile secret mount")
     if any(Path("/run/secrets").glob("smarton-profile-writer*")) or any(Path("/run/secrets").glob("smarton-profile-approver*")):
         raise ValueError("unexpected write credential")
+    if env.get('SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','0')!='0':raise ValueError('unexpected GA4 customer operator')
+    ga4_customer=env.get('SMARTON_GA4_CUSTOMER_ENABLE','0')
+    ga4_customer_secret=Path('/run/secrets/smarton-ga4-customer-reader-password')
+    if ga4_customer not in ('0','1') or (ga4_customer=='1' and (env['SMARTON_OIDC_ENABLE']!='1' or profile_enabled!='1' or env.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')!='1')):
+        raise ValueError('GA4 customer read not enabled')
+    if ga4_customer=='1':
+        passwords['ga4_customer_reader']=profile_secret(ga4_customer_secret,{(0,65534,0o440)})
+        if len(set(passwords.values()))!=len(passwords):raise ValueError('credential reuse')
+    elif env.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')!='0' or ga4_customer_secret.exists() or ga4_customer_secret.is_symlink():
+        raise ValueError('unexpected GA4 customer reader credential')
     for role, password in passwords.items():
         env["SMARTON_DB_" + role.upper()] = make_conninfo(**conn(role, password))
     load_configuration(env, conninfo_to_dict)
@@ -127,10 +137,16 @@ def migrate():
     import psycopg
     from internal.db.migration_authority import migrate as canonical
     from internal.db.profile_migration import verify_profile
+    from internal.db.ga4_customer_migration import verify_ga4_customer
     enabled=os.environ.get('SMARTON_PROFILE_ENABLE','0')
     if enabled not in ('0','1') or os.environ.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0':raise ValueError('profile migration verification flag')
+    ga4=os.environ.get('SMARTON_GA4_CUSTOMER_ENABLE','0')
+    if ga4 not in ('0','1') or os.environ.get('SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','0')!='0' or (ga4=='1' and (enabled!='1' or os.environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')!='1')) or (ga4=='0' and os.environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')!='0'):raise ValueError('GA4 customer migration verification flag')
     with psycopg.connect(**conn(OWNER,secret(SECRET_ROOT/OWNER)),autocommit=False) as db:
-        if enabled=='1':
+        if ga4=='1':
+            result=verify_ga4_customer(db,expected_database=DB)
+            print('Canonical verified GA4 customer schema ready: '+result['current'])
+        elif enabled=='1':
             result=verify_profile(db,expected_database=DB)
             print('Canonical verified profile schema ready: '+result['current'])
         else:
@@ -151,6 +167,29 @@ def profile_migrate():
     with psycopg.connect(**conn(ADMIN,admin),autocommit=False) as db:
         result=migrate_profile(db,expected_database=DB,expected_admin=ADMIN,passwords=passwords)
     print('Profile operator verified schema '+result['current'])
+
+
+def ga4_customer_migrate():
+    """One-shot explicit operator for proposal020; not automatic customer boot."""
+    import psycopg
+    from internal.db.ga4_customer_migration import migrate_ga4_customer
+    if (os.environ.get('SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE')!='1' or os.environ.get('SMARTON_GA4_CUSTOMER_ENABLE','0')!='0' or
+        os.environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')!='0' or os.environ.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0' or
+        os.environ.get('SMARTON_PROFILE_ENABLE','0')!='0' or any(k.startswith(('PG','SMARTON_DB_')) for k in os.environ)):
+        raise ValueError('explicit isolated GA4 customer operator required')
+    root=Path('/run/secrets')
+    admin=profile_secret(root/'db-admin-password',{(65534,65534,0o400),(0,65534,0o440)})
+    password=profile_secret(root/'smarton-ga4-customer-reader-password',{(0,65534,0o440)})
+    if password==admin:raise ValueError('credential reuse')
+    if {x.name for x in root.iterdir()}!={'db-admin-password','smarton-db-ca.pem','smarton-ga4-customer-reader-password'}:
+        raise ValueError('unexpected operator credential inventory')
+    with psycopg.connect(**conn(ADMIN,admin),autocommit=False) as db:
+        result=migrate_ga4_customer(db,expected_database=DB,expected_admin=ADMIN,password=password)
+    # An idempotent migration cannot silently accept the wrong mounted reader secret.
+    with psycopg.connect(**conn('ga4_customer_reader',password),autocommit=False) as reader:
+        probe=reader.execute("SELECT current_database(),current_user,session_user,has_function_privilege(current_user,'snapshot_v1.read_customer_ga4(bytea)','EXECUTE')").fetchone()
+        if probe!=(DB,'ga4_customer_reader','ga4_customer_reader',True):raise ValueError('GA4 customer role login unverified')
+    print('GA4 customer operator verified schema '+result['current'])
 
 
 def bootstrap():
@@ -180,7 +219,7 @@ def bootstrap():
 
 if __name__ == "__main__":
     try:
-        commands = {"customer": customer, "migrate": migrate, "bootstrap": bootstrap, "profile_migrate": profile_migrate}
+        commands = {"customer": customer, "migrate": migrate, "bootstrap": bootstrap, "profile_migrate": profile_migrate, "ga4_customer_migrate": ga4_customer_migrate}
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
             raise ValueError("invalid mode")
         commands[sys.argv[1]]()

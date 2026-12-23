@@ -1,0 +1,13 @@
+services:
+  migrate:
+    environment:
+      SMARTON_GA4_CUSTOMER_ENABLE: '${SMARTON_GA4_CUSTOMER_ENABLE:?explicit 1 for accepted 020}'
+      SMARTON_GA4_CUSTOMER_READ_AUTHORIZED: '${SMARTON_GA4_CUSTOMER_READ_AUTHORIZED:?explicit read authority required}'
+  customer:
+    environment:
+      SMARTON_GA4_CUSTOMER_ENABLE: '${SMARTON_GA4_CUSTOMER_ENABLE:?explicit 1 for accepted 020}'
+      SMARTON_GA4_CUSTOMER_READ_AUTHORIZED: '${SMARTON_GA4_CUSTOMER_READ_AUTHORIZED:?explicit read authority required}'
+    secrets: [smarton-ga4-customer-reader-password]
+secrets:
+  smarton-ga4-customer-reader-password:
+    file: '${SMARTON_SECRET_DIR:?}/ga4-customer/smarton-ga4-customer-reader-password'

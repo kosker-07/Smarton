@@ -97,6 +97,7 @@ def main(mode):
     net = cidr(os.environ["SMARTON_CLOSED_DB_CIDR"])
     if os.environ.get("SMARTON_OIDC_ENABLE") != "0":
         raise ValueError("closed profile requires OIDC disabled")
+    if any(os.environ.get(k,'0')!='0' for k in ('SMARTON_GA4_CUSTOMER_ENABLE','SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')):raise ValueError('closed GA4 customer mode disabled')
     inventory(root)
     used, own = networks_in_use()
     if own and own != [str(net)]:

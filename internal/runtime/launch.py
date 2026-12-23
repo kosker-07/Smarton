@@ -12,6 +12,7 @@ import re
 
 from .customer import ConnectionFactories, CustomerRuntime, _SECURITY
 from .profile_repository import ProfileRepository
+from .ga4_customer_repository import CustomerGA4Repository
 from .public_oidc import GenerationOIDC,load_provider_files
 from internal.auth.browser_generation import BrowserGenerations
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
@@ -39,6 +40,7 @@ class RuntimeConfiguration:
     identity_enabled: bool=False
     vault_configuration: object=None
     profile_enabled: bool=False
+    ga4_customer_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -69,6 +71,10 @@ def load_configuration(environ, parse_conninfo):
         if profile=="1":roles=(*roles,"profile_reader")
         elif _PREFIX+"PROFILE_READER" in environ:raise ValueError("unexpected profile connection")
         if any(_PREFIX+role in environ for role in ("PROFILE_OWNER","PROFILE_WRITER","PROFILE_APPROVER")):raise ValueError("unexpected profile credential")
+        ga4_customer=environ.get("SMARTON_GA4_CUSTOMER_ENABLE","0")
+        if environ.get('SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','0')!='0' or ga4_customer not in ("0","1") or (ga4_customer=="1" and (enabled!="1" or profile!="1" or environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')!='1')) or (ga4_customer=="0" and environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')!='0'):raise ValueError("GA4 customer configuration")
+        if ga4_customer=="1":roles=(*roles,"ga4_customer_reader")
+        elif _PREFIX+"GA4_CUSTOMER_READER" in environ:raise ValueError("unexpected GA4 customer connection")
         configs = {}
         for role in roles:
             dsn = environ[_PREFIX + role.upper()]
@@ -92,7 +98,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -108,7 +114,7 @@ class UnconfiguredIdentityRuntime:
             path = _path(environ)
         except BadInput:
             return self._runtime(environ,start_response)
-        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/","/v1/profiles/")):
+        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/","/v1/profiles/","/v1/observations/")):
             start_response("503 Service Unavailable", [("Content-Type","application/json"),
                            ("Cache-Control","no-store"), ("X-Content-Type-Options","nosniff"),
                            ("Content-Length","2"), *_SECURITY])
@@ -144,9 +150,10 @@ def create_application():
             load_master_key(vc.encryption_key_version)
             vault_admin=VaultAdminRepository(factory("vault_writer"),VaultCipher(load_master_key,vc.encryption_key_version),
                 expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
+        ga4_customer_repository=CustomerGA4Repository(factory("ga4_customer_reader"),expected_database=config.database) if config.ga4_customer_enabled else None
         profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
         runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository)
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository)
         return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
             cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 

@@ -1,0 +1,85 @@
+name: SMARTon proposed 020 isolated operator and actual customer boot
+on:
+  push:
+    branches: ['ops/roky-ga4-operator*','ops/roky-ga4-integrated*']
+permissions: {}
+jobs:
+  operator:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SMARTON_SECRET_DIR: /opt/smarton-ga4-ops-ci
+      SMARTON_PROXY_IMAGE: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+      SMARTON_OIDC_ENABLE: '1'
+      SMARTON_BIND_ADDRESS: 127.0.0.1
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual protected fixture inputs (no provider or customer credentials)
+        run: |
+          set -euo pipefail
+          sudo python3 deploy/smarton/local-prepare.py "$SMARTON_SECRET_DIR"
+          sudo python3 deploy/smarton/profile-prepare.py "$SMARTON_SECRET_DIR"
+          sudo python3 deploy/smarton/ga4-customer-prepare.py "$SMARTON_SECRET_DIR"
+          if sudo python3 deploy/smarton/ga4-customer-prepare.py "$SMARTON_SECRET_DIR"; then exit 1; fi
+          sudo python3 - <<'PY'
+          import json,os,secrets,subprocess
+          from pathlib import Path
+          d=Path('/opt/smarton-ga4-ops-ci/identity')
+          key=subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048'],check=True,capture_output=True).stdout
+          pub=subprocess.run(['openssl','pkey','-pubout'],input=key,check=True,capture_output=True).stdout.decode()
+          b='https://idp.invalid'
+          policy={'issuer':b,'authorization_endpoint':b+'/authorize','token_endpoint':b+'/token','jwks_endpoint':b+'/jwks','client_id':'ci-disposable','provider_ref':'ci-disposable','keys':{'ci-key':pub},'bindings':{'ci-only':{'tenant':'ci-only','subject':'ci-only'}},'mfa_acr':['mfa']}
+          for name,value in (('smarton-oidc-policy.json',json.dumps(policy).encode()),('smarton-oidc-client-secret',secrets.token_hex(32).encode()),('smarton-oidc-cookie-key',secrets.token_bytes(32)),('smarton-session-view-key',secrets.token_bytes(32))):
+              p=d/name;p.write_bytes(value);os.chown(p,65534,65534);os.chmod(p,0o400)
+          PY
+      - name: Real isolated operator plus restricted verifier and customer boot
+        working-directory: deploy/smarton
+        run: |
+          set -euo pipefail
+          keep=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE,SMARTON_BIND_ADDRESS,SMARTON_PROFILE_ENABLE,SMARTON_PROFILE_OPERATOR_ENABLE,SMARTON_GA4_CUSTOMER_ENABLE,SMARTON_GA4_CUSTOMER_READ_AUTHORIZED,SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE
+          c() { sudo --preserve-env=$keep docker compose -p smarton-ga4-ops-ci -f compose.yaml "$@"; }
+          pre() { sudo --preserve-env=$keep python3 preflight.py; }
+          export SMARTON_PROFILE_ENABLE=0 SMARTON_PROFILE_OPERATOR_ENABLE=0 SMARTON_GA4_CUSTOMER_ENABLE=0 SMARTON_GA4_CUSTOMER_READ_AUTHORIZED=0 SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE=0
+          pre
+          c up -d --wait smarton-db
+          c --profile bootstrap run --rm bootstrap
+          c run --rm migrate | tee /tmp/migrate018
+          grep -F 'Canonical schema ready: 018_tenant_onboarding' /tmp/migrate018
+          export SMARTON_PROFILE_OPERATOR_ENABLE=1
+          pre
+          c -f compose.profile-operator.yaml --profile profile-operator run --rm profile-migrate | tee /tmp/migrate019
+          grep -F 'Profile operator verified schema 019_profile' /tmp/migrate019
+          export SMARTON_PROFILE_OPERATOR_ENABLE=0 SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE=1
+          pre
+          c -f compose.ga4-customer-operator.yaml --profile ga4-customer-operator run --rm ga4-customer-migrate | tee /tmp/migrate020
+          grep -F 'GA4 customer operator verified schema 020_ga4_customer' /tmp/migrate020
+          # Second run authenticates the same reader secret, not role adoption.
+          c -f compose.ga4-customer-operator.yaml --profile ga4-customer-operator run --rm ga4-customer-migrate | grep -F 'GA4 customer operator verified schema 020_ga4_customer'
+          export SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE=0 SMARTON_PROFILE_ENABLE=1
+          # Old 019-only verifier must refuse 020, no silent fallback.
+          if c -f compose.profile.yaml run --rm migrate; then exit 1; fi
+          export SMARTON_GA4_CUSTOMER_ENABLE=1 SMARTON_GA4_CUSTOMER_READ_AUTHORIZED=1
+          pre
+          c -f compose.profile.yaml -f compose.ga4-customer.yaml run --rm migrate | tee /tmp/verify020
+          grep -F 'Canonical verified GA4 customer schema ready: 020_ga4_customer' /tmp/verify020
+          c -f compose.profile.yaml -f compose.ga4-customer.yaml up -d --wait customer
+          docker exec smarton-ga4-ops-ci-customer-1 /usr/bin/python3 -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/ready",timeout=5).status == 200'
+          docker exec smarton-ga4-ops-ci-customer-1 /usr/bin/python3 -c 'from pathlib import Path; p=Path("/run/secrets"); names=set(x.name for x in p.iterdir()); assert "smarton-ga4-customer-reader-password" in names and not names.intersection({"db-admin-password","smarton-ga4-service-account.json","smarton-ga4-observation-dsn","smarton-ga4-binding.json","smarton-profile-writer-password","smarton-profile-approver-password"})'
+          docker restart smarton-ga4-ops-ci-customer-1 >/dev/null
+          c -f compose.profile.yaml -f compose.ga4-customer.yaml up -d --wait customer
+          docker exec smarton-ga4-ops-ci-customer-1 /usr/bin/python3 -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/ready",timeout=5).status == 200'
+          test -z "$(docker port smarton-ga4-ops-ci-smarton-db-1)$(docker port smarton-ga4-ops-ci-customer-1)"
+          echo 'ACTUAL020_COMPOSE_READY: isolated operator, restricted verifier, reader-only mounted, persistent customer readiness; zero provider calls'
+      - name: Cleanup only disposable CI compose project
+        if: always()
+        working-directory: deploy/smarton
+        run: |
+          sudo docker compose -p smarton-ga4-ops-ci -f compose.yaml down -v --remove-orphans || true
+          sudo rm -rf /opt/smarton-ga4-ops-ci

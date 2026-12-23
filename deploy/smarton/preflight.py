@@ -44,6 +44,27 @@ def validate_profile_inputs(root,environ,identity_enable):
         if not stat.S_ISREG(admin.st_mode) or (admin.st_uid,admin.st_gid,stat.S_IMODE(admin.st_mode)) not in ((65534,65534,0o400),(0,65534,0o440)) or not 32<=admin.st_size<=1025:
             raise ValueError('profile admin secret permissions')
 
+GA4_CUSTOMER_READER='smarton-ga4-customer-reader-password'
+def validate_ga4_customer_inputs(root,environ,identity_enable):
+    enabled=environ.get('SMARTON_GA4_CUSTOMER_ENABLE','0')
+    operator=environ.get('SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','0')
+    approved=environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')
+    profile=environ.get('SMARTON_PROFILE_ENABLE','0')
+    if (enabled not in ('0','1') or operator not in ('0','1') or enabled==operator=='1' or
+        approved!=enabled or (enabled=='1' and (identity_enable!='1' or profile!='1')) or
+        (operator=='1' and (profile!='0' or environ.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0'))):
+        raise ValueError('isolated GA4 customer mode required')
+    if enabled=='1' or operator=='1':
+        folder=root/'ga4-customer'
+        try:
+            exact_protected_folder(folder,(GA4_CUSTOMER_READER,))
+            if not 32<=(folder/GA4_CUSTOMER_READER).lstat().st_size<=1025:raise ValueError('GA4 customer secret size')
+        except OSError:raise ValueError('GA4 customer role file unavailable') from None
+    if operator=='1':
+        admin=(root/'db-admin-password').lstat()
+        if not stat.S_ISREG(admin.st_mode) or (admin.st_uid,admin.st_gid,stat.S_IMODE(admin.st_mode)) not in ((65534,65534,0o400),(0,65534,0o440)) or not 32<=admin.st_size<=1025:
+            raise ValueError('GA4 operator admin secret permissions')
+
 IDENTITY = ("smarton-oidc-policy.json","smarton-oidc-client-secret","smarton-oidc-cookie-key","smarton-session-view-key")
 
 def validate(environ):
@@ -88,6 +109,7 @@ def validate(environ):
         if not (p/"identity"/IDENTITY[1]).stat().st_size:
             raise ValueError("empty client secret")
     validate_profile_inputs(p,environ,enable)
+    validate_ga4_customer_inputs(p,environ,enable)
     mode=environ.get("SMARTON_PROVIDER_MODE","local_chatgpt")
     delivery=environ.get("SMARTON_DELIVERY_AUTHORIZED","0")
     if mode=="customer_api_key":
