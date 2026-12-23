@@ -51,8 +51,12 @@ def h(value):return sha256(value if isinstance(value,bytes) else value.encode())
 from full_chain_057_a02 import produce_a01_a02
 from full_chain_057_a14 import produce_a13_a14
 
-def main(*,release065=False):
-    if release065:
+def main(*,release065=False,release068=False):
+    if release068:
+        from full_chain_068_fixture import install_exact_fixture_068
+        shared=produce_a01_a02(schema_setup=install_exact_fixture_068)
+        shared["release068"]=True
+    elif release065:
         from full_chain_065_ledger import install_exact_fixture_065
         shared=produce_a01_a02(schema_setup=install_exact_fixture_065)
     else:
@@ -108,6 +112,9 @@ def gm_fixture(shared,second,accepted,store):
             for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql'):
                 c.execute((pg.ROOT/('internal/db/'+name)).read_text(),prepare=False)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
+    elif shared.get("release068"):
+        from full_chain_068_fixture import check_exact_fixture_068
+        check_exact_fixture_068(admin,expect,shared["ledger"],"before_GM")
     elif shared.get("release065"):
         from full_chain_065_ledger import check_exact_fixture_065
         check_exact_fixture_065(admin,expect,shared["ledger"],"before_GM")
@@ -390,7 +397,11 @@ def gm_fixture(shared,second,accepted,store):
     # in both independent 042 proof and strict integrated GM readiness.
     from gm_final_review_059 import run_final_review
     final_api,final_reviewer,isolated_final=run_final_review(shared,gm_key,gm_digest,private_read(gm_key,gm_digest),private_read)
-    shared['revoke_a02']()
+    if shared.get('release068'):
+        from full_chain_070_restore import combined_gate_before_revoke
+        combined_gate_before_revoke(shared,gm_key,gm_digest,final_reviewer,private_read,store)
+    else:
+        shared['revoke_a02']()
     expect('059_isolated_stale_after_A02_revoke',isolated_final('current',current=False),False)
     expect('059_actual_final_stale_after_A02_revoke',final_api.accepted_current(gm_key,gm_digest,final_reviewer),False)
     sj,sg,rid,sd=accepted['A02_market_matrix']
@@ -402,9 +413,12 @@ def gm_fixture(shared,second,accepted,store):
     expect('strict_gm_a14_not_ready_after_revocation',repo.latest(d).body['inputs']['A14_performance_report']!='READY',True)
     expect('strict_gm_revocation_never_redispatch',gm_worker.tick(),Tick.HOLD)
     expect('still_one_gm_callback',gm_calls,[gm_payload])
-    if shared.get('release065'):
+    if shared.get('release068'):
+        from full_chain_068_fixture import check_exact_fixture_068
+        check_exact_fixture_068(admin,expect,shared['ledger'],'after_revocations')
+    elif shared.get('release065'):
         from full_chain_065_ledger import check_exact_fixture_065
         check_exact_fixture_065(admin,expect,shared['ledger'],'after_revocations')
-    print(json.dumps({'actual_pg16':True,'release065_exact_fixture':shared.get('release065') is True,'passed':len(checks),'failed':0,'checks':checks,'actual_accepted_role_jobs':4,'synthetic_role_callbacks':4,'synthetic_gm_callbacks':1,'external_provider_calls':0,'gm_sealed':True,'gm_dispatched':True,'gm_six_actual_backlinks':True,'gm_final_independent_isolated':True,'strict042_revocation':True,'canonical_adopted':False}))
+    print(json.dumps({'actual_pg16':True,'release065_exact_fixture':shared.get('release065') is True,'release068_fixture_only':shared.get('release068') is True,'passed':len(checks),'failed':0,'checks':checks,'actual_accepted_role_jobs':4,'synthetic_role_callbacks':4,'synthetic_gm_callbacks':1,'external_provider_calls':0,'gm_sealed':True,'gm_dispatched':True,'gm_six_actual_backlinks':True,'gm_final_independent_isolated':True,'strict042_revocation':True,'canonical_adopted':False}))
 
 if __name__=='__main__':main()

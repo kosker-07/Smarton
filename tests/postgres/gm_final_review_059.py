@@ -26,6 +26,9 @@ def run_final_review(shared,key,parent_sha,raw,private_read):
             c.execute((pg.ROOT/'internal/db/054_gm_final_customer_status.proposal.sql').read_text(),prepare=False)
             c.execute((pg.ROOT/'internal/db/059_gm_review_source_role.proposal.sql').read_text(),prepare=False)
             expect('051_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
+    elif shared.get("release068"):
+        from full_chain_068_fixture import check_exact_fixture_068
+        check_exact_fixture_068(admin,expect,shared["ledger"],"before_independent_GM")
     else:
         from full_chain_065_ledger import check_exact_fixture_065
         check_exact_fixture_065(admin,expect,shared["ledger"],"before_independent_GM")
