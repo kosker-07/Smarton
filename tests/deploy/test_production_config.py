@@ -93,6 +93,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(c["networks"]["database"]["internal"],True)
         self.assertNotIn("ports",c["services"]["smarton-db"])
         self.assertNotIn("ports",c["services"]["customer"])
+        self.assertEqual(c["services"]["proxy"]["networks"]["edge"]["ipv4_address"],"172.29.241.2")
+        self.assertEqual(c["services"]["customer"]["networks"]["edge"]["ipv4_address"],"172.29.241.3")
         self.assertEqual(c["services"]["customer"]["secrets"],["smarton-db-ca.pem",*IDENTITY])
         self.assertIn("oidc_challenge_runtime", RUNTIME)
         self.assertIn("browser_session_runtime", RUNTIME)

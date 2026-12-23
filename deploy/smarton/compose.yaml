@@ -96,7 +96,11 @@ services:
       - ./roles.py:/deployment/roles.py:ro
       - "${SMARTON_SECRET_DIR:?absolute secret directory}/customer:/run/role-passwords:ro"
     secrets: [smarton-db-ca.pem, smarton-oidc-policy.json, smarton-oidc-client-secret, smarton-oidc-cookie-key, smarton-session-view-key]
-    networks: [edge, database]
+    networks:
+      database: {}
+      edge:
+        # Fixed: a dynamic address takes 172.29.241.2, the proxy's trusted address.
+        ipv4_address: 172.29.241.3
     depends_on:
       migrate:
         condition: service_completed_successfully

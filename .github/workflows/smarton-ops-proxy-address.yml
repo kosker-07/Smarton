@@ -1,0 +1,79 @@
+name: SMARTon Ops production proxy address
+on:
+  push:
+    branches: ['ops/fix-proxy-address-56']
+permissions: {}
+jobs:
+  proxy:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: d94e6d930276f43c5285aba39db0bd532e2129c9
+      SMARTON_SECRET_DIR: /opt/smarton-prod-ci
+      SMARTON_OIDC_ENABLE: "1"
+      SMARTON_BIND_ADDRESS: 127.0.0.1
+      SMARTON_PROXY_IMAGE: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Checkout exact commit
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
+          git diff --name-status "$BASE" HEAD
+          python3 -B -m unittest discover -s tests/deploy -v
+      - name: Disposable CI identity and certificate (never used outside this job)
+        run: |
+          set -euo pipefail
+          sudo python3 deploy/smarton/local-prepare.py "$SMARTON_SECRET_DIR"
+          sudo bash -euo pipefail <<'S'
+          cd /opt/smarton-prod-ci
+          printf 'subjectAltName=DNS:smarton.4you-tech.com\nextendedKeyUsage=serverAuth\n' > ci.ext
+          openssl x509 -req -in web.csr -CA local-ca-cert.pem -CAkey local-ca-key -CAcreateserial -days 1 -extfile ci.ext -out web-cert 2>/dev/null
+          S
+          sudo python3 - <<'PY'
+          import json, os, secrets, subprocess
+          from pathlib import Path
+          d = Path("/opt/smarton-prod-ci/identity")
+          key = subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048"],check=True,capture_output=True).stdout
+          pub = subprocess.run(["openssl","pkey","-pubout"],input=key,check=True,capture_output=True).stdout.decode()
+          b = "https://idp.invalid"
+          policy = {"issuer":b,"authorization_endpoint":b+"/authorize","token_endpoint":b+"/token","jwks_endpoint":b+"/jwks",
+                    "client_id":"ci-disposable","provider_ref":"ci-disposable","keys":{"ci-key":pub},
+                    "bindings":{"ci-only":{"tenant":"ci-only","subject":"ci-only"}},"mfa_acr":["mfa"]}
+          for name, value in (("smarton-oidc-policy.json",json.dumps(policy).encode()),("smarton-oidc-client-secret",secrets.token_hex(32).encode()),
+                              ("smarton-oidc-cookie-key",secrets.token_bytes(32)),("smarton-session-view-key",secrets.token_bytes(32))):
+              (d/name).write_bytes(value); os.chown(d/name,65534,65534); os.chmod(d/name,0o400)
+          PY
+      - name: Production compose with real proxy, before and after
+        working-directory: deploy/smarton
+        run: |
+          set -euo pipefail
+          keep=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE,SMARTON_BIND_ADDRESS
+          sudo --preserve-env=$keep python3 preflight.py
+          git show "$BASE:deploy/smarton/compose.yaml" > compose.base.yaml
+          c() { sudo --preserve-env=$keep docker compose -p smarton-ci -f "$F" "$@"; }
+          boot() { c up -d --wait smarton-db; c --profile bootstrap run --rm bootstrap; c up -d --wait customer; }
+          F=compose.base.yaml; boot
+          if c --profile release up -d proxy; then echo 'BEFORE proxy=started'; exit 1; else echo 'BEFORE proxy=address conflict reproduced'; fi
+          c --profile release down --volumes
+          F=compose.yaml; boot
+          c --profile release up -d --wait proxy
+          docker inspect -f '{{.Name}} {{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}' smarton-ci-customer-1 smarton-ci-proxy-1
+          sudo cat "$SMARTON_SECRET_DIR/local-ca-cert.pem" > /tmp/ca.pem
+          code() { curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 "https://smarton.4you-tech.com$1"; }
+          r="$(code /customer/) $(code /ready) $(code /login/status)"
+          echo "AFTER shell/ready/login_status=$r"
+          test "$r" = '200 404 200'
+          c --profile release restart; sleep 5
+          c --profile release up -d --wait proxy
+          test "$(code /customer/)" = 200
+          echo 'AFTER restart shell=200'
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          docker ps -aq | xargs -r docker rm -f
+          sudo rm -rf "$SMARTON_SECRET_DIR"
