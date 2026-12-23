@@ -43,8 +43,8 @@ test("late write outcome with switched or missing response tag is uncertain",asy
   const f=fixture();await f.session.getAccount();
   f.protect((_url,opt)=>{assert.equal(opt.headers["X-SMARTON-CSRF"],"1");
     if(mismatch==="switch")f.setTag(B);
-    return response(mismatch==="late-conflict"?409:202,{status:"QUEUED"},mismatch==="missing"||mismatch==="late-conflict"?{}:{"X-SMARTON-Session-View":mismatch==="wrong"?B:A});});
-  assert.equal((await f.client.requestStrategyDraft("same-key")).state,"UNKNOWN_EXTERNAL");
+    return response(mismatch==="late-conflict"?409:202,{status:"QUEUED"},mismatch==="missing"||mismatch==="late-conflict"?{"Cache-Control":"no-store"}:{"Cache-Control":"no-store","X-SMARTON-Session-View":mismatch==="wrong"?B:A});});
+  assert.equal((await f.client.requestStrategyDraft("same-key",A)).state,"UNKNOWN_EXTERNAL");
  }
 });
 test("malformed status is not logout confirmation or authority",async()=>{
@@ -83,4 +83,18 @@ test("sign-in only becomes available after exact verified public readiness respo
   }});
   assert.equal(await s.getAccount(),null);assert.equal(s.canSignIn,enabled);
  }
+});
+test("strategy cookie admission requires exact binding and no-store, never retries",async()=>{
+ const f=fixture();await f.session.getAccount();let writes=0;
+ f.protect((url,opt)=>{assert.equal(url,origin+"/v1/jobs");writes++;assert.equal(opt.headers["X-SMARTON-Session-View"],A);return response(202,{status:"QUEUED"},{"X-SMARTON-Session-View":A,"Cache-Control":"no-store"});});
+ assert.deepEqual(await f.client.requestStrategyDraft("opaque"),{state:"AUTH_REQUIRED"});
+ assert.deepEqual(await f.client.requestStrategyDraft("opaque",B),{state:"AUTH_REQUIRED"});
+ assert.equal(writes,0);
+ assert.deepEqual(await f.client.requestStrategyDraft("opaque",A),{state:"QUEUED"});assert.equal(writes,1);
+ f.protect(()=>{writes++;return response(409,{},{"X-SMARTON-Session-View":A,"Cache-Control":"no-store"});});
+ assert.deepEqual(await f.client.requestStrategyDraft("opaque",A),{state:"EXISTING_REQUEST"});assert.equal(writes,2);
+ f.protect(()=>{writes++;return response(403,{},{"X-SMARTON-Session-View":A,"Cache-Control":"no-store"});});
+ assert.deepEqual(await f.client.requestStrategyDraft("opaque",A),{state:"DENIED"});assert.equal(writes,3);
+ f.protect(()=>{writes++;return response(202,{status:"QUEUED"},{"X-SMARTON-Session-View":A});});
+ assert.deepEqual(await f.client.requestStrategyDraft("opaque",A),{state:"UNKNOWN_EXTERNAL"});assert.equal(writes,4);
 });

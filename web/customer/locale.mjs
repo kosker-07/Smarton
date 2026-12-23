@@ -1,6 +1,19 @@
 // Customer-facing locale contract, not demo HTML. No network or fake values.
 const copy = {
   en: {
+    "strategy.title":"Strategy draft request",
+    "strategy.scope":"Request admission to SMARTon’s strategy queue. This does not generate or publish a draft in the browser.",
+    "strategy.request":"Request strategy draft",
+    "strategy.no_retry":"One request per verified session in this tab. No automatic retry; if the outcome is uncertain, check queue status before starting a new session.",
+    "strategy.not_draft":"Queued means accepted for processing only, not generated, published or funded.",
+    "strategy.state.IDLE":"Ready to request",
+    "strategy.state.PENDING":"Submitting request",
+    "strategy.state.QUEUED":"Queued only",
+    "strategy.state.DUPLICATE":"Existing request; do not resubmit",
+    "strategy.state.UNKNOWN":"Request outcome unknown; do not resubmit",
+    "strategy.state.DENIED":"Request denied",
+    "strategy.state.UNAVAILABLE":"Request unavailable",
+
     "ga4.title":"GA4 sessions",
     "ga4.scope":"Latest approved, recorded observation. This does not make a new provider request.",
     "ga4.read":"View observation",
@@ -132,6 +145,19 @@ const copy = {
     "report.not_verified":"No verified report available", "report.confidence":"Confidence",
   },
   tr: {
+    "strategy.title":"Strateji taslağı isteği",
+    "strategy.scope":"SMARTon strateji kuyruğuna kabul isteyin. Tarayıcıda taslak üretilmez veya yayınlanmaz.",
+    "strategy.request":"Strateji taslağı iste",
+    "strategy.no_retry":"Bu sekmede doğrulanmış oturum başına bir istek. Otomatik tekrar yok; sonuç belirsizse yeni oturumdan önce kuyruk durumunu kontrol edin.",
+    "strategy.not_draft":"Kuyruğa alınmış olması sadece işlem için kabul edildiği anlamına gelir; taslak üretildiği, yayınlandığı veya harcama yapıldığı anlamına gelmez.",
+    "strategy.state.IDLE":"İsteğe hazır",
+    "strategy.state.PENDING":"İstek gönderiliyor",
+    "strategy.state.QUEUED":"Yalnızca kuyruğa alındı",
+    "strategy.state.DUPLICATE":"Mevcut istek; tekrar göndermeyin",
+    "strategy.state.UNKNOWN":"İstek sonucu belirsiz; tekrar göndermeyin",
+    "strategy.state.DENIED":"İstek reddedildi",
+    "strategy.state.UNAVAILABLE":"İstek kullanılamıyor",
+
     "ga4.title":"GA4 oturumları",
     "ga4.scope":"En son onaylanmış ve kaydedilmiş gözlem. Yeni sağlayıcı isteği yapılmaz.",
     "ga4.read":"Gözlemi görüntüle",

@@ -276,7 +276,7 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
         signal:controller.signal}),controller.signal);
       if(requireNoStore&&response.headers.get("cache-control")!=="no-store"){
         if(response.body)void response.body.cancel().catch(()=>{});
-        return result("UNVERIFIED");
+        return result(write?"UNKNOWN_EXTERNAL":"UNVERIFIED");
       }
       if(!response.ok){
         // Late auth/duplicate failures also belong to the old session.
@@ -391,9 +391,10 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     },
     // Caller must use the same key for resolving an uncertain/duplicate
     // admission. No automatic retries, key regeneration or external actions.
-    requestStrategyDraft:(requestKey)=>{
+    requestStrategyDraft:(requestKey,expectedBinding)=>{
       if(typeof requestKey!=="string"||!KEY.test(requestKey))return Promise.resolve(result("INVALID_REQUEST"));
-      return request("/v1/jobs",{method:"POST",body:JSON.stringify({kind:"strategy_draft",request_key:requestKey}),
+      if(cookie&&(typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding)))return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/jobs",{method:"POST",expectedBinding,requireNoStore:cookie,body:JSON.stringify({kind:"strategy_draft",request_key:requestKey}),
         project:(v,status)=>status===202&&exact(v,["status"])&&v.status==="QUEUED"?{state:"QUEUED"}:null});
     }
   });

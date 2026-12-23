@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {reserveAdmission,recoveryHold,clearAdmissionHold,admissionOutcome} from "../../web/customer/strategy.mjs";
+const memory=new Map(),storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+const random={getRandomValues:arr=>{arr.fill(7);return arr;}};
+assert.equal(recoveryHold(storage),"IDLE");
+const key=reserveAdmission(storage,random);assert.match(key,/^[0-9a-f]{48}$/);
+assert.deepEqual([...memory.values()],["1"]);assert.equal(recoveryHold(storage),"UNKNOWN");
+assert.equal(reserveAdmission(storage,random),null);
+assert.equal(clearAdmissionHold(storage),true);assert.equal(recoveryHold(storage),"IDLE");
+assert.equal(reserveAdmission(null,random),null);
+assert.equal(admissionOutcome({state:"QUEUED"}),"QUEUED");
+assert.equal(admissionOutcome({state:"EXISTING_REQUEST"}),"DUPLICATE");
+assert.equal(admissionOutcome({state:"DENIED"}),"DENIED");
+assert.equal(admissionOutcome({state:"UNKNOWN_EXTERNAL"}),"UNKNOWN");
+assert.equal(admissionOutcome({state:"QUEUED",draft:"fake"}),"UNKNOWN");
+console.log("PASS: 13 strategy admission hold/outcome checks");
