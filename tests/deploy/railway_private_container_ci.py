@@ -78,6 +78,7 @@ def run():
             dbimage=build('db','deploy/smarton/Dockerfile.railway-postgres');opimage=build('operator','deploy/smarton/Dockerfile.railway-operator');appimage=build('app','Dockerfile.railway-closed-db')
             progress('internal_network_begin');docker('network','create','--internal','--subnet',CIDR,NET);created_net=True
             docker('volume','create',volume);created_volume=True
+            transient('railway-volume-fixture','--network','none','-v',volume+':/var/lib/postgresql/data','--entrypoint','/bin/sh',dbimage,'-c','mkdir -m 0700 /var/lib/postgresql/data/lost+found',timeout=20)
             progress('pg_start_begin');owned.append(DB);docker('run','-d','--name',DB,'--network',NET,'--network-alias',DBHOST,'--network-alias',BADHOST,'--env-file',str(td/'db.env'),'-v',volume+':/var/lib/postgresql/data',dbimage)
             wait_probe(DB,['pg_isready','-h','127.0.0.1','-p','5432','-U','smarton_admin','-d','smarton'])
             # Do not wait on a bootstrap temporary Unix-only server. TCP and final proc environment required.
@@ -85,6 +86,7 @@ def run():
                 r=docker('exec','--user','postgres',DB,'sh','-c',"test \"$(cat /proc/1/comm)\" = postgres && awk 'BEGIN{RS=\"\\0\";bad=0;n=0} {p=index($0,\"=\"); if(p>1){n++;k=substr($0,1,p-1);if(k==\"POSTGRES_PASSWORD\"||k==\"POSTGRES_PASSWORD_FILE\"||k==\"PGPASSWORD\"||k~/^SMARTON_RAILWAY_DB_/)bad=1}} END{if(bad||n<1)exit 1}' /proc/1/environ")
                 assert r.returncode==0
             assert_db_final();progress('pg16_final_secret_names_absent')
+            docker('exec',DB,'sh','-c','test -d /var/lib/postgresql/data/lost+found && test -f /var/lib/postgresql/data/pgdata/PG_VERSION');progress('railway_mount_subdirectory_preserved')
             # One-shot only. Never restart/replay bootstrap in service operation.
             progress('bootstrap_begin');transient('bootstrap','--network',NET,'--env-file',str(td/'bootstrap.env'),opimage,'bootstrap',timeout=120);progress('canonical_bootstrap_ok')
             progress('canonical_migrate_begin');transient('migrate','--network',NET,'--env-file',str(td/'migrate.env'),opimage,'migrate',timeout=180);progress('canonical_migration_ok')

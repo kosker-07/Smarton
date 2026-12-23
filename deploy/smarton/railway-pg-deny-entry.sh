@@ -40,7 +40,7 @@ unset item name seen
 [ "$required_names" -eq 8 ] || fail
 # Defense in depth for security-relevant names even in unusual shell environments.
 [ "${POSTGRES_PASSWORD+x}" != x ] && [ "${POSTGRES_PASSWORD_FILE+x}" != x ] && [ "${POSTGRES_HOST_AUTH_METHOD+x}" != x ] && [ "${POSTGRES_INITDB_WALDIR+x}" != x ] && [ "${PGPORT+x}" != x ] && [ "${PGOPTIONS+x}" != x ] || fail
-[ "${PGDATA:-/var/lib/postgresql/data}" = '/var/lib/postgresql/data' ] || fail
+case "${PGDATA:-/var/lib/postgresql/data}" in /var/lib/postgresql/data|/var/lib/postgresql/data/pgdata) ;; *) fail ;; esac
 [ "${PG_MAJOR:-16}" = 16 ] || fail
 [ "${PG_VERSION:-16.16}" = 16.16 ] || fail
 [ "${PG_SHA256+x}" != x ] || printf "%s\n" "$PG_SHA256" | grep -Eq "^[a-f0-9]{64}$" || fail
@@ -111,6 +111,15 @@ chmod 0711 /run/secrets; chmod 0400 /run/secrets/db-admin-password
 chmod 0444 /deployment/pg_hba.conf
 unset pw cert key hba hba_sha
 export POSTGRES_USER=smarton_admin POSTGRES_DB=smarton POSTGRES_PASSWORD_FILE=/run/secrets/db-admin-password
-export POSTGRES_INITDB_ARGS='--auth-host=scram-sha-256' PGDATA=/var/lib/postgresql/data
+# Railway volume filesystem may contain lost+found. Never remove existing
+# contents or initialize directly on the mount; require the exact safe subdir.
+[ -d /var/lib/postgresql/data ] && [ ! -L /var/lib/postgresql/data ] || fail
+[ ! -L /var/lib/postgresql/data/pgdata ] || fail
+if [ -e /var/lib/postgresql/data/pgdata ]; then
+    [ -d /var/lib/postgresql/data/pgdata ] || fail
+else
+    install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/data/pgdata
+fi
+export POSTGRES_INITDB_ARGS='--auth-host=scram-sha-256' PGDATA=/var/lib/postgresql/data/pgdata
 export PATH=/deployment/bin:"$PATH"
 exec /bin/sh /deployment/pg-entry.sh

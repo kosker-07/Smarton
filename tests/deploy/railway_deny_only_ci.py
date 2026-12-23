@@ -18,11 +18,13 @@ def main():
             image=build('deny-db','deploy/smarton/Dockerfile.railway-pg-deny')
             docker('network','create','--internal','--subnet',CIDR,NET);net=True
             docker('volume','create',vol);volume=True
+            transient('railway-volume-fixture','--network','none','-v',vol+':/var/lib/postgresql/data','--entrypoint','/bin/sh',image,'-c','mkdir -m 0700 /var/lib/postgresql/data/lost+found',timeout=20)
             owned.append(DB);docker('run','-d','--name',DB,'--network',NET,'--network-alias',DBHOST,'--env-file',str(td/'db.env'),'-v',vol+':/var/lib/postgresql/data',image)
             wait_probe(DB,['pg_isready','-h','127.0.0.1','-p','5432','-U','smarton_admin','-d','smarton'])
             for attempt in range(2):
                 actual=docker('exec','--user','postgres',DB,'psql','-XAt','-U','smarton_admin','-d','smarton','-c',"SELECT current_setting('server_version_num'),current_user,inet_client_addr() IS NULL").stdout.strip()
                 assert actual=='160016|smarton_admin|t'
+                docker('exec',DB,'sh','-c','test -d /var/lib/postgresql/data/lost+found && test -f /var/lib/postgresql/data/pgdata/PG_VERSION')
                 r=transient('deny-tls-'+str(attempt),'--network',NET,'--env-file',str(td/'client.env'),'--mount','type=bind,src='+str(ca)+',dst=/fixture-ca.pem,readonly','--entrypoint','/usr/local/bin/psql',image,'-h',DBHOST,'-U','smarton_admin','-d','smarton','-XAt','-c','SELECT 1',allow_fail=True,timeout=20)
                 assert r.returncode!=0 and 'pg_hba.conf rejects connection' in r.stderr and 'SSL certificate' not in r.stderr
                 r=transient('deny-clear-'+str(attempt),'--network',NET,'--env-file',str(td/'client.env'),'-e','PGSSLMODE=disable','--entrypoint','/usr/local/bin/psql',image,'-h',DBHOST,'-U','smarton_admin','-d','smarton','-XAt','-c','SELECT 1',allow_fail=True,timeout=20)
