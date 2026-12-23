@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -30,8 +30,10 @@ jobs:
         run: |
           set -euo pipefail
           cd ../..
-          python -m pip install --disable-pip-version-check PyYAML==6.0.2
-          python -m unittest discover -s tests/deploy -v
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/smarton-package-tests"
+          "$RUNNER_TEMP/smarton-package-tests/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/smarton-package-tests/bin/python" -m pip install --disable-pip-version-check PyYAML==6.0.2
+          "$RUNNER_TEMP/smarton-package-tests/bin/python" -m unittest discover -s tests/deploy -v
           cd deploy/smarton
           umask 077
           mkdir -p "$SMARTON_SECRET_DIR"/{bootstrap,migrate,customer,identity}

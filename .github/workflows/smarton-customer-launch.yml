@@ -76,7 +76,10 @@ jobs:
           assert request("/v1/snapshots/example/versions/1")[0]==503
           print(json.dumps({"health":200,"ready_without_identity":503,"shell":200,"restricted":True,"no_public_session":True}))
           PY
-          docker exec smarton-launch-fixture dpkg-query -W -f='${Package}\t${Version}\n'
+          docker exec smarton-launch-fixture /sbin/apk info -v | tee "$RUNNER_TEMP/smarton-launch-apk.txt"
+          for pkg in busybox-1.38.0-r13 busybox-binsh-1.38.0-r13 ssl_client-1.38.0-r13 sqlite-libs-3.54.1-r1; do
+            grep -Fx -- "$pkg" "$RUNNER_TEMP/smarton-launch-apk.txt"
+          done
           docker rm -f smarton-launch-fixture >/dev/null
           if docker run --rm --network none smarton-launch:fixture; then
             echo 'missing config unexpectedly accepted' >&2; exit 1

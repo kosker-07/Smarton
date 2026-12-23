@@ -64,5 +64,6 @@
 !internal/runtime/a02_a14_review.py
 
 !internal/runtime/gm_final_review.py
+!internal/runtime/gm_review_skill_loader.py
 
 !internal/runtime/play_country_repository.py

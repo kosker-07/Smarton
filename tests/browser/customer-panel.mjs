@@ -7,7 +7,10 @@ import {once} from "node:events";
 import {join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 const root=resolve("web/customer"), types={".html":"text/html",".mjs":"text/javascript",".css":"text/css"};
-const allowed=new Set(["index.html","panel.css","panel.mjs","main.mjs","locale.mjs","api.mjs"]);
+// Keep the fixture static allowlist aligned with the exact runtime STATIC_ASSETS.
+const allowed=new Set(["index.html","panel.css","panel.mjs","main.mjs","locale.mjs","api.mjs",
+ "strategy.mjs","gm-final-status.mjs","gm-customer-draft.mjs","gm-readiness.mjs",
+ "a13.mjs","ga4.mjs","ga4-extended.mjs","profile.mjs"]);
 const tlsDir=mkdtempSync(join(tmpdir(),"smarton-customer-tls-"));
 execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-keyout",join(tlsDir,"key.pem"),"-out",join(tlsDir,"cert.pem"),"-days","1","-subj","/CN=127.0.0.1"],{stdio:"ignore"});
 const fixtureToken="t".repeat(43),fixtureCookie="__Host-smarton-session="+fixtureToken;
@@ -474,3 +477,4 @@ try{
  check(outside.length===0,"no outside network");
  console.log(JSON.stringify({checks,failed:0,externalRequests:outside.length,screenshots:6}));
 }finally{try{await send("Browser.close")}catch{}chrome.kill();await closed.catch(()=>{});server.close();rmSync(profile,{recursive:true,force:true});rmSync(tlsDir,{recursive:true,force:true});}
+
