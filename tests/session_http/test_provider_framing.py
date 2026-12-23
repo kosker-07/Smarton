@@ -86,7 +86,13 @@ class FramingTests(unittest.TestCase):
                 if not good:resp.read.assert_not_called()
             finally:a.close();b.close()
     def test_actual_oidc_transport_rejects_ambiguous_or_truncated_json(self):
-        from internal.runtime.public_oidc import PinnedTokenExchange
+        from internal.runtime.public_oidc import PinnedTokenExchange,ProviderPolicy
+        from internal.auth.oidc_identity import SubjectBinding
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        issuer='https://provider.invalid'
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048).public_key()
+        policy=ProviderPolicy(issuer,issuer+'/authorize',issuer+'/token',issuer+'/jwks','test','test',
+                              {'key':key},{'external':SubjectBinding('tenant','subject')},frozenset({'mfa'}))
         body=b'{"id_token":"synthetic-id"}'
         request=SimpleNamespace(provider_ref='test',code='synthetic',redirect_uri='https://local.invalid/oidc/callback',pkce_verifier='test')
         for headers,wire,good,read_expected in [(JSON+[(b'Content-Length',str(len(body)).encode())],body,True,True),
@@ -94,9 +100,9 @@ class FramingTests(unittest.TestCase):
             (JSON+[(b'Transfer-Encoding',b'chunked')],format(len(body),"x").encode()+b"\r\n"+body+b"\r\n0\r\n\r\n",True,True),
             (JSON+[(b'Content-Length',str(len(body)).encode()),(b'Content-Length',b'1')],body,False,False),
             (JSON+[(b'Content-Length',str(len(body)).encode()),(b'Transfer-Encoding',b'chunked')],body,False,False)]:
-            exchange=object.__new__(PinnedTokenExchange)
-            exchange._endpoint='https://provider.invalid/token';exchange._client_id='test'
-            exchange._provider='test';exchange._secret='synthetic';exchange._opener=Mock()
+            exchange=PinnedTokenExchange(policy,client_secret='synthetic')
+            self.assertIsNone(exchange._private_route)
+            exchange._opener=Mock()
             response=parsed(headers,wire)
             response.geturl=lambda:exchange._endpoint
             response.read1=Mock(wraps=response.read1)
