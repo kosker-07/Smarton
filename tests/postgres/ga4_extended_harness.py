@@ -49,7 +49,9 @@ def main():
     a,b=map(_digest,(authority.issue(VerifiedIdentity('Lale','Okur',True)),authority.issue(VerifiedIdentity('Çam','Okur',True))))
     def read(k,d=a):
         with db('ga4_report_reader') as c:return c.execute('SELECT * FROM snapshot_v1.read_customer_ga4_report(%s,%s)',(d,k)).fetchone()
-    expect('empty_unavailable',read('overview'),(404,{}))
+    empty=read('overview')
+    if empty!=(404,{}):raise AssertionError('empty_unavailable_status_'+str(empty[0] if empty else 'no_row'))
+    expect('empty_unavailable',empty,(404,{}))
     tenant='Lale';subject='Okur';now=int(time.time());ctx=Context(tenant,subject,True)
     def binding(g=1,bg=1):
         bnd=Binding(MarketingBinding(tenant,GOOGLE,'acct','111','com.fixture.app',None,'222','333','Android','1:111:android:af1200','UTC','EUR',bg,g),subject,'fixture')

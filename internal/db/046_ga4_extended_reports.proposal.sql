@@ -130,14 +130,20 @@ CREATE FUNCTION snapshot_v1.ga4_ext_append(t text,s text,a text,k text,ag bigint
  IF NOT FOUND THEN RETURN NULL; END IF;RETURN receipt;END;$f$;
 CREATE FUNCTION snapshot_v1.read_customer_ga4_report(d bytea,k text)
  RETURNS TABLE(status integer,body jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
- DECLARE ss snapshot_v1.customer_session%ROWTYPE;a text;n integer;r snapshot_v1.ga4_report_approval%ROWTYPE;x snapshot_v1.ga4_report_receipt%ROWTYPE;
+ DECLARE ss snapshot_v1.customer_session%ROWTYPE;mm snapshot_v1.membership%ROWTYPE;a text;n integer;r snapshot_v1.ga4_report_approval%ROWTYPE;x snapshot_v1.ga4_report_receipt%ROWTYPE;
  BEGIN
  IF session_user<>'ga4_report_reader' OR octet_length(d) IS DISTINCT FROM 32 OR NOT snapshot_v1.recovery_is_open() THEN RETURN QUERY SELECT 401,'{}'::jsonb;RETURN;END IF;
  IF k IS NULL OR k NOT IN ('overview','channels','daily') THEN RETURN QUERY SELECT 404,'{}'::jsonb;RETURN;END IF;
  PERFORM set_config('smarton.ga4_ext_session',encode(d,'hex'),true);PERFORM set_config('smarton.tenant','',true);PERFORM set_config('smarton.ga4_ext_subject','',true);
- SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=d FOR SHARE;
+ -- The existing restrictive session_revoke_guard requires tenant scope even for FOR SHARE.
+ -- First derive scope by exact digest read, then acquire the same current session row lock.
+ SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=d;
  IF NOT FOUND OR ss.revoked_at IS NOT NULL OR NOT ss.mfa OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 401,'{}'::jsonb;RETURN;END IF;
  PERFORM set_config('smarton.tenant',ss.tenant_id,true);PERFORM set_config('smarton.ga4_ext_subject',ss.subject,true);
+ SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=d FOR SHARE;
+ IF NOT FOUND OR ss.revoked_at IS NOT NULL OR NOT ss.mfa OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 401,'{}'::jsonb;RETURN;END IF;
+ SELECT * INTO mm FROM snapshot_v1.membership WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR SHARE;
+ IF NOT FOUND OR NOT mm.active OR mm.member_role<>'viewer' THEN RETURN QUERY SELECT 401,'{}'::jsonb;RETURN;END IF;
  SELECT count(*),min(z.account) INTO n,a FROM(SELECT DISTINCT account FROM snapshot_v1.connector_grant WHERE tenant_id=ss.tenant_id AND subject=ss.subject AND source='ga4_firebase' LIMIT 2) z;
  IF n<>1 THEN RETURN QUERY SELECT 404,'{}'::jsonb;RETURN;END IF;
  SELECT * INTO r FROM snapshot_v1.ga4_ext_current(ss.tenant_id,ss.subject,a,k);
