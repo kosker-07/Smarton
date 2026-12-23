@@ -8,9 +8,9 @@ import json,re,os
 from dataclasses import dataclass
 
 HEX=re.compile(r'[a-f0-9]{64}',re.ASCII)
-SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql)',re.ASCII)
+SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql)',re.ASCII)
 ROLE=re.compile(r'[a-z][a-z0-9_]{1,62}',re.ASCII)
-SIG=re.compile(r'(?:snapshot_v1|profile_v1)\.[a-z0-9_]+\([a-z0-9_, ]*\)',re.ASCII)
+SIG=re.compile(r'(?:snapshot_v1|profile_v1)\.[a-z0-9_]+\((?:[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?(?:, ?[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?)*)?\)',re.ASCII)
 class ReleaseBlocked(ValueError):pass
 
 def need(value,reason):

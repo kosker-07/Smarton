@@ -32,9 +32,11 @@ _ASSETS={
     "/customer/panel.css":("panel.css","text/css; charset=utf-8"),
     "/customer/main.mjs":("main.mjs","text/javascript; charset=utf-8"),
     "/customer/api.mjs":("api.mjs","text/javascript; charset=utf-8"),
+    "/customer/gm-readiness.mjs":("gm-readiness.mjs","text/javascript; charset=utf-8"),
     "/customer/a13.mjs":("a13.mjs","text/javascript; charset=utf-8"),
     "/customer/strategy.mjs":("strategy.mjs","text/javascript; charset=utf-8"),
     "/customer/ga4.mjs":("ga4.mjs","text/javascript; charset=utf-8"),
+    "/customer/ga4-extended.mjs":("ga4-extended.mjs","text/javascript; charset=utf-8"),
     "/customer/profile.mjs":("profile.mjs","text/javascript; charset=utf-8"),
     "/customer/panel.mjs":("panel.mjs","text/javascript; charset=utf-8"),
     "/customer/locale.mjs":("locale.mjs","text/javascript; charset=utf-8"),
@@ -140,13 +142,15 @@ def _sessions_ready(factories):
 
 from .profile_repository import ProfileRepository
 from .ga4_customer_repository import CustomerGA4Repository
+from .ga4_extended_customer_repository import CustomerGA4ExtendedRepository
 from .a13_customer_repository import CustomerA13ProjectionReader
+from .gm_readiness_repository import GMReadinessRepository
 
 
 class CustomerRuntime:
     """WSGI callable; session management methods are trusted server-only APIs."""
     def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
-                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None,profile_repository=None,ga4_customer_repository=None,a13_customer_repository=None):
+                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None,profile_repository=None,ga4_customer_repository=None,a13_customer_repository=None,gm_readiness_repository=None,ga4_extended_repository=None):
         if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
                 for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
                 or not 1<=len(expected_database)<=63 or "\x00" in expected_database
@@ -157,7 +161,9 @@ class CustomerRuntime:
                 or (vault_admin is not None and type(vault_admin) is not VaultAdminRepository)
                 or (profile_repository is not None and type(profile_repository) is not ProfileRepository)
                 or (ga4_customer_repository is not None and type(ga4_customer_repository) is not CustomerGA4Repository)
-                or (a13_customer_repository is not None and type(a13_customer_repository) is not CustomerA13ProjectionReader)):
+                or (a13_customer_repository is not None and type(a13_customer_repository) is not CustomerA13ProjectionReader)
+                or (gm_readiness_repository is not None and type(gm_readiness_repository) is not GMReadinessRepository)
+                or (ga4_extended_repository is not None and type(ga4_extended_repository) is not CustomerGA4ExtendedRepository)):
             raise ValueError("runtime configuration")
         origin=urlsplit(allowed_origin)
         if origin.scheme!="https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
@@ -168,6 +174,8 @@ class CustomerRuntime:
         self._profile=profile_repository
         self._ga4_customer=ga4_customer_repository
         self._a13_customer=a13_customer_repository
+        self._gm_readiness=gm_readiness_repository
+        self._ga4_extended=ga4_extended_repository
         guarded={name:_guard(getattr(factories,name),name,expected_database) for name in ConnectionFactories.__dataclass_fields__}
         self._authority=PostgresSessionAuthority(guarded["session_resolver"],guarded["session_issuer"],
                                                 guarded["session_revoker"],expected_database=expected_database)
@@ -183,7 +191,9 @@ class CustomerRuntime:
                     and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready() and self._broker.ready()
                     and (self._profile is None or self._profile.ready())
                     and (self._ga4_customer is None or self._ga4_customer.ready())
-                    and (self._a13_customer is None or self._a13_customer.ready()))
+                    and (self._a13_customer is None or self._a13_customer.ready())
+                    and (self._gm_readiness is None or self._gm_readiness.ready())
+                    and (self._ga4_extended is None or self._ga4_extended.ready()))
         self._boundary=HttpBoundary(Service.from_reader(reader,submit=queue.submit,queue_ready=all_ready,job_status=queue.status,
                                     budget_report=budget_adapter.read if budget_adapter is not None else None,
                                     vault_admin=vault_admin.handle if vault_admin is not None else None),

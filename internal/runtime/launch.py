@@ -13,7 +13,9 @@ import re
 from .customer import ConnectionFactories, CustomerRuntime, _SECURITY
 from .profile_repository import ProfileRepository
 from .ga4_customer_repository import CustomerGA4Repository
+from .ga4_extended_customer_repository import CustomerGA4ExtendedRepository
 from .a13_customer_repository import CustomerA13ProjectionReader
+from .gm_readiness_repository import GMReadinessRepository
 from .public_oidc import GenerationOIDC,load_provider_files
 from internal.auth.browser_generation import BrowserGenerations
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
@@ -43,6 +45,8 @@ class RuntimeConfiguration:
     profile_enabled: bool=False
     ga4_customer_enabled: bool=False
     a13_customer_enabled: bool=False
+    gm_readiness_enabled: bool=False
+    ga4_extended_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -86,6 +90,22 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("A13 customer configuration")
         if a13_customer=="1":roles=(*roles,"a13_customer_reader")
         elif _PREFIX+"A13_CUSTOMER_READER" in environ:raise ValueError("unexpected A13 customer connection")
+        gm_readiness=environ.get("SMARTON_GM_READINESS_ENABLE","0")
+        if (gm_readiness not in ("0","1") or
+            (gm_readiness=="1" and (enabled!="1" or a13_customer!="1" or environ.get("SMARTON_GM_READINESS_READ_AUTHORIZED")!="1")) or
+            (gm_readiness=="0" and environ.get("SMARTON_GM_READINESS_READ_AUTHORIZED","0")!="0") or
+            environ.get("SMARTON_GM_READINESS_OPERATOR_ENABLE","0")!="0" or
+            any(_PREFIX+role in environ for role in ("GM_EVIDENCE_APPROVER","GM_READINESS_OWNER","GM_GENERATION_WRITER"))):
+            raise ValueError("GM readiness configuration")
+        if gm_readiness=="1":roles=(*roles,"gm_readiness_reader")
+        elif _PREFIX+"GM_READINESS_READER" in environ:raise ValueError("unexpected GM readiness connection")
+        ga4_extended=environ.get("SMARTON_GA4_EXTENDED_ENABLE","0")
+        if (ga4_extended not in ("0","1") or
+            (ga4_extended=="1" and (enabled!="1" or ga4_customer!="1" or environ.get("SMARTON_GA4_EXTENDED_READ_AUTHORIZED")!="1")) or
+            (ga4_extended=="0" and environ.get("SMARTON_GA4_EXTENDED_READ_AUTHORIZED","0")!="0") or
+            any(_PREFIX+role in environ for role in ("GA4_REPORT_APPROVER","GA4_REPORT_WRITER"))):raise ValueError("GA4 extended configuration")
+        if ga4_extended=="1":roles=(*roles,"ga4_report_reader")
+        elif _PREFIX+"GA4_REPORT_READER" in environ:raise ValueError("unexpected GA4 report connection")
         configs = {}
         for role in roles:
             dsn = environ[_PREFIX + role.upper()]
@@ -109,7 +129,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -162,10 +182,12 @@ def create_application():
             vault_admin=VaultAdminRepository(factory("vault_writer"),VaultCipher(load_master_key,vc.encryption_key_version),
                 expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
         ga4_customer_repository=CustomerGA4Repository(factory("ga4_customer_reader"),expected_database=config.database) if config.ga4_customer_enabled else None
+        ga4_extended_repository=CustomerGA4ExtendedRepository(factory("ga4_report_reader"),expected_database=config.database) if config.ga4_extended_enabled else None
+        gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
         a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
         profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
         runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository)
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository)
         return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
             cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 
