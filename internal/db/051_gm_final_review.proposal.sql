@@ -754,7 +754,7 @@ CREATE FUNCTION snapshot_v1.gm_final_accepted_current(t text,s text,j text,g big
  BEGIN
  IF session_user<>'gm_final_review_writer' OR t IS NULL OR s IS NULL OR reviewer IS NULL THEN RETURN false; END IF;
  PERFORM set_config('smarton.tenant',t,true);PERFORM set_config('smarton.gm_subject',s,true);PERFORM set_config('smarton.review_subject',s,true);
- RETURN EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=s AND x.request_key=j AND x.state='ACCEPTED' AND x.reviewer=reviewer AND x.generation=g AND x.draft_sha256=digest_value)
+ RETURN EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=s AND x.request_key=j AND x.state='ACCEPTED' AND x.reviewer=$6 AND x.generation=g AND x.draft_sha256=digest_value)
  AND snapshot_v1.gm_final_receipts_current(t,s,j,g,digest_value,reviewer);
  END;$fn$;
 REVOKE ALL ON FUNCTION snapshot_v1.gm_final_accepted_current(text,text,text,bigint,text,text) FROM PUBLIC;
