@@ -1,0 +1,6 @@
+**
+!deploy/
+!deploy/smarton/
+!deploy/smarton/Dockerfile.railway-postgres-mtls
+!deploy/smarton/railway-pg-mtls-entry.sh
+!deploy/smarton/railway-postgres-final.sh

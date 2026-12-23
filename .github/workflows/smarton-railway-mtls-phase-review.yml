@@ -1,0 +1,27 @@
+name: SMARTon actual mTLS private PostgreSQL phase lifecycle
+on:
+  push:
+    branches: ['ops/roky-railway-mtls-private-084']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-phase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SMARTON_RAILWAY_CONTAINER_FIXTURE: 'yes'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact disposable PG and operator and app images
+        run: |
+          set -euo pipefail
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -f deploy/smarton/Dockerfile.railway-postgres-mtls -t smarton-mtls-db-test .
+          docker build -f deploy/smarton/Dockerfile.railway-mtls-operator -t smarton-mtls-operator-test .
+          docker build -f Dockerfile.railway-mtls-closed-db -t smarton-mtls-app-test .
+          docker build -f deploy/smarton/Dockerfile.railway-pg-deny -t smarton-prior-deny-test .
+      - name: Actual deny adoption, canonical role creation/migrations, mTLS and real closed app
+        run: PYTHONPATH=. python3 tests/deploy/railway_mtls_phase_ci.py . smarton-mtls-db-test smarton-mtls-operator-test smarton-mtls-app-test smarton-prior-deny-test
