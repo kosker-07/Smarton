@@ -300,5 +300,8 @@ def main():
         expect("distinct_tenants_two_intents_plus_replay_and_quarantine",c.execute("SELECT count(*) FROM snapshot_v1.media_intent").fetchone(),(4,))
         expect("two_unique_provider_receipt_identities",c.execute("SELECT count(*) FROM snapshot_v1.media_intent WHERE request_id IS NOT NULL").fetchone(),(2,))
         expect("no_gpt_spend",c.execute("SELECT count(*) FROM snapshot_v1.production_dispatch").fetchone(),(0,))
+    if len(checks)!=230:raise AssertionError("reviewed_base_count")
+    from cr18_media_vault_pg_checks import run_vault_overlay_checks
+    run_vault_overlay_checks(pg,admin,tls,expect,ca,ledger)
     print(json.dumps({"actualPg16":True,"actualVerifiedTls":True,"passed":len(checks),"failed":0,"checks":checks,"externalProviderCalls":0,"canonicalAdopted":False}))
 if __name__=="__main__":main()
