@@ -1,0 +1,13 @@
+# Separate owner-local operator; never included in customer image.
+FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 sqlite-libs=3.54.1-r1
+COPY deploy/smarton/requirements.migrate.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+    && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip
+WORKDIR /app
+COPY internal/db/ /app/internal/db/
+COPY deploy/smarton/entry.py deploy/smarton/roles.py deploy/smarton/local-operator-074.py deploy/smarton/local-bootstrap-075.py deploy/smarton/local-entry-075.py deploy/smarton/role-release-069.review.json /app/deploy/smarton/
+COPY tests/postgres/role-release-069-final-prosrc.review.json /app/tests/postgres/
+ENV PYTHONNOUSERSITE=1 PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1
+USER 0:0
+ENTRYPOINT ["/usr/local/bin/python3","/app/deploy/smarton/local-entry-075.py"]

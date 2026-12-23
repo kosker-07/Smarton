@@ -1,0 +1,132 @@
+name: smarton-owner-local-075
+x-local: &local
+  SMARTON_LOCAL_074_ENABLE: "1"
+  SMARTON_RUNTIME_PROFILE: local
+  SMARTON_PROVIDER_MODE: local_chatgpt
+  SMARTON_DELIVERY_AUTHORIZED: "0"
+  SMARTON_GA4_ENABLE: "0"
+services:
+  smarton-owner-local-074-db:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
+    entrypoint: ["/bin/sh", "/deployment/pg-entry.sh"]
+    environment:
+      POSTGRES_USER: smarton_local_074_admin
+      POSTGRES_DB: smarton_owner_local_074
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-admin-password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - local-db-data:/var/lib/postgresql/data
+      - ./pg-entry.sh:/deployment/pg-entry.sh:ro
+      - ./pg_hba.owner-local-075.conf:/deployment/pg_hba.conf:ro
+      - "${SMARTON_LOCAL_075_ROOT:?private absolute root required}/db:/run/secrets:ro"
+    tmpfs: ["/run/pg-tls"]
+    networks: [database]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","smarton_local_074_admin","-d","smarton_owner_local_074"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: "no"
+  operator:
+    profiles: [operator]
+    build:
+      context: ../..
+      dockerfile: deploy/smarton/Dockerfile.owner-local-075
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment: *local
+    networks: [database]
+    volumes:
+      - "${SMARTON_LOCAL_075_ROOT:?}/operator:/run/local-074-operator:ro"
+      - "${SMARTON_LOCAL_075_ROOT:?}/operator-ca:/run/secrets:ro"
+    depends_on:
+      smarton-owner-local-074-db:
+        condition: service_healthy
+    restart: "no"
+  customer:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.customer
+    entrypoint: ["/usr/bin/python3","/deployment/entry-local-074.py","customer"]
+    environment:
+      <<: *local
+      PYTHONPATH: /app
+      SMARTON_OIDC_ENABLE: "1"
+      SMARTON_PROFILE_ENABLE: "1"
+      SMARTON_GA4_CUSTOMER_ENABLE: "1"
+      SMARTON_GA4_CUSTOMER_READ_AUTHORIZED: "1"
+      SMARTON_A13_CUSTOMER_ENABLE: "1"
+      SMARTON_A13_CUSTOMER_READ_AUTHORIZED: "1"
+      SMARTON_A13_SOURCE_ENABLE: "1"
+      SMARTON_GM_READINESS_ENABLE: "1"
+      SMARTON_GM_READINESS_READ_AUTHORIZED: "1"
+      SMARTON_GA4_EXTENDED_ENABLE: "1"
+      SMARTON_GA4_EXTENDED_READ_AUTHORIZED: "1"
+      SMARTON_GM_FINAL_STATUS_ENABLE: "1"
+      SMARTON_GM_FINAL_STATUS_READ_AUTHORIZED: "1"
+      SMARTON_GM_CUSTOMER_DRAFT_ENABLE: "1"
+      SMARTON_GM_CUSTOMER_DRAFT_READ_AUTHORIZED: "1"
+      SMARTON_PLAY_COUNTRY_STATUS_ENABLE: "1"
+      SMARTON_PLAY_COUNTRY_STATUS_READ_AUTHORIZED: "1"
+      SMARTON_APPLE_CUSTOMER_ENABLE: "1"
+      SMARTON_APPLE_CUSTOMER_READ_AUTHORIZED: "1"
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./entry.py:/deployment/entry.py:ro
+      - ./roles.py:/deployment/roles.py:ro
+      - ./local_reader_074.py:/deployment/local_reader_074.py:ro
+      - ./entry-local-074.py:/deployment/entry-local-074.py:ro
+      - "${SMARTON_LOCAL_075_ROOT:?}/customer/runtime:/run/role-passwords:ro"
+      - "${SMARTON_LOCAL_075_ROOT:?}/customer/secrets:/run/secrets:ro"
+    networks:
+      database: {}
+      edge:
+        ipv4_address: 172.29.241.3
+    depends_on:
+      smarton-owner-local-074-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","/usr/bin/python3","-c","import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=5).status == 200"]
+      interval: 5s
+      timeout: 8s
+      retries: 16
+    restart: "no"
+  proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile.proxy
+      args:
+        SMARTON_PROXY_IMAGE: "${SMARTON_PROXY_IMAGE:?pinned nginx image required}"
+    profiles: [release]
+    networks:
+      edge:
+        ipv4_address: 172.29.241.2
+    ports: ["127.0.0.1:443:8443"]
+    volumes:
+      - ./nginx.local.conf:/etc/nginx/nginx.conf:ro
+      - "${SMARTON_LOCAL_075_ROOT:?}/web:/run/secrets:ro"
+    depends_on:
+      customer:
+        condition: service_healthy
+    restart: "no"
+networks:
+  edge:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.241.0/29
+  database:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.74.0/24
+volumes:
+  local-db-data:
