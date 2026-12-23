@@ -1,0 +1,62 @@
+name: SMARTon Ops closed local profile
+on:
+  push:
+    branches: ['ops/closed-local-56']
+permissions: {}
+jobs:
+  closed:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE: d94e6d930276f43c5285aba39db0bd532e2129c9
+      SMARTON_SECRET_DIR: /opt/smarton-closed-ci
+      SMARTON_CLOSED_DB_CIDR: 10.213.77.0/24
+    steps:
+      - name: Checkout exact candidate and prove additions only
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
+          git diff --name-status "$BASE" HEAD
+          test -z "$(git diff --name-only --diff-filter=a "$BASE" HEAD)"
+      - name: Deployment regressions
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml'
+          python3 -B -m unittest discover -s tests/deploy -v
+      - name: Prepare, reject bad input, start, verify and persist
+        run: |
+          set -euo pipefail
+          run() { sudo SMARTON_SECRET_DIR="$SMARTON_SECRET_DIR" SMARTON_CLOSED_DB_CIDR="${CIDR:-$SMARTON_CLOSED_DB_CIDR}" deploy/smarton/local-closed.sh "$@"; }
+          docker compose version
+          run prepare
+          if run prepare; then echo 'secrets overwritten'; exit 1; fi
+          docker network create --subnet 10.213.0.0/16 smarton-ci-foreign >/dev/null
+          before="$(docker network inspect -f '{{.Id}}' smarton-ci-foreign)"
+          if run init; then echo 'overlap accepted'; exit 1; fi
+          test "$(docker network inspect -f '{{.Id}}' smarton-ci-foreign)" = "$before"
+          docker network rm smarton-ci-foreign >/dev/null
+          if CIDR=10.213.78.0/24 run init; then echo 'mismatched CIDR accepted'; exit 1; fi
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=smarton-closed)"
+          run init
+          run check | tee /tmp/first
+          if run init; then echo 'second bootstrap accepted'; exit 1; fi
+          run stop
+          run start
+          run check | tee /tmp/second
+          diff /tmp/first /tmp/second
+          test "$(docker inspect -f '{{len .NetworkSettings.Networks}}' smarton-closed-customer-1)" = 1
+          test -z "$(docker ps -a --format '{{.Names}}' | grep -i proxy || true)"
+          echo 'persistence verified across stop/start'
+      - name: Diagnose
+        if: failure()
+        run: docker ps -a; docker logs smarton-closed-customer-1 2>&1 | tail -30 || true
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          docker ps -aq --filter label=com.docker.compose.project=smarton-closed | xargs -r docker rm -f
+          sudo rm -rf "$SMARTON_SECRET_DIR"
