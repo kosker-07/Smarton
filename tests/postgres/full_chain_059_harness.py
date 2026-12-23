@@ -234,7 +234,6 @@ def gm_fixture(shared,second,accepted,store):
          (tenant,subject,gm_job,tenant,subject,gm_job,tenant,subject,gm_job)).fetchall()
     gm_job_typed=RoleJob(tenant,tuple(ArtifactInput(i,tenant,k,digest,'VERSIONED_FACTS' if k=='versioned_brand_facts' else 'OWNER_POLICY' if k=='approved_goals_caps' else 'AGENT_ARTIFACT',role,True,producer_id=actor) for k,i,digest,role,actor in sorted(descriptors)),(),'gm-worker')
     gm_job_hash=_digest(gm_job_typed);gm_config=h('fixture-gm-model-config')
-    expires=int(time.time())+55
     with admin() as c:
         gm_deadline=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone()[0]
         brand_raw,goal_raw=c.execute("""SELECT convert_to(br.payload::text,'UTF8'),convert_to(jsonb_build_object('goals',go.payload,'currency','USD','owner_cap_minor',b.owner_cap_minor,'customer_cap_minor',b.customer_cap_minor,'measured_server_charge_minor',o.server_charge_minor,'period_start',to_char(b.period_start,'YYYY-MM-DD'),'goal_version',b.goal_version)::text,'UTF8')
@@ -245,6 +244,27 @@ def gm_fixture(shared,second,accepted,store):
     expected_raw={'versioned_brand_facts':bytes(brand_raw),'approved_goals_caps':bytes(goal_raw)}
     def private_read(k,d):return (store.path/store._name(k,d)).read_bytes() if store.contains(k,d) else None
     for kind,sj,gen,digest,actor in historical_sources:expected_raw[kind]=private_read(ExecutionKey(tenant,subject,sj,actor,gen),digest)
+    from role_container_supervisor_057 import start_container_worker
+    gm_scope=WorkerScope(tenant,subject,'gm-worker')
+    gm_calls=[]
+    ids=sorted(x.id for x in gm_job_typed.inputs)
+    def loc(tr,en):return {'tr':tr,'en':en}
+    reply_v2={'result_schema_version':2,'status':'DRAFT','evidence_ids':ids,'proposed_actions':[{'action':'draft_strategy','artifact_hash':None}],
+        'artifact_hashes':[],'confidence':0.75,'blockers':[],'next_task_proposals':[],
+        'strategy':{'objective':loc('Organik görünürlüğü değerlendirmek','Evaluate organic visibility'),
+          'recommendations':[{'title':loc('Ölçüm kalitesini incele','Review measurement quality'),
+            'rationale':loc('Ölçüm boşluklarını doğrula','Confirm measurement gaps'),'channel':'analytics','proposed_work':'improve_measurement','metric':'sessions','horizon':'next_7_days','priority':'high','evidence_ids':ids}],
+          'limitations':[loc('Harcama onayı yoktur','No spending approval')]}}
+    gm_source_items=[(ExecutionKey(tenant,subject,sj,actor,gen),digest,expected_raw[kind]) for kind,sj,gen,digest,actor in historical_sources]
+    gm_worker=None
+    if shared.get('release065'):
+        gm_worker=start_container_worker('GM',scope=gm_scope,plan=planned,store=store,model='gpt-approved-test',
+            credential_ref=vref,configuration_sha256=gm_config,reply=reply_v2,response_id='resp_fixture_gm',expected_payload=None,calls=gm_calls,expect=expect,
+            gm_role_job=gm_job_typed,gm_source_items=gm_source_items,defer_gm_authority=True)
+        expect('065_GM_secure_mount_prepared_without_grant',gm_worker.run,0)
+    expires=int(time.time())+55
+    gm_clock_started=time.monotonic()
+    gm_timing={}
     gm_authority=Authority(gm_key,'GM','marketing-marketing-plan','w10-v1','ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30','50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca',REVIEWED_MANIFEST,gm_job_typed,'gm-strategy-v2','fixture-gm-grant',1,
         'fixture-gm-bound-hold',1,'operating','USD',10000,'gpt-approved-test','gpt-primary','openai','fixture-gm-idem',gm_deadline,expires,expires,expires,1000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     gm_authority_hash=_digest(gm_authority)
@@ -307,6 +327,7 @@ def gm_fixture(shared,second,accepted,store):
             expect('GM_hold_race_not_completed',future.done(),False)
         expect('GM_hold_race_rollback_after_commit',future.result(timeout=5),1)
     expect('GM_atomic_hold_replay',hold_adapter.reserve(hold_intent,enabled=True).reason,'replay')
+    gm_timing['hold_replay_elapsed_ms']=round((time.monotonic()-gm_clock_started)*1000)
     with admin() as c:
         expect('one_actual_GM_hold_increment',c.execute("SELECT held FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(tenant,period)).fetchone()[0],before+1)
         expect('one_exact_binding',c.execute("SELECT reservation_id FROM snapshot_v1.gm_hold_binding WHERE tenant_id=%s AND job_id=%s",(tenant,gm_job)).fetchall(),[('fixture-gm-bound-hold',)])
@@ -320,25 +341,14 @@ def gm_fixture(shared,second,accepted,store):
           VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,to_timestamp(%s))""",
           (tenant,subject,gm_job,gm_authority_hash,gm_authority.model,gm_request.request_sha256,gm_payload,gm_config,vref,expires))
     from internal.runtime.gm_claim import GMClaim
-    gm_scope=WorkerScope(tenant,subject,'gm-worker')
     gm_claim=GMClaim(factory('role_attempt_runtime'),scope=gm_scope,job_key=gm_job,scope_grant_id='fixture-gm-grant',credential_ref=vref,configuration_sha256=gm_config,expected_database=pg.DB)
     expect('GM_exact_claim_ready',gm_claim.ready() and gm_claim.vault_ready(),True)
     wrong=GMClaim(factory('role_attempt_runtime'),scope=gm_scope,job_key=gm_job,scope_grant_id='wrong-scope',credential_ref=vref,configuration_sha256=gm_config,expected_database=pg.DB)
     expect('GM_wrong_scope_no_claim',wrong.claim(),None)
-    from role_container_supervisor_057 import start_container_worker
     from internal.runtime.gm_input_bundle import bind_gm_sources
     from internal.runtime.gm_promotion import GMPromotion
-    gm_calls=[]
     resolver_gm=TenantKeyResolver(gm_repo,vcipher,gm_key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
     gm_review=ProductionUsageReviewer(factory('production_usage_reviewer'),gm_key,lambda e:Usage(e.input_tokens,e.output_tokens,12),expected_database=pg.DB)
-    ids=sorted(x.id for x in gm_job_typed.inputs)
-    def loc(tr,en):return {'tr':tr,'en':en}
-    reply_v2={'result_schema_version':2,'status':'DRAFT','evidence_ids':ids,'proposed_actions':[{'action':'draft_strategy','artifact_hash':None}],
-        'artifact_hashes':[],'confidence':0.75,'blockers':[],'next_task_proposals':[],
-        'strategy':{'objective':loc('Organik görünürlüğü değerlendirmek','Evaluate organic visibility'),
-          'recommendations':[{'title':loc('Ölçüm kalitesini incele','Review measurement quality'),
-            'rationale':loc('Ölçüm boşluklarını doğrula','Confirm measurement gaps'),'channel':'analytics','proposed_work':'improve_measurement','metric':'sessions','horizon':'next_7_days','priority':'high','evidence_ids':ids}],
-          'limitations':[loc('Harcama onayı yoktur','No spending approval')]}}
     def send_gm(body,credential,timeout):
         expect('GM_fixture_only_credential',credential,'sk-synthetic-never-sent-a01')
         actual=bind_gm_sources(gm_key,'fixture-gm-grant',binding.resolve,private_read,clock=time.time)
@@ -347,17 +357,22 @@ def gm_fixture(shared,second,accepted,store):
         return json.dumps({'id':'resp_fixture_gm','status':'completed','model':gm_authority.model,'output':[{'type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':json.dumps(reply_v2)}]}],'usage':{'input_tokens':10,'output_tokens':5}}).encode()
     transport_gm=OpenAIResponsesTransport(consume_permit=gm_repo.consume_dispatch,reverify_permit=gm_repo.reverify_dispatch,token_count=lambda *_:100,
         resolve_credential=resolver_gm,verify_usage=gm_review,allowed_models=frozenset({gm_authority.model}),enabled=True,send_once=send_gm)
-    gm_source_items=[(ExecutionKey(tenant,subject,sj,actor,gen),digest,expected_raw[kind]) for kind,sj,gen,digest,actor in historical_sources]
-    gm_worker=start_container_worker('GM',scope=gm_scope,plan=planned,store=store,model=gm_authority.model,
-        credential_ref=vref,configuration_sha256=gm_config,reply=reply_v2,response_id='resp_fixture_gm',expected_payload=gm_payload,calls=gm_calls,expect=expect,
-        gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed,gm_source_items=gm_source_items)
+    if gm_worker is None:
+        gm_worker=start_container_worker('GM',scope=gm_scope,plan=planned,store=store,model=gm_authority.model,
+            credential_ref=vref,configuration_sha256=gm_config,reply=reply_v2,response_id='resp_fixture_gm',expected_payload=gm_payload,calls=gm_calls,expect=expect,
+            gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed,gm_source_items=gm_source_items)
+    else:
+        gm_worker.bind_exact_gm_request(gm_authority_hash,gm_payload)
+        expect('065_GM_exact_binding_before_first_execution',gm_worker.run,0)
+    gm_timing['tick_start_elapsed_ms']=round((time.monotonic()-gm_clock_started)*1000)
     actual_tick=gm_worker.tick()
+    gm_timing['tick_end_elapsed_ms']=round((time.monotonic()-gm_clock_started)*1000)
     if actual_tick!=Tick.REVIEW_PENDING:
         with admin() as c:
             q=c.execute("SELECT state, generation, deadline>clock_timestamp(), lease_until>clock_timestamp() FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone()
             a=c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchall()
             p=c.execute("SELECT active,expires_at>clock_timestamp() FROM snapshot_v1.production_provider_approval WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchall()
-        print(json.dumps({'fixture_gm_tick':actual_tick.value,'queue_state_generation_deadline_lease':q,'attempt_states':a,'approval_active_and_current':p,'callbacks':len(gm_calls),'grant_clock_current':expires>time.time(),'preclaim_current':binding.proof(gm_key,'fixture-gm-grant','PLANNED') is not None,'running_current':binding.proof(gm_key,'fixture-gm-grant','RUNNING') is not None}),flush=True)
+        print(json.dumps({'fixture_gm_tick':actual_tick.value,'fixture_elapsed_only':gm_timing,'queue_state_generation_deadline_lease':q,'attempt_states':a,'approval_active_and_current':p,'callbacks':len(gm_calls),'grant_clock_current':expires>time.time(),'preclaim_current':binding.proof(gm_key,'fixture-gm-grant','PLANNED') is not None,'running_current':binding.proof(gm_key,'fixture-gm-grant','RUNNING') is not None}),flush=True)
     expect('GM_actual_worker_tick',actual_tick,Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
     with admin() as c:

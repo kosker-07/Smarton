@@ -20,8 +20,10 @@ def secure_write(target,raw,runner):
     if command(['sudo','stat','-c','%u:%g:%a',str(target)]).stdout.strip()!=b'0:65534:440':raise AssertionError('fixture secret ownership')
 class IsolatedWorker:
     def __init__(self,role,*,scope,plan,store,model,credential_ref,configuration_sha256,reply,response_id,expected_payload,calls,expect,
-                 gm_approved_authority_sha=None,gm_role_job=None,gm_source_items=None):
+                 gm_approved_authority_sha=None,gm_role_job=None,gm_source_items=None,defer_gm_authority=False):
         if (pg.HOST,pg.PORT,pg.ADMIN_USER,pg.ADMIN_PASSWORD,os.getenv('SMARTON_057_DISPOSABLE_ONLY'))!=('127.0.0.1','55432','smarton_ci','shared_role_union_disposable_test_only','yes'):raise AssertionError('fixture only')
+        if defer_gm_authority and (role!='GM' or os.getenv('SMARTON_065_FULL_CHAIN_DISPOSABLE_ONLY')!='yes' or gm_approved_authority_sha is not None or expected_payload is not None):raise AssertionError('fixture GM preparation only')
+        self._gm_unbound=defer_gm_authority is True
         self.role=role;self.process=role+'_WORKER';self.key=plan.key;self.store=store;self.calls=calls;self.expect=expect;self.run=0
         self.runner=Path(os.environ['RUNNER_TEMP']).resolve()
         expect('057_'+role+'_actual_internal_network',json.loads(command(['docker','network','inspect','role057-internal']).stdout)[0]['Internal'],True)
@@ -60,7 +62,14 @@ class IsolatedWorker:
         expect('057_'+role+'_exact_secret_set',set(command(['sudo','ls','-A',str(self.secrets)]).stdout.decode().splitlines()),inventory(self.process))
         self.spec={'role':role,'refs':[asdict(r) for r in job.inputs],'scopeGeneration':scope_generation,'credentialRef':credential_ref,'configuration':configuration_sha256,
             'model':model,'expectedPayload':expected_payload,'reply':reply,'responseId':response_id,'gm':gm}
+    def bind_exact_gm_request(self,authority_sha,payload_sha):
+        if not self._gm_unbound or self.role!='GM' or self.run!=0 or self.spec['gm']['authority'] is not None or self.spec['expectedPayload'] is not None:raise AssertionError('fixture GM binding state')
+        if not all(type(x)is str and re.fullmatch('[a-f0-9]{64}',x) for x in (authority_sha,payload_sha)):raise AssertionError('fixture exact SHA')
+        self.spec['gm']['authority']=authority_sha
+        self.spec['expectedPayload']=payload_sha
+        self._gm_unbound=False
     def _process(self,mode):
+        if self._gm_unbound:raise AssertionError('fixture GM cannot execute before exact grant binding')
         self.run+=1
         secure_write(self.inp/'fixture.json',json.dumps({**self.spec,'mode':mode},separators=(',',':'),allow_nan=False).encode(),self.runner)
         label='057_'+self.role+'_'+mode+'_'+str(self.run)
