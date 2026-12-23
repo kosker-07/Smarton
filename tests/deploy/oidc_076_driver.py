@@ -14,7 +14,7 @@ class AppConnection(http.client.HTTPSConnection):
         self.sock=ctx.wrap_socket(sock,server_hostname='smarton.localhost')
 class Browser:
     def __init__(self):self.cookies={}
-    def send(self,url,method='GET',fields=None,site='same-origin',tag=None):
+    def send(self,url,method='GET',fields=None,site='same-origin',tag=None,csrf=True):
         u=urlsplit(url); assert u.scheme=='https' and u.netloc in ('smarton.localhost','smarton-local-issuer.test')
         app=u.netloc=='smarton.localhost'
         c=AppConnection(u.netloc,8443,context=ctx,timeout=8) if app else http.client.HTTPSConnection(u.netloc,443,context=ctx,timeout=8)
@@ -23,7 +23,9 @@ class Browser:
             pairs=[(name,value) for name,(value,strict) in self.cookies.items() if not(strict and site=='cross-site')]
             if pairs:h['Cookie']='; '.join(k+'='+v for k,v in pairs)
             if tag:h['X-SMARTon-Session-View']=tag
-            if method=='POST':h['Origin']=APP
+            if method=='POST':
+                h['Origin']=APP
+                if csrf:h['X-SMARTON-CSRF']='1'
         body=None if fields is None else urlencode(fields)
         if body is not None:h['Content-Type']='application/x-www-form-urlencoded'
         try:
@@ -48,7 +50,10 @@ def authenticate(b,challenge,user='owner-fixture',otp=None):
     return b.send(ISS+'/authenticate','POST',{'challenge':challenge,'user':user,'password':(ROOT/'password').read_text().strip(),'otp':otp if otp is not None else (ROOT/'otp').read_text().strip()})
 def main():
     checks=[]
-    def check(n,v):assert v,n;checks.append(n)
+    def check(n,v):
+        assert v,n
+        checks.append(n)
+        print('076 passed: '+n,flush=True)
     b=Browser()
     check('anonymous_session',b.send(APP+'/v1/session/status')[0]==401)
     check('anonymous_strategy',b.send(APP+'/v1/customer/strategy/approved-draft')[0]==401)
@@ -71,7 +76,10 @@ def main():
     check('no_fabricated_draft',status==403 and json.loads(body)=={})
     check('separate_browser_denied',Browser().send(APP+'/v1/customer/connections/status',tag=tag)[0]==401)
     check('callback_replay_denied',b.send(loc,site='cross-site')[0] in (403,409))
-    check('logout',b.send(APP+'/v1/session/logout','POST',tag=tag)[0]==200)
+    check('logout_without_csrf_denied',b.send(APP+'/v1/session/logout','POST',tag=tag,csrf=False)[0]==403)
+    check('csrf_denial_retains_session',b.send(APP+'/v1/session/status')[0]==200)
+    status,_,body=b.send(APP+'/v1/session/logout','POST',tag=tag)
+    check('logout',status==200 and json.loads(body)=={'authenticated':False})
     check('logout_session_denied',b.send(APP+'/v1/session/status')[0]==401)
     check('logout_prior_tag_denied',b.send(APP+'/v1/customer/connections/status',tag=tag)[0]==401)
     print(json.dumps({'passed':len(checks),'checks':checks,'actualOidcProtocol':True,'actualOwnerLogin':False,'externalProviderCalls':0}))
