@@ -18,12 +18,24 @@ _ALLOWED={
  'snapshot_v1':frozenset({'artifact_receipt','budget','customer_session','oidc_challenge','outbox','reservation','schema_migrations','role_attempt','production_dispatch','ga4_live_observation','ga4_live_ok','browser_session_binding','customer_api_vault','tenant_model_allocation'}),
  'profile_v1':frozenset({'profile','approval','approval_use','revocation'})}
 
-def main():
+def main(*,ga4_proposal=False):
     source,target=fixture_ports(pg.PORT,os.environ.get('RESTORE_PGPORT'),pg.HOST,pg.ADMIN_USER,pg.ADMIN_PASSWORD)
     sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
     from roles import CANONICAL
     pg.ROLES.update({r:'restore_fixture_'+secrets.token_hex(24) for r in CANONICAL})
     profile={port:{r:'restore_fixture_'+secrets.token_hex(24) for r in ('profile_reader','profile_writer','profile_approver')} for port in (source,target)}
+    if ga4_proposal:
+        from internal.db.ga4_customer_migration import migrate_ga4_customer,verify_ga4_customer
+        from internal.db.profile_migration import _scram
+        from internal.runtime.ga4_customer_repository import CustomerGA4Repository
+        from internal.connectors.ga4_live import Binding,Observation,PostgresObservationWriter,_request
+        from internal.connectors.marketing_reports import MarketingBinding,GOOGLE
+        from internal.connectors.postgres import PostgresReadBroker
+        from internal.contracts.service import Context
+        from datetime import datetime,timezone,timedelta
+        from hashlib import sha256
+        for port in (source,target):profile[port]['ga4_customer_reader']='restore_fixture_'+secrets.token_hex(24)
+    profile_passwords=lambda port:{r:v for r,v in profile[port].items() if r!='ga4_customer_reader'}
     checks=[]
     def expect(name,actual,expected):
         if actual!=expected:raise AssertionError(name)
@@ -47,11 +59,20 @@ def main():
         expect('canonical_source_018',migrate(conn,expected_database=pg.DB)['applied'],[v for v,_,_ in _PLAN])
     pg.seed()
     with db(source,pg.ADMIN_USER) as conn:
-        expect('actual_source_019',migrate_profile(conn,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=profile[source])['current'],'019_profile')
+        expect('actual_source_019',migrate_profile(conn,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=profile_passwords(source))['current'],'019_profile')
     with db(source,'snapshot_owner') as conn:
         expect('restricted_source_019',verify_profile(conn,expected_database=pg.DB)['current'],'019_profile')
     with db(target,pg.ADMIN_USER) as conn:
-        with conn.transaction():_provision_profile_roles(conn,pg.DB,profile[target])
+        with conn.transaction():
+            _provision_profile_roles(conn,pg.DB,profile_passwords(target))
+            if ga4_proposal:
+                conn.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD {}').format(sql.Identifier('ga4_customer_reader'),sql.Literal(_scram(profile[target]['ga4_customer_reader']))))
+                conn.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO ga4_customer_reader').format(sql.Identifier(pg.DB)))
+    if ga4_proposal:
+        with db(source,pg.ADMIN_USER) as conn:
+            expect('actual_source_020',migrate_ga4_customer(conn,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,password=profile[source]['ga4_customer_reader'])['current'],'020_ga4_customer')
+        with db(source,'snapshot_owner') as conn:
+            expect('restricted_source_020',verify_ga4_customer(conn,expected_database=pg.DB)['current'],'020_ga4_customer')
     def auth(port):return PostgresSessionAuthority(factory(port,'session_resolver'),factory(port,'session_issuer'),factory(port,'session_revoker'),expected_database=pg.DB)
     def repo(port):return ProfileRepository(factory(port,'profile_reader'),writer=factory(port,'profile_writer'),approver=factory(port,'profile_approver'),expected_database=pg.DB)
     a=auth(source);r=repo(source)
@@ -71,6 +92,30 @@ def main():
     pending=secrets.token_bytes(32)
     expect('source_pending_approval',r.approve_import(dbb,pending,'brand','pending',{'name':'Pending Brand'},until,300),True)
     expect('source_current_version',r.latest(da,'brand').body.get('version'),2)
+    def ga4repo(port):return CustomerGA4Repository(factory(port,'ga4_customer_reader'),expected_database=pg.DB)
+    if ga4_proposal:
+        def write_observation(tenant,value):
+            def bind(c):
+                pg.bind(c,tenant);c.execute("SELECT set_config('smarton.connector_subject','Okur',true)")
+            with db(source,'connector_seed') as c:
+                bind(c);c.execute("""INSERT INTO snapshot_v1.connector_grant(tenant_id,subject,source,account,scope,generation,expires_at)
+                 VALUES(%s,'Okur','ga4_firebase','acct','property:read:sessions',1,floor(extract(epoch FROM clock_timestamp()))+3600)""",(tenant,))
+            b=Binding(MarketingBinding(tenant,GOOGLE,'acct','111','com.fixture.app',None,'222','333','Android','1:111:android:af1200','UTC','EUR',1,1),'Okur','fixture')
+            with db(source,'ga4_binding_approver') as c:
+                bind(c);c.execute("""INSERT INTO snapshot_v1.ga4_live_binding
+                 (tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,platform,time_zone,binding_sha256,expires_at)
+                 VALUES(%s,'Okur','acct',1,1,'222','333','Android','UTC',%s,clock_timestamp()+interval '1 hour')""",(tenant,b.inventory.fingerprint))
+            broker=PostgresReadBroker(factory(source,'connector_reader'),factory(source,'connector_audit'),expected_database=pg.DB)
+            writer=PostgresObservationWriter(factory(source,'ga4_observation_writer'),expected_database=pg.DB)
+            ctx=Context(tenant,'Okur',True,True);grant=broker._grant(ctx,tenant,'Okur',GOOGLE,'acct')
+            now=int(time.time());day=(datetime.fromtimestamp(now,timezone.utc).date()-timedelta(days=1)).isoformat()
+            obs=Observation(b.inventory.fingerprint,1,sha256(_request(b,day)).digest(),sha256(('restore:'+tenant).encode()).digest(),day,now,value)
+            expect('actual_ga4_fixture_receipt_'+tenant,type(writer(ctx,b,grant,obs)) is bytes,True)
+            return {'source':'ga4_firebase','metric':'sessions','day':day,'asOf':now,'sessions':value}
+        expected_ga4_a=write_observation('Lale',7);expected_ga4_b=write_observation('Çam',0)
+        expect('source_ga4_reader_ready',ga4repo(source).ready(),True)
+        expect('source_ga4_positive',ga4repo(source).latest(da).body,expected_ga4_a)
+        expect('source_ga4_real_zero',ga4repo(source).latest(dbb).body,expected_ga4_b)
     def data(port):
         with db(port,pg.ADMIN_USER) as conn:
             conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
@@ -96,6 +141,8 @@ def main():
     with db(source,pg.ADMIN_USER) as conn:
         expected_catalog=catalog(conn);expected_ledger=ledger(conn)
     captured=data(source)
+    if ga4_proposal:
+        expect('source_ga4_receipt_ok_counts',[captured[('snapshot_v1',n)][0] for n in ('ga4_live_observation','ga4_live_ok')],[2,2])
     expect('source_profile_audit_counts',[captured[('profile_v1',n)][0] for n in ('profile','approval','approval_use','revocation')],[3,5,4,1])
     def cli(command,port,archive):
         env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ')};env['PGPASSWORD']=pg.ADMIN_PASSWORD
@@ -161,7 +208,8 @@ def main():
         expect('unauthorized_drift_not_repaired',catalog(conn),before);conn.rollback()
     with db(target,pg.ADMIN_USER) as conn:repaired=repair(conn)
     with db(target,'snapshot_owner') as conn:
-        expect('restored_restricted_exact_019',verify_profile(conn,expected_database=pg.DB)['current'],'019_profile')
+        if ga4_proposal:expect('restored_restricted_exact_020',verify_ga4_customer(conn,expected_database=pg.DB)['current'],'020_ga4_customer')
+        else:expect('restored_restricted_exact_019',verify_profile(conn,expected_database=pg.DB)['current'],'019_profile')
     with db(target,pg.ADMIN_USER) as conn:
         expect('strict_catalog_after_commit',catalog(conn),expected_catalog)
         expect('exact_ledger_after_commit',ledger(conn),expected_ledger)
@@ -192,13 +240,30 @@ def main():
             try:conn.execute(statement)
             except psycopg.Error as exc:expect('target_direct_acl_'+str(len(checks)),exc.sqlstate,'42501');conn.rollback()
             else:raise AssertionError('target_unexpected_privilege')
+    if ga4_proposal:
+        gr=ga4repo(target)
+        expect('restored_ga4_restricted_ready',gr.ready(),True)
+        expect('restored_ga4_positive_old_session_denied',gr.latest(da).status,401)
+        expect('restored_ga4_zero_old_session_denied',gr.latest(dbb).status,401)
+        for statement in ['SELECT * FROM snapshot_v1.ga4_live_observation','SELECT * FROM snapshot_v1.ga4_live_ok','SELECT * FROM snapshot_v1.ga4_live_binding','UPDATE snapshot_v1.ga4_live_observation SET total=0','SELECT * FROM snapshot_v1.ga4_strategy_projection(NULL,NULL,NULL,NULL,NULL,NULL,NULL)']:
+            with db(target,'ga4_customer_reader') as conn:
+                try:conn.execute(statement)
+                except psycopg.Error as exc:expect('restored_ga4_direct_acl_'+str(len(checks)),exc.sqlstate,'42501');conn.rollback()
+                else:raise AssertionError('restored_ga4_unexpected_privilege')
     after=data(target)
+    if ga4_proposal:
+        expect('restored_ga4_observation_and_audit_immutable',{k:v for k,v in after.items() if k[1] in ('ga4_live_observation','ga4_live_ok','ga4_live_binding')},
+               {k:v for k,v in captured.items() if k[1] in ('ga4_live_observation','ga4_live_ok','ga4_live_binding')})
     expect('target_profile_audit_immutable_after_quarantine_and_attacks',{k:v for k,v in after.items() if k[0]=='profile_v1'},
            {k:v for k,v in captured.items() if k[0]=='profile_v1'})
     with db(target,'snapshot_owner') as conn:
-        expect('target_quarantine_catalog_still_exact',verify_profile(conn,expected_database=pg.DB)['current'],'019_profile')
+        if ga4_proposal:expect('target_quarantine_020_still_exact',verify_ga4_customer(conn,expected_database=pg.DB)['current'],'020_ga4_customer')
+        else:expect('target_quarantine_catalog_still_exact',verify_profile(conn,expected_database=pg.DB)['current'],'019_profile')
     expect('source_still_authorized',r.latest(da,'brand').body.get('version'),2)
-    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'postgres':16,'distinct_clusters':True,'actual_pg_dump_restore':True,
+    if ga4_proposal:
+        expect('source_ga4_still_positive',ga4repo(source).latest(da).body,expected_ga4_a)
+        expect('source_ga4_still_zero',ga4repo(source).latest(dbb).body,expected_ga4_b)
+    print(json.dumps({'ga4_proposal':ga4_proposal,'provider_calls':0,'passed':len(checks),'failed':0,'checks':checks,'postgres':16,'distinct_clusters':True,'actual_pg_dump_restore':True,
       'target_quarantined':True,'archive_removed':True,'synthetic_only':True,'owner_default_acl_materialized':repaired,
       'snapshot':summary([(s+'.'+n,count,digest) for (s,n),(count,digest) in captured.items()]),
       'dump_bytes':size,'dump_ms':dump_ms,'restore_ms':restore_ms},sort_keys=True))
