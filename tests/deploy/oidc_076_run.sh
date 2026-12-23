@@ -34,7 +34,7 @@ cleanup076() {
     wait "$relay_pid" 2>/dev/null || true
   fi
   if [ -n "$relay_log" ] && [ -f "$relay_log" ]; then
-    grep -Fx 'fixed local TLS relay 127.0.0.1:443 active (no public listener)' "$relay_log" || true
+    grep -E '^fixed local TLS relay (127\.0\.0\.1:443 active \(no public listener\)|HOLD)$' "$relay_log" || true
     rm -f -- "$relay_log"
   fi
   docker rm -f smarton-local-076-issuer >/dev/null 2>&1 || true
@@ -49,17 +49,38 @@ compose076 up -d --wait --no-deps --no-build customer
 compose076 up -d --no-deps --no-build proxy
 # Exact 075 relay validates proxy image, same internal network/IPv4 .2,
 # and absence of Docker port publication before binding only 127.0.0.1:443.
-test -z "$(ss -H -ltn 'sport = :443')"
+echo '076 phase: check host loopback port availability'
+listeners="$(ss -H -ltn 'sport = :443')" || { echo '076 HOLD: host listener inventory failed'; exit 1; }
+if [ -n "$listeners" ]; then
+  printf '%s\n' "$listeners" | python -c 'import sys; rows=[x.split() for x in sys.stdin if x.strip()]; print("076 HOLD: host 443 occupied; row count="+str(len(rows))+"; loopback-only row count="+str(sum(r[3] in ("127.0.0.1:443","[::1]:443") for r in rows)))'
+  exit 1
+fi
+echo '076 passed: host 443 free before relay'
+echo '076 phase: validate exact proxy and internal edge identity'
+proxy="$(compose076 ps -q proxy)"
+edge="$(docker network inspect smarton-owner-local-075_edge | python -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075"; print(d["Id"])')"
+[ -n "$proxy" ] && [ -n "$edge" ] || { echo '076 HOLD: proxy or edge identity missing'; exit 1; }
+docker inspect "$proxy" | python -c 'import json,sys; d=json.load(sys.stdin)[0]; n=d["NetworkSettings"]["Networks"]; assert d["State"]["Running"] is True and d["Config"]["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and d["Config"]["Labels"]["com.docker.compose.service"]=="proxy" and d["Image"]==sys.argv[1] and not d["HostConfig"]["PortBindings"] and not any((d["NetworkSettings"].get("Ports") or {}).values()) and set(n)=={"smarton-owner-local-075_edge"} and n["smarton-owner-local-075_edge"]["IPAddress"]=="172.29.241.2" and n["smarton-owner-local-075_edge"]["NetworkID"]==sys.argv[2]' "$SMARTON_LOCAL_075_PROXY_BUILT_ID" "$edge" || { echo '076 HOLD: exact proxy/edge inspection rejected'; exit 1; }
+echo '076 passed: exact private proxy and edge identity'
 relay_log="$(mktemp "$RUNNER_TEMP/local076-relay.XXXXXX")"
 sh deploy/smarton/local-owner-075.sh relay >"$relay_log" 2>&1 &
 relay_pid=$!
+echo '076 phase: exact bounded relay started'
 for i in $(seq 1 30); do
-  kill -0 "$relay_pid"
+  if ! kill -0 "$relay_pid"; then
+    relay_rc=0
+    wait "$relay_pid" || relay_rc=$?
+    relay_pid=
+    echo "076 HOLD: relay exited before readiness, rc=$relay_rc"
+    exit 1
+  fi
   if curl -q --noproxy '*' -sS --max-time 4 --cacert "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem" --resolve smarton.localhost:443:127.0.0.1 -o /dev/null https://smarton.localhost/customer/; then break; fi
   sleep 1
 done
+echo '076 phase: verify relay HTTPS and anonymous boundaries'
 sh deploy/smarton/local-owner-075.sh check
 ss -H -ltn 'sport = :443' | python -c 'import sys; rows=[x.split() for x in sys.stdin if x.strip()]; assert rows and all(r[3]=="127.0.0.1:443" for r in rows)'
+echo '076 phase: actual OIDC driver now starts'
 docker run --rm --network smarton-owner-local-075_edge --ip 172.29.241.5 --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
   -v "$SMARTON_LOCAL_075_ROOT/oidc076-driver:/run/oidc076:ro" \
   -v "$PWD/tests/deploy/oidc_076_driver.py:/app/oidc_076_driver.py:ro" \
@@ -75,3 +96,4 @@ grep -Fx 'fixed local TLS relay 127.0.0.1:443 active (no public listener)' "$rel
 rm -f -- "$relay_log"
 relay_log=
 echo '{"actualOidcLifecycleAndRelayCleanup":true,"actualOwnerLogin":false,"externalProviderCalls":0}'
+
