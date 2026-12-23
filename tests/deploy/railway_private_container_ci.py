@@ -28,7 +28,7 @@ def docker(*args,allow_fail=False,timeout=120):return call(['docker',*args],allo
 def transient(label,*args,allow_fail=False,timeout=120):
     name=NET+'-'+label;TRANSIENTS.add(name)
     try:return docker('run','--rm','--name',name,*args,allow_fail=allow_fail,timeout=timeout)
-    finally:docker('rm','-f',name,allow_fail=True,timeout=20)
+    finally:docker('rm','-f','-v',name,allow_fail=True,timeout=20)
 def b64(content):return base64.b64encode(content).decode('ascii')
 def write_env(path,values):
     with open(path,'x',encoding='ascii') as f:
@@ -118,16 +118,16 @@ for change in ({'host':'wrong.railway.internal'},{'sslmode':'disable'},{'sslroot
             for index,name in enumerate(('DATABASE_URL','DATABASE_FOO','OPENAI_API_KEY','HIGGSFIELD_API_KEY','POSTGRES_PASSWORD','PGHOST','PGPORT','POSTGRES_INITDB_WALDIR')):
                 progress('app_negative_'+name)
                 r=transient('app-negative-'+str(index),'--network',NET,'--env-file',str(td/'app.env'),'-e',name+'=',appimage,allow_fail=True,timeout=20)
-                assert r.returncode!=0
+                assert r.returncode!=0 and 'SMARTon Railway DB-backed customer entry rejected' in r.stderr
             progress('app_empty_override_names_denied')
             for index,name in enumerate(('POSTGRES_PASSWORD','POSTGRES_HOST_AUTH_METHOD','PGOPTIONS','PGPORT','POSTGRES_INITDB_WALDIR','DATABASE_URL','OPENAI_API_KEY','HIGGSFIELD_API_KEY')):
                 progress('db_negative_'+name)
                 r=transient('db-negative-'+str(index),'--network',NET,'--env-file',str(td/'db.env'),'-e',name+'=',dbimage,allow_fail=True,timeout=20)
-                assert r.returncode!=0
+                assert r.returncode!=0 and 'SMARTon private PostgreSQL configuration rejected' in r.stderr
             progress('db_empty_override_names_denied')
             progress('provider_calls=0; production_ready=false')
     finally:
-        cleanup=[('rm','-f',name) for name in sorted(TRANSIENTS)]+[('rm','-f',name) for name in reversed(owned)]
+        cleanup=[('rm','-f','-v',name) for name in sorted(TRANSIENTS)]+[('rm','-f',name) for name in reversed(owned)]
         if created_volume:cleanup.append(('volume','rm',volume))
         if created_net:cleanup.append(('network','rm',NET))
         cleanup.extend(('image','rm',image) for image in IMAGES.values())

@@ -1,0 +1,7 @@
+# Exact canonical PG16.16 image, Railway-specific entry adapter only.
+FROM postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 krb5-libs=1.22.5-r0
+COPY deploy/smarton/pg-entry.sh deploy/smarton/railway-pg-deny-entry.sh /deployment/
+COPY deploy/smarton/railway-postgres-final.sh /deployment/bin/postgres
+RUN chmod 0555 /deployment/bin/postgres && test -x /usr/local/bin/postgres && test -x /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/deployment/railway-pg-deny-entry.sh"]

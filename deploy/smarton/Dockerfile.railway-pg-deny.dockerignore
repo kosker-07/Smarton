@@ -1,0 +1,7 @@
+**
+!deploy/
+!deploy/smarton/
+!deploy/smarton/Dockerfile.railway-pg-deny
+!deploy/smarton/railway-pg-deny-entry.sh
+!deploy/smarton/pg-entry.sh
+!deploy/smarton/railway-postgres-final.sh

@@ -7,6 +7,8 @@ on:
       - '.github/workflows/smarton-railway-private-pg-review.yml'
       - 'tests/deploy/railway_private_container_ci.py'
       - 'deploy/smarton/railway-pg-entry.sh'
+      - 'deploy/smarton/railway-pg-deny-entry.sh'
+      - 'tests/deploy/railway_deny_only_ci.py'
   pull_request:
     paths:
       - 'deploy/smarton/railway-*'
@@ -27,3 +29,5 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Isolated PostgreSQL TLS, roles, migration and genuine closed app
         run: PYTHONPATH=. python tests/deploy/railway_private_container_ci.py
+      - name: Actual deny-only PostgreSQL initial deployment acceptance
+        run: PYTHONPATH=. python tests/deploy/railway_deny_only_ci.py

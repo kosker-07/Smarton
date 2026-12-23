@@ -14,7 +14,15 @@ fail() { printf '%s\n' 'SMARTon private PostgreSQL configuration rejected' >&2; 
 # credentials during the name scan. BusyBox awk interprets RS=\0 inconsistently.
 # A partial/empty scan cannot pass: all seven explicit startup names are required.
 seen="|"; required_names=0
-while IFS= read -r -d '' item; do
+exec 3</proc/$$/environ || fail
+while :; do
+    item=''
+    if IFS= read -r -d '' item <&3; then
+        [ -n "$item" ] || fail
+    else
+        [ -z "$item" ] || fail
+        break
+    fi
     case "$item" in *=*) name=${item%%=*} ;; *) fail ;; esac
     case "$name" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) fail ;; esac
     case "$seen" in *"|$name|"*) fail ;; esac
@@ -25,7 +33,9 @@ while IFS= read -r -d '' item; do
         SMARTON_RAILWAY_PG_ENABLE|SMARTON_RAILWAY_PG_FRESH_OR_REVIEWED|SMARTON_RAILWAY_DB_ADMIN_PASSWORD|SMARTON_RAILWAY_DB_SERVER_CERT_B64|SMARTON_RAILWAY_DB_SERVER_KEY_B64|SMARTON_RAILWAY_PG_HBA_B64|SMARTON_RAILWAY_PG_HBA_SHA256) required_names=$((required_names+1)) ;;
         SMARTON_*) fail ;;
     esac
-done < /proc/$$/environ
+    unset item
+done
+exec 3<&-
 unset item name seen
 [ "$required_names" -eq 7 ] || fail
 # Defense in depth for security-relevant names even in unusual shell environments.
