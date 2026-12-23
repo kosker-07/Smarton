@@ -1,3 +1,17 @@
+export const SOURCE_STATUS_KEYS=Object.freeze(["ga4","firebase","google_play","app_store","apple_ads","meta"]);
+export function projectSourceStatus(v){
+  if(!exact(v,["sources","readOnly","providerRequestMade"])||v.readOnly!==true||v.providerRequestMade!==false||!exact(v.sources,SOURCE_STATUS_KEYS))return null;
+  const rows={};
+  for(const key of SOURCE_STATUS_KEYS){
+    const row=v.sources[key];
+    if(!exact(row,["state","asOf"]))return null;
+    if(row.state==="NOT_VERIFIED"&&row.asOf===null)rows[key]=Object.freeze({state:row.state,asOf:null});
+    else if(row.state==="OBSERVED"&&Number.isSafeInteger(row.asOf)&&row.asOf>0&&row.asOf<=253402300799&&["ga4","firebase","google_play"].includes(key))rows[key]=Object.freeze({state:row.state,asOf:row.asOf});
+    else return null;
+  }
+  if(rows.ga4.state!==rows.firebase.state||rows.ga4.asOf!==rows.firebase.asOf)return null;
+  return Object.freeze({sources:Object.freeze(rows),readOnly:true,providerRequestMade:false});
+}
 // Production-intended customer transport, no mock data and no login provider.
 // The trusted composition supplies an in-memory verified-session token source.
 const VIEW_TAG=/^[a-f0-9]{64}$/;
@@ -345,6 +359,14 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    sourceStatus:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/customer/connections/status",{expectedBinding,requireNoStore:true,project:(v,status)=>{
+        const sourceStatus=status===200?projectSourceStatus(v):null;
+        return sourceStatus?{state:"AVAILABLE",sourceStatus}:null;
+      }});
+    },
     gmFinalStatus:(expectedBinding)=>{
       if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
         return Promise.resolve(result("AUTH_REQUIRED"));

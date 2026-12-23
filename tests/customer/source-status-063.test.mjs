@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {SOURCE_STATUS_KEYS,projectSourceStatus} from "../../web/customer/api.mjs";
+const unknown=()=>({sources:Object.fromEntries(SOURCE_STATUS_KEYS.map(k=>[k,{state:"NOT_VERIFIED",asOf:null}])),readOnly:true,providerRequestMade:false});
+test("six fixed sources unknown is not connected or zero",()=>assert.deepEqual(projectSourceStatus(unknown()),unknown()));
+test("one paired app stream and one Play receipt",()=>{const value=unknown();for(const k of ["ga4","firebase","google_play"])value.sources[k]={state:"OBSERVED",asOf:123};assert.deepEqual(projectSourceStatus(value),value)});
+test("reject fake provider status and extra source",()=>{for(const k of ["app_store","apple_ads","meta"]){const v=unknown();v.sources[k]={state:"OBSERVED",asOf:123};assert.equal(projectSourceStatus(v),null)}const v=unknown();v.sources.other={state:"NOT_VERIFIED",asOf:null};assert.equal(projectSourceStatus(v),null)});
+test("reject contradictory shared GA4/Firebase evidence",()=>{const v=unknown();v.sources.firebase={state:"OBSERVED",asOf:123};assert.equal(projectSourceStatus(v),null)});
+test("reject account and credential data, no provider/write authority",()=>{let v=unknown();v.sources.google_play.account="x";assert.equal(projectSourceStatus(v),null);v=unknown();v.providerRequestMade=true;assert.equal(projectSourceStatus(v),null);v=unknown();v.readOnly=false;assert.equal(projectSourceStatus(v),null)});
+test("reject fabricated connected state and timestamps",()=>{for(const row of [{state:"CONNECTED",asOf:1},{state:"NOT_VERIFIED",asOf:1},{state:"OBSERVED",asOf:-1},{state:"OBSERVED",asOf:"123"}]){const v=unknown();v.sources.google_play=row;assert.equal(projectSourceStatus(v),null)}});

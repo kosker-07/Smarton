@@ -8,7 +8,7 @@ import json,re,os
 from dataclasses import dataclass
 
 HEX=re.compile(r'[a-f0-9]{64}',re.ASCII)
-SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql|054_gm_final_customer_status\.proposal\.sql|059_gm_review_source_role\.proposal\.sql)',re.ASCII)
+SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql|054_gm_final_customer_status\.proposal\.sql|059_gm_review_source_role\.proposal\.sql|061_play_country_receipt\.proposal\.sql|063_play_customer_status\.proposal\.sql|064_apple_live_receipt\.proposal\.sql)',re.ASCII)
 ROLE=re.compile(r'[a-z][a-z0-9_]{1,62}',re.ASCII)
 SIG=re.compile(r'(?:snapshot_v1|profile_v1)\.[a-z0-9_]+\((?:[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?(?:, ?[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?)*)?\)',re.ASCII)
 class ReleaseBlocked(ValueError):pass
@@ -33,6 +33,12 @@ def source_body(raw):
     if text.startswith(compact):text=text.replace(compact,'-- 054 status-only after exact051.\nBEGIN;\nSET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;\n',1)
     compact059='-- 059 after exact 051 and 054, source-only reviewer role without final acceptance.\nBEGIN;SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;\n'
     if text.startswith(compact059):text=text.replace(compact059,'-- 059 after exact 051 and 054, source-only reviewer role without final acceptance.\nBEGIN;\nSET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;\n',1)
+    for header in ('-- 063 exact 061 source status; no raw customer fields, no write or provider access.\n','-- Additive review-only Apple Ads verified observation, after canonical 018+.\n-- Provision dedicated login roles independently; never startup/migration auto-adopt.\n'):
+        compact=header+'BEGIN; SET LOCAL ROLE snapshot_owner; SET LOCAL search_path=pg_catalog,pg_temp;\n'
+        if text.startswith(compact):
+            text=header+'BEGIN;\nSET LOCAL ROLE snapshot_owner; SET LOCAL search_path=pg_catalog,pg_temp;\n'+text[len(compact):]
+            if header.startswith('-- Additive') and text.endswith('RESET ROLE;COMMIT;\n'):
+                text=text[:-len('RESET ROLE;COMMIT;\n')]+'RESET ROLE;\nCOMMIT;\n'
     need(len(re.findall(r'^BEGIN;\s*$',text,re.M))==1 and len(re.findall(r'^COMMIT;\s*$',text,re.M))==1,'source_wrapper')
     need(re.search(r'^COMMIT;[^\S\n]*\n?\Z',text,re.M) is not None,'source_commit_position')
     return re.sub(r'^COMMIT;[^\S\n]*\n?\Z','',re.sub(r'^BEGIN;[^\S\n]*\n','',text,count=1,flags=re.M),count=1,flags=re.M)
