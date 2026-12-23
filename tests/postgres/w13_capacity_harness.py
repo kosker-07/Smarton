@@ -19,7 +19,7 @@ from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
 from internal.queue.postgres import PostgresQueue
-from internal.db.migration_authority import migrate
+from internal.db.migration_authority import migrate,_PLAN
 
 
 class Quiet(WSGIRequestHandler):
@@ -47,7 +47,7 @@ def main():
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:
         versions=migrate(db,expected_database=pg.DB)["applied"]
-    require("canonical_016",versions[-1]=="016_browser_session_generation")
+    require("canonical_017",versions==[v for v,_,_ in _PLAN] and versions[-1]=="017_customer_api_vault")
     pg.seed()
     tenants=("Lale","Çam")
     totals={"Lale":12,"Çam":37}
@@ -257,7 +257,7 @@ def main():
             evidence.append(phase(2));evidence.append(phase(4))
         finally:
             server.shutdown();server_thread.join(10)
-    print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"fixture":"canonical_002_016_synthetic",
+    print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"fixture":"canonical_002_017_synthetic",
         "process_peak_rss_kib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "provider_calls":0,"actual_spend":0,"checks":"PASS","phases":evidence},sort_keys=True))
 if __name__=="__main__":main()
