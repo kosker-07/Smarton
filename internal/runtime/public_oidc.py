@@ -9,6 +9,7 @@ from internal.auth.oidc_callback import AuthorizationCoordinator,ExchangeResult,
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
 from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding,_unique
 from internal.contracts.http_boundary import _SPOOF,BadInput
+from internal.contracts.provider_response import json_body_length, verified_body
 from .session_http import SessionCookieBridge,SESSION_COOKIE,_fixed,_cookie_map,_TOKEN
 
 _BIND="__Host-smarton-login-binding"
@@ -64,19 +65,21 @@ class PinnedTokenExchange:
         if request.provider_ref!=self._provider:raise ValueError("provider mismatch")
         payload=urlencode({"grant_type":"authorization_code","code":request.code,"redirect_uri":request.redirect_uri,
           "client_id":self._client_id,"client_secret":self._secret,"code_verifier":request.pkce_verifier}).encode("ascii")
-        req=Request(self._endpoint,data=payload,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},method="POST")
+        req=Request(self._endpoint,data=payload,headers={"Accept":"application/json","Accept-Encoding":"identity","Content-Type":"application/x-www-form-urlencoded"},method="POST")
         deadline=time.monotonic()+10
         try:
             with self._opener.open(req,timeout=5) as response:
-                if response.status!=200 or response.geturl()!=self._endpoint or response.headers.get_content_type()!="application/json":raise ValueError("provider response")
+                if response.status!=200 or response.geturl()!=self._endpoint:raise ValueError("provider response")
+                declared=json_body_length(response,65536)
                 raw=bytearray()
                 while True:
                     if time.monotonic()>=deadline:raise ValueError("provider timeout")
                     chunk=response.read1(4096)
+                    if time.monotonic()>=deadline:raise ValueError("provider timeout")
                     if not chunk:break
                     raw.extend(chunk)
                     if len(raw)>65536:raise ValueError("provider response")
-                data=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,
+                data=json.loads(verified_body(raw,declared,65536).decode("utf-8"),object_pairs_hook=_unique,
                     parse_constant=lambda _:(_ for _ in ()).throw(ValueError("provider response")))
                 token=data.get("id_token") if type(data) is dict else None
                 if type(token) is not str or not 1<=len(token)<=16384:raise ValueError("provider response")

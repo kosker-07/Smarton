@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r
 WORKDIR /app
 COPY internal/queue/postgres.py /app/internal/queue/
 COPY internal/vault/customer_keys.py /app/internal/vault/
-COPY internal/contracts/service.py /app/internal/contracts/
+COPY internal/contracts/service.py internal/contracts/provider_response.py /app/internal/contracts/
 COPY internal/budget/report.py /app/internal/budget/
 COPY internal/artifacts/postgres.py /app/internal/artifacts/
 COPY internal/connectors/*.py /app/internal/connectors/

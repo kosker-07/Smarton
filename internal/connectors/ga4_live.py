@@ -10,6 +10,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from internal.contracts.service import Context
+from internal.contracts.provider_response import json_body_length, verified_body
 from internal.connectors.read_broker import Aggregate, Decision, ReadBroker, ReviewedAdapter, Result
 from internal.connectors.marketing_reports import MarketingBinding, _binding_ok, _json, GOOGLE, _body
 
@@ -68,7 +69,7 @@ def _fixed_post(host,path,body,headers,max_bytes):
     import os,socket
     from threading import Timer
     conn=http.client.HTTPSConnection(host,443,timeout=10,context=ssl.create_default_context())
-    timer=None;watch_socket=None
+    timer=None;watch_socket=None;reply=None
     try:
         conn.connect()
         sock=conn.sock
@@ -85,15 +86,17 @@ def _fixed_post(host,path,body,headers,max_bytes):
         timer=Timer(10,interrupt);timer.daemon=True;timer.start()
         conn.request("POST",path,body,{**headers,"Accept":"application/json","Accept-Encoding":"identity"})
         reply=conn.getresponse()
-        if reply.status!=200 or reply.getheader("Content-Encoding") not in (None,"identity"):_reject()
-        if (reply.getheader("Content-Type") or "").split(";")[0].strip().lower()!="application/json":_reject()
+        if reply.status!=200:_reject()
+        declared=json_body_length(reply,max_bytes)
         raw=reply.read(max_bytes+1)
-        if time.monotonic()>=deadline or not 0<len(raw)<=max_bytes:_reject()
-        return raw
+        if time.monotonic()>=deadline:_reject()
+        return verified_body(raw,declared,max_bytes)
     finally:
         if timer is not None:timer.cancel()
         if watch_socket is not None:watch_socket.close()
-        conn.close()
+        try:
+            if reply is not None:reply.close()
+        finally:conn.close()
 
 
 def _https(path, body, token):

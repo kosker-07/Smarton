@@ -7,6 +7,7 @@ are independent trusted authorities, not model output.
 from dataclasses import dataclass
 from hashlib import sha256
 import http.client,json,re,ssl,time,socket,threading
+from internal.contracts.provider_response import json_body_length, verified_body
 from .role_execution import TransportRequest,TransportReply,Usage,_sha,_json
 from .loader import _hex,_id
 _MAX_RESPONSE=262144
@@ -99,7 +100,7 @@ def _https_work(body,credential,deadline):
             except OSError:pass
         try:conn.close()
         except OSError:pass
-    timer=None
+    timer=None;response=None
     def remaining():
         left=deadline-time.monotonic()
         if left<=0:raise TimeoutError("overall deadline")
@@ -112,10 +113,11 @@ def _https_work(body,credential,deadline):
         connected_socket.settimeout(left)
         timer=threading.Timer(left,abort);timer.daemon=True;timer.start()
         remaining()
-        conn.request("POST",_PATH,body=body,headers={"Content-Type":"application/json","Authorization":"Bearer "+credential,"Accept":"application/json"})
+        conn.request("POST",_PATH,body=body,headers={"Content-Type":"application/json","Authorization":"Bearer "+credential,"Accept":"application/json","Accept-Encoding":"identity"})
         remaining()
         response=conn.getresponse()
         if response.status!=200:raise ValueError("response unavailable")
+        declared=json_body_length(response,_MAX_RESPONSE)
         chunks=[];size=0
         while True:
             remaining()
@@ -124,10 +126,12 @@ def _https_work(body,credential,deadline):
             chunks.append(chunk);size+=len(chunk)
             if size>_MAX_RESPONSE:raise ValueError("oversize")
         remaining()
-        return b"".join(chunks)
+        return verified_body(b"".join(chunks),declared,_MAX_RESPONSE)
     finally:
         if timer is not None:timer.cancel()
-        conn.close()
+        try:
+            if response is not None:response.close()
+        finally:conn.close()
 
 
 class OpenAIResponsesTransport:

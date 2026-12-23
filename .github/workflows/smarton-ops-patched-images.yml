@@ -1,7 +1,7 @@
 name: SMARTon Ops patched images
 on:
   push:
-    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client']
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing']
 permissions: {}
 jobs:
   proxy:
@@ -27,10 +27,12 @@ jobs:
           python3 - <<'PY'
           import os, subprocess
           expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\t.github/workflows/smarton-profile-019.yml","M\tdeploy/smarton/Dockerfile.migrate","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/compose.profile-operator.yaml","A\tdeploy/smarton/compose.profile.yaml","M\tdeploy/smarton/entry.py","A\tdeploy/smarton/local-closed.sh","M\tdeploy/smarton/preflight.py","A\tdeploy/smarton/profile-prepare.py","A\tdocs/PROFILE_019_OPERATOR.md","A\tinternal/db/019_profile_up.sql","A\tinternal/db/profile_migration.py","M\tinternal/runtime/customer.py","M\tinternal/runtime/launch.py","A\tinternal/runtime/profile_repository.py","M\tinternal/runtime/public_oidc.py","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py","A\ttests/postgres/profile_019_harness.py","A\ttests/postgres/profile_operator_preflight_harness.py"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client","ops/roky-provider-framing"):
               expected += ["A\t.github/workflows/smarton-profile-browser.yml","A\ttests/postgres/profile-browser-requirements.txt","A\ttests/postgres/profile_browser_harness.py"]
-          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-profile-client":
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-client","ops/roky-provider-framing"):
               expected += ["M\tweb/customer/api.mjs","A\ttests/customer/profile-client.test.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-provider-framing":
+              expected += ["M\tDockerfile.worker","A\tinternal/contracts/provider_response.py","M\tinternal/connectors/ga4_live.py","M\tinternal/skills/openai_transport.py","M\ttests/skills/test_openai_transport.py","A\ttests/session_http/test_provider_framing.py"]
           actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
           if sorted(actual) != sorted(expected):
               raise SystemExit("unexpected exact integration diff: " + repr(actual))
@@ -143,6 +145,7 @@ jobs:
           fail=0
           for s in identity session_http runtime vault onboarding migrations budget connectors queue session http launch; do
             case "$s" in identity) n=28;; session_http) n=17;; runtime|vault) n=5;; onboarding|migrations) n=7;; budget) n=10;; connectors) n=82;; queue) n=8;; session) n=3;; http) n=33;; launch) n=9;; esac
+            if [[ "$GITHUB_REF_NAME" == "ops/roky-provider-framing" && "$s" == "session_http" ]]; then n=24; fi
             test -d "tests/$s" || { echo "missing tests/$s"; exit 1; }
             echo "SUITE $s"
             if run -B -m unittest discover -s "tests/$s" >/tmp/s.txt 2>&1; then

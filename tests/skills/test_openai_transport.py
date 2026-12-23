@@ -79,7 +79,8 @@ class ProviderTransportTests(unittest.TestCase):
         self.send.assert_not_called()
     def test_monotonic_overall_deadline_trickle(self):
         conn=Mock();conn.sock=Mock()
-        response=Mock(status=200)
+        response=Mock(status=200,chunked=False,length=None,will_close=True,headers=Mock(defects=[]))
+        response.getheaders.return_value=[("Content-Type","application/json"),("Connection","close")]
         def trickle(_):
             time.sleep(.06)
             return b"x"
