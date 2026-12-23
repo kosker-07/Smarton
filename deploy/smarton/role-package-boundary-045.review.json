@@ -1,0 +1,42 @@
+{
+  "state": "REVIEW_ONLY_PENDING_FINAL",
+  "customer": {
+    "runtimeModules": ["customer.py", "launch.py", "public_oidc.py", "session_http.py", "profile_repository.py", "ga4_customer_repository.py", "a13_customer_repository.py", "gm_readiness_repository.py"],
+    "newReadRole": "gm_readiness_reader",
+    "privateArtifactMount": false,
+    "providerCredentialMount": false,
+    "workerRoleMount": false,
+    "operatorRoleMount": false
+  },
+  "workerCommon": {
+    "runtimeModules": ["worker.py", "worker_launch.py", "worker_authority.py", "a13_claim.py", "a13_promotion.py", "a13_draft_projection.py", "a13_projection_repository.py", "a13_customer_repository.py", "a13_collect_launch.py"],
+    "otherPythonDependencies": ["internal/budget/postgres.py", "internal/contracts/provider_response.py", "internal/artifacts/postgres.py", "internal/skills/role_artifact_output.py", "internal/skills/gm_strategy_output.py"],
+    "providerCredentialStrategy": "existing verified scoped vault resolver only; no plaintext API key file",
+    "operatorRoleMount": false
+  },
+  "roleWorkerModules": {
+    "A01": ["a01_worker.py", "a01_claim.py", "a01_promotion.py", "a01_source_plan.py", "a01_public_evidence.py"],
+    "A02": ["a02_worker.py", "a02_claim.py", "a02_promotion.py", "a02_source_plan.py", "a02_typed_evidence.py", "a01_public_derived.py"],
+    "A14": ["a14_worker.py", "a14_claim.py", "a14_promotion.py", "a14_source_plan.py", "a14_aggregate_repository.py", "a14_historical_evidence.py"],
+    "GM_PENDING_044": ["gm_worker.py", "gm_claim.py", "gm_promotion.py", "gm_preclaim.py", "gm_input_repository.py", "gm_input_bundle.py"]
+  },
+  "plannerOnly": {
+    "runtimeModules": ["a01_atomic_hold.py", "a02_atomic_hold.py", "a14_atomic_hold.py", "gm_atomic_hold.py"],
+    "roleMounts": ["a01_hold_writer", "a02_hold_writer", "a14_hold_writer", "gm_hold_writer"],
+    "providerCredentialMount": false,
+    "privateArtifactMount": false
+  },
+  "independentReviewOnly": {
+    "runtimeModules": ["a01_public_derived.py", "a02_a14_review.py"],
+    "roleMounts": ["a01_review_source_reader", "a02a14_review_reader"],
+    "providerCredentialMount": false,
+    "privateArtifactMount": "read-only exact reviewed artifact volume; separate role plan"
+  },
+  "operatorOnly": {
+    "module": "internal/db/role_release_review.py",
+    "approvedManifest": "pending independently verified final release",
+    "passwords": "one fresh unique SCRAM secret per dedicated role; file-backed secret inventory, mode0600, never GitHub or log",
+    "customerOrWorkerMount": false,
+    "activation": "none"
+  }
+}
