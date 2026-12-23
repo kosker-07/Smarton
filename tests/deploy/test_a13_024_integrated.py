@@ -1,5 +1,6 @@
 """Combined deployment gate: old valid 023 is not enough for provider/collector."""
-import pathlib,sys,unittest
+import pathlib,sys,unittest,re
+from hashlib import sha256
 from unittest.mock import patch,Mock
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'deploy/smarton'))
@@ -31,13 +32,28 @@ class IntegratedTests(unittest.TestCase):
             self.assertEqual(main(),78)
     def test_strict_collector_checks_all_three_024_markers(self):
         db=Mock();c=PrivateA13ProjectionCollector(lambda:None,expected_database='fixture',private_directory='/fixture',require_source_lineage=True)
-        for value in (None,(True,True,False),(False,True,True),(True,False,True)):
+        for value in (None,(True,False),(False,True),(False,False)):
             db.execute.return_value.fetchone.return_value=value
             with self.assertRaises(ProjectionDenied):c._source_guard(db)
-        db.execute.return_value.fetchone.return_value=(True,True,True)
+        db.execute.return_value.fetchone.return_value=(True,True)
         c._source_guard(db)
         q=db.execute.call_args.args[0]
-        self.assertIn('a13_ga4_lineage',q);self.assertIn('a13_source_lineage_current',q);self.assertIn('relforcerowsecurity',q)
+        self.assertIn('a13_ga4_lineage',q);self.assertIn('relforcerowsecurity',q);self.assertIn('p.prosrc',q)
+        signatures,hashes,entrypoints=db.execute.call_args.args[1]
+        self.assertEqual(entrypoints,[True,False,True,False])
+        sources={'a13_projection_binding':'021_a13_draft_projection.proposal.sql',
+                 'a13_projection_lineage':'024_a13_ga4_source_lineage.proposal.sql',
+                 'publish_a13_projection':'024_a13_ga4_source_lineage.proposal.sql',
+                 'a13_source_lineage_current':'024_a13_ga4_source_lineage.proposal.sql'}
+        for sig,digest in zip(signatures,hashes):
+            name=sig.split('.')[1].split('(')[0]
+            text=(ROOT/'internal/db'/sources[name]).read_text()
+            body=re.search(r'CREATE(?: OR REPLACE)? FUNCTION snapshot_v1\.'+name+r'\(.*?AS \$fn\$(.*?)\$fn\$;',text,re.S).group(1)
+            self.assertEqual(sha256(body.encode()).hexdigest(),digest)
+        # 021 binding is an unchanged wrapper; the 024 intermediate is the
+        # direct source fence. Source asserts the actual call chain.
+        binding=(ROOT/'internal/db'/sources['a13_projection_binding']).read_text()
+        self.assertIn('FROM snapshot_v1.a13_projection_lineage(t,s,j,w,g)',binding)
     def test_compose_024_dependency_and_isolation(self):
         for name in ('compose.delivery-worker.yaml','compose.a13-recollect.yaml'):
             s=(ROOT/'deploy/smarton'/name).read_text()

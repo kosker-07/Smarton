@@ -58,18 +58,34 @@ class PrivateA13ProjectionCollector:
         _need(type(require_source_lineage) is bool);self._require_source_lineage=require_source_lineage
     def _source_guard(self,db):
         if not self._require_source_lineage:return
-        # Verify the restricted role sees the 024 lineage fence, not the
-        # valid-but-older 023 entrypoints. Exact full schema/ledger is checked
-        # separately by the isolated owner verifier before Compose startup.
+        # 021 public binding delegates to private a13_projection_lineage.
+        # 024 replaces that intermediate and the publisher, and introduces
+        # owner-only source_lineage_current. Pin all four exact SQL bodies;
+        # do not incorrectly require the unchanged 021 wrapper to directly
+        # call the 024 helper. The canonical owner verifier separately pins
+        # the full schema catalog and ledger before Compose startup.
+        signatures=(
+            ('snapshot_v1.a13_projection_binding(text,text,text,text,bigint)','24336a252aea90f14ac4a567f7c8670bf0809890826ab22daaee09c4b99c884d',True),
+            ('snapshot_v1.a13_projection_lineage(text,text,text,text,bigint)','bcca68cb62b6dfde7d06531f4a3abf4242cc4ab5bb1e83f3c30f311b643341a9',False),
+            ('snapshot_v1.publish_a13_projection(text,text,text,text,bigint,bytea)','238421c11066a0d959673ca5bdf416bea8f98f697866a99021dc21c2b2973ef7',True),
+            ('snapshot_v1.a13_source_lineage_current(text,text,text,text,bigint,text)','8a6e57c0f75d3b0b56769271ba8e330dae8344ea7490ca22efe5e1663bb91531',False),
+        )
         row=db.execute("""SELECT
           EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=to_regclass('snapshot_v1.a13_ga4_lineage')
-            AND pg_get_userbyid(c.relowner)='snapshot_owner' AND c.relrowsecurity AND c.relforcerowsecurity),
-          EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.a13_source_lineage_current(text,text,text,text,bigint,text)')
-            AND pg_get_userbyid(p.proowner)='snapshot_owner' AND NOT p.prosecdef
-            AND NOT has_function_privilege(current_user,p.oid,'EXECUTE')),
-          (SELECT count(*)=2 FROM pg_proc p WHERE p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x))
-            AND strpos(p.prosrc,'snapshot_v1.a13_source_lineage_current(')>0)""",(list(_SIGNATURES[WRITER]),)).fetchone()
-        _need(row==(True,True,True))
+            AND pg_get_userbyid(c.relowner)='snapshot_owner' AND c.relrowsecurity AND c.relforcerowsecurity
+            AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) x WHERE x.grantee<>c.relowner)),
+          (SELECT count(*)=4 FROM unnest(%s::text[],%s::text[],%s::boolean[]) u(sig,body_sha,entrypoint)
+            JOIN pg_proc p ON p.oid=to_regprocedure(u.sig)
+            WHERE pg_get_userbyid(p.proowner)='snapshot_owner' AND p.prosecdef=u.entrypoint
+              AND p.prokind='f' AND p.provolatile='v'
+              AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+              AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=u.body_sha
+              AND has_function_privilege(current_user,p.oid,'EXECUTE')=u.entrypoint
+              AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
+                WHERE x.grantee<>p.proowner AND
+                  (NOT u.entrypoint OR pg_get_userbyid(x.grantee)<>current_user OR x.is_grantable)))""",
+            tuple(list(items) for items in zip(*signatures))).fetchone()
+        _need(row==(True,True))
     def _logging_guard(self,db):
         _need(db.execute("""SELECT current_setting('log_parameter_max_length',true),
             current_setting('log_parameter_max_length_on_error',true)""").fetchone()==('0','0'))
