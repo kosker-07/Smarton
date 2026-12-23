@@ -39,9 +39,14 @@ def run_final_review(shared,key,parent_sha,raw,private_read):
     expect('051_exact_content_verified',check.parent_sha,parent_sha)
     expect('051_no_receipts_no_accept',api.accept(key,parent_sha,reviewer),False)
     # Generic reviewer path must fail closed for this production-shaped GM.
-    try:result=queue.accept(tenant,subject,key.job_id,reviewer,parent_sha)
-    except Exception as exc:expect('051_generic_bypass_denied',getattr(exc,'sqlstate',None),'42501')
-    else:expect('051_generic_bypass_denied',result,False)
+    # Queue adapter wraps raw PostgreSQL exceptions, so assert the exact
+    # trigger SQLSTATE in the authentic queue_reviewer DB session as well.
+    with db('queue_reviewer') as c:
+        pg.bind(c,tenant)
+        try:
+            c.execute("UPDATE snapshot_v1.queue_job SET state='ACCEPTED',revision=revision+1,reviewer=%s WHERE tenant_id=%s AND subject=%s AND request_key=%s AND state='REVIEW_PENDING'",(reviewer,tenant,subject,key.job_id))
+        except Exception as exc:expect('051_generic_bypass_denied',getattr(exc,'sqlstate',None),'42501');c.rollback()
+        else:raise AssertionError('generic queue acceptance bypass not denied')
     # Disposable admin expires the bundle without altering source data then restores
     # its previous exact fields to verify positive acceptance. Never do this live.
     with admin() as c:
