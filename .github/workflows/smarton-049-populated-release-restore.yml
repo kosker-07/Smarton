@@ -1,0 +1,52 @@
+name: SMARTon 049 final populated release candidate restore
+on:
+  push:
+    branches: ['ops/roky-smarton-049-release*']
+permissions: {}
+jobs:
+  restore:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned fixture dependencies and PG16 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          python -m venv "$RUNNER_TEMP/release049"
+          "$RUNNER_TEMP/release049/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual four predecessors, GM and two independent PG16 clusters
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t release049-pg16 deploy/smarton
+          for spec in 'source:55432' 'target:55433'; do
+            name="${spec%:*}"; port="${spec#*:}"
+            docker run -d --name "release049-$name" -p "127.0.0.1:$port:5432"               -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres release049-pg16 >/dev/null
+            for i in $(seq 1 35); do docker exec "release049-$name" pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+            docker exec "release049-$name" pg_isready -h 127.0.0.1 -U smarton_ci
+          done
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes RESTORE_PGPORT=55433 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
+          "$RUNNER_TEMP/release049/bin/python" -B tests/postgres/full_chain_049_restore_harness.py | tee "$RUNNER_TEMP/review049.jsonl"
+          python - "$RUNNER_TEMP/review049.jsonl" <<'PY'
+          import json,sys
+          rows=[json.loads(line) for line in open(sys.argv[1]) if line.strip().startswith('{')]
+          e=next(x for x in rows if 'review049_catalog_evidence' in x)
+          f=next(x for x in rows if 'gm_six_actual_backlinks' in x)
+          assert e['actualPopulatedRestore'] and e['distinctFixtureClusters'] and e['quarantinedTarget'] and not e['canonicalAdopted'] and not e['releaseApproved']
+          assert f['failed']==0 and f['gm_dispatched'] and f['gm_six_actual_backlinks'] and f['synthetic_gm_callbacks']==1 and f['external_provider_calls']==0 and not f['canonical_adopted']
+          PY
+      - name: Cleanup both disposable databases
+        if: always()
+        run: docker rm -f release049-source release049-target || true

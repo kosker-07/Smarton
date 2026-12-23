@@ -21,7 +21,14 @@
 !internal/queue/
 !internal/queue/*.py
 !internal/runtime/
-!internal/runtime/*.py
+!internal/runtime/customer.py
+!internal/runtime/launch.py
+!internal/runtime/public_oidc.py
+!internal/runtime/session_http.py
+!internal/runtime/profile_repository.py
+!internal/runtime/ga4_customer_repository.py
+!internal/runtime/a13_customer_repository.py
+!internal/runtime/gm_readiness_repository.py
 !web/
 !web/customer/
 !web/customer/index.html
