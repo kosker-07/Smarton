@@ -32,6 +32,8 @@ def main():
 
 if __name__=='__main__':
     try: main()
-    except Exception:
-        print('SMARTon private local entry rejected',file=sys.stderr)
+    except Exception as exc:
+        # Report a bounded exception class, never the exception message,
+        # stack trace, passwords, DSN or environment.
+        print('SMARTon private local entry rejected ('+type(exc).__name__+')',file=sys.stderr)
         sys.exit(1)
