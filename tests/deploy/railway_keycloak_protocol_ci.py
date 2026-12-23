@@ -102,8 +102,8 @@ def protocol(descriptor):
     def password(o,r,name):
         f=form(r,"username"); return postform(o,f,{"username":name,"password":pw})
     def code(r,state):
-        require(r[0] in (302,303)); u=r[1].get("Location",""); require(u.startswith(callback+"?")); q=urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
-        require(q.get("state")==[state] and len(q.get("code",[]))==1); return q["code"][0]
+        require(r[0] in (302,303)); u=r[1].get("Location",""); require(u.startswith(callback+"?")); q=urllib.parse.parse_qs(urllib.parse.urlparse(u).query,strict_parsing=True,keep_blank_values=True,max_num_fields=4)
+        require(set(q)=={"state","code","iss","session_state"} and all(len(v)==1 for v in q.values()) and q["state"]==[state] and q["iss"]==[issuer] and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",q["session_state"][0]) and q["code"][0]); return q["code"][0]
     def redeem(o,c,v,secret=csecret):
         return req(o,endpoint+"/token",{"grant_type":"authorization_code","client_id":client_id,"client_secret":secret,"redirect_uri":callback,"code":c,"code_verifier":v})
     STAGE="missing PKCE is refused"
@@ -122,11 +122,19 @@ def protocol(descriptor):
     o,v,n,s,r=start("no-otp-test",acr="0"); r=password(o,r,"no-otp-test"); require(not (r[0] in (302,303) and "code" in urllib.parse.parse_qs(urllib.parse.urlparse(r[1].get("Location","")).query)))
     STAGE="wrong verifier denied"
     o,v,n,s,r=start("owner-test-pkce"); r=password(o,r,"owner-test-pkce"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp2)}); c=code(r,s); status,_,raw=redeem(o,c,secrets.token_urlsafe(64)); require(status==400 and json.loads(raw).get("error")=="invalid_grant")
+    def rejected_client(status,raw):
+        denial=json.loads(raw); error=denial.get("error")
+        if status!=401 or error!="unauthorized_client": print("client auth diagnostic: status "+str(status)+" code "+(error if error in ("unauthorized_client","invalid_client","invalid_grant") else "other"))
+        require(status==401 and error=="unauthorized_client" and not any(k in denial for k in ("id_token","access_token","refresh_token")))
     STAGE="wrong confidential secret denied"
-    o,v,n,s,r=start("owner-test-secret"); r=password(o,r,"owner-test-secret"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp3)}); c=code(r,s); status,_,raw=redeem(o,c,v,secrets.token_urlsafe(32)); require(status in (400,401) and json.loads(raw).get("error")=="invalid_client")
+    o,v,n,s,r=start("owner-test-secret"); r=password(o,r,"owner-test-secret"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp3)}); c=code(r,s); status,_,raw=redeem(o,c,v,secrets.token_urlsafe(32)); rejected_client(status,raw)
+    STAGE="correct secret redeems previously denied fresh code"
+    status,_,raw=redeem(o,c,v); require(status==200); checkjwt(json.loads(raw)["id_token"],jwks,issuer,client_id,n)
     STAGE="client_secret_basic forbidden"
     o,v,n,s,r=start("owner-test-basic"); r=password(o,r,"owner-test-basic"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp4)}); c=code(r,s)
-    basic=base64.b64encode((client_id+":"+csecret).encode()).decode();status,_,raw=req(o,endpoint+"/token",{"grant_type":"authorization_code","redirect_uri":callback,"code":c,"code_verifier":v},headers={"Authorization":"Basic "+basic});require(status in (400,401) and json.loads(raw).get("error")=="invalid_client")
+    basic=base64.b64encode((client_id+":"+csecret).encode()).decode();status,_,raw=req(o,endpoint+"/token",{"grant_type":"authorization_code","redirect_uri":callback,"code":c,"code_verifier":v},headers={"Authorization":"Basic "+basic});rejected_client(status,raw)
+    STAGE="correct post method redeems previously denied fresh code"
+    status,_,raw=redeem(o,c,v); require(status==200); checkjwt(json.loads(raw)["id_token"],jwks,issuer,client_id,n)
     print("PASS protocol")
 
 def main(template):
@@ -203,7 +211,7 @@ exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tm
         kc_id=call("docker","inspect","--format","{{.Id}}",kc).decode().strip();require(re.fullmatch(r"[a-f0-9]{64}",kc_id))
         result=subprocess.run(["docker","run","--rm","--name",net+"-protocol","--pull=never","--network","container:"+kc_id,"--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user",str(os.getuid())+":"+str(os.getgid()),"-e","PYTHONDONTWRITEBYTECODE=1","-v",str(pathlib.Path(__file__).resolve())+":/fixture/protocol.py:ro","-v",descriptor+":/fixture/parameters.json:ro","-v",str(p/"ca.pem")+":/fixture/ca.pem:ro","python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e","python","/fixture/protocol.py","--protocol","/fixture/parameters.json"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=420)
         for line in (result.stdout+result.stderr).decode(errors="replace").splitlines():
-            if line=="PASS protocol" or re.fullmatch(r"FAIL stage: [A-Za-z0-9 /_-]{1,96}",line) or re.fullmatch(r"discovery diagnostic: [a-z0-9 /_-]{1,96}",line): print(line)
+            if line=="PASS protocol" or re.fullmatch(r"FAIL stage: [A-Za-z0-9 /_-]{1,96}",line) or re.fullmatch(r"discovery diagnostic: [a-z0-9 /_-]{1,96}",line) or re.fullmatch(r"client auth diagnostic: status [0-9]{3} code [a-z_]{1,32}",line): print(line)
         require(result.returncode==0 and b"PASS protocol" in result.stdout)
         STAGE="actual Keycloak JDBC sessions are PostgreSQL TLS"
         result=call("docker","exec",pg,"psql","-XAt","-U","postgres","-d","keycloak","-c","SELECT count(*) FILTER(WHERE ssl),count(*) FILTER(WHERE NOT ssl) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE a.datname='keycloak' AND a.client_addr IS NOT NULL;").decode().strip()
