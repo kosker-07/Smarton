@@ -230,9 +230,14 @@ CREATE FUNCTION snapshot_v1.read_gm_evidence_readiness(digest_value bytea) RETUR
  BEGIN
  IF session_user<>'gm_readiness_reader' OR digest_value IS NULL OR octet_length(digest_value)<>32 OR NOT snapshot_v1.recovery_is_open() THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
  PERFORM set_config('smarton.gm_digest',encode(digest_value,'hex'),true);
- SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=digest_value FOR SHARE;
- IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+ PERFORM set_config('smarton.tenant','',true);PERFORM set_config('smarton.gm_subject','',true);
+ -- Digest-only discovery first. The existing restrictive session UPDATE
+ -- policy requires tenant GUC for a subsequent row lock; never lock first.
+ SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=digest_value;
+ IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
  PERFORM set_config('smarton.tenant',ss.tenant_id,true);PERFORM set_config('smarton.gm_subject',ss.subject,true);
+ SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=digest_value FOR SHARE;
+ IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
  SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR SHARE;
  IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
  SELECT * INTO q FROM snapshot_v1.queue_grant WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR SHARE;
