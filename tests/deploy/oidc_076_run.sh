@@ -16,13 +16,16 @@ compose run --rm --no-deps \
   -v "$SMARTON_LOCAL_075_ROOT/oidc076/policy.json:/run/oidc076-policy:ro" \
   --entrypoint /usr/local/bin/python3 operator /app/tests/deploy/oidc_076_onboard.py
 compose run --rm --no-deps operator verify
+# Create (but never start) the controlled customer first so Compose owns
+# the exact internal edge network. DB-only bootstrap creates database only.
+compose076() { compose -f tests/deploy/compose.oidc-076-ci.yaml "$@"; }
+compose076 up --no-start --no-deps --no-build customer
+customer="$(compose076 ps -a -q customer)"
+[ -n "$customer" ]
+docker inspect "$customer" | python -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["State"]["Status"]=="created" and d["Config"]["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and d["Config"]["Labels"]["com.docker.compose.service"]=="customer" and not d["HostConfig"]["PortBindings"]'
+docker network inspect smarton-owner-local-075_edge | python -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and [x["Subnet"] for x in d["IPAM"]["Config"]]==["172.29.241.0/29"]'
 # Dedicated isolated test issuer; no host listener.
 if docker container inspect smarton-local-076-issuer >/dev/null 2>&1; then exit 2; fi
-docker run -d --name smarton-local-076-issuer --network smarton-owner-local-075_edge --ip 172.29.241.4 --network-alias smarton-local-issuer.test --sysctl net.ipv4.ip_unprivileged_port_start=0 \
-  --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
-  -v "$SMARTON_LOCAL_075_ROOT/oidc076:/run/oidc076:ro" \
-  -v "$PWD/tests/deploy/oidc_076_issuer.py:/app/oidc_076_issuer.py:ro" \
-  --entrypoint /usr/bin/python3 smarton-owner-local-075-customer /app/oidc_076_issuer.py >/dev/null
 relay_pid=
 relay_log=
 cleanup076() {
@@ -37,8 +40,12 @@ cleanup076() {
   docker rm -f smarton-local-076-issuer >/dev/null 2>&1 || true
 }
 trap cleanup076 EXIT
-compose076() { compose -f tests/deploy/compose.oidc-076-ci.yaml "$@"; }
-compose076 up -d --wait --no-deps customer
+docker run -d --name smarton-local-076-issuer --network smarton-owner-local-075_edge --ip 172.29.241.4 --network-alias smarton-local-issuer.test --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+  --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
+  -v "$SMARTON_LOCAL_075_ROOT/oidc076:/run/oidc076:ro" \
+  -v "$PWD/tests/deploy/oidc_076_issuer.py:/app/oidc_076_issuer.py:ro" \
+  --entrypoint /usr/bin/python3 smarton-owner-local-075-customer /app/oidc_076_issuer.py >/dev/null
+compose076 up -d --wait --no-deps --no-build customer
 compose076 up -d --no-deps --no-build proxy
 # Exact 075 relay validates proxy image, same internal network/IPv4 .2,
 # and absence of Docker port publication before binding only 127.0.0.1:443.
