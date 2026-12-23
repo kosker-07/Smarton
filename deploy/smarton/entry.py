@@ -120,6 +120,17 @@ def customer():
         if len(set(passwords.values()))!=len(passwords):raise ValueError('credential reuse')
     elif env.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')!='0' or ga4_customer_secret.exists() or ga4_customer_secret.is_symlink():
         raise ValueError('unexpected GA4 customer reader credential')
+    a13_customer=env.get('SMARTON_A13_CUSTOMER_ENABLE','0')
+    a13_reader=Path('/run/secrets/smarton-a13-customer-reader-password')
+    if (a13_customer not in ('0','1') or env.get('SMARTON_A13_CUSTOMER_READ_AUTHORIZED','0')!=a13_customer
+        or env.get('SMARTON_A13_CUSTOMER_OPERATOR_ENABLE','0')!='0'
+        or (a13_customer=='1' and ga4_customer!='1')
+        or any(x.name!=a13_reader.name for x in Path('/run/secrets').glob('smarton-a13-*'))):
+        raise ValueError('unexpected A13 customer authority')
+    if a13_customer=='1':
+        passwords['a13_customer_reader']=profile_secret(a13_reader,{(0,65534,0o440)})
+        if len(set(passwords.values()))!=len(passwords):raise ValueError('credential reuse')
+    elif a13_reader.exists() or a13_reader.is_symlink():raise ValueError('unexpected A13 reader credential')
     for role, password in passwords.items():
         env["SMARTON_DB_" + role.upper()] = make_conninfo(**conn(role, password))
     load_configuration(env, conninfo_to_dict)
@@ -138,12 +149,18 @@ def migrate():
     from internal.db.migration_authority import migrate as canonical
     from internal.db.profile_migration import verify_profile
     from internal.db.ga4_customer_migration import verify_ga4_customer
+    from internal.db.a13_migration import verify_a13
     enabled=os.environ.get('SMARTON_PROFILE_ENABLE','0')
     if enabled not in ('0','1') or os.environ.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0':raise ValueError('profile migration verification flag')
     ga4=os.environ.get('SMARTON_GA4_CUSTOMER_ENABLE','0')
     if ga4 not in ('0','1') or os.environ.get('SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','0')!='0' or (ga4=='1' and (enabled!='1' or os.environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')!='1')) or (ga4=='0' and os.environ.get('SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','0')!='0'):raise ValueError('GA4 customer migration verification flag')
+    a13=os.environ.get('SMARTON_A13_CUSTOMER_ENABLE','0')
+    if a13 not in ('0','1') or os.environ.get('SMARTON_A13_CUSTOMER_READ_AUTHORIZED','0')!=a13 or os.environ.get('SMARTON_A13_CUSTOMER_OPERATOR_ENABLE','0')!='0' or (a13=='1' and ga4!='1'):raise ValueError('A13 migration verification flag')
     with psycopg.connect(**conn(OWNER,secret(SECRET_ROOT/OWNER)),autocommit=False) as db:
-        if ga4=='1':
+        if a13=='1':
+            result=verify_a13(db,expected_database=DB)
+            print('Canonical verified A13 schema ready: '+result['current'])
+        elif ga4=='1':
             result=verify_ga4_customer(db,expected_database=DB)
             print('Canonical verified GA4 customer schema ready: '+result['current'])
         elif enabled=='1':
@@ -192,6 +209,38 @@ def ga4_customer_migrate():
     print('GA4 customer operator verified schema '+result['current'])
 
 
+def a13_migrate():
+    """One-shot isolated admin candidate; no customer, worker or provider code."""
+    import psycopg
+    from internal.db.a13_migration import migrate_a13,ROLES,SIGS
+    flags=('SMARTON_A13_CUSTOMER_ENABLE','SMARTON_A13_CUSTOMER_READ_AUTHORIZED',
+       'SMARTON_PROFILE_ENABLE','SMARTON_PROFILE_OPERATOR_ENABLE','SMARTON_GA4_CUSTOMER_ENABLE',
+       'SMARTON_GA4_CUSTOMER_READ_AUTHORIZED','SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE')
+    if (os.environ.get('SMARTON_A13_CUSTOMER_OPERATOR_ENABLE')!='1' or
+        any(os.environ.get(k,'0')!='0' for k in flags) or
+        any(k.startswith(('PG','SMARTON_DB_')) for k in os.environ)):
+        raise ValueError('explicit isolated A13 operator required')
+    root=Path('/run/secrets')
+    names={role:'smarton-'+role.replace('_','-')+'-password' for role in ROLES}
+    if {x.name for x in root.iterdir()}!={'db-admin-password','smarton-db-ca.pem',*names.values()}:
+        raise ValueError('unexpected A13 operator credential inventory')
+    admin=profile_secret(root/'db-admin-password',{(65534,65534,0o400),(0,65534,0o440)})
+    passwords={r:profile_secret(root/n,{(0,65534,0o440)}) for r,n in names.items()}
+    if admin in passwords.values() or len(set(passwords.values()))!=len(ROLES):raise ValueError('credential reuse')
+    with psycopg.connect(**conn(ADMIN,admin),autocommit=False) as db:
+        result=migrate_a13(db,expected_database=DB,expected_admin=ADMIN,passwords=passwords)
+    # On first or repeated operator runs, prove every exact mounted role
+    # credential actually authenticates over TLS, never a default role.
+    for role,pw in passwords.items():
+        with psycopg.connect(**conn(role,pw),autocommit=False) as restricted:
+            if restricted.execute('SELECT current_database(),current_user,session_user').fetchone()!=(DB,role,role):raise ValueError('A13 role login unverified')
+            for sig in SIGS[role]:
+                if restricted.execute("SELECT has_function_privilege(current_user,%s,'EXECUTE')",(sig,)).fetchone()!=(True,):raise ValueError('A13 role ACL unverified')
+            if role=='a13_projection_writer' and restricted.execute("SELECT current_setting('log_parameter_max_length'),current_setting('log_parameter_max_length_on_error')").fetchone()!=('0','0'):
+                raise ValueError('A13 writer logging unverified')
+    print('A13 operator verified schema '+result['current'])
+
+
 def bootstrap():
     """One-time fresh isolated cluster provisioning; no adopting existing roles."""
     import psycopg
@@ -219,7 +268,7 @@ def bootstrap():
 
 if __name__ == "__main__":
     try:
-        commands = {"customer": customer, "migrate": migrate, "bootstrap": bootstrap, "profile_migrate": profile_migrate, "ga4_customer_migrate": ga4_customer_migrate}
+        commands = {"customer": customer, "migrate": migrate, "bootstrap": bootstrap, "profile_migrate": profile_migrate, "ga4_customer_migrate": ga4_customer_migrate, "a13_migrate": a13_migrate}
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
             raise ValueError("invalid mode")
         commands[sys.argv[1]]()

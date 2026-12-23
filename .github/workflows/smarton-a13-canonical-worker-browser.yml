@@ -1,0 +1,55 @@
+name: SMARTon proposed A13 canonical 023 worker and customer Chromium HTTPS PostgreSQL
+on:
+  push:
+    branches: ['ops/roky-a13-canonical*']
+permissions: {}
+jobs:
+  browser:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser fixture dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/profile-browser"
+          "$RUNNER_TEMP/profile-browser/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/profile-browser/bin/python" -m pip install --disable-pip-version-check PyYAML==6.0.2
+          "$RUNNER_TEMP/profile-browser/bin/python" -m playwright install --with-deps chromium
+      - name: Customer transport contracts including GA4
+        run: |
+          PYTHONPATH=. "$RUNNER_TEMP/profile-browser/bin/python" -m unittest discover -s tests/launch -p "test_*launch.py"
+          PYTHONPATH=. "$RUNNER_TEMP/profile-browser/bin/python" -m unittest discover -s tests/deploy -p "test_a13_operator.py"
+          node --test tests/customer/*.test.mjs
+          node --test tests/browser/profile-projection.mjs
+          node --test tests/browser/ga4-projection.mjs
+          node --test tests/browser/strategy-admission.mjs
+      - name: Actual browser, PostgreSQL16 and customer HTTPS
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t a13-canonical-pg16 deploy/smarton
+          docker run -d --name a13-canonical-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=a13_canonical_disposable_test_only -e POSTGRES_DB=postgres a13-canonical-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec a13-canonical-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec a13-canonical-pg pg_isready -h 127.0.0.1 -U smarton_ci
+          export SMARTON_A13_SCREENSHOTS="$RUNNER_TEMP/smarton-a13-screens" PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=a13_canonical_disposable_test_only
+          "$RUNNER_TEMP/profile-browser/bin/python" -B tests/postgres/a13_canonical_worker_browser_harness.py
+      - name: Save synthetic A13 analysis screenshots
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: smarton-a13-canonical
+          path: ${{ runner.temp }}/smarton-a13-screens/a13-*.png
+          if-no-files-found: error
+      - name: Cleanup disposable database
+        if: always()
+        run: docker rm -f a13-canonical-pg || true

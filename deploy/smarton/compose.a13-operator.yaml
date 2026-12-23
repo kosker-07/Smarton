@@ -1,0 +1,28 @@
+# Explicit reviewed 021-023 operator only. Never start with customer mounts.
+services:
+  a13-migrate:
+    profiles: [a13-operator]
+    build:
+      context: ../..
+      dockerfile: deploy/smarton/Dockerfile.migrate
+    command: [a13_migrate]
+    environment:
+      SMARTON_A13_CUSTOMER_OPERATOR_ENABLE: '${SMARTON_A13_CUSTOMER_OPERATOR_ENABLE:?explicit reviewed operator 1 required}'
+      SMARTON_A13_CUSTOMER_ENABLE: '0'
+      SMARTON_A13_CUSTOMER_READ_AUTHORIZED: '0'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    networks: [database]
+    depends_on:
+      smarton-db:
+        condition: service_healthy
+    secrets: [smarton-db-ca.pem, db-admin-password, smarton-a13-customer-reader-password, smarton-a13-projection-writer-password, smarton-a13-promotion-writer-password]
+    restart: 'no'
+secrets:
+  smarton-a13-customer-reader-password:
+    file: '${SMARTON_SECRET_DIR:?}/a13/customer/smarton-a13-customer-reader-password'
+  smarton-a13-projection-writer-password:
+    file: '${SMARTON_SECRET_DIR:?}/a13/operator/smarton-a13-projection-writer-password'
+  smarton-a13-promotion-writer-password:
+    file: '${SMARTON_SECRET_DIR:?}/a13/operator/smarton-a13-promotion-writer-password'

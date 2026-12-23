@@ -7,8 +7,9 @@ RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r
     && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip \
     && ln -s /usr/local/bin/python3 /usr/bin/python3
 WORKDIR /app
-COPY internal/db/migration_authority.py internal/db/profile_migration.py internal/db/ga4_customer_migration.py /app/internal/db/
+COPY internal/db/migration_authority.py internal/db/profile_migration.py internal/db/ga4_customer_migration.py internal/db/a13_migration.py /app/internal/db/
 COPY internal/db/*_up.sql /app/internal/db/
+COPY internal/db/021_a13_draft_projection.proposal.sql internal/db/022_a13_atomic_promotion.proposal.sql internal/db/023_a13_preapproved_claim.proposal.sql /app/internal/db/
 COPY deploy/smarton/entry.py deploy/smarton/roles.py /deployment/
 ENV PYTHONNOUSERSITE=1 PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534

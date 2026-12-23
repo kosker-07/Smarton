@@ -65,6 +65,31 @@ def validate_ga4_customer_inputs(root,environ,identity_enable):
         if not stat.S_ISREG(admin.st_mode) or (admin.st_uid,admin.st_gid,stat.S_IMODE(admin.st_mode)) not in ((65534,65534,0o400),(0,65534,0o440)) or not 32<=admin.st_size<=1025:
             raise ValueError('GA4 operator admin secret permissions')
 
+A13_CUSTOMER_READER='smarton-a13-customer-reader-password'
+A13_OPERATOR_WRITERS=('smarton-a13-projection-writer-password','smarton-a13-promotion-writer-password')
+def validate_a13_inputs(root,environ,identity_enable):
+    enabled=environ.get('SMARTON_A13_CUSTOMER_ENABLE','0')
+    operator=environ.get('SMARTON_A13_CUSTOMER_OPERATOR_ENABLE','0')
+    approved=environ.get('SMARTON_A13_CUSTOMER_READ_AUTHORIZED','0')
+    if (enabled not in ('0','1') or operator not in ('0','1') or approved!=enabled or enabled==operator=='1'
+        or (enabled=='1' and (identity_enable!='1' or environ.get('SMARTON_GA4_CUSTOMER_ENABLE')!='1' or environ.get('SMARTON_PROFILE_ENABLE')!='1'))
+        or (operator=='1' and any(environ.get(k,'0')!='0' for k in ('SMARTON_PROFILE_OPERATOR_ENABLE','SMARTON_PROFILE_ENABLE','SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','SMARTON_GA4_CUSTOMER_ENABLE','SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')))):
+        raise ValueError('isolated A13 mode required')
+    def verify(folder,names):
+        try:
+            exact_protected_folder(folder,names)
+            if any(not 32<=(folder/name).lstat().st_size<=1025 for name in names):raise ValueError('A13 role secret size')
+        except OSError:raise ValueError('A13 role files unavailable') from None
+    if enabled=='1' or operator=='1':
+        verify(root/'a13'/'customer',(A13_CUSTOMER_READER,))
+    if operator=='1':
+        verify(root/'a13'/'operator',A13_OPERATOR_WRITERS)
+        try:admin=(root/'db-admin-password').lstat()
+        except OSError:raise ValueError('A13 admin unavailable') from None
+        if not stat.S_ISREG(admin.st_mode) or (admin.st_uid,admin.st_gid,stat.S_IMODE(admin.st_mode)) not in ((65534,65534,0o400),(0,65534,0o440)) or not 32<=admin.st_size<=1025:
+            raise ValueError('A13 admin secret permissions')
+
+
 IDENTITY = ("smarton-oidc-policy.json","smarton-oidc-client-secret","smarton-oidc-cookie-key","smarton-session-view-key")
 
 def validate(environ):
@@ -110,6 +135,7 @@ def validate(environ):
             raise ValueError("empty client secret")
     validate_profile_inputs(p,environ,enable)
     validate_ga4_customer_inputs(p,environ,enable)
+    validate_a13_inputs(p,environ,enable)
     mode=environ.get("SMARTON_PROVIDER_MODE","local_chatgpt")
     delivery=environ.get("SMARTON_DELIVERY_AUTHORIZED","0")
     if mode=="customer_api_key":
@@ -138,7 +164,7 @@ def validate(environ):
         if folder==checkout or checkout in folder.parents:raise ValueError("operator files within checkout")
         exact_protected_folder(folder,OPERATOR)
     if environ.get("SMARTON_WORKER_ENABLE")=="authorized":
-        if mode!="customer_api_key" or delivery!="1":raise ValueError("worker delivery not approved")
+        if mode!="customer_api_key" or delivery!="1" or environ.get("SMARTON_A13_CUSTOMER_ENABLE")!="1" or environ.get("SMARTON_A13_CUSTOMER_READ_AUTHORIZED")!="1":raise ValueError("worker delivery or A13 schema not approved")
         ids=[environ.get("SMARTON_WORKER_EVIDENCE_"+n,"") for n in ("ONE","TWO","THREE")]
         if len(set(ids))!=3 or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",v) for v in ids):raise ValueError("worker evidence IDs")
         names=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn",

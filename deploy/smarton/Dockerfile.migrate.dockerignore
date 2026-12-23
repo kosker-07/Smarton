@@ -3,6 +3,12 @@
 !internal/db/
 !internal/db/migration_authority.py
 !internal/db/*_up.sql
+!internal/db/a13_migration.py
+!internal/db/profile_migration.py
+!internal/db/ga4_customer_migration.py
+!internal/db/021_a13_draft_projection.proposal.sql
+!internal/db/022_a13_atomic_promotion.proposal.sql
+!internal/db/023_a13_preapproved_claim.proposal.sql
 !deploy/
 !deploy/smarton/
 !deploy/smarton/requirements.migrate.txt
