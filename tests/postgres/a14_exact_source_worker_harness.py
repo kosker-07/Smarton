@@ -383,16 +383,43 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
             (tenant,subject,jobid,worker,1,sc,sg,_digest(job),_digest(a),a.reservation_id,1,period,a.model,config,vref,a.grant_expires_at,a.reservation_expires_at,a.lease_until))
     hold=A14AtomicHold(factory('a14_hold_writer'),expected_database=pg.DB)
     expect('disabled_a14_hold_stopped',hold.reserve(plan,enabled=False).reason,'stopped')
+    def assert_a14_early_stop():
+        # Persisted independent observation: no claim, authority or dispatch
+        # accepted, even if a conflicting generic reservation already exists.
+        with admin() as c:
+            args=(tenant,subject,jobid)
+            expect('a14_early_queue_still_planned_unleased',c.execute(
+                "SELECT state,generation,lease_owner,lease_until,producer,draft_sha256 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",args).fetchone(),
+                ('PLANNED',0,None,None,None,None))
+            expect('a14_early_only_planned_event',c.execute(
+                "SELECT state FROM snapshot_v1.queue_event WHERE tenant_id=%s AND subject=%s AND request_key=%s ORDER BY revision",args).fetchall(),[('PLANNED',)])
+            for table in ('a14_hold_binding','role_attempt_grant','role_attempt','production_provider_approval','production_dispatch','production_usage_receipt'):
+                expect('a14_early_no_'+table,c.execute(
+                    f"SELECT count(*) FROM snapshot_v1.{table} WHERE tenant_id=%s AND subject=%s AND job_id=%s",args).fetchone(),(0,))
+            expect('a14_early_no_artifact',c.execute(
+                "SELECT count(*) FROM snapshot_v1.artifact_receipt WHERE tenant_id=%s AND job_subject=%s AND job_key=%s",args).fetchone(),(0,))
+    def reservation_snapshot():
+        with admin() as c:
+            return c.execute(
+                "SELECT to_jsonb(r),to_jsonb(o) FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key) WHERE r.tenant_id=%s AND r.request_key=%s",
+                (tenant,a.reservation_id)).fetchone()
     if flow=='revoke_before_reserve':
         history_revoke();expect('actual_revoked_history_blocks_bound_hold',hold.reserve(plan,enabled=True).reason,'stopped')
         with admin() as c:expect('no_a14_hold_no_attempt',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s)",(a.reservation_id,jobid)).fetchone(),(0,0))
+        assert_a14_early_stop()
+        expect('revoked_path_no_reservation_outbox',reservation_snapshot(),None)
         report([]);return
     if flow=='generic_hold_conflict':
         expect('generic_unbound_reservation_fixture',budget.reserve(ctx,Request(a.reservation_id,'operating',period,'USD',1),enabled=True).reason,'reserved')
+        generic_before=reservation_snapshot()
+        expect('generic_hold_receipt_persisted',generic_before is not None,True)
+        expect('generic_hold_original_amount',generic_before[0]['amount'],1)
         expect('generic_hold_cannot_be_adopted_a14',hold.reserve(plan,enabled=True).reason,'conflict')
         try:insert_grant()
         except Exception as exc:expect('unbound_a14_grant_denied',exc.sqlstate,'42501')
         else:raise AssertionError('generic hold bypass')
+        assert_a14_early_stop()
+        expect('generic_hold_receipt_outbox_unchanged',reservation_snapshot(),generic_before)
         report([]);return
     def reserve(_):
         ans=hold.reserve(plan,enabled=True);return ans.reason,ans.state
