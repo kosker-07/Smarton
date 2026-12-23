@@ -47,7 +47,7 @@ def role_secrets(roles, root=SECRET_ROOT):
     return values
 
 
-def customer():
+def customer(*, local_reader_loader=None):
     from psycopg.conninfo import make_conninfo
     from internal.runtime.launch import load_configuration
     from psycopg.conninfo import conninfo_to_dict
@@ -134,6 +134,11 @@ def customer():
         passwords['a13_customer_reader']=profile_secret(a13_reader,{(0,65534,0o440)})
         if len(set(passwords.values()))!=len(passwords):raise ValueError('credential reuse')
     elif a13_reader.exists() or a13_reader.is_symlink():raise ValueError('unexpected A13 reader credential')
+    if local_reader_loader is not None:
+        passwords.update(local_reader_loader(env, profile=profile, database=DB, host=HOST,
+            admin=ADMIN, existing_passwords=passwords, root=Path('/run/secrets'), load_secret=profile_secret))
+    elif env.get('SMARTON_LOCAL_074_ENABLE','0')!='0' or any(Path('/run/secrets').glob('smarton-local-074-*')):
+        raise ValueError('unexpected local reader authority')
     for role, password in passwords.items():
         env["SMARTON_DB_" + role.upper()] = make_conninfo(**conn(role, password))
     load_configuration(env, conninfo_to_dict)

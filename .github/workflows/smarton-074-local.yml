@@ -1,0 +1,82 @@
+name: SMARTon 074 fresh private local operator and customer startup
+on:
+  push:
+    branches: ['ops/roky-smarton-074*']
+permissions: {}
+jobs:
+  actual-private-local:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and real customer image
+        run: |
+          set -euo pipefail
+          python tests/deploy/test_local_reader_074.py
+          python -m venv "$RUNNER_TEMP/local074"
+          "$RUNNER_TEMP/local074/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker build -q -f Dockerfile.customer -t smarton-local074-customer .
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t smarton-local074-pg deploy/smarton
+      - name: Dedicated disposable TLS database; no public endpoint
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/local074.key" -out "$RUNNER_TEMP/local074.pem" -subj /CN=smarton-owner-local-074-db -addext subjectAltName=DNS:smarton-owner-local-074-db >/dev/null 2>&1
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "LOCAL074_ADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker network create --internal smarton-local074-net >/dev/null
+          docker run -d --name smarton-owner-local-074-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=smarton_local_074_admin -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=smarton_owner_local_074 smarton-local074-pg >/dev/null
+          docker network connect smarton-local074-net smarton-owner-local-074-db
+          printf '%s\n' '127.0.0.1 smarton-owner-local-074-db' | sudo tee -a /etc/hosts >/dev/null
+          for i in $(seq 1 30); do docker exec smarton-owner-local-074-db pg_isready -h 127.0.0.1 -U smarton_local_074_admin -d smarton_owner_local_074 >/dev/null 2>&1 && break; sleep 1; done
+          docker cp "$RUNNER_TEMP/local074.key" smarton-owner-local-074-db:/tmp/local074.key
+          docker cp "$RUNNER_TEMP/local074.pem" smarton-owner-local-074-db:/tmp/local074.pem
+          docker exec -u root smarton-owner-local-074-db sh -ec 'chown postgres:postgres /tmp/local074.key /tmp/local074.pem; chmod 600 /tmp/local074.key; chmod 644 /tmp/local074.pem'
+          for sql in "ALTER SYSTEM SET ssl_cert_file='/tmp/local074.pem'" "ALTER SYSTEM SET ssl_key_file='/tmp/local074.key'" "ALTER SYSTEM SET ssl=on"; do
+            docker exec -u postgres smarton-owner-local-074-db psql -U smarton_local_074_admin -d smarton_owner_local_074 -v ON_ERROR_STOP=1 -c "$sql"
+          done
+          docker restart smarton-owner-local-074-db >/dev/null
+          for i in $(seq 1 30); do docker exec smarton-owner-local-074-db pg_isready -h 127.0.0.1 -U smarton_local_074_admin -d smarton_owner_local_074 >/dev/null 2>&1 && break; sleep 1; done
+          docker exec smarton-owner-local-074-db pg_isready -h 127.0.0.1 -U smarton_local_074_admin -d smarton_owner_local_074
+      - name: Real 024 canonical bootstrap and isolated 069 operator with two rollbacks
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 "$RUNNER_TEMP/local074-mounts"
+          export LOCAL074_CA="$RUNNER_TEMP/local074.pem" LOCAL074_MOUNTS="$RUNNER_TEMP/local074-mounts" SMARTON_074_CI_DISPOSABLE=yes PYTHONDONTWRITEBYTECODE=1
+          "$RUNNER_TEMP/local074/bin/python" -B tests/deploy/local_074_actual.py
+          sudo chown -R 0:65534 "$RUNNER_TEMP/local074-mounts"
+          sudo chmod 0750 "$RUNNER_TEMP/local074-mounts/runtime" "$RUNNER_TEMP/local074-mounts/secrets"
+          sudo find "$RUNNER_TEMP/local074-mounts/runtime" "$RUNNER_TEMP/local074-mounts/secrets" -type f -exec chmod 0440 {} +
+      - name: Real restricted customer container startup and anonymous denial
+        run: |
+          set -euo pipefail
+          docker run -d --name smarton-local074-customer --network smarton-local074-net --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
+            -e SMARTON_LOCAL_074_ENABLE=1 -e SMARTON_RUNTIME_PROFILE=local -e SMARTON_PROVIDER_MODE=local_chatgpt -e SMARTON_DELIVERY_AUTHORIZED=0 -e SMARTON_GA4_ENABLE=0 -e SMARTON_OIDC_ENABLE=1 \
+            -e SMARTON_PROFILE_ENABLE=1 -e SMARTON_GA4_CUSTOMER_ENABLE=1 -e SMARTON_GA4_CUSTOMER_READ_AUTHORIZED=1 -e SMARTON_A13_CUSTOMER_ENABLE=1 -e SMARTON_A13_CUSTOMER_READ_AUTHORIZED=1 -e SMARTON_A13_SOURCE_ENABLE=1 \
+            -e SMARTON_GM_READINESS_ENABLE=1 -e SMARTON_GM_READINESS_READ_AUTHORIZED=1 -e SMARTON_GA4_EXTENDED_ENABLE=1 -e SMARTON_GA4_EXTENDED_READ_AUTHORIZED=1 -e SMARTON_GM_FINAL_STATUS_ENABLE=1 -e SMARTON_GM_FINAL_STATUS_READ_AUTHORIZED=1 -e SMARTON_GM_CUSTOMER_DRAFT_ENABLE=1 -e SMARTON_GM_CUSTOMER_DRAFT_READ_AUTHORIZED=1 -e SMARTON_PLAY_COUNTRY_STATUS_ENABLE=1 -e SMARTON_PLAY_COUNTRY_STATUS_READ_AUTHORIZED=1 -e SMARTON_APPLE_CUSTOMER_ENABLE=1 -e SMARTON_APPLE_CUSTOMER_READ_AUTHORIZED=1 \
+            -v "$PWD/deploy/smarton/entry.py:/deployment/entry.py:ro" -v "$PWD/deploy/smarton/roles.py:/deployment/roles.py:ro" -v "$PWD/deploy/smarton/local_reader_074.py:/deployment/local_reader_074.py:ro" -v "$PWD/deploy/smarton/entry-local-074.py:/deployment/entry-local-074.py:ro" \
+            -v "$RUNNER_TEMP/local074-mounts/runtime:/run/role-passwords:ro" -v "$RUNNER_TEMP/local074-mounts/secrets:/run/secrets:ro" \
+            --entrypoint /usr/bin/python3 smarton-local074-customer /deployment/entry-local-074.py customer >/dev/null
+          for i in $(seq 1 60); do docker exec smarton-local074-customer /usr/bin/python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=4).status==200" 2>/dev/null && break; sleep 1; done
+          docker exec smarton-local074-customer /usr/bin/python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=4).status==200"
+          docker exec smarton-local074-customer /usr/bin/python3 -c "import os; assert os.getuid()==65534"
+          docker exec smarton-local074-customer /usr/bin/python3 -c "import urllib.request,urllib.error; paths=['/v1/customer/strategy/approved-draft','/v1/customer/connections/status']; exec('for p in paths:\n try: urllib.request.urlopen(\"http://127.0.0.1:8080\"+p,timeout=5); raise AssertionError(\"anonymous read\")\n except urllib.error.HTTPError as e: assert e.code in (401,403,404)')"
+          echo '{"actualCustomerContainerReady":true,"anonymousReadsDenied":true,"externalProviderCalls":0,"actualOwnerLogin":false}'
+      - name: Remove disposable local candidate
+        if: always()
+        run: |
+          docker rm -f smarton-local074-customer smarton-owner-local-074-db || true
+          docker network rm smarton-local074-net || true
+          sudo rm -rf "$RUNNER_TEMP/local074-mounts"
+          rm -f "$RUNNER_TEMP/local074.key" "$RUNNER_TEMP/local074.pem"
