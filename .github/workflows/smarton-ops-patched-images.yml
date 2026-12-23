@@ -25,6 +25,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
           git diff --name-status "$BASE" HEAD
+          # Pinned P05 blobs read by tests/skills, fetched as in smarton-customer-runtime.yml.
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
           python3 -B -m unittest discover -s tests/deploy -v
       - name: Disposable CI identity and certificate (never used outside this job)
         run: |
