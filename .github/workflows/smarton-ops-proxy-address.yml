@@ -9,6 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
+      GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
       BASE: d94e6d930276f43c5285aba39db0bd532e2129c9
       SMARTON_SECRET_DIR: /opt/smarton-prod-ci
       SMARTON_OIDC_ENABLE: "1"
@@ -72,6 +73,47 @@ jobs:
           c --profile release up -d --wait proxy
           test "$(code /customer/)" = 200
           echo 'AFTER restart shell=200'
+          both() { for i in $(seq 1 40); do [ "$(code /customer/ 2>/dev/null || true)" = 200 ] && return 0; sleep 3; done; return 1; }
+          addr() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' smarton-ci-customer-1 smarton-ci-proxy-1 | tr '\n' ' '; }
+          docker rm -f smarton-ci-proxy-1 smarton-ci-customer-1 >/dev/null
+          c --profile release up -d --no-deps proxy; sleep 3
+          c up -d --no-deps customer; both
+          echo "ORDER proxy-first shell=200 addresses=$(addr)"
+          docker rm -f smarton-ci-proxy-1 smarton-ci-customer-1 >/dev/null
+          c up -d --no-deps customer; sleep 3
+          c --profile release up -d --no-deps proxy; both
+          echo "ORDER customer-first shell=200 addresses=$(addr)"
+          wrong="$(curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 -H 'Host: other.invalid' https://smarton.4you-tech.com/customer/)"
+          spoof="$(docker run --rm --network smarton-ci_edge --entrypoint curl "$SMARTON_PROXY_IMAGE" -sS -o /dev/null -w '%{http_code}' -H 'Host: smarton.4you-tech.com' -H 'X-Forwarded-Proto: https' http://172.29.241.3:8080/login/status)"
+          ports="$(for n in smarton-db customer proxy; do docker port smarton-ci-$n-1; done)"
+          echo "BOUNDARY wrong_host=$wrong direct_spoof=$spoof ports=$ports"
+          test "$wrong $spoof" = '421 403'
+          test "$ports" = '8443/tcp -> 127.0.0.1:443'
+      - name: Vulnerability scan of proxy, database and customer images
+        if: success()
+        run: |
+          set -uo pipefail
+          mkdir -p scan
+          customer="$(docker inspect -f '{{.Image}}' smarton-ci-customer-1)"
+          docker tag "$customer" smarton-scan-customer:ci
+          db="$(docker inspect -f '{{.Config.Image}}' smarton-ci-smarton-db-1)"
+          docker pull -q "$GRYPE"
+          for pair in "proxy $SMARTON_PROXY_IMAGE" "db $db" "customer smarton-scan-customer:ci"; do
+            set -- $pair
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$GRYPE" "docker:$2" -q -o json > "scan/$1.json" || { echo "SCAN $1 failed"; exit 1; }
+            python3 - "$1" <<'PY'
+          import collections, json, sys
+          m = json.load(open(f"scan/{sys.argv[1]}.json"))["matches"]
+          c = collections.Counter(x["vulnerability"]["severity"] for x in m)
+          print("SCAN", sys.argv[1], dict(c))
+          seen = set()
+          for x in m:
+              v, a = x["vulnerability"], x["artifact"]
+              k = (v["id"], a["name"])
+              if v["severity"] in ("Critical", "High") and k not in seen:
+                  seen.add(k); print("SCAN-ITEM", sys.argv[1], v["severity"], *k, a["version"], "fix=" + v["fix"]["state"], *v["fix"]["versions"])
+          PY
+          done
       - name: Remove disposable cluster
         if: always()
         run: |
