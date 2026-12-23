@@ -106,14 +106,14 @@ def _browser(origin,cert,authority,gen,binding,digest,foreign,other,expected,exp
             page.set_viewport_size({'width':1440,'height':900})
             page.screenshot(path=str(output/'a13-en-1440.png'),animations='disabled',full_page=True)
             page.set_viewport_size({'width':390,'height':844})
-            page.get_by_role('button',name='TR',exact=True).click()
+            page.get_by_role('button',name='Türkçe',exact=True).click()
             page.get_by_role('button',name='Strateji',exact=True).click()
             page.get_by_role('button',name='Analiz taslağını görüntüle',exact=True).scroll_into_view_if_needed()
             expect('a13_tr_action',cell(page,'actions').inner_text(),'İlişkilendirme kanıtı hazırla')
             expect('a13_mobile_no_horizontal_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'),True)
             page.locator('.a13-block').screenshot(path=str(output/'a13-tr-390-card.png'),animations='disabled')
             page.screenshot(path=str(output/'a13-tr-390-full.png'),full_page=True,animations='disabled')
-            page.get_by_role('button',name='EN',exact=True).click()
+            page.get_by_role('button',name='English',exact=True).click()
             page.set_viewport_size({'width':1440,'height':900})
             # Fixed endpoint forbids caller-selected job/account and non-GET.
             tag=actual.headers['x-smarton-session-view']
