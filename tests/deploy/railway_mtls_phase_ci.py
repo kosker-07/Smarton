@@ -197,7 +197,17 @@ extendedKeyUsage=clientAuth
         STAGE="adoption: admin exact decimal serial"; ensure(actual[1]==str(serial))
         STAGE="adoption: admin TLS active"; ensure(actual[2]=="t")
         STAGE="adoption: actual HBA exact CN plus SCRAM options"
-        ensure(query(c1,"smarton_admin","smarton_admin",sql="SELECT count(*) FILTER(WHERE error IS NOT NULL),count(*) FILTER(WHERE type='hostssl' AND database=ARRAY['smarton'] AND user_name=ARRAY['smarton_admin'] AND auth_method='scram-sha-256' AND 'clientcert=verify-full'=ANY(options) AND 'clientname=CN'=ANY(options)),count(*) FILTER(WHERE type='hostssl') FROM pg_hba_file_rules")=="0|4|4")
+        # PG16.16 hbafuncs.c get_hba_options omits clientname altogether.
+        # Assert its exact parsed result, plus the exact active HBA file bytes
+        # via server-side SHA256 for the otherwise unreported explicit CN.
+        observed=query(c1,"smarton_admin","smarton_admin",sql="SELECT count(*) FILTER(WHERE error IS NOT NULL),count(*) FILTER(WHERE type='hostssl' AND database=ARRAY['smarton'] AND user_name=ARRAY['smarton_admin'] AND auth_method='scram-sha-256' AND options=ARRAY['clientcert=verify-full']),count(*) FILTER(WHERE type='hostssl') FROM pg_hba_file_rules")
+        if observed!="0|4|4":failed("parsed-hba-role-or-options-mismatch")
+        expected_hba=("local all smarton_admin trust\nlocal all all reject\n"
+                      "hostnossl all all 0.0.0.0/0 reject\nhostnossl all all ::/0 reject\n"
+                      +"".join(f"hostssl smarton smarton_admin {network} scram-sha-256 clientcert=verify-full clientname=CN\n" for network in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"))
+                      +"host all all 0.0.0.0/0 reject\nhost all all ::/0 reject\n").encode("ascii")
+        hba_hash=query(c1,"smarton_admin","smarton_admin",sql="SELECT encode(sha256(convert_to(pg_read_file(current_setting('hba_file')),'UTF8')),'hex')")
+        if hba_hash!=hashlib.sha256(expected_hba).hexdigest():failed("active-hba-exact-file-hash-mismatch")
         STAGE="adoption: no client certificate denied"
         query(c1,"smarton_admin",None,ok=False,reason=cert_reject)
         STAGE="adoption: wrong owner certificate CN denied"
