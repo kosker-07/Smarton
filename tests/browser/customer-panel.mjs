@@ -105,11 +105,12 @@ const chrome=spawn(process.env.CHROME_PATH||"/usr/bin/chromium",[
  "--host-resolver-rules=MAP smarton-idp.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--disable-dev-shm-usage","about:blank"
 ],{stdio:["ignore","ignore","inherit","pipe","pipe"]});
 const closed=once(chrome,"close");
-let sessionId,seq=0,buf="";const pending=new Map(),outside=[];
+let sessionId,seq=0,buf="";const pending=new Map(),outside=[],topNavigations=[];
 chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
  buf+=chunk;const frames=buf.split("\0");buf=frames.pop();
  for(const frame of frames){if(!frame)continue;const m=JSON.parse(frame);
  if(m.method==="Network.requestWillBeSent"&&/^https?:/.test(m.params.request.url)&&!m.params.request.url.startsWith(url)&&!m.params.request.url.startsWith(fixtureIssuer))outside.push(m.params.request.url);
+ if(m.sessionId===sessionId&&m.method==="Page.frameNavigated"&&!m.params.frame.parentId)topNavigations.push(m.params.frame.url);
  if(m.id&&pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id)}}
 });
 function send(method,params={}){
@@ -121,6 +122,40 @@ function send(method,params={}){
 }
 async function evaluate(expression){const result=await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});assert(!result.exceptionDetails,result.exceptionDetails?.exception?.description);return result.result.value;}
 const paint=()=>evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+// A cross-site top-level navigation destroys the previous Runtime execution
+// context. Use actual mouse input instead of awaiting JS .click() across
+// that boundary; require the exact new top-level frame and loaded document.
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const transitionError=e=>e instanceof Error&&e.message==="Inspected target navigated or closed";
+async function waitNavigation(expected,from,condition="true"){
+ const until=Date.now()+12000;
+ while(Date.now()<until){
+   if(topNavigations.slice(from).includes(expected)){
+     try{
+       if(await evaluate("location.href==="+JSON.stringify(expected)+"&&document.readyState==='complete'&&("+condition+")"))return;
+     }catch(e){if(!transitionError(e))throw e;}
+   }
+   await delay(40);
+ }
+ throw new Error("Expected top-level navigation/load not observed: "+expected);
+}
+async function clickNavigate(selector,expected,condition="true"){
+ const rect=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+ assert(rect&&Number.isFinite(rect.x)&&Number.isFinite(rect.y),"transition target visible");
+ const from=topNavigations.length;
+ await send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...rect});
+ try{await send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...rect});}
+ catch(e){if(!transitionError(e))throw e;}
+ // Even if the release reply was interrupted by navigation, no retry:
+ // the desired exact frame event + DOM state is mandatory.
+ await waitNavigation(expected,from,condition);
+}
+async function navigateLoaded(expected,condition="true"){
+ const from=topNavigations.length;
+ await send("Page.navigate",{url:expected});
+ await waitNavigation(expected,from,condition);
+}
+
 const chooseBudget=()=>evaluate(`(()=>{const f=document.querySelector('.budget-scope');for(const [name,value] of [['kind','operating'],['period','2026-12'],['currency','USD']]){
  const input=f.elements.namedItem(name);input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));}return !f.querySelector('button').disabled;})()`);
 const submitBudget=()=>evaluate("document.querySelector('.budget-scope button').click()");
@@ -353,23 +388,17 @@ try{
  // Local second-site redirect simulates browser cookie behavior only; actual
  // PostgreSQL/HTTPS harness independently executes the signed callback code.
  publicFlow=true;loginExpired=true;loginActive=false;
- await send("Page.navigate",{url});
- for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
+ await navigateLoaded(url,"!!document.querySelector('.primary')&&!document.querySelector('.primary').disabled");
  check(await evaluate("document.querySelector('.primary').textContent==='Sign in'&&!document.querySelector('.primary').disabled"),"configured login enabled");
- await evaluate("document.querySelector('.primary').click()");
- for(let i=0;i<120;i++){await paint();if(await evaluate("location.hostname==='smarton-idp.test'&&!!document.querySelector('#return-to-customer')"))break;}
+ await clickNavigate(".primary",fixtureIssuer+"__oidc_fixture","!!document.querySelector('#return-to-customer')");
  check(providerVisits===1&&publicStarts===1&&!providerHasCustomerCookie,"separate-site IdP document loaded with no customer cookies "+JSON.stringify({providerVisits,publicStarts,providerHasCustomerCookie,page:await evaluate("location.hostname+location.pathname")}));
- await evaluate("document.querySelector('#return-to-customer').click()");
- for(let i=0;i<120;i++){await paint();if(await evaluate("location.pathname==='/oidc/callback'&&document.readyState==='complete'"))break;}
+ await clickNavigate("#return-to-customer",url+"oidc/callback");
  check(callbackVisits===1&&callbackLaxOnly&&!loginActive,"cross-site expired callback sees only Lax credential and denies "+JSON.stringify(callbackFacts));
  loginExpired=false;
- await send("Page.navigate",{url});
- for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
- await evaluate("document.querySelector('.primary').click()");
- for(let i=0;i<120;i++){await paint();if(await evaluate("location.hostname==='smarton-idp.test'&&!!document.querySelector('#return-to-customer')"))break;}
+ await navigateLoaded(url,"!!document.querySelector('.primary')&&!document.querySelector('.primary').disabled");
+ await clickNavigate(".primary",fixtureIssuer+"__oidc_fixture","!!document.querySelector('#return-to-customer')");
  check(providerVisits===2&&publicStarts===2&&!providerHasCustomerCookie,"retry reaches separate-site IdP with no customer cookies");
- await evaluate("document.querySelector('#return-to-customer').click()");
- for(let i=0;i<120;i++){await paint();if(await evaluate("document.querySelector('.status-strip')?.innerText.includes('Verified session')"))break;}
+ await clickNavigate("#return-to-customer",url,"document.querySelector('.status-strip')?.innerText.includes('Verified session')");
  check(callbackVisits===2&&callbackLaxOnly&&loginActive&&await evaluate("document.querySelector('.status-strip')?.innerText.includes('Verified session')"),"retry obtains verified Strict session after cross-site return "+JSON.stringify(callbackFacts));
  check(await evaluate("!document.cookie.includes('__Host-smarton')"),"browser credentials remain HttpOnly");
  check(outside.length===0,"no outside network");

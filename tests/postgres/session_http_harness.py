@@ -93,20 +93,27 @@ def main():
         expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority"])
         expect("prior_011_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],ledger_011)
         ledger_012=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+    # psycopg SELECT starts a transaction. The canonical migration
+    # authority deliberately rejects non-idle connections; historical
+    # ledger reads use different connections, never weaken that gate.
+    def read_ledger():
+        with db("snapshot_owner") as conn:
+            return conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     for version in ("013_budget_read_authority","014_production_provider_authority","015_ga4_observation"):
+        before=read_ledger()
         with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)), db("snapshot_owner") as conn:
-            before=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
             expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
-            expect("previous_ledger_preserved_"+version[:3],conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],before)
+        expect("previous_ledger_preserved_"+version[:3],read_ledger()[:-1],before)
     generations=BrowserGenerations(lambda:db("browser_session_runtime"),expected_database=pg.DB)
     expect("pre_016_production_hold",generations.ready(),False)
     generation_source=(pg.ROOT/"internal/db/016_browser_session_generation_up.sql").read_bytes()
     from hashlib import sha256 as generation_sha
     expect("browser_016_exact_source",generation_sha(generation_source).hexdigest(),"8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee")
+    before=read_ledger()
     with db("snapshot_owner") as conn:
-        before=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
         expect("upgrade_only_016",migrate(conn,expected_database=pg.DB)["applied"],["016_browser_session_generation"])
-        expect("prior_015_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],before)
+    expect("prior_015_ledger_preserved",read_ledger()[:-1],before)
+    with db("snapshot_owner") as conn:
         expect("canonical_016_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("canonical_016_ready",generations.ready(),True)
     browser=generations.bootstrap();expect("browser_016_bootstrap",type(browser) is str,True)
