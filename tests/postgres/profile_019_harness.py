@@ -20,7 +20,7 @@ from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
 from internal.runtime.profile_repository import ProfileRepository
 
-def main():
+def main(*,browser_checks=False):
     sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
     from roles import CANONICAL
     pg.ROLES.update({r:'fixture_profile_'+r for r in CANONICAL})
@@ -171,12 +171,15 @@ def main():
                 expect('https_query_injection',req(path+'?tenant=Cam',browser,tag)[0],400)
                 expect('https_bearer_denied',req(path,extra={'Authorization':'Bearer '+ltok})[0],400)
                 expect('https_write_denied',req(path,browser,tag,method='POST')[0],405)
+                if browser_checks:
+                    from profile_browser_harness import verify_browser
+                    verify_browser(origin=origin,cert=cert,browser=browser,browser2=browser2,generations=gen,authority=authority,expect=expect)
             finally:server.shutdown();thread.join(timeout=5)
     with admin() as c:expect('migration_idempotent',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['applied'],[])
     with db('snapshot_owner') as c:expect('restricted_019_verify_after_real_data',verify_profile(c,expected_database=pg.DB)['current'],'019_profile')
     expect('session_revoke',authority.revoke_digest(l),True);expect('revoked_session_denied',reader.read(l,'brand',2).status,401)
     with db('recovery_operator') as c:expect('actual_recovery_quarantine',c.execute('SELECT snapshot_v1.quarantine_restored_database()').fetchone(),(True,))
     expect('quarantine_denied',reader.read(cam,'brand',1).status,401)
-    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'postgres':16,'actual_https':True,'synthetic_identity':True}))
+    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'postgres':16,'actual_https':True,'synthetic_identity':True,'actual_chromium':browser_checks}))
 
 if __name__=='__main__':main()
