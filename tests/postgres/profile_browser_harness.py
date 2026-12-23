@@ -194,11 +194,13 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 old=status(pc)
                 expect('chromium_rotation_old_tenant',query(pc,_BRAND+'2',old)['status'],200)
                 # Hold a genuine old-tenant response after the TLS-pinned browser fetched it.
-                pc.evaluate('profileDelayFixture.arm=true')
+                pc.evaluate('() => {profileDelayFixture.arm=true}')
                 show_profile(pc,'brand')
-                pc.wait_for_function('profileDelayFixture.held && typeof profileDelayFixture.release==="function"')
-                expect('dom_delayed_actual_response_held',pc.evaluate('profileDelayFixture.held'),True)
-                expect('dom_delayed_old_response_status',pc.evaluate('profileDelayFixture.status'),200)
+                for _ in range(100):
+                    if pc.evaluate('() => profileDelayFixture.held && typeof profileDelayFixture.release==="function"'):break
+                    pc.wait_for_timeout(50)
+                expect('dom_delayed_actual_response_held',pc.evaluate('() => profileDelayFixture.held'),True)
+                expect('dom_delayed_old_response_status',pc.evaluate('() => profileDelayFixture.status'),200)
                 signout=query(pc,'/v1/session/logout',old,method='POST',extra={'X-SMARTON-CSRF':'1'})
                 expect('chromium_real_logout',(signout['status'],signout['body']),(200,{'authenticated':False}))
                 expect('chromium_logout_db_revoked',authority.verify(t),None)
@@ -221,7 +223,7 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 pc.locator('select[name="profile-kind"]').wait_for()
                 show_profile(pc,'brand')
                 pc.locator('.profile-records').get_by_text('Cam Brand',exact=True).wait_for()
-                pc.evaluate("profileDelayFixture.release()")
+                pc.evaluate("() => profileDelayFixture.release()")
                 pc.wait_for_timeout(200)
                 expect('dom_late_old_tenant_not_rendered',pc.locator('.profile-records').get_by_text(label,exact=True).count(),0)
                 expect('dom_current_tenant_preserved_after_late',pc.locator('.profile-records').get_by_text('Cam Brand',exact=True).count(),1)
