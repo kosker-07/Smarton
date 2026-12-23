@@ -1,0 +1,41 @@
+name: SMARTon 066 source observation cards actual PG16 HTTPS Chromium
+on:
+  push:
+    branches: ['ops/roky-source-status-066*']
+permissions: {}
+jobs:
+  browser:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and isolated projection checks
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/status066"
+          "$RUNNER_TEMP/status066/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/status066/bin/python" -m playwright install --with-deps chromium
+          node --test tests/customer/source-status-063.test.mjs
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t status066-pg16 deploy/smarton
+          docker build -q -f Dockerfile.customer -t status066-customer .
+      - name: Actual PostgreSQL and browser read-only status
+        run: |
+          set -euo pipefail
+          docker run -d --name status066-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=source_status_066_disposable_test_only -e POSTGRES_DB=postgres status066-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec status066-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec status066-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=source_status_066_disposable_test_only "$RUNNER_TEMP/status066/bin/python" -B tests/postgres/source_status_066_harness.py
+          docker run --rm --network none --entrypoint /usr/bin/python3 status066-customer -c 'from internal.runtime.source_status import status; from internal.runtime.launch import load_configuration; assert status(None,None,b"x"*32).status==200'
+      - name: Cleanup
+        if: always()
+        run: docker rm -f status066-pg16 || true

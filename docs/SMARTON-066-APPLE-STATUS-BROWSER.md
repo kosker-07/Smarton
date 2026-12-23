@@ -1,0 +1,8 @@
+# 066 Apple Ads status projection regression
+Base exact reconciled PR58 head 305dce1ebda3bd8661856a2d74f4feb4efed92a3. The exact 065 server includes a current normalized Apple Ads receipt in the six-source response, but the browser projector rejected the entire response because its OBSERVED allowlist omitted Apple Ads. This is a real UI integration defect, not a provider permission issue.
+
+Narrow product change: include apple_ads in the existing exact key/state/timestamp projection only. App Store Connect and Meta remain NOT_VERIFIED. No new raw fields, provider request, roles, source scopes, credentials, spend, publication or deploy. Existing GA4/Firebase paired evidence checks remain unchanged.
+
+Preserve original 063 PG/browser fixture and all six unit checks (the outdated Apple false-negative expectation is updated to match the separately verified 064/065 server contract; ASC/Meta rejection remains). Add two strict projection tests and an actual combined 020+061+063+064 fixture using the real Apple constrained reader/approver/writer and actual normalized synthetic zero receipt. Browser tests require four simultaneous verified source cards, other two unknown, EN/TR 320/390/1440, no raw fields/counts, no provider request, foreign all unknown, current Apple binding rotation clears only Apple, re-accepted receipt restores Apple, revocation clears Apple while three other observations persist, logout clears all, and arbitrary selector/write denied. No customer data or provider transport used.
+
+Local Node 8/8, syntax checks passed. Hosted actual PG16 + HTTPS Chromium staged, independent review pending. No production or canonical changes.

@@ -6,7 +6,7 @@ export function projectSourceStatus(v){
     const row=v.sources[key];
     if(!exact(row,["state","asOf"]))return null;
     if(row.state==="NOT_VERIFIED"&&row.asOf===null)rows[key]=Object.freeze({state:row.state,asOf:null});
-    else if(row.state==="OBSERVED"&&Number.isSafeInteger(row.asOf)&&row.asOf>0&&row.asOf<=253402300799&&["ga4","firebase","google_play"].includes(key))rows[key]=Object.freeze({state:row.state,asOf:row.asOf});
+    else if(row.state==="OBSERVED"&&Number.isSafeInteger(row.asOf)&&row.asOf>0&&row.asOf<=253402300799&&["ga4","firebase","google_play","apple_ads"].includes(key))rows[key]=Object.freeze({state:row.state,asOf:row.asOf});
     else return null;
   }
   if(rows.ga4.state!==rows.firebase.state||rows.ga4.asOf!==rows.firebase.asOf)return null;
