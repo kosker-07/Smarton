@@ -191,7 +191,11 @@ extendedKeyUsage=clientAuth
         ensure(qadmin.startswith("smarton_admin|smarton_admin|") and qadmin.endswith("|t"))
         STAGE="adoption: actual admin TLS client DN and serial"
         serial=int(call("openssl","x509","-in",str(p/"smarton_admin.crt"),"-noout","-serial").decode().strip().split("=")[1],16)
-        ensure(query(c1,"smarton_admin","smarton_admin",sql="SELECT client_dn,client_serial,ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")==f"CN=smarton_admin|{serial}|t")
+        actual=query(c1,"smarton_admin","smarton_admin",sql="SELECT client_dn,client_serial,ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").split("|")
+        STAGE="adoption: admin certificate stat row shape"; ensure(len(actual)==3)
+        STAGE="adoption: admin exact single CN"; ensure(actual[0] in ("CN=smarton_admin","/CN=smarton_admin"))
+        STAGE="adoption: admin exact decimal serial"; ensure(actual[1]==str(serial))
+        STAGE="adoption: admin TLS active"; ensure(actual[2]=="t")
         STAGE="adoption: actual HBA exact CN plus SCRAM options"
         ensure(query(c1,"smarton_admin","smarton_admin",sql="SELECT count(*) FILTER(WHERE error IS NOT NULL),count(*) FILTER(WHERE type='hostssl' AND database=ARRAY['smarton'] AND user_name=ARRAY['smarton_admin'] AND auth_method='scram-sha-256' AND 'clientcert=verify-full'=ANY(options) AND 'clientname=CN'=ANY(options)),count(*) FILTER(WHERE type='hostssl') FROM pg_hba_file_rules")=="0|4|4")
         STAGE="adoption: no client certificate denied"

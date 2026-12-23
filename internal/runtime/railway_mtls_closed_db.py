@@ -39,7 +39,7 @@ def create_application():
                   NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
                   NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
                   FROM pg_roles r WHERE rolname=current_user''').fetchone()
-                if result!=(config.database,role,role,True,'CN='+role,serial,True,True):raise ValueError('mTLS role proof')
+                if (result is None or len(result)!=8 or result[:4]!=(config.database,role,role,True) or result[4] not in ('CN='+role,'/CN='+role) or result[5:]!=(serial,True,True)):raise ValueError('mTLS role proof')
             connections[role]=p
         def factory(role):
             def connect():return psycopg.connect(**connections[role],autocommit=False,application_name='smarton-customer-'+role)
