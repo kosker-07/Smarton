@@ -45,6 +45,8 @@ _PLAN = (
      "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),
     ("017_customer_api_vault","017_customer_api_vault_up.sql",
      "6b5566bc3b06b6f4744d10c67c072c3b01931c17c58211a31d01f45de799c436"),
+    ("018_tenant_onboarding","018_tenant_onboarding_up.sql",
+     "a18a4a12632e2264905c7285467b703e8658ba546a9dce6a8770d106c64bbea3"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -101,6 +103,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("browser_session_runtime",)))
     if version >= "017":
         expected=tuple(sorted(expected+("vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")))
+    if version >= "018":
+        expected=tuple(sorted(expected+("tenant_onboarding_issuer","tenant_onboarding_revoker","tenant_onboarding_runtime","tenant_onboarding_auditor")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -174,6 +178,8 @@ def _verify_schema(conn, version):
         required_tables |= {"browser_session_binding"}
     if version >= "017":
         required_tables |= {"vault_admin_grant","customer_api_vault","vault_admin_audit","owner_monthly_spend_policy","tenant_model_allocation"}
+    if version >= "018":
+        required_tables |= {"tenant_onboarding_approval","tenant_onboarding_audit"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -229,6 +235,10 @@ def _verify_schema(conn, version):
                          ("browser_session_binding","vault_binding_read"),("browser_session_binding","vault_binding_lock"),
                          ("customer_session","vault_session_read"),("customer_session","vault_session_lock"),
                          ("membership","vault_admin_member"),("membership","vault_admin_member_lock")})
+    if version >= "018":
+        required.update({("tenant_onboarding_approval","tenant_onboarding_revoke_once"),
+                         ("tenant","onboarding_tenant_read"),("tenant","onboarding_tenant_insert"),
+                         ("membership","onboarding_member_insert")})
     if set(policies)!=required:
         _blocked("policy_drift")
 
