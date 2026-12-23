@@ -1,7 +1,9 @@
 name: smarton-production
 services:
   smarton-db:
-    image: postgres@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
     entrypoint: ["/bin/sh", "/deployment/pg-entry.sh"]
     environment:
       POSTGRES_USER: smarton_admin
@@ -111,7 +113,11 @@ services:
       retries: 8
     restart: unless-stopped
   proxy:
-    image: "${SMARTON_PROXY_IMAGE:?pinned nginx image digest required}"
+    build:
+      context: .
+      dockerfile: Dockerfile.proxy
+      args:
+        SMARTON_PROXY_IMAGE: "${SMARTON_PROXY_IMAGE:?pinned nginx image digest required}"
     profiles: [release]
     networks:
       edge:

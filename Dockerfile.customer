@@ -1,8 +1,11 @@
 # Separate customer runtime image. Legacy presentation Dockerfile untouched.
-FROM python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd
-RUN apt-get update -qq && apt-get install --no-install-recommends -y -qq \
-      gunicorn python3-psycopg python3-jwt python3-cryptography ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# Official python:3.13-alpine (3.13.18) with exact fixed packages; no distribution Python or JWT copy.
+FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 sqlite-libs=3.54.1-r1
+COPY deploy/smarton/requirements.customer.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+    && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip \
+    && ln -s /usr/local/bin/python3 /usr/bin/python3 && ln -s /usr/local/bin/gunicorn /usr/bin/gunicorn
 WORKDIR /app
 COPY internal/auth/ /app/internal/auth/
 COPY internal/budget/report.py internal/budget/http_adapter.py /app/internal/budget/

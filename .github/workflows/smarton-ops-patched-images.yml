@@ -1,13 +1,13 @@
-name: SMARTon Ops production proxy address
+name: SMARTon Ops patched images
 on:
   push:
-    branches: ['ops/fix-proxy-address-56']
+    branches: ['ops/patched-images-56']
 permissions: {}
 jobs:
   proxy:
     if: github.repository == 'kosker-07/Smarton'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
       BASE: d94e6d930276f43c5285aba39db0bd532e2129c9
@@ -49,18 +49,14 @@ jobs:
                               ("smarton-oidc-cookie-key",secrets.token_bytes(32)),("smarton-session-view-key",secrets.token_bytes(32))):
               (d/name).write_bytes(value); os.chown(d/name,65534,65534); os.chmod(d/name,0o400)
           PY
-      - name: Production compose with real proxy, before and after
+      - name: Production compose with real patched proxy
         working-directory: deploy/smarton
         run: |
           set -euo pipefail
           keep=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE,SMARTON_BIND_ADDRESS
           sudo --preserve-env=$keep python3 preflight.py
-          git show "$BASE:deploy/smarton/compose.yaml" > compose.base.yaml
           c() { sudo --preserve-env=$keep docker compose -p smarton-ci -f "$F" "$@"; }
           boot() { c up -d --wait smarton-db; c --profile bootstrap run --rm bootstrap; c up -d --wait customer; }
-          F=compose.base.yaml; boot
-          if c --profile release up -d proxy; then echo 'BEFORE proxy=started'; exit 1; else echo 'BEFORE proxy=address conflict reproduced'; fi
-          c --profile release down --volumes
           F=compose.yaml; boot
           c --profile release up -d --wait proxy
           docker inspect -f '{{.Name}} {{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}' smarton-ci-customer-1 smarton-ci-proxy-1
@@ -89,16 +85,40 @@ jobs:
           echo "BOUNDARY wrong_host=$wrong direct_spoof=$spoof ports=$ports"
           test "$wrong $spoof" = '421 403'
           test "$ports" = '8443/tcp -> 127.0.0.1:443'
+      - name: Regressions inside the exact customer image and patched PostgreSQL
+        run: |
+          set -euo pipefail
+          run() { docker run --rm --network host -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 -e PGHOST=127.0.0.1 -e PGPORT=55432 -e PGDATABASE=postgres -e PGUSER=smarton_ci -e PGPASSWORD=smarton_disposable_test_only -e PR_CANDIDATE="$GITHUB_SHA" --tmpfs /tmp --entrypoint /usr/bin/python3 smarton-ci-customer "$@"; }
+          run -c '
+          import importlib.metadata as m, jwt, pathlib, ssl, sys
+          import cryptography, psycopg, gunicorn
+          found=[str(p) for p in pathlib.Path("/").glob("usr/**/jwt/__init__.py")]
+          print("RUNTIME python",sys.version.split()[0],ssl.OPENSSL_VERSION,"jwt",jwt.__version__,jwt.__file__,"cryptography",cryptography.__version__,"psycopg",psycopg.__version__,"gunicorn",gunicorn.__version__)
+          assert jwt.__version__=="2.15.1" and found==[jwt.__file__]'
+          for s in identity session_http runtime vault onboarding migrations budget connectors queue session http launch; do
+            [ -d "tests/$s" ] || continue
+            echo "SUITE $s"; run -B -m unittest discover -s "tests/$s" 2>&1 | tee /tmp/s.txt | grep -E '^(Ran|OK|FAILED|ERROR|FAIL)' || true
+            grep -qE '^OK' /tmp/s.txt || { tail -30 /tmp/s.txt; fail=1; }
+          done
+          for h in session_http_harness customer_runtime_harness customer_api_vault_harness tenant_onboarding_harness; do
+            docker rm -f pgtest >/dev/null 2>&1 || true
+            docker run -d --name pgtest -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=smarton_disposable_test_only -e POSTGRES_DB=smarton_ci smarton-ci-smarton-db >/dev/null
+            for i in $(seq 1 30); do docker exec pgtest pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+            if run -B "tests/postgres/$h.py" > /tmp/h.txt 2>&1; then
+              echo "HARNESS $h $(python3 -c 'import json,re;t=open("/tmp/h.txt").read().strip().splitlines()[-1]
+          try: d=json.loads(t);print("passed",d.get("passed"),"failed",d.get("failed"),"tenant",sum("tenant" in str(c).lower() for c in d.get("checks",[])))
+          except Exception: print(t[:200])')"
+            else echo "HARNESS $h FAILED"; tail -25 /tmp/h.txt; fail=1; fi
+          done
+          docker rm -f pgtest >/dev/null
+          exit "${fail:-0}"
       - name: Vulnerability scan of proxy, database and customer images
-        if: success()
+        if: ${{ !cancelled() }}
         run: |
           set -uo pipefail
           mkdir -p scan
-          customer="$(docker inspect -f '{{.Image}}' smarton-ci-customer-1)"
-          docker tag "$customer" smarton-scan-customer:ci
-          db="$(docker inspect -f '{{.Config.Image}}' smarton-ci-smarton-db-1)"
           docker pull -q "$GRYPE"
-          for pair in "proxy $SMARTON_PROXY_IMAGE" "db $db" "customer smarton-scan-customer:ci"; do
+          for pair in "proxy smarton-ci-proxy" "db smarton-ci-smarton-db" "customer smarton-ci-customer" "migrate smarton-ci-migrate"; do
             set -- $pair
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$GRYPE" "docker:$2" -q -o json > "scan/$1.json" || { echo "SCAN $1 failed"; exit 1; }
             python3 - "$1" <<'PY'
@@ -112,8 +132,12 @@ jobs:
               k = (v["id"], a["name"])
               if v["severity"] in ("Critical", "High") and k not in seen:
                   seen.add(k); print("SCAN-ITEM", sys.argv[1], v["severity"], *k, a["version"], "fix=" + v["fix"]["state"], *v["fix"]["versions"])
+          sys.exit(bool(seen))
           PY
+            [ $? = 0 ] || bad=1
+            echo "IMAGE $1 $(docker image inspect -f '{{.Id}} {{.Size}}' "$2")"
           done
+          exit "${bad:-0}"
       - name: Remove disposable cluster
         if: always()
         run: |

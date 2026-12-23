@@ -87,6 +87,25 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("smarton.localhost",(DEPLOY/"nginx.local.conf").read_text())
         self.assertNotIn("smarton.4you-tech.com",(DEPLOY/"nginx.local.conf").read_text())
 
+    def test_runtime_images_are_exactly_pinned(self):
+        import re, yaml
+        root=DEPLOY.parents[1]
+        for path in (root/"Dockerfile.customer",DEPLOY/"Dockerfile.migrate",DEPLOY/"Dockerfile.postgres",DEPLOY/"Dockerfile.proxy"):
+            text=path.read_text()
+            self.assertNotIn("apt-get",text)
+            self.assertNotIn("apk upgrade",text)
+            for source in re.findall(r"^FROM (.+)$",text,re.M):
+                self.assertRegex(source,r"^(\$\{SMARTON_PROXY_IMAGE\}|[a-z]+@sha256:[0-9a-f]{64})$")
+            for package in re.search(r"apk add --no-cache (.+)",text).group(1).split():
+                self.assertRegex(package,r"^[a-z0-9_-]+=[0-9][0-9.]*-r[0-9]+$")
+        for name in ("requirements.customer.txt","requirements.migrate.txt"):
+            for line in (DEPLOY/name).read_text().splitlines():
+                if not line.startswith("#"):self.assertRegex(line,r"^[a-z-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$")
+        self.assertIn("pyjwt==2.15.1 ",(DEPLOY/"requirements.customer.txt").read_text())
+        c=yaml.safe_load((DEPLOY/"compose.yaml").read_text())
+        self.assertNotIn("image",c["services"]["smarton-db"])
+        self.assertIn("SMARTON_PROXY_IMAGE",c["services"]["proxy"]["build"]["args"])
+
     def test_compose_security_and_release(self):
         import yaml
         c=yaml.safe_load((DEPLOY/"compose.yaml").read_text())

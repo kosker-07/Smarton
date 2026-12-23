@@ -1,5 +1,8 @@
 **
 !Dockerfile.customer
+!deploy/
+!deploy/smarton/
+!deploy/smarton/requirements.customer.txt
 !internal/
 !internal/auth/
 !internal/auth/*.py
