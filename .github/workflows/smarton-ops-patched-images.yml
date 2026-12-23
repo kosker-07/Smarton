@@ -101,9 +101,11 @@ jobs:
             grep -qE '^OK' /tmp/s.txt || { tail -30 /tmp/s.txt; fail=1; }
           done
           docker build -q -f Dockerfile.worker -t smarton-ci-worker .
+          # One skills test reads pinned blobs with git. Test-only layer; the scanned image is unchanged.
+          printf 'FROM smarton-ci-worker\nUSER 0\nRUN apk add --no-cache git\nUSER 65534:65534\n' | docker build -q -t smarton-ci-worker-test -
           for s in worker artifacts skills; do
             [ -d "tests/$s" ] || continue
-            echo "SUITE worker-image/$s"; docker run --rm --network none -v "$PWD:/src:ro" -w /src --tmpfs /tmp --entrypoint /usr/bin/python3 smarton-ci-worker -B -m unittest discover -s "tests/$s" 2>&1 | tee /tmp/s.txt | grep -E '^(Ran|OK|FAILED|ERROR|FAIL)' || true
+            echo "SUITE worker-image/$s"; docker run --rm --network none -v "$PWD:/src:ro" -w /src --tmpfs /tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src --entrypoint /usr/bin/python3 smarton-ci-worker-test -B -m unittest discover -s "tests/$s" 2>&1 | tee /tmp/s.txt | grep -E '^(Ran|OK|FAILED|ERROR|FAIL)' || true
             grep -qE '^OK' /tmp/s.txt || { tail -30 /tmp/s.txt; fail=1; }
           done
           docker run --rm --network none --entrypoint /bin/sh smarton-ci-worker -c 'echo "WORKER uid=$(id -u) drafts=$(stat -c %u:%a /var/lib/smarton/private-drafts)"'
