@@ -30,13 +30,17 @@ def validate_profile_inputs(root,environ,identity_enable):
     if enabled not in ('0','1') or operator not in ('0','1') or enabled==operator=='1' or (enabled=='1' and identity_enable!='1'):
         raise ValueError('isolated explicit profile mode required')
     def verify(folder,names):
-        exact_protected_folder(folder,names)
-        if any(not 32<=(folder/name).lstat().st_size<=1025 for name in names):raise ValueError('profile role secret size')
+        try:
+            exact_protected_folder(folder,names)
+            if any(not 32<=(folder/name).lstat().st_size<=1025 for name in names):raise ValueError('profile role secret size')
+        except OSError:
+            raise ValueError('profile protected files unavailable') from None
     if enabled=='1' or operator=='1':
         verify(root/'profile'/'customer',(PROFILE_READER,))
     if operator=='1':
         verify(root/'profile'/'operator',PROFILE_WRITERS)
-        admin=(root/'db-admin-password').lstat()
+        try:admin=(root/'db-admin-password').lstat()
+        except OSError:raise ValueError('profile admin secret unavailable') from None
         if not stat.S_ISREG(admin.st_mode) or (admin.st_uid,admin.st_gid,stat.S_IMODE(admin.st_mode)) not in ((65534,65534,0o400),(0,65534,0o440)) or not 32<=admin.st_size<=1025:
             raise ValueError('profile admin secret permissions')
 
