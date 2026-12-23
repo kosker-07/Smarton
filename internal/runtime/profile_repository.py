@@ -7,7 +7,7 @@ from internal.contracts.service import Response
 _KINDS=frozenset(('product','brand','market','price','goal'))
 _SOURCE=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}',re.ASCII)
 _MAX=9007199254740991
-_ROUTES={'profile_reader':('profile_v1.read_profile(bytea,text,bigint)',),
+_ROUTES={'profile_reader':('profile_v1.read_profile(bytea,text,bigint)','profile_v1.read_latest_profile(bytea,text)'),
  'profile_writer':('profile_v1.import_profile(bytea,bytea,text,text,jsonb,bigint)','profile_v1.revoke_profile(bytea,bytea,text,bigint)'),
  'profile_approver':('profile_v1.approve_import(bytea,bytea,text,text,jsonb,bigint,integer)','profile_v1.approve_revoke(bytea,bytea,text,bigint,integer)')}
 
@@ -60,13 +60,16 @@ class ProfileRepository:
                          OR has_any_column_privilege(current_user,c.oid,'UPDATE') OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
                          OR has_table_privilege(current_user,c.oid,'DELETE') OR has_table_privilege(current_user,c.oid,'TRUNCATE') OR has_table_privilege(current_user,c.oid,'TRIGGER'))),
                     NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                       WHERE n.nspname IN ('profile_v1','snapshot_v1') AND p.oid<>to_regprocedure(%s)::oid
-                       AND has_function_privilege(current_user,p.oid,'EXECUTE'))""",(_ROUTES['profile_reader'][0],)).fetchone()
-                op=db.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),p.prosecdef,
+                       WHERE n.nspname IN ('profile_v1','snapshot_v1') AND p.oid NOT IN (to_regprocedure(%s)::oid,to_regprocedure(%s)::oid)
+                       AND has_function_privilege(current_user,p.oid,'EXECUTE'))""",_ROUTES['profile_reader']).fetchone()
+                ops=[]
+                for signature in _ROUTES['profile_reader']:
+                    op=db.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),p.prosecdef,
                   NOT r.rolcanlogin AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication),
                   r.rolname='profile_owner',cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
-                  FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=to_regprocedure(%s)""",(_ROUTES['profile_reader'][0],)).fetchone()
-                return checks==(True,)*4 and op==(True,)*5
+                  FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=to_regprocedure(%s)""",(signature,)).fetchone()
+                    ops.append(op)
+                return checks==(True,)*4 and ops==[(True,)*5]*2
         except Exception:return False
 
     def _response(self,role,sql,args):
@@ -86,6 +89,11 @@ class ProfileRepository:
         if type(kind) is not str or kind not in _KINDS:return Response(404)
         if not _version(version):return Response(400)
         return self._response('profile_reader','SELECT * FROM profile_v1.read_profile(%s,%s,%s)',(digest,kind,version))
+
+    def latest(self,digest,kind):
+        if not _digest(digest):return Response(401)
+        if type(kind) is not str or kind not in _KINDS:return Response(404)
+        return self._response('profile_reader','SELECT * FROM profile_v1.read_latest_profile(%s,%s)',(digest,kind))
 
     def import_profile(self,digest,approval,kind,source,payload,valid_until):
         if not _digest(digest):return Response(401)

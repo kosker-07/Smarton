@@ -7,7 +7,7 @@ import re
 from internal.db.migration_authority import _PLAN,_LOCK,_catalog_fingerprint,_verify_schema,_runtime_roles,MigrationBlocked
 
 _VERSION='019_profile'
-_PIN='d899e6012b4ab5ac977144b87c8ebdcf14ae80eb721aebe6c3fcae0d90badf27'
+_PIN='8555ce4203bdecf7eb1278ffbf8225a48d5ca75015942507f16ddadb3a1fc923'
 _ROLES=('profile_owner','profile_reader','profile_writer','profile_approver')
 
 def _require(condition,reason):

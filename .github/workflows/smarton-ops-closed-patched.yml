@@ -1,7 +1,7 @@
 name: SMARTon Ops closed profile on patched images
 on:
   push:
-    branches: ['ops/roky-profile-ops-combined']
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest']
 permissions: {}
 jobs:
   closed:

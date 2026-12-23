@@ -56,6 +56,12 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 cookies=[x for x in ctx.cookies(origin) if x['name']==_COOKIE]
                 expect('chromium_cookie_delivery_'+str(new_page.n),len(cookies)==1 and cookies[0]['secure'] and cookies[0]['httpOnly'] and cookies[0]['sameSite']=='Strict',True)
             page=ctx.new_page();page.set_default_timeout(15000)
+            # Synthetic fixture only: bounded route/failure class, no query, cookies or bodies.
+            def failed(req):
+                path=urlsplit(req.url).path
+                code=req.failure or 'unknown'
+                print('BROWSER_REQUEST_FAILED',path,code[:100],flush=True)
+            page.on('requestfailed',failed)
             resp=page.goto(origin+'/customer/',wait_until='domcontentloaded',timeout=30000)
             expect('chromium_customer_shell_'+str(new_page.n),resp.status,200)
             expect('chromium_real_customer_root_'+str(new_page.n),page.locator('#customer-root').count(),1)
@@ -81,6 +87,12 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
             expect('chromium_actual_profile_a',own['status'],200)
             expect('chromium_actual_profile_payload_a',own['body'].get('payload',{}).get('name') in ('Second Brand','Third Brand'),True)
             expect('chromium_actual_response_fence_a',(own['view'],own['cache']),(ta,'no-store'))
+            latest=query(pa,'/v1/profiles/brand/latest',ta)
+            expect('chromium_latest_lale',(latest['status'],latest['body'].get('version')),(200,3))
+            expect('chromium_latest_revoked',query(pa,'/v1/profiles/price/latest',ta)['status'],404)
+            expect('chromium_latest_expired',query(pa,'/v1/profiles/market/latest',ta)['body'],{'status':'UNKNOWN'})
+            expect('chromium_latest_cam',query(pb,'/v1/profiles/brand/latest',tb)['body'].get('payload'),{'name':'Cam Brand'})
+            expect('chromium_latest_foreign_missing',query(pb,'/v1/profiles/price/latest',tb)['status'],404)
             cam=query(pb,_BRAND+'1',tb)
             expect('chromium_actual_profile_payload_b',(cam['status'],cam['body'].get('payload')),(200,{'name':'Cam Brand'}))
             expect('chromium_actual_response_fence_b',(cam['view'],cam['cache']),(tb,'no-store'))

@@ -196,9 +196,13 @@ class GenerationOIDC(_OIDCComposition):
                 if self._runtime._profile is None:return _fixed(start,503)
                 context=self._current(binding,pointer)
                 if type(context) is not Context or context.mfa is not True:return _fixed(start,401)
+                latest=re.fullmatch(r'/v1/profiles/([a-z]+)/latest',path,re.ASCII)
                 match=re.fullmatch(r'/v1/profiles/([a-z]+)/versions/([1-9][0-9]{0,15})',path,re.ASCII)
-                if match is None:return _fixed(start,404)
-                result=self._runtime._profile.read(pointer.session_digest,match.group(1),int(match.group(2)))
+                if latest is not None:
+                    result=self._runtime._profile.latest(pointer.session_digest,latest.group(1))
+                elif match is not None:
+                    result=self._runtime._profile.read(pointer.session_digest,match.group(1),int(match.group(2)))
+                else:return _fixed(start,404)
                 if result.status==200 and self._current(binding,pointer)!=context:return _fixed(start,401)
                 body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
                 def profile_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])

@@ -4,7 +4,8 @@ import sys,json,time,secrets,ssl,http.client
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 from threading import Thread
-from wsgiref.simple_server import make_server
+from wsgiref.simple_server import make_server,WSGIServer
+from socketserver import ThreadingMixIn
 from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg import Error
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -19,6 +20,13 @@ from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
 from internal.runtime.profile_repository import ProfileRepository
+
+class ConcurrentFixtureServer(ThreadingMixIn,WSGIServer):
+    daemon_threads=True
+    def get_request(self):
+        conn,address=super().get_request()
+        conn.settimeout(15)
+        return conn,address
 
 def main(*,browser_checks=False):
     sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
@@ -137,6 +145,37 @@ def main(*,browser_checks=False):
     with admin() as c:
         expect('revocation_does_not_mutate_profile',c.execute("SELECT payload,payload_sha256,version,valid_until FROM profile_v1.profile WHERE tenant_id='Lale' AND kind='brand' AND version=1").fetchone(),old)
         expect('separate_revocation_audit',c.execute('SELECT count(*) FROM profile_v1.revocation').fetchone(),(1,))
+    expect('latest_lale_highest_version',reader.latest(l,'brand').body.get('version'),3)
+    expect('latest_cam_own_version',reader.latest(cam,'brand').body.get('payload'),{'name':'Cam Brand'})
+    expect('latest_missing_empty',(reader.latest(cam,'price').status,reader.latest(cam,'price').body),(404,{}))
+    for role in ('profile_writer','profile_approver'):
+        with db(role) as c:
+            try:c.execute('SELECT * FROM profile_v1.read_latest_profile(%s,%s)',(l,'brand'))
+            except Error as e:expect('latest_nonreader_'+role,e.sqlstate,'42501');c.rollback()
+            else:raise AssertionError('latest_unexpected_privilege')
+    with db('profile_reader') as c:
+        c.execute("SELECT set_config('smarton.tenant','Çam',true),set_config('smarton.profile_tenant','Çam',true),set_config('smarton.profile_session_digest',%s,true)",(cam.hex(),))
+        r=c.execute('SELECT * FROM profile_v1.read_latest_profile(%s,%s)',(l,'brand')).fetchone()
+        expect('latest_caller_guc_cannot_switch',(r[0],r[1]['version']),(200,3))
+    # Latest revoked must not reveal the older valid version; explicit old history still works.
+    for i,amount in ((1,100),(2,200)):
+        payload={'price_cents':amount,'currency':'EUR'}
+        a=approve(l,'price','price'+str(i),payload)
+        expect('latest_price_insert_'+str(i),repo.import_profile(l,a,'price','price'+str(i),payload,until).body.get('version'),i)
+    ar=approval();expect('latest_revoke_approval',repo.approve_revoke(l,ar,'price',2,300),True)
+    expect('latest_revoke_commit',repo.revoke_profile(l,ar,'price',2).status,200)
+    expect('latest_revoked_no_fallback',(reader.latest(l,'price').status,reader.latest(l,'price').body),(404,{}))
+    expect('latest_revoked_old_history_still_valid',reader.read(l,'price',1).body.get('version'),1)
+    # Expiry is real DB wall clock, not patched time or manual update.
+    q={'region':'TR','language':'TR'};a=approve(l,'market','old-market',q)
+    expect('latest_market_old',repo.import_profile(l,a,'market','old-market',q,until).body.get('version'),1)
+    q2={'region':'GB','language':'EN'};short=int(time.time())+5;a=approval()
+    expect('latest_market_new_approve',repo.approve_import(l,a,'market','new-market',q2,short,300),True)
+    expect('latest_market_new',repo.import_profile(l,a,'market','new-market',q2,short).body.get('version'),2)
+    time.sleep(max(0,short-time.time()+1.1))
+    r=reader.latest(l,'market')
+    expect('latest_expired_no_fallback',(r.status,r.body),(409,{'status':'UNKNOWN'}))
+    expect('latest_expired_old_history_valid',reader.read(l,'market',1).body.get('version'),1)
     gen=BrowserGenerations(factory('browser_session_runtime'),expected_database=pg.DB)
     browser=gen.bootstrap();pointer=gen.begin(browser,0);assert gen.commit(browser,pointer.generation,l)==BrowserPointer(pointer.generation,l)
     browser2=gen.bootstrap();pointer2=gen.begin(browser2,0);assert gen.commit(browser2,pointer2.generation,cam)==BrowserPointer(pointer2.generation,cam)
@@ -144,8 +183,8 @@ def main(*,browser_checks=False):
         cert,key=pem_files(directory);tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,key)
         app=[]
         def serve(env,start):return app[0](env,start)
-        with make_server('127.0.0.1',0,serve,handler_class=TLSQuiet) as server:
-            server.socket=tls.wrap_socket(server.socket,server_side=True);origin='https://127.0.0.1:'+str(server.server_port)
+        with make_server('127.0.0.1',0,serve,server_class=ConcurrentFixtureServer,handler_class=TLSQuiet) as server:
+            server.socket=tls.wrap_socket(server.socket,server_side=True,do_handshake_on_connect=False);origin='https://127.0.0.1:'+str(server.server_port)
             signing=rsa.generate_private_key(public_exponent=65537,key_size=2048);issuer='https://fixture-idp.example.invalid'
             bindings={'fixture':SubjectBinding('Lale','Okur')};keys={'fixture':signing.public_key()};mfa=frozenset({'fixture:mfa'})
             verifier=OIDCIdentityVerifier(issuer=issuer,audience='fixture-profile',keys=keys,bindings=bindings,mfa_acr=mfa,redeem_nonce=lambda _:False)
@@ -171,6 +210,14 @@ def main(*,browser_checks=False):
                 expect('https_query_injection',req(path+'?tenant=Cam',browser,tag)[0],400)
                 expect('https_bearer_denied',req(path,extra={'Authorization':'Bearer '+ltok})[0],400)
                 expect('https_write_denied',req(path,browser,tag,method='POST')[0],405)
+                latest='/v1/profiles/brand/latest'
+                expect('latest_https_lale',req(latest,browser,tag)[1]['version'],3)
+                expect('latest_https_cam',req(latest,browser2,tag2)[1]['payload'],{'name':'Cam Brand'})
+                expect('latest_https_revoke',req('/v1/profiles/price/latest',browser,tag),(404,{}))
+                expect('latest_https_expiry',req('/v1/profiles/market/latest',browser,tag),(409,{'status':'UNKNOWN'}))
+                expect('latest_https_foreign_missing',req('/v1/profiles/price/latest',browser2,tag2),(404,{}))
+                expect('latest_https_view_denied',req(latest,browser,tag2)[0],409)
+                expect('latest_https_write_denied',req(latest,browser,tag,method='POST')[0],405)
                 if browser_checks:
                     from profile_browser_harness import verify_browser
                     verify_browser(origin=origin,cert=cert,browser=browser,browser2=browser2,generations=gen,authority=authority,expect=expect)

@@ -1,7 +1,7 @@
 name: SMARTon profile 019 actual PostgreSQL and HTTPS
 on:
   push:
-    branches: ['ops/roky-profile-ops-combined']
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest']
 permissions: {}
 jobs:
   profile:

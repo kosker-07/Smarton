@@ -1,7 +1,7 @@
 name: SMARTon Ops patched images
 on:
   push:
-    branches: ['ops/roky-profile-ops-combined']
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest']
 permissions: {}
 jobs:
   proxy:

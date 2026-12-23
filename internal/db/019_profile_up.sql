@@ -164,6 +164,25 @@ CREATE FUNCTION profile_v1.read_profile(d bytea,k text,v bigint) RETURNS TABLE(s
   RETURN QUERY SELECT 200,jsonb_build_object('kind',q.kind,'version',q.version,'source_key',q.source_key,'payload',q.payload,
      'payload_sha256',q.payload_sha256,'valid_until',q.valid_until);
  END; $fn$;
+-- Current means the highest approved revision, including revoked/expired rows.
+-- Never resurrect an older approved value when the newest is unavailable.
+CREATE FUNCTION profile_v1.read_latest_profile(d bytea,k text) RETURNS TABLE(status integer,body jsonb)
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE t text; sub text; q record;
+ BEGIN
+  IF session_user<>'profile_reader' THEN RETURN QUERY SELECT 403,'{}'::jsonb; RETURN; END IF;
+  SELECT x.tenant,x.subject INTO t,sub FROM profile_v1._bind(d) x;
+  IF NOT FOUND THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+  IF k IS NULL OR k NOT IN ('product','brand','market','price','goal') THEN RETURN QUERY SELECT 404,'{}'::jsonb; RETURN; END IF;
+  -- A single statement selects the version and revocation state on one snapshot.
+  SELECT x.*,EXISTS(SELECT 1 FROM profile_v1.revocation r
+      WHERE (r.tenant_id,r.kind,r.version)=(x.tenant_id,x.kind,x.version)) AS revoked
+    INTO q FROM profile_v1.profile x WHERE x.tenant_id=t AND x.kind=k ORDER BY x.version DESC LIMIT 1;
+  IF NOT FOUND OR q.revoked THEN RETURN QUERY SELECT 404,'{}'::jsonb; RETURN; END IF;
+  IF q.valid_until<=extract(epoch FROM clock_timestamp())::bigint THEN RETURN QUERY SELECT 409,jsonb_build_object('status','UNKNOWN'); RETURN; END IF;
+  RETURN QUERY SELECT 200,jsonb_build_object('kind',q.kind,'version',q.version,'source_key',q.source_key,'payload',q.payload,
+     'payload_sha256',q.payload_sha256,'valid_until',q.valid_until);
+ END; $fn$;
 CREATE FUNCTION profile_v1.import_profile(d bytea,a bytea,k text,s text,p jsonb,vuntil bigint) RETURNS TABLE(status integer,body jsonb)
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  DECLARE t text; sub text; ap profile_v1.approval%ROWTYPE; oldrow profile_v1.profile%ROWTYPE; used profile_v1.approval_use%ROWTYPE;
@@ -221,7 +240,7 @@ CREATE FUNCTION profile_v1.revoke_profile(d bytea,a bytea,k text,v bigint) RETUR
  END; $fn$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA profile_v1 FROM PUBLIC;
 GRANT USAGE ON SCHEMA profile_v1 TO profile_reader,profile_writer,profile_approver;
-GRANT EXECUTE ON FUNCTION profile_v1.read_profile(bytea,text,bigint) TO profile_reader;
+GRANT EXECUTE ON FUNCTION profile_v1.read_profile(bytea,text,bigint),profile_v1.read_latest_profile(bytea,text) TO profile_reader;
 GRANT EXECUTE ON FUNCTION profile_v1.import_profile(bytea,bytea,text,text,jsonb,bigint),profile_v1.revoke_profile(bytea,bytea,text,bigint) TO profile_writer;
 GRANT EXECUTE ON FUNCTION profile_v1.approve_import(bytea,bytea,text,text,jsonb,bigint,integer),profile_v1.approve_revoke(bytea,bytea,text,bigint,integer) TO profile_approver;
 RESET ROLE;
