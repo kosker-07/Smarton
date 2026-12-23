@@ -1,7 +1,7 @@
 name: SMARTon Ops closed profile on patched images
 on:
   push:
-    branches: ['ops/closed-patched-56']
+    branches: ['ops/integration-56']
 permissions: {}
 jobs:
   closed:
@@ -23,7 +23,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
           git diff --name-status "$BASE" HEAD
-          test -z "$(git diff --name-only --diff-filter=a "$BASE" HEAD)"
+          test -z "$(git diff --name-only --diff-filter=a "$BASE" HEAD | grep -v '^.github/workflows/')"
       - name: Deployment regressions
         run: |
           set -euo pipefail

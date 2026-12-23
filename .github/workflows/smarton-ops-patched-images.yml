@@ -1,7 +1,7 @@
 name: SMARTon Ops patched images
 on:
   push:
-    branches: ['ops/patched-images-56']
+    branches: ['ops/integration-56']
 permissions: {}
 jobs:
   proxy:
@@ -87,6 +87,17 @@ jobs:
           echo "BOUNDARY wrong_host=$wrong direct_spoof=$spoof ports=$ports"
           test "$wrong $spoof" = '421 403'
           test "$ports" = '8443/tcp -> 127.0.0.1:443'
+      - name: Tenant isolation on these exact images
+        run: |
+          set -euo pipefail
+          code() { curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 "https://smarton.4you-tech.com$1"; }
+          docker exec -i smarton-ci-smarton-db-1 psql -q -U smarton_admin -d smarton < ops-probe/seed.sql
+          docker exec -i smarton-ci-customer-1 /usr/bin/python3 - < ops-probe/sessions.py > /tmp/sessions.json
+          python3 ops-probe/client.py
+          docker restart smarton-ci-customer-1 smarton-ci-proxy-1 >/dev/null
+          cd deploy/smarton; for i in $(seq 1 40); do [ "$(code /customer/ 2>/dev/null || true)" = 200 ] && break; sleep 3; done; cd ../..
+          python3 ops-probe/client.py after
+          for s in smarton-db customer proxy; do echo "TESTED $s $(docker inspect -f '{{.Image}}' smarton-ci-$s-1)"; done | tee /tmp/tested
       - name: Regressions inside the exact customer image and patched PostgreSQL
         run: |
           set -euo pipefail
@@ -148,6 +159,11 @@ jobs:
             [ $? = 0 ] || bad=1
             echo "IMAGE $1 $(docker image inspect -f '{{.Id}} {{.Size}}' "$2")"
           done
+          while read -r _ s id; do
+            [ "$(docker image inspect -f '{{.Id}}' "smarton-ci-$s")" = "$id" ] && echo "SAME $s tested image equals scanned image" || { echo "SAME $s MISMATCH"; bad=1; }
+          done < /tmp/tested
+          [ "$(wc -l < /tmp/tested)" = 3 ] || bad=1
+          echo "SOURCE $(git rev-parse HEAD)"
           exit "${bad:-0}"
       - name: Remove disposable cluster
         if: always()
