@@ -45,3 +45,7 @@ P04 role definitions supersede stale historical preflight role descriptions. CR-
 
 ## Current owner override — CR-17
 Read CR-17 in docs/SPECIFICATION.md before all historical model routing instructions. GPT-only initial release; Claude optional future scope. Reconcile queue, role drafts and QA before dispatch. The 23 December restricted MVP decision above controls activation and deployment.
+
+
+## Owner media addendum — 23 December 2026
+Read [CR-18 autonomous creative production](docs/CR18_AUTONOMOUS_MEDIA.md) before implementing A04/A05 media adapters. Run the 16-role offline qualification and reviewed media integration in parallel with restricted MVP technical closure. No routine manual production; human gate only for consent, scope/spend/publication and exceptional recovery. Higgsfield API has separate prepaid costs; no paid test, auto top-up, real customer content or publication without explicit approval. Keep release candidate untouched, separate branch, independent A15/D03 review and exact evidence. No Sora/Videos API use; retired 24 Sep 2026. No substitute or silent fallback.
