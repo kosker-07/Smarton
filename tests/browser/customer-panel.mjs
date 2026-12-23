@@ -214,11 +214,12 @@ try{
      check(await evaluate("document.documentElement.scrollWidth<=innerWidth && document.body.scrollWidth<=innerWidth"),"no horizontal overflow");
      check(await evaluate("[...document.querySelectorAll('nav button,.lang button,.action')].every(b=>{let r=b.getBoundingClientRect();return r.height>=44&&r.width>=44})"),"minimum usable target");
      check(await evaluate(`(()=>{const rgb=s=>s.match(/\\d+(?:\\.\\d+)?/g).slice(0,3).map(Number);const L=a=>a.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);const ratio=(f,b)=>(Math.max(L(f),L(b))+.05)/(Math.min(L(f),L(b))+.05);const nav=getComputedStyle(document.querySelector('nav button:not([aria-pressed="true"])'));const muted=getComputedStyle(document.querySelector('.status-strip dt'));const selected=getComputedStyle(document.querySelector('.lang button[aria-pressed="true"]'));return ratio(rgb(nav.color),[208,214,224])>=4.5&&ratio(rgb(muted.color),[208,214,224])>=4.5&&ratio(rgb(selected.color),rgb(selected.backgroundColor))>=4.5})()`),"text contrast against conservative surface and selected control");
-     check(await evaluate("document.querySelectorAll('nav button').length===9 && document.querySelector('nav').getAttribute('aria-label')"),"nine named views");
+     const expectedViews=lang==="TR"?["Genel bakış","Strateji","Ajanlar ve faaliyetler","Rakip analizi","İçerik stüdyosu","Bağlantılar","Pazarlama profilleri","Maliyetler ve bütçeler","Raporlar","Denetim ve istisnalar"]:["Overview","Strategy","Agents and activity","Competitor insights","Creative studio","Connections","Marketing profiles","Costs and budgets","Reports","Audit and exceptions"];
+     check(await evaluate(`JSON.stringify([...document.querySelectorAll('nav button')].map(b=>b.textContent.trim()))===${JSON.stringify(JSON.stringify(expectedViews))} && !!document.querySelector('nav').getAttribute('aria-label')`),"ten exact named customer views");
      check(await evaluate("document.querySelector('.primary').disabled && document.querySelector('.wordmark').textContent==='SMARTon'"),"unconnected no fake login and mark preserved");
      check(await evaluate("document.querySelector('.status-strip').innerText.includes('"+(lang==="TR"?"Hesap bağlı değil":"Account not connected")+"')"),"honest account unavailable");
      await evaluate("document.querySelector('nav button:nth-child(2)').click()");await paint();
-     check(await evaluate("document.querySelector('.notice[role=status]')!==null && document.querySelector('nav button:nth-child(2)').getAttribute('aria-pressed')==='true'"),"unconnected strategy truthful");
+     check(await evaluate("document.querySelector('.strategy-block [role=status]')!==null && document.querySelector('.strategy-block button.action').disabled && document.querySelector('nav button:nth-child(2)').getAttribute('aria-pressed')==='true'"),"unconnected strategy truthful");
      await evaluate("document.querySelector('nav button:nth-child(1)').click()");
      check(await evaluate("document.querySelector('main h1')!==null && getComputedStyle(document.querySelector('nav button')).transitionDuration==='0s'"),"reduced motion");
      const img=await send("Page.captureScreenshot",{format:"png",fromSurface:true});
@@ -325,7 +326,7 @@ try{
    }
    // Read-only budget scope must be explicitly chosen. Missing authority is
    // never rendered as a measured zero or a provider actual cost.
-   await evaluate("document.querySelector('nav button:nth-child(7)').click()");await paint();
+   await evaluate("document.querySelector('nav button:nth-child(8)').click()");await paint();
    const beforeBudget=budgetCalls;
    check(await evaluate("document.querySelector('.budget-scope button').disabled&&[...document.querySelectorAll('.budget-grid dd')].every(x=>x.textContent==='Not available')"),"explicit budget selection and unknown initial");
    check(budgetCalls===beforeBudget,"no automatic budget request");
@@ -384,7 +385,7 @@ try{
  await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
  await send("Page.navigate",{url});
  for(let i=0;i<80;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
- await evaluate("document.querySelector('nav button:nth-child(7)').click()");await chooseBudget();await submitBudget();
+ await evaluate("document.querySelector('nav button:nth-child(8)').click()");await chooseBudget();await submitBudget();
  for(let i=0;i<80&&!releaseBudget;i++)await paint();
  check(typeof releaseBudget==="function","A budget response held");
  await evaluate("fetch('/__fixture_replacement',{credentials:'same-origin'}).then(r=>r.ok)");
@@ -395,7 +396,7 @@ try{
  releaseBudget();for(let i=0;i<20;i++)await paint();
  for(const lang of ["TR","EN"]){
    await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);
-   await evaluate("document.querySelector('nav button:nth-child(1)').click();document.querySelector('nav button:nth-child(7)').click()");await paint();
+   await evaluate("document.querySelector('nav button:nth-child(1)').click();document.querySelector('nav button:nth-child(8)').click()");await paint();
    check(await evaluate(`document.querySelector('[data-budget-key=capMinor] dd').textContent.includes(${JSON.stringify(lang==="TR"?"31,00":"31.00")})`),"late A cannot replace B budget "+lang);
  }
  budgetMode="unavailable";

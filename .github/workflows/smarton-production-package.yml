@@ -92,6 +92,7 @@ jobs:
           set -euo pipefail
           export SMARTON_GA4_ENABLE=1 SMARTON_GA4_READONLY_AUTHORIZED=1
           export SMARTON_DELIVERY_AUTHORIZED=1 SMARTON_VAULT_KEY_VERSION=ci-only
+          export SMARTON_A13_SOURCE_ENABLE=fixture-config-only SMARTON_A13_PROJECTION_COLLECT_ENABLE=fixture-config-only
           export SMARTON_WORKER_ENABLE=authorized SMARTON_WORKER_TENANT=fixture SMARTON_WORKER_SUBJECT=fixture SMARTON_WORKER_ACTOR=fixture
           export SMARTON_WORKER_EVIDENCE_ONE=one SMARTON_WORKER_EVIDENCE_TWO=two SMARTON_WORKER_EVIDENCE_THREE=three
           docker compose -f compose.yaml -f compose.delivery.yaml -f compose.delivery-worker.yaml -f compose.ga4-readonly.yaml --profile delivery-worker config --format json > /tmp/smarton-approved-overlays-ci.json
