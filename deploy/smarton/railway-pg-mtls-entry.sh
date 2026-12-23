@@ -17,7 +17,7 @@ esac
 [ "${SMARTON_RAILWAY_DB_HOST:-}" = smarton-db.railway.internal ] || fail
 # Read NUL-delimited environment with the previously CI-verified ash builtin.
 # No external process parses or inherits the secret values during scanning.
-seen="|"; required_names=0
+seen="|"; required_names=0; legacy_names=0
 exec 3</proc/$$/environ || fail
 while :; do
  item=''
@@ -34,7 +34,9 @@ while :; do
  case "$name" in
  PGDATA|PG_VERSION|PG_MAJOR|PG_SHA256) ;;
  PG*|POSTGRES_*|DATABASE_*|OPENAI_*|HIGGSFIELD_*) fail ;;
- SMARTON_RAILWAY_DB_ADMIN_PASSWORD) [ "$phase" = bootstrap ] || fail; required_names=$((required_names+1)) ;;
+ SMARTON_RAILWAY_DB_ADMIN_PASSWORD)
+  if [ "$phase" = bootstrap ]; then required_names=$((required_names+1)); else [ "${SMARTON_RAILWAY_DB_ADMIN_PASSWORD:-}" = RETIRED_BY_MTLS_V1 ] || fail; fi ;;
+ SMARTON_RAILWAY_PG_DENY_ONLY|SMARTON_RAILWAY_PG_HBA_B64|SMARTON_RAILWAY_PG_HBA_SHA256) legacy_names=$((legacy_names+1)) ;;
  SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY) ;;
  SMARTON_RAILWAY_PG_ENABLE|SMARTON_RAILWAY_PG_FRESH_OR_REVIEWED|SMARTON_RAILWAY_PG_PHASE|SMARTON_RAILWAY_DB_HOST|SMARTON_RAILWAY_DB_SERVER_CA_B64|SMARTON_RAILWAY_DB_SERVER_CERT_B64|SMARTON_RAILWAY_DB_SERVER_KEY_B64|SMARTON_RAILWAY_DB_CLIENT_CA_B64|SMARTON_RAILWAY_DB_CLIENT_CRL_B64) required_names=$((required_names+1)) ;;
  SMARTON_*) fail ;;
@@ -44,7 +46,18 @@ done
 exec 3<&-
 unset item name seen
 if [ "$phase" = bootstrap ]; then [ "$required_names" -eq 10 ] || fail
-else [ "$required_names" -eq 9 ] && [ "${SMARTON_RAILWAY_DB_ADMIN_PASSWORD+x}" != x ] || fail; fi
+else
+ [ "$required_names" -eq 9 ] || fail
+ [ "${SMARTON_RAILWAY_DB_ADMIN_PASSWORD+x}" != x ] || [ "${SMARTON_RAILWAY_DB_ADMIN_PASSWORD:-}" = RETIRED_BY_MTLS_V1 ] || fail
+fi
+# Provider cannot delete existing variable keys. All-or-none exact tombstones
+# are a migration compatibility input, never interpreted as HBA or credentials.
+case "$legacy_names" in
+ 0) [ "${SMARTON_RAILWAY_PG_DENY_ONLY+x}" != x ] && [ "${SMARTON_RAILWAY_PG_HBA_B64+x}" != x ] && [ "${SMARTON_RAILWAY_PG_HBA_SHA256+x}" != x ] || fail ;;
+ 3) [ "${SMARTON_RAILWAY_PG_DENY_ONLY:-}" = RETIRED_BY_MTLS_V1 ] && [ "${SMARTON_RAILWAY_PG_HBA_B64:-}" = RETIRED_BY_MTLS_V1 ] && [ "${SMARTON_RAILWAY_PG_HBA_SHA256:-}" = RETIRED_BY_MTLS_V1 ] || fail ;;
+ *) fail ;;
+esac
+unset SMARTON_RAILWAY_PG_DENY_ONLY SMARTON_RAILWAY_PG_HBA_B64 SMARTON_RAILWAY_PG_HBA_SHA256 legacy_names
 # Direct checks also reject empty overrides, independent of the inventory.
 [ "${POSTGRES_PASSWORD+x}" != x ] && [ "${POSTGRES_PASSWORD_FILE+x}" != x ] && [ "${POSTGRES_HOST_AUTH_METHOD+x}" != x ] && [ "${POSTGRES_INITDB_WALDIR+x}" != x ] && [ "${PGPORT+x}" != x ] && [ "${PGOPTIONS+x}" != x ] || fail
 case "${PGDATA:-/var/lib/postgresql/data}" in /var/lib/postgresql/data|/var/lib/postgresql/data/pgdata) ;; *) fail ;; esac
@@ -53,7 +66,8 @@ case "${PGDATA:-/var/lib/postgresql/data}" in /var/lib/postgresql/data|/var/lib/
 adopt=${SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY:-0}
 case "$adopt" in 0) ;; 1) [ "$phase" = bootstrap ] || fail ;; *) fail ;; esac
 unset pw cert key sca cca crl
-pw=${SMARTON_RAILWAY_DB_ADMIN_PASSWORD:-}
+pw=""
+[ "$phase" != bootstrap ] || pw=${SMARTON_RAILWAY_DB_ADMIN_PASSWORD:-}
 cert=${SMARTON_RAILWAY_DB_SERVER_CERT_B64:-}
 key=${SMARTON_RAILWAY_DB_SERVER_KEY_B64:-}
 sca=${SMARTON_RAILWAY_DB_SERVER_CA_B64:-}
@@ -73,6 +87,11 @@ unset value
 # Immutable container restart accepts only exact same phase inputs; no rotation
 # or file overwrite in-place. Redeploy the container for a reviewed rotation.
 root=/run/smarton-mtls
+if [ "$phase" != bootstrap ]; then
+ for residue in "$root/admin-password" /run/secrets/db-admin-password; do
+  [ ! -e "$residue" ] && [ ! -L "$residue" ] || fail
+ done
+fi
 if [ -e "$root" ] || [ -L "$root" ]; then
  [ -d "$root" ] && [ ! -L "$root" ] && [ "$(stat -c '%u:%a' "$root")" = 0:711 ] || fail
  existing=1

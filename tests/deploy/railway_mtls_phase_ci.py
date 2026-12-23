@@ -28,6 +28,7 @@ def main():
         p=Path(td); p.chmod(0o700)
         STAGE="ephemeral PKI"
         for ca in ("server","client","wrong"):
+            STAGE="ephemeral CA "+ca
             call("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2","-subj",f"/CN={ca} ephemeral CI root","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign","-keyout",str(p/(ca+"-ca.key")),"-out",str(p/(ca+"-ca.pem")))
         # client CA issuer database plus signed nonexpired CRL.
         (p/"newcerts").mkdir();write(p,"index","");write(p,"serial","1000\n");write(p,"crlnumber","1000\n")
@@ -53,34 +54,47 @@ keyUsage=critical,digitalSignature
 extendedKeyUsage=clientAuth
 """)
         def cert(name,cn,issuer,server=False):
+            global STAGE
+            STAGE="ephemeral leaf "+name+" key/CSR"
+            ensure(not (p/(name+".key")).exists())
             call("openssl","req","-newkey","rsa:2048","-nodes","-subj","/CN="+cn,"-keyout",str(p/(name+".key")),"-out",str(p/(name+".csr")))
+            STAGE="ephemeral leaf "+name+" sign"
             if issuer=="client":call("openssl","ca","-batch","-config",str(conf),"-extensions","client","-in",str(p/(name+".csr")),"-out",str(p/(name+".raw")))
             else:
                 ext=write(p,name+".ext","basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage="+("serverAuth" if server else "clientAuth")+"\n"+("subjectAltName=DNS:smarton-db.railway.internal\n" if server else ""))
                 call("openssl","x509","-req","-in",str(p/(name+".csr")),"-CA",str(p/(issuer+"-ca.pem")),"-CAkey",str(p/(issuer+"-ca.key")),"-CAcreateserial","-days","2","-extfile",str(ext),"-out",str(p/(name+".raw")))
+            STAGE="ephemeral leaf "+name+" normalize"
             call("openssl","x509","-in",str(p/(name+".raw")),"-out",str(p/(name+".crt")))
         cert("server","smarton-db.railway.internal","server",True)
         for role in ("smarton_admin",OWNER,*runtime_roles,"oidc_challenge_runtime","browser_session_runtime"): cert(role,role,"client")
-        cert("wrong-cn","not_a_role","client"); cert("wrong-ca","snapshot_reader","wrong");cert("revoked","snapshot_reader","client")
+        cert("wrong-cn","not_a_role","client"); cert("wrong-ca-leaf","snapshot_reader","wrong");cert("revoked","snapshot_reader","client")
+        STAGE="ephemeral CRL revoke fixture leaf"
         call("openssl","ca","-batch","-config",str(conf),"-revoke",str(p/"revoked.crt"))
+        STAGE="ephemeral CRL sign"
         call("openssl","ca","-batch","-config",str(conf),"-gencrl","-out",str(p/"client-crl.pem"))
+        STAGE="ephemeral wrong issuer proof"
+        call("openssl","verify","-CAfile",str(p/"wrong-ca.pem"),str(p/"wrong-ca-leaf.crt"))
+        call("openssl","verify","-CAfile",str(p/"client-ca.pem"),str(p/"wrong-ca-leaf.crt"),ok=False)
         passwords={r:secrets.token_hex(24) for r in ("smarton_admin",OWNER,*CANONICAL)}
         write(p,"passfile","".join(f"*:5432:smarton:{r}:{v}\n" for r,v in passwords.items()))
         write(p,"wrong-passfile","*:5432:smarton:snapshot_reader:"+secrets.token_hex(24)+"\n")
         # Test-only client mounts cannot read issuer keys, admin password file,
         # or operator environment. Only generated cert/key and test passfile.
         clients=p/"clients";clients.mkdir(mode=0o700)
-        for name in ("server-ca.pem","wrong-ca.pem","passfile","wrong-passfile",*tuple(n+e for n in ("smarton_admin",OWNER,"snapshot_reader","queue_runtime","oidc_challenge_runtime","wrong-cn","wrong-ca","revoked") for e in (".crt",".key"))):
+        for name in ("server-ca.pem","wrong-ca.pem","passfile","wrong-passfile",*tuple(n+e for n in ("smarton_admin",OWNER,"snapshot_reader","queue_runtime","oidc_challenge_runtime","wrong-cn","wrong-ca-leaf","revoked") for e in (".crt",".key"))):
             f=clients/name;f.write_bytes((p/name).read_bytes());f.chmod(0o600)
         STAGE="isolated network, volume, two clients"
         call("docker","network","create","--internal",net);call("docker","volume","create",vol);call("docker","volume","create",freshvol)
         for c in (c1,c2):call("docker","run","--pull=never","-d","--name",c,"--network",net,"-v",str(clients)+":/fixtures:ro","--entrypoint","sleep",test_image,"infinity")
-        def start(phase,extra=None,ok=True,volume=None):
+        def start(phase,extra=None,ok=True,volume=None,residue=False):
             env={"SMARTON_RAILWAY_PG_ENABLE":"1","SMARTON_RAILWAY_PG_FRESH_OR_REVIEWED":"1","SMARTON_RAILWAY_PG_PHASE":phase,"SMARTON_RAILWAY_DB_HOST":"smarton-db.railway.internal","SMARTON_RAILWAY_DB_SERVER_CA_B64":b64(p/"server-ca.pem"),"SMARTON_RAILWAY_DB_SERVER_CERT_B64":b64(p/"server.crt"),"SMARTON_RAILWAY_DB_SERVER_KEY_B64":b64(p/"server.key"),"SMARTON_RAILWAY_DB_CLIENT_CA_B64":b64(p/"client-ca.pem"),"SMARTON_RAILWAY_DB_CLIENT_CRL_B64":b64(p/"client-crl.pem")}
             if phase=="bootstrap":env["SMARTON_RAILWAY_DB_ADMIN_PASSWORD"]=passwords["smarton_admin"]
             env.update(extra or {});f=write(p,"server.env","".join(k+"="+v+"\n" for k,v in env.items()))
             try:
-                call("docker","run","--pull=never","-d","--name",db,"--network",net,"--network-alias","smarton-db.railway.internal","-v",(volume or vol)+":/var/lib/postgresql/data","--env-file",str(f),pg_image)
+                args=["docker","run","--pull=never","-d","--name",db,"--network",net,"--network-alias","smarton-db.railway.internal","-v",(volume or vol)+":/var/lib/postgresql/data","--env-file",str(f)]
+                if residue:args+=["--entrypoint","/bin/sh",pg_image,"-c","install -d -m 0711 /run/smarton-mtls; : > /run/smarton-mtls/admin-password; exec /bin/sh /deployment/railway-pg-mtls-entry.sh"]
+                else:args.append(pg_image)
+                call(*args)
                 for _ in range(100 if ok else 20):
                     status=call("docker","inspect","-f","{{.State.Status}}",db).decode().strip()
                     if status=="exited":
@@ -90,7 +104,7 @@ extendedKeyUsage=clientAuth
                     r=subprocess.run(["docker","exec",db,"pg_isready","-h","127.0.0.1","-U","smarton_admin"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                     if r.returncode==0:
                         ensure(ok)
-                        proof="""set -eu; test "$(cat /proc/1/comm)" = postgres; n=0; while IFS= read -r -d '' item; do name=${item%%=*}; case "$name" in POSTGRES_PASSWORD|POSTGRES_PASSWORD_FILE|PGPASSWORD|SMARTON_RAILWAY_DB_*_KEY_B64|SMARTON_RAILWAY_DB_ADMIN_PASSWORD) exit 1;; esac; n=$((n+1)); done < /proc/1/environ; test "$n" -gt 0"""
+                        proof="""set -eu; test "$(cat /proc/1/comm)" = postgres; n=0; while IFS= read -r -d '' item; do name=${item%%=*}; case "$name" in POSTGRES_PASSWORD|POSTGRES_PASSWORD_FILE|PGPASSWORD|SMARTON_RAILWAY_DB_*_KEY_B64|SMARTON_RAILWAY_DB_ADMIN_PASSWORD|SMARTON_RAILWAY_PG_DENY_ONLY|SMARTON_RAILWAY_PG_HBA_B64|SMARTON_RAILWAY_PG_HBA_SHA256) exit 1;; esac; n=$((n+1)); done < /proc/1/environ; test "$n" -gt 0"""
                         call("docker","exec","--user","postgres",db,"/bin/sh","-c",proof,timeout=10)
                         return
                     time.sleep(1)
@@ -142,15 +156,19 @@ extendedKeyUsage=clientAuth
         query(c1,"smarton_admin",None,ok=False,reason=reject);stop()
         start("bootstrap",ok=False);stop()
         STAGE="explicit deny-only adoption, bootstrap admin certificate only, canonical role creation"
-        start("bootstrap",{"SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY":"1"})
+        retired="RETIRED_BY_MTLS_V1"
+        legacy_keys=("SMARTON_RAILWAY_PG_DENY_ONLY","SMARTON_RAILWAY_PG_HBA_B64","SMARTON_RAILWAY_PG_HBA_SHA256")
+        tombstones={k:retired for k in legacy_keys}
+        later=tombstones|{"SMARTON_RAILWAY_DB_ADMIN_PASSWORD":retired,"SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY":"0"}
+        start("bootstrap",tombstones|{"SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY":"1"})
         ensure(query(c1,"smarton_admin","smarton_admin").startswith("smarton_admin|smarton_admin|"));query(c1,"smarton_admin",None,ok=False,reason=cert_reject)
         query(c2,"smarton_admin",OWNER,ok=False,reason=cert_reject);op("bootstrap");query(c2,OWNER,OWNER,ok=False,reason=reject)
         stop();STAGE="migration owner only, same volume"
-        start("migrate");query(c1,"smarton_admin","smarton_admin",ok=False,reason=reject)
+        start("migrate",later);query(c1,"smarton_admin","smarton_admin",ok=False,reason=reject)
         a=query(c1,OWNER,OWNER);b=query(c2,OWNER,OWNER);ensure(a.split("|")[:2]==[OWNER,OWNER] and b.split("|")[:2]==[OWNER,OWNER] and a.split("|")[2]!=b.split("|")[2] and a.endswith("|t") and b.endswith("|t"))
         query(c1,"snapshot_reader","snapshot_reader",ok=False,reason=reject);op("migrate");ensure(query(c1,OWNER,OWNER,sql="SELECT version,sha256 FROM snapshot_v1.schema_migrations ORDER BY version").splitlines()==[v+"|"+h for v,_,h in migration._PLAN]);stop()
         STAGE="runtime exact role class and TLS identity"
-        start("runtime");query(c1,OWNER,OWNER,ok=False,reason=reject);query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject);query(c1,"oidc_challenge_runtime","oidc_challenge_runtime",ok=False,reason=reject)
+        start("runtime",later);query(c1,OWNER,OWNER,ok=False,reason=reject);query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject);query(c1,"oidc_challenge_runtime","oidc_challenge_runtime",ok=False,reason=reject)
         for role in runtime_roles[:2]:
             a=query(c1,role,role);b=query(c2,role,role);ensure(a.split("|")[:2]==[role,role] and b.split("|")[:2]==[role,role] and a.split("|")[2]!=b.split("|")[2] and a.endswith("|t") and b.endswith("|t"))
         STAGE="actual closed app over same volume and all eight role certificates"
@@ -178,7 +196,7 @@ extendedKeyUsage=clientAuth
         call("docker","rm","-f",app)
         STAGE="real rejection of wrong cert, CN, role, password, CA, CRL and cleartext"
         for certname in (None,"queue_runtime","wrong-cn"):query(c1,"snapshot_reader",certname,ok=False,reason=cert_reject)
-        query(c1,"snapshot_reader","wrong-ca",ok=False,reason=(b"unknown ca",b"certificate verify failed",b"bad certificate"))
+        query(c1,"snapshot_reader","wrong-ca-leaf",ok=False,reason=(b"unknown ca",b"certificate verify failed",b"bad certificate"))
         query(c1,"snapshot_reader","revoked",ok=False,reason=(b"certificate revoked",))
         query(c1,"snapshot_reader","snapshot_reader",pw="wrong-passfile",ok=False,reason=(b"password authentication failed",))
         query(c1,"snapshot_reader","snapshot_reader",ca="wrong-ca.pem",ok=False,reason=(b"certificate verify failed",b"self-signed certificate",b"unable to get local issuer certificate"))
@@ -186,10 +204,26 @@ extendedKeyUsage=clientAuth
         ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"))
         stop();STAGE="reject downgrade and raw HBA input"
         start("bootstrap",ok=False);stop()
-        start("runtime",{"SMARTON_RAILWAY_PG_HBA_B64":"YQ=="},ok=False);stop()
+        # Retired variable compatibility is exact all-or-none, never decode actual HBA.
+        for bad in (
+            {legacy_keys[0]:retired},
+            {legacy_keys[0]:retired,legacy_keys[1]:retired},
+            later|{legacy_keys[0]:"1"},
+            later|{legacy_keys[1]:""},
+            later|{legacy_keys[1]:base64.b64encode(hba).decode()},
+            later|{legacy_keys[2]:hashlib.sha256(hba).hexdigest()},
+            later|{"SMARTON_RAILWAY_DB_ADMIN_PASSWORD":""},
+            later|{"SMARTON_RAILWAY_DB_ADMIN_PASSWORD":passwords["smarton_admin"]},
+            later|{"SMARTON_RAILWAY_PG_ADOPT_DENY_ONLY":"1"},
+        ):
+            start("runtime",bad,ok=False);stop()
+        start("runtime",later,ok=False,residue=True);stop()
+        start("runtime",{});ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
+        # Positive after all negatives; same runtime phase unchanged.
+        start("runtime",later);ensure(query(c1,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
         STAGE="identity phase two explicit additional roles, persisted data"
-        start("identity-runtime");ensure(query(c1,"oidc_challenge_runtime","oidc_challenge_runtime").endswith("|t"));query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject)
-        stop();start("identity-runtime");ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
+        start("identity-runtime",later);ensure(query(c1,"oidc_challenge_runtime","oidc_challenge_runtime").endswith("|t"));query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject)
+        stop();start("identity-runtime",later);ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
         print("PASS actual PostgreSQL phase transitions, operator bootstrap/migrate, two private source addresses, mTLS/role/SCRAM/CA/CRL/cleartext deny; no provider")
     finally:
         for c in (app,db,c1,c2):subprocess.run(["docker","rm","-f",c],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
