@@ -73,7 +73,19 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  });
  controls.append(lang,refreshButton,authButton);header.append(brand,controls);
  const layout=el("div","layout"),sidebar=el("nav","glass sidebar"),nav=el("div","nav-list"),navButtons={};
- for(const name of VIEWS){const b=el("button","nav-button");b.type="button";const title=el("span");b.append(icon(name),title);b.addEventListener("click",()=>{if(view==="profiles"&&name!==view)clearProfile();if(view==="reports"&&name!==view)clearGA4();view=name;renderContent()});navButtons[name]={b,title};nav.append(b)}
+ for(const name of VIEWS){const b=el("button","nav-button");b.type="button";const title=el("span");b.append(icon(name),title);b.addEventListener("click",()=>{
+   if(view==="profiles"&&name!==view)clearProfile();
+   if(view==="reports"&&name!==view)clearGA4();
+   view=name;renderContent();
+   // At the single-column breakpoint navigation sits above the content.
+   // Explicit activation moves focus to the selected section and its top;
+   // background refreshes and language changes never trigger this.
+   if(window.matchMedia("(width < 58rem)").matches){
+     const heading=content.querySelector("#view-title");
+     heading?.focus({preventScroll:true});
+     heading?.scrollIntoView({block:"start",inline:"nearest",behavior:"instant"});
+   }
+ });navButtons[name]={b,title};nav.append(b)}
  sidebar.append(nav);
  const main=el("main");main.id="customer-main";main.tabIndex=-1;
  const strip=el("dl","glass status-strip"),status={};
@@ -260,7 +272,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    if(vaultPassword)vaultPassword.value="";vaultPassword=null;vaultConfirm=false;
    budgetRender=null;profileRender=null;ga4Render=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
-   content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";
+   content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";title.tabIndex=-1;
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});return;}
    if(view==="connections"){renderVault();return;}
@@ -371,4 +383,5 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  render();void refresh();
  return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();clearProfile(true);clearGA4();try{unsubscribe?.()}finally{root.replaceChildren();}}});
 }
+
 

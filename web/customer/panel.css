@@ -102,3 +102,7 @@ footer{padding:.7rem .3rem;color:var(--muted);font-size:.875rem;}
 .ga4-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
 .ga4-grid dd{overflow-wrap:anywhere;}
 @media(max-width:48rem){.ga4-grid{grid-template-columns:1fr;}.ga4-block .queue-heading{flex-wrap:wrap;}}
+
+
+/* Mobile explicit section navigation: maintain visible heading/focus. */
+#view-title{scroll-margin-block-start:1rem;}

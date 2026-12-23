@@ -85,6 +85,27 @@ def verify_ga4_browser(*,origin,cert,authority,generations,expected_a,expected_b
             expect('ga4_dom_no_account_selector',page.locator('.ga4-block select,.ga4-block input').count(),0)
             page.set_viewport_size({'width':1440,'height':900})
             page.screenshot(path=str(output/'ga4-positive-1440.png'),animations='disabled')
+            def visible_in_viewport(locator):
+                return locator.evaluate('node=>{const r=node.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth&&r.width>0&&r.height>0}')
+            def mobile_selected(name,button,metric):
+                page.set_viewport_size({'width':390,'height':844})
+                page.get_by_role('button',name=name,exact=True).click()
+                heading=page.locator('#view-title')
+                expect('ga4_mobile_focus_'+name,heading.evaluate('node=>document.activeElement===node'),True)
+                expect('ga4_mobile_heading_visible_'+name,visible_in_viewport(heading),True)
+                expect('ga4_mobile_action_visible_'+name,visible_in_viewport(page.get_by_role('button',name=button,exact=True)),True)
+                expect('ga4_mobile_sessions_visible_'+name,visible_in_viewport(cell(page,'sessions')),True)
+                expect('ga4_mobile_metric_'+name,cell(page,'sessions').inner_text(),metric)
+                # Keyboard users continue directly to the relevant action.
+                page.keyboard.press('Tab')
+                expect('ga4_mobile_tab_to_action_'+name,page.get_by_role('button',name=button,exact=True).evaluate('node=>document.activeElement===node'),True)
+            mobile_selected('Reports','View observation',str(expected_a['sessions']))
+            page.screenshot(path=str(output/'ga4-positive-en-390.png'),animations='disabled')
+            page.screenshot(path=str(output/'ga4-positive-en-390-full.png'),full_page=True,animations='disabled')
+            page.locator('.ga4-block').screenshot(path=str(output/'ga4-positive-en-390-card.png'),animations='disabled')
+            page.set_viewport_size({'width':1440,'height':900})
+            page.evaluate('window.scrollTo(0,0)')
+
             # Read positive data from actual backend and hold response; then
             # rotate the same stable cookie's server-side authenticated pointer.
             page.evaluate('() => ga4DelayFixture.arm=true')
@@ -115,7 +136,10 @@ def verify_ga4_browser(*,origin,cert,authority,generations,expected_a,expected_b
             page.get_by_role('heading',name='GA4 oturumları',exact=True).wait_for()
             expect('ga4_dom_turkish_zero',cell(page,'sessions').inner_text(),'0')
             expect('ga4_dom_turkish_qualification',page.get_by_text('Gözlemlenen, kesinleşmemiş',exact=True).count(),1)
+            mobile_selected('Raporlar','Gözlemi görüntüle','0')
             page.screenshot(path=str(output/'ga4-zero-tr-390.png'),animations='disabled')
+            page.screenshot(path=str(output/'ga4-zero-tr-390-full.png'),full_page=True,animations='disabled')
+            page.locator('.ga4-block').screenshot(path=str(output/'ga4-zero-tr-390-card.png'),animations='disabled')
             # A second genuine held response must not repaint after actual
             # customer-initiated logout.
             page.evaluate('() => {ga4DelayFixture.arm=true;ga4DelayFixture.held=false;ga4DelayFixture.release=null;}')
@@ -135,3 +159,4 @@ def verify_ga4_browser(*,origin,cert,authority,generations,expected_a,expected_b
 if __name__=='__main__':
     from ga4_customer_observation_harness import main
     main(browser_checks=True)
+
