@@ -1,0 +1,38 @@
+name: SMARTon proposed A13 actual QueueWorker claim and promotion PostgreSQL
+on:
+  push:
+    branches: ['ops/roky-a13-actual-worker-proposal*']
+permissions: {}
+jobs:
+  promotion:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/a13-promotion"
+          "$RUNNER_TEMP/a13-promotion/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual disposable PG16 proposed schema and production-shaped synthetic receipt
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t a13-promotion-pg16 deploy/smarton
+          docker run -d --name a13-promotion-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=a13_promotion_disposable_test_only -e POSTGRES_DB=postgres a13-promotion-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec a13-promotion-db pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec a13-promotion-db pg_isready -h 127.0.0.1 -U smarton_ci
+          export PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=a13_promotion_disposable_test_only
+          "$RUNNER_TEMP/a13-promotion/bin/python" -B tests/postgres/a13_actual_worker_proposal_harness.py
+      - name: Clean disposable database
+        if: always()
+        run: docker rm -f a13-promotion-db || true
