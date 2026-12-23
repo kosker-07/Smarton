@@ -345,7 +345,22 @@ def gm_fixture(shared,second,accepted,store):
         repo=gm_repo,attempt_connections=factory('role_attempt_runtime'),promotion_connections=factory('gm_promotion_writer'),private_store=store,
         expected_database=pg.DB,credential_ref=vref,configuration_sha256=gm_config,model=gm_authority.model,manifest=manifest,content=content,transport=transport_gm,
         approved_job_sha=gm_job_hash,approved_authority_sha=gm_authority_hash)
-    expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
+    tick_result=gm_worker.tick()
+    if tick_result is not Tick.REVIEW_PENDING:
+        # Diagnostic only, fixture-only. Do not re-claim, renew, retry, or
+        # widen any authority time window. Print no job/source IDs or data.
+        with admin() as c:
+            diag=c.execute("""SELECT q.state,q.generation,
+              floor(extract(epoch FROM q.deadline-clock_timestamp()))::int,
+              floor(extract(epoch FROM q.lease_until-clock_timestamp()))::int,
+              a.state,
+              (SELECT count(*) FROM snapshot_v1.production_dispatch x WHERE x.tenant_id=q.tenant_id AND x.subject=q.subject AND x.job_id=q.request_key),
+              (SELECT count(*) FROM snapshot_v1.production_usage_receipt x WHERE x.tenant_id=q.tenant_id AND x.subject=q.subject AND x.job_id=q.request_key)
+              FROM snapshot_v1.queue_job q LEFT JOIN snapshot_v1.role_attempt a ON (a.tenant_id,a.subject,a.job_id)=(q.tenant_id,q.subject,q.request_key)
+              WHERE q.tenant_id=%s AND q.subject=%s AND q.request_key=%s""",(tenant,subject,gm_job)).fetchall()
+        print(json.dumps({'gm_tick_failure':tick_result.value,'fixtureLeaseSecondsRemaining':expires-int(time.time()),
+          'fixtureQueueAttemptDispatchUsage':diag,'callbackCount':len(gm_calls)}),flush=True)
+    expect('GM_actual_worker_tick',tick_result,Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
     with admin() as c:
         gm_digest=c.execute("SELECT output_sha256 FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone()[0]
