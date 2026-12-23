@@ -76,17 +76,18 @@ class Service:
     queue_ready: Callable[[], bool]
     job_status: Callable[[Context], Response] | None = None
     budget_report: Callable[[Context,str,date,str], Response] | None = None
+    vault_admin: Callable[[Context,str,dict,object], Response] | None = None
 
     @classmethod
-    def from_reader(cls, reader, *, submit, queue_ready, job_status=None,budget_report=None) -> 'Service':
+    def from_reader(cls, reader, *, submit, queue_ready, job_status=None,budget_report=None,vault_admin=None) -> 'Service':
         """Use the same PostgresSnapshotReader for reads and readiness.
 
         Its adapter alone converts verified Context to a snapshot principal.
         """
         return cls(read=reader.read_adapter(Context), reader_ready=reader.ready,
-                   submit=submit, queue_ready=queue_ready, job_status=job_status,budget_report=budget_report)
+                   submit=submit, queue_ready=queue_ready, job_status=job_status,budget_report=budget_report,vault_admin=vault_admin)
 
-    def handle(self, context: Context | None, method: str, path: str, *, body=None) -> Response:
+    def handle(self, context: Context | None, method: str, path: str, *, body=None,vault_binding=None) -> Response:
         if type(path) is not str or type(method) is not str or '?' in path or '#' in path:
             return Response(400)
         if path in ('/health', '/ready'):
@@ -109,6 +110,26 @@ class Service:
             return Response(401)
         if context.mfa is not True:
             return Response(403)
+        if path in ('/v1/admin/provider-key/rotate','/v1/admin/provider-key/cap','/v1/admin/provider-key/revoke','/v1/admin/provider-key/status'):
+            if method!=('GET' if path.endswith('/status') else 'POST'):return Response(405)
+            if path.endswith('/status') and body is not None:return Response(400)
+            if self.vault_admin is None:return Response(503)
+            try:
+                operation=path.rsplit('/',1)[1]
+                result=self.vault_admin(context,operation,body,vault_binding)
+                if type(result) is not Response or type(result.status) is not int:return Response(503)
+                if result.status in (400,401,403):return Response(result.status)
+                if operation=='status':
+                    d=result.body
+                    if result.status!=200 or type(d) is not dict or set(d)!={'deliveryAuthorized','configured','monthlyCapMinor'} or d['deliveryAuthorized'] is not True or type(d['configured']) is not bool:return Response(503)
+                    cap=d['monthlyCapMinor']
+                    if (cap is not None and (type(cap) is not int or not 1<=cap<=2**53-1)) or (not d['configured'] and cap is not None):return Response(503)
+                    return Response(200,{'deliveryAuthorized':True,'configured':d['configured'],'monthlyCapMinor':cap})
+                if result.status!=200 or type(result.body) is not dict or set(result.body)!={'configured'} or type(result.body['configured']) is not bool or result.body['configured']!=(operation!='revoke'):
+                    return Response(503)
+                return Response(200,{'configured':result.body['configured']})
+            except Exception:return Response(503)
+
         if path.startswith('/v1/budgets/'):
             if method != 'GET':return Response(405)
             match=re.fullmatch(r'/v1/budgets/(operating|ads)/([0-9]{4}-[0-9]{2}-01)/(USD|EUR|TRY|GBP|AED)',path)

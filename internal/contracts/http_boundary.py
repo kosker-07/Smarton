@@ -22,6 +22,7 @@ _SPOOF = (
     "HTTP_X_FORWARDED_USER", "HTTP_X_FORWARDED_EMAIL",
     "HTTP_X_GRANT", "HTTP_X_GRANT_ID", "HTTP_X_GRANT_GENERATION", "HTTP_X_BUDGET_GRANT", "HTTP_X_BUDGET_SCOPE",
 )
+_VAULT_ROUTES = frozenset(("/v1/admin/provider-key/rotate","/v1/admin/provider-key/cap","/v1/admin/provider-key/revoke","/v1/admin/provider-key/status"))
 _SERVICE_ROUTES = ("/health", "/ready", "/v1/jobs", "/v1/jobs/status")
 _ALLOWED_STATUS = frozenset({200, 202, 400, 401, 403, 404, 405, 409, 503})
 
@@ -112,7 +113,10 @@ class HttpBoundary:
             return Response(400)
         if path in ("/health", "/ready"):
             return self.service.handle(None, method, path, body=body)
-        if path not in _SERVICE_ROUTES and not path.startswith(("/v1/snapshots/","/v1/budgets/")):
+        if path in _VAULT_ROUTES:
+            from internal.vault.customer_keys import valid_binding
+            if not valid_binding(environ.get("smarton.vault_binding")):return Response(403)
+        if path not in _SERVICE_ROUTES and path not in _VAULT_ROUTES and not path.startswith(("/v1/snapshots/","/v1/budgets/")):
             return Response(404)
         header = environ.get("HTTP_AUTHORIZATION")
         match = _BEARER.fullmatch(header) if type(header) is str else None
@@ -126,7 +130,7 @@ class HttpBoundary:
             return Response(503)
         if type(context) is not Context:
             return Response(401)
-        result=self.service.handle(context, method, path, body=body)
+        result=self.service.handle(context,method,path,body=body,vault_binding=environ.get("smarton.vault_binding")) if path in _VAULT_ROUTES else self.service.handle(context,method,path,body=body)
         if path.startswith("/v1/budgets/") and result.status==200:
             # No response if the same session was revoked or its trusted
             # context changed during the budget transaction.

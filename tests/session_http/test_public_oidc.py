@@ -1,4 +1,4 @@
-import unittest,time,jwt
+import unittest,time,jwt,json
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.parse import urlsplit,parse_qs,urlencode
@@ -6,7 +6,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges,AuthorizationChallenge,ClaimedChallenge
 from internal.auth.oidc_callback import ExchangeResult
 from internal.auth.oidc_identity import SubjectBinding
-from internal.contracts.service import Context
+from internal.contracts.service import Context,Service,Response,Submission
+from internal.vault.customer_keys import VaultSessionBinding
 from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
 from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
@@ -72,6 +73,26 @@ class PublicTest(unittest.TestCase):
         cookie=boot+"; "+"; ".join(v.split(";",1)[0] for k,v in h if k=="Set-Cookie")
         query=urlencode({"state":args["state"][0],"code":"opaque-code","iss":ISSUER})
         return cookie,query
+    def test_vault_admin_exact_protected_binding_no_bearer(self):
+        seen=[]
+        def admin(ctx,op,body,binding):
+            seen.append((ctx,op,binding))
+            return Response(200,{"configured":True})
+        self.runtime._boundary=SimpleNamespace(service=Service(lambda *_:Response(404),lambda *_:Submission.DENIED,lambda:True,lambda:True,vault_admin=admin))
+        self.generations.pointer=BrowserPointer(1,_digest("t"*43))
+        token=self.generations.token
+        tag=self.app._tag(token,self.generations.pointer)
+        raw=json.dumps({"apiKey":"sk-fixture-not-real-value","monthlyCapMinor":None}).encode()
+        env={"REQUEST_METHOD":"POST","HTTP_COOKIE":"__Host-smarton-browser-session="+token,
+          "HTTP_ORIGIN":ORIGIN,"HTTP_X_SMARTON_CSRF":"1","HTTP_X_SMARTON_SESSION_VIEW":tag,
+          "CONTENT_TYPE":"application/json","CONTENT_LENGTH":str(len(raw)),"wsgi.input":BytesIO(raw)}
+        path="/v1/admin/provider-key/rotate"
+        self.assertEqual(self.call(path,**{**env,"HTTP_X_SMARTON_SESSION_VIEW":"wrong"})[0],409)
+        self.assertEqual(self.call(path,**{**env,"HTTP_AUTHORIZATION":"Bearer synthetic-token"})[0],400)
+        self.assertEqual(self.call(path,**{**env,"REQUEST_METHOD":"GET"})[0],405)
+        code,headers,body=self.call(path,**env)
+        self.assertEqual((code,json.loads(body)),(200,{"configured":True}))
+        self.assertEqual(seen,[(Context("tenant","subject",True,True),"rotate",VaultSessionBinding(_digest(token),1,_digest("t"*43)))])
     def test_exact_redirect_binding_and_one_use(self):
         cookie,query=self.login()
         self.assertEqual(self.call("/oidc/callback",query)[0],403)

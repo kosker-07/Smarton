@@ -23,6 +23,8 @@ const budgetFixture=(kind,periodStart,currency,n)=>({schemaVersion:1,kind,period
   capMinor:n,heldMinor:n?200:0,settledMinor:n?300:0,unknownHeldMinor:n?50:0,unknownHoldCount:n?2:0,availableMinor:n?n-500:0});
 let publicFlow=false,loginExpired=true,loginActive=false,callbackLaxOnly=false,publicStarts=0;
 let providerVisits=0,callbackVisits=0,callbackFacts=null,providerHasCustomerCookie=false;
+let vaultMode="denied",vaultConfigured=false,vaultCap=null,vaultCalls=0,holdVault=false,releaseVault=null;
+const fixtureKey="sk-"+"z".repeat(24);
 const testBinding="q".repeat(43),strictBrowser="__Host-smarton-browser-session="+testBinding,laxBinding="__Host-smarton-login-binding="+testBinding;
 const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:readFileSync(join(tlsDir,"cert.pem"))},(req,res)=>{
  const json=(status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store",...headers});res.end(JSON.stringify(value))};
@@ -54,6 +56,33 @@ const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:r
  if(req.url==="/v1/session/status"){
    if(replacementEnabled&&req.headers.cookie===replacementCookie)return json(200,{authenticated:true,viewTag:replacementTag});
    return cookieEnabled&&req.headers.cookie===fixtureCookie?json(200,{authenticated:true,viewTag:fixtureTag}):json(401,{authenticated:false});
+ }
+ if(req.url.startsWith("/v1/admin/provider-key/")){
+   const valid= cookieEnabled&&req.headers.cookie===fixtureCookie&&req.headers["x-smarton-session-view"]===fixtureTag&&!req.headers.authorization;
+   const headers={"X-SMARTON-Session-View":fixtureTag};
+   if(!valid||vaultMode==="denied")return json(403,{},headers);
+   if(req.url.endsWith("/status")&&req.method==="GET")return json(200,{deliveryAuthorized:true,configured:vaultConfigured,monthlyCapMinor:vaultCap},headers);
+   if(req.method!=="POST"||req.headers["x-smarton-csrf"]!=="1"||req.headers.origin!==url.slice(0,-1))return json(403,{},headers);
+   vaultCalls++;let raw="";
+   req.on("data",chunk=>{if(raw.length<4096)raw+=chunk.toString("utf8")});
+   req.on("end",()=>{
+     try{
+       const body=JSON.parse(raw);raw="";
+       if(req.url.endsWith("/rotate")){
+         if(body.apiKey!==fixtureKey||!Number.isSafeInteger(body.monthlyCapMinor)||body.monthlyCapMinor<1)return json(400,{},headers);
+         vaultConfigured=true;vaultCap=body.monthlyCapMinor;
+       }else if(req.url.endsWith("/cap")){
+         if(!vaultConfigured||!Number.isSafeInteger(body.monthlyCapMinor)||body.monthlyCapMinor<1)return json(400,{},headers);
+         vaultCap=body.monthlyCapMinor;
+       }else if(req.url.endsWith("/revoke")){vaultConfigured=false;vaultCap=null;}
+       else return json(404,{},headers);
+       // Test malicious echo deliberately; the browser must discard it.
+       const reply=vaultMode==="echo"?{configured:vaultConfigured,apiKey:fixtureKey}:{configured:vaultConfigured};
+       const send=()=>json(200,reply,headers);
+       if(holdVault){releaseVault=send;return;}
+       send();
+     }catch{return json(400,{},headers);}
+   });return;
  }
  if(req.url==="/v1/jobs/status"){
    const isA=cookieEnabled&&req.headers.cookie===fixtureCookie;
@@ -385,6 +414,47 @@ try{
  await evaluate("document.querySelector('.primary').click()");
  for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.primary').disabled"))break;}
  check(await evaluate(`fetch('/v1/session/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>v.authenticated===true&&v.viewTag===${JSON.stringify(replacementTag)})`),"retry cannot revoke replacement B");
+ // Actual synthetic HTTPS delivery-admin form; no external credentials or
+ // provider calls, no logging of the fixture password.
+ vaultMode="denied";vaultConfigured=false;vaultCap=null;
+ await evaluate("fetch('/__fixture_cookie',{credentials:'same-origin'}).then(r=>r.ok)");
+ await send("Page.navigate",{url});
+ for(let i=0;i<100;i++){await paint();if(await evaluate("document.querySelector('.primary')&&!document.querySelector('.primary').disabled"))break;}
+ await evaluate("document.querySelector('nav button:nth-child(6)').click()");await paint();
+ check(await evaluate("!document.querySelector('.vault-form')"),"authenticated non-admin cannot see provider key form");
+ vaultMode="allowed";
+ await evaluate("document.querySelector('.controls .action').click()");
+ for(let i=0;i<100;i++){await paint();if(await evaluate("!!document.querySelector('.vault-form')"))break;}
+ check(await evaluate("document.querySelector('.vault-form input[type=password]')?.value===''&&document.querySelector('.vault-form input[inputmode=decimal]')?.value==='100'&&document.querySelector('.vault-block').innerText.includes('No approved cap')"),"delivery admin form suggests 100 USD without claiming approval");
+ for(const [w,h] of [[1440,900],[390,844],[320,720]]){
+   await send("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:false});
+   for(const lang of ["TR","EN"]){
+     await evaluate(`[...document.querySelectorAll('.lang button')].find(b=>b.textContent===${JSON.stringify(lang)}).click()`);await paint();
+     check(await evaluate("document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.vault-form input,.vault-form button')].every(x=>x.getBoundingClientRect().height>=44)"),"delivery admin layout "+w+" "+lang);
+   }
+ }
+ const noSecret="(()=>{const k='sk-'+'z'.repeat(24);return !document.body.innerText.includes(k)&&![...document.querySelectorAll('input')].some(x=>x.value===k)&&!JSON.stringify(localStorage).includes(k)&&!JSON.stringify(sessionStorage).includes(k);})()";
+ holdVault=true;
+ await evaluate("document.querySelector('.vault-form input[type=password]').value='sk-'+'z'.repeat(24);document.querySelector('.vault-form').requestSubmit();true");
+ for(let i=0;i<100&&!releaseVault;i++)await paint();
+ check(typeof releaseVault==="function"&&await evaluate(noSecret),"password cleared before pending network response");
+ holdVault=false;releaseVault();
+ for(let i=0;i<100;i++){await paint();if(await evaluate("document.querySelector('.vault-feedback')?.textContent==='Change confirmed; settings verified.'"))break;}
+ check(vaultConfigured&&vaultCap===10000&&await evaluate(noSecret),"rotate verified and no credential persisted or echoed");
+ await evaluate("document.querySelector('.vault-form input[inputmode=decimal]').value='125.50';document.querySelectorAll('.vault-actions button')[1].click()");
+ for(let i=0;i<100;i++){await paint();if(await evaluate("document.querySelector('.vault-feedback')?.textContent==='Change confirmed; settings verified.'"))break;}
+ check(vaultCap===12550&&await evaluate("document.querySelector('.vault-block').innerText.includes('125.50')"),"authorized editable USD cap");
+ vaultMode="echo";const beforeEcho=vaultCalls;
+ await evaluate("document.querySelector('.vault-form input[type=password]').value='sk-'+'z'.repeat(24);document.querySelector('.vault-form').requestSubmit();true");
+ for(let i=0;i<100;i++){await paint();if(await evaluate("!document.querySelector('.vault-form')"))break;}
+ check(vaultCalls===beforeEcho+1&&await evaluate(noSecret)&&await evaluate("document.querySelector('.vault-feedback')?.textContent.includes('not verified')&&!document.querySelector('.vault-form')"),"malicious success echo rejected and no retry");
+ vaultMode="allowed";
+ await evaluate("document.querySelector('.vault-block button').click()");
+ for(let i=0;i<100;i++){await paint();if(await evaluate("!!document.querySelector('.vault-form')"))break;}
+ await evaluate("document.querySelectorAll('.vault-actions button')[2].click();document.querySelectorAll('.vault-actions button')[2].click()");
+ for(let i=0;i<100;i++){await paint();if(await evaluate("document.querySelector('.vault-feedback')?.textContent==='Change confirmed; settings verified.'"))break;}
+ check(!vaultConfigured&&vaultCap===null&&await evaluate(noSecret),"explicit confirmed revoke and no key visible");
+ vaultMode="denied";
  // Local second-site redirect simulates browser cookie behavior only; actual
  // PostgreSQL/HTTPS harness independently executes the signed callback code.
  publicFlow=true;loginExpired=true;loginActive=false;

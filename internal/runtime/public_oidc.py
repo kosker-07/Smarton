@@ -125,6 +125,7 @@ from internal.contracts.http_boundary import HttpBoundary,_path
 from internal.contracts.service import Context
 from .customer import _SECURITY
 from .session_http import VIEW_HEADER
+from internal.vault.customer_keys import VaultSessionBinding
 
 _GENERATION="__Host-smarton-login-generation"
 _BROWSER="__Host-smarton-browser-session"
@@ -155,12 +156,13 @@ class GenerationOIDC(_OIDCComposition):
     def _session(self,env,start):
         try:path=_path(env)
         except BadInput:return _fixed(start,400)
-        protected=path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
+        vault=path in ("/v1/admin/provider-key/rotate","/v1/admin/provider-key/cap","/v1/admin/provider-key/revoke","/v1/admin/provider-key/status")
+        protected=vault or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
         status=path=="/v1/session/status";logout=path=="/v1/session/logout"
         if not (protected or status or logout):return self._runtime(env,start)
         if not self._bridge._transport_ok(env):return _fixed(start,403)
         method=env.get("REQUEST_METHOD")
-        if method not in ("GET","POST") or ((status or path=="/v1/jobs/status" or path.startswith("/v1/budgets/")) and method!="GET") or (logout and method!="POST"):
+        if method not in ("GET","POST") or ((status or path=="/v1/jobs/status" or path.startswith("/v1/budgets/")) and method!="GET") or ((logout or (vault and not path.endswith("/status"))) and method!="POST") or (vault and path.endswith("/status") and method!="GET"):
             return _fixed(start,405)
         if not self._bridge._origin_ok(env,method):return _fixed(start,403)
         if "HTTP_AUTHORIZATION" in env or any(name in env for name in _SPOOF):return _fixed(start,400)
@@ -189,6 +191,11 @@ class GenerationOIDC(_OIDCComposition):
                 return _fixed(start,200,json.dumps({"authenticated":True,"viewTag":tag},separators=(",",":")).encode("ascii"))
             forwarded=dict(env);forwarded["HTTP_AUTHORIZATION"]="Bearer "+binding
             forwarded.pop("HTTP_COOKIE",None);forwarded.pop("HTTP_X_SMARTON_SESSION_VIEW",None)
+            forwarded.pop("smarton.vault_binding",None)
+            if vault:
+                context=self._current(binding,pointer)
+                if type(context) is not Context or context.mfa is not True:return _fixed(start,403)
+                forwarded["smarton.vault_binding"]=VaultSessionBinding(_digest(binding),pointer.generation,pointer.session_digest)
             boundary=HttpBoundary(self._runtime._boundary.service,
                 lambda candidate:self._current(binding,pointer) if candidate==binding else None,self._runtime._origin)
             def bound_start(code,headers,exc_info=None):

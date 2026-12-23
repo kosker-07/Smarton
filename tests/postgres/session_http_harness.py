@@ -57,9 +57,9 @@ def main():
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
-    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer","browser_session_runtime")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
 
-    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -109,12 +109,13 @@ def main():
     generation_source=(pg.ROOT/"internal/db/016_browser_session_generation_up.sql").read_bytes()
     from hashlib import sha256 as generation_sha
     expect("browser_016_exact_source",generation_sha(generation_source).hexdigest(),"8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee")
-    before=read_ledger()
+    for version in ("016_browser_session_generation","017_customer_api_vault"):
+        before=read_ledger()
+        with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)), db("snapshot_owner") as conn:
+            expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
+        expect("previous_ledger_preserved_"+version[:3],read_ledger()[:len(before)],before)
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_016",migrate(conn,expected_database=pg.DB)["applied"],["016_browser_session_generation"])
-    expect("prior_015_ledger_preserved",read_ledger()[:-1],before)
-    with db("snapshot_owner") as conn:
-        expect("canonical_016_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
+        expect("canonical_017_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("canonical_016_ready",generations.ready(),True)
     browser=generations.bootstrap();expect("browser_016_bootstrap",type(browser) is str,True)
     ga=generations.begin(browser,0);gb=generations.begin(browser,ga.generation)

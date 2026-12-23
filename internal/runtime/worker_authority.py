@@ -120,6 +120,12 @@ def create_authorized_worker(scope,paths):
     from internal.skills.openai_transport import OpenAIResponsesTransport
     from internal.skills.production_receipt import ProductionUsageReviewer
     from internal.connectors.ga4_live import GA4StrategyReader
+    from internal.vault.customer_keys import load_delivery_configuration,load_master_key,VaultCipher,TenantKeyResolver
+    from internal.skills.role_execution import ExecutionKey
+    vc=load_delivery_configuration(os.environ)
+    if not vc.customer_key_enabled:_fail()
+    load_master_key(vc.encryption_key_version)
+    cipher=VaultCipher(load_master_key,vc.encryption_key_version)
     if type(scope) is not WorkerScope or not callable(getattr(RoleAttemptRepository,"reverify_dispatch",None)) or not callable(getattr(GA4StrategyReader,"read",None)):_fail()
     plan_path=paths["smarton-provider-authorization"]
     raw=read_secret(plan_path)
@@ -150,18 +156,15 @@ def create_authorized_worker(scope,paths):
                   "day":d["ga4_day"],"asOf":d["ga4_asof"],"sessions":d["ga4_sessions"],"receiptSha":d["ga4_receipt_sha"]}
     if _parse(inputs[ga4_ref.id])!=expected_ga4 or inputs[ga4_ref.id]!=_json(expected_ga4):_fail()
     ga4=GA4StrategyReader(factory("ga4_strategy_reader"),expected_database=d["database"])
-    def credential(ref,configuration):
-        if (ref,configuration)!=(d["credential_ref"],d["configuration_sha256"]):return None
-        # 017 tenant vault is mandatory; never use local plaintext/provider
-        # API credentials or developer fallback. Until its exact authorization
-        # is integrated, return no credential and keep worker in HOLD.
-        return None
     manifest,content=_reviewed()
     job=RoleJob(scope.tenant,tuple(refs),(),scope.actor)
     def ready():
         if time.time()>=d["expires_at"] or read_secret(plan_path)!=raw:return False
-        token=credential(d["credential_ref"],d["configuration_sha256"])
-        return type(token) is str and bool(re.fullmatch(r"[A-Za-z0-9_-]{20,512}",token))
+        # Metadata only before lease; the key itself is inaccessible until
+        # exact consumed PRESEND and can never be read for readiness.
+        k=ExecutionKey(scope.tenant,scope.subject,d["job"],scope.actor,1)
+        rr=RoleAttemptRepository(factory("role_attempt_runtime"),k,lambda _:job,expected_database=d["database"],production_mode=True)
+        return TenantKeyResolver(rr,cipher,k,mode=vc.mode,delivery_authorized=vc.delivery_authorized).ready(d["credential_ref"],d["configuration_sha256"])
     def ga4_current(key):
         if not ready():return False
         result=ga4.read(key.tenant,key.subject,key.job_id,key.worker_actor,key.lease_generation,d["ga4_account"],d["ga4_receipt_sha"])
@@ -170,6 +173,10 @@ def create_authorized_worker(scope,paths):
     artifacts=ArtifactAuthority(factory("artifact_writer"),denied_factory,denied_factory,denied_factory,expected_database=d["database"])
     def coordinator_for(key):
         repo=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=d["database"],production_mode=True)
+        resolver=TenantKeyResolver(repo,cipher,key,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
+        def credential(ref,configuration):
+            if (ref,configuration)!=(d["credential_ref"],d["configuration_sha256"]):return None
+            return resolver(ref,configuration)
         def current(k):return repo.current(k) if ga4_current(k) else None
         authority=current(key)
         if (authority is None or authority.role!="A13" or authority.skill!="marketing-attribution" or authority.skill_sha256!="e03faf68887e6758a2affd8d1ddf7562a0f93053f5abbb40cb9dc86436d15e80" or authority.envelope_sha256!="3005fec3f095017f181c6c244e1e560ecd14ffb12d923114478706600a9709da" or authority.scope_grant_id!=d["scope_grant_id"]
@@ -186,6 +193,7 @@ def create_authorized_worker(scope,paths):
             return d["approved_input_tokens"]
         def exact_permit(permit):
             return (permit is not None and permit.configuration_sha256==d["configuration_sha256"]
+                and permit.credential_ref==d["credential_ref"]
                 and permit.owner_cap_microusd==d["cap_microusd"]
                 and permit.approved_input_tokens==d["approved_input_tokens"]
                 and permit.input_rate_microusd_per_million==d["input_rate"]

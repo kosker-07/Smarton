@@ -17,6 +17,7 @@ from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
 from internal.auth.oidc_identity import OIDCIdentityVerifier
 from internal.contracts.http_boundary import _path, BadInput
 from internal.connectors.ga4_live import load_live_ga4_factory
+from internal.vault.customer_keys import load_delivery_configuration,load_master_key,VaultCipher,VaultAdminRepository
 
 _ROLES = tuple(ConnectionFactories.__dataclass_fields__)
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", re.ASCII)
@@ -35,6 +36,7 @@ class RuntimeConfiguration:
     database: str
     connections: object
     identity_enabled: bool=False
+    vault_configuration: object=None
 
 
 def load_configuration(environ, parse_conninfo):
@@ -54,7 +56,10 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")
         enabled=environ.get("SMARTON_OIDC_ENABLE","0")
         if enabled not in ("0","1"):raise ValueError("configuration")
+        vault_config=load_delivery_configuration(environ)
+        if vault_config.customer_key_enabled and enabled!="1":raise ValueError("vault requires identity")
         roles=(*_ROLES,"oidc_challenge_runtime","browser_session_runtime") if enabled=="1" else _ROLES
+        if vault_config.customer_key_enabled:roles=(*roles,"vault_writer")
         configs = {}
         for role in roles:
             dsn = environ[_PREFIX + role.upper()]
@@ -78,7 +83,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config)
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -94,7 +99,7 @@ class UnconfiguredIdentityRuntime:
             path = _path(environ)
         except BadInput:
             return self._runtime(environ,start_response)
-        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/")):
+        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/")):
             start_response("503 Service Unavailable", [("Content-Type","application/json"),
                            ("Cache-Control","no-store"), ("X-Content-Type-Options","nosniff"),
                            ("Content-Length","2"), *_SECURITY])
@@ -123,8 +128,15 @@ def create_application():
             bindings=policy.bindings,mfa_acr=policy.mfa_acr,redeem_nonce=lambda _:False)
         challenges=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=config.database)
         generations=BrowserGenerations(factory("browser_session_runtime"),expected_database=config.database)
+        vault_admin=None
+        if config.vault_configuration.customer_key_enabled:
+            vc=config.vault_configuration
+            # Explicit delivery-only server key; validate mount before readiness.
+            load_master_key(vc.encryption_key_version)
+            vault_admin=VaultAdminRepository(factory("vault_writer"),VaultCipher(load_master_key,vc.encryption_key_version),
+                expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
         runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory)
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin)
         return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
             cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 

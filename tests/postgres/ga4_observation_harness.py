@@ -23,7 +23,7 @@ def main():
        "artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor","role_attempt_runtime",
        "role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed",
        "budget_read_revoker","ga4_observation_writer","ga4_binding_approver","ga4_strategy_reader")})
-    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
     pg.ROLES.update({r:"composite_fixture_"+r for r in ("production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
@@ -32,13 +32,19 @@ def main():
     def expect(name,a,b):
         if a!=b:raise AssertionError(name)
         checks.append(name)
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:13]), db("snapshot_owner") as conn:
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="014")), db("snapshot_owner") as conn:
         expect("canonical_014",len(migrate(conn,expected_database=pg.DB)["applied"]),13)
         prior_ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     pg.seed()
-    with db("snapshot_owner") as conn:
-        expect("canonical_additive_015_016",migrate(conn,expected_database=pg.DB)["applied"],["015_ga4_observation","016_browser_session_generation"])
-        expect("canonical_014_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-2],prior_ledger)
+    for version in ("015_ga4_observation","016_browser_session_generation","017_customer_api_vault"):
+        with db("snapshot_owner") as conn:
+            before=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+        with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)),db("snapshot_owner") as conn:
+            expect("canonical_additive_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
+        with db("snapshot_owner") as conn:
+            after=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+        expect("previous_ledger_preserved_"+version[:3],after[:len(before)],before)
+        expect("canonical_014_ledger_preserved_"+version[:3],after[:len(prior_ledger)],prior_ledger)
     def bind(c,t="Lale"):
         pg.bind(c,t);c.execute("SELECT set_config('smarton.connector_subject','Okur',true)")
     def grant(t,generation=1,ttl=3600):
