@@ -1,6 +1,7 @@
 """Review-only candidate 021 adapters, intentionally not wired to runtime/HTTP."""
 from contextlib import closing,contextmanager
 from pathlib import Path
+import os,stat
 from internal.contracts.service import Response
 from internal.skills.role_execution import _key_ok
 from internal.skills.model_output import Usage
@@ -52,18 +53,45 @@ def _acl(db,role):
 
 class PrivateA13ProjectionCollector:
     """Dedicated worker-side process only; never mounted into customer runtime."""
-    def __init__(self,connections,*,expected_database,private_directory):
+    def __init__(self,connections,*,expected_database,private_directory,require_source_lineage=False):
         self._connections=connections;self._db=expected_database;self._directory=Path(private_directory)
+        _need(type(require_source_lineage) is bool);self._require_source_lineage=require_source_lineage
+    def _source_guard(self,db):
+        if not self._require_source_lineage:return
+        # Verify the restricted role sees the 024 lineage fence, not the
+        # valid-but-older 023 entrypoints. Exact full schema/ledger is checked
+        # separately by the isolated owner verifier before Compose startup.
+        row=db.execute("""SELECT
+          EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=to_regclass('snapshot_v1.a13_ga4_lineage')
+            AND pg_get_userbyid(c.relowner)='snapshot_owner' AND c.relrowsecurity AND c.relforcerowsecurity),
+          EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.a13_source_lineage_current(text,text,text,text,bigint,text)')
+            AND pg_get_userbyid(p.proowner)='snapshot_owner' AND NOT p.prosecdef
+            AND NOT has_function_privilege(current_user,p.oid,'EXECUTE')),
+          (SELECT count(*)=2 FROM pg_proc p WHERE p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x))
+            AND strpos(p.prosrc,'snapshot_v1.a13_source_lineage_current(')>0)""",(list(_SIGNATURES[WRITER]),)).fetchone()
+        _need(row==(True,True,True))
+    def _logging_guard(self,db):
+        _need(db.execute("""SELECT current_setting('log_parameter_max_length',true),
+            current_setting('log_parameter_max_length_on_error',true)""").fetchone()==('0','0'))
+    def ready(self):
+        try:
+            with _transaction(self._connections,WRITER,self._db) as db:
+                _acl(db,WRITER);self._source_guard(db);self._logging_guard(db)
+            fd=os.open(self._directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                st=os.fstat(fd)
+                return st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700
+            finally:os.close(fd)
+        except Exception:return False
     def collect(self,key):
         try:
             _need(_key_ok(key))
             with _transaction(self._connections,WRITER,self._db) as db:
-                _acl(db,WRITER)
+                _acl(db,WRITER);self._source_guard(db)
                 # Fail closed before reading bytes; no raw parameter logging.
                 # Operator must prove these settings independently, not relax
                 # logging in the collector or interpolate bytes into SQL.
-                _need(db.execute("""SELECT current_setting('log_parameter_max_length',true),
-                    current_setting('log_parameter_max_length_on_error',true)""").fetchone()==('0','0'))
+                self._logging_guard(db)
                 args=(key.tenant,key.subject,key.job_id,key.worker_actor,key.lease_generation)
                 rows=db.execute('SELECT * FROM snapshot_v1.a13_projection_binding(%s,%s,%s,%s,%s)',args).fetchall()
                 _need(len(rows)==1 and len(rows[0])==4)
