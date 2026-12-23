@@ -1,0 +1,7 @@
+# Hosted test only. Never add to owner-local startup.
+services:
+  customer:
+    environment:
+      SSL_CERT_FILE: /run/oidc076-ca.pem
+    volumes:
+      - "${SMARTON_LOCAL_075_ROOT:?}/oidc076/tls-cert.pem:/run/oidc076-ca.pem:ro"
