@@ -2,12 +2,12 @@
 name: SMARTon Ops exact-head browser evidence
 on:
   push:
-    branches: ['ci/browser-evidence-56']
+    branches: ['ci/browser-evidence-56-dedicated']
 permissions: {}
 jobs:
   browser:
     if: github.repository == 'kosker-07/Smarton'
-    runs-on: ubuntu-24.04
+    runs-on: smarton-ci
     timeout-minutes: 15
     env:
       CANDIDATE: d94e6d930276f43c5285aba39db0bd532e2129c9
@@ -16,6 +16,7 @@ jobs:
       - name: Checkout exact public candidate
         run: |
           set -euo pipefail
+          test -z "$(ls -A)" || find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           git init -q
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
@@ -24,7 +25,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ops-evidence
-          chrome="$(command -v google-chrome || command -v chromium)"
+          chrome="$(command -v google-chrome || command -v chromium || find / -xdev -type f \( -path '*chrome-linux*/chrome' -o -path '*/chrome/chrome' \) -perm -u+x 2>/dev/null | sort | tail -1 || true)"
+          echo "runner=$RUNNER_NAME node=$(command -v node || echo none) chrome=${chrome:-none}"
+          test -n "$chrome" || { echo '::error::dedicated runner has no Chrome'; exit 1; }
           { echo "candidate=$(git rev-parse HEAD)"; echo "workflow=$GITHUB_SHA"; echo "run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"; node --version; "$chrome" --version; } | tee ops-evidence/meta.txt
           node --test --test-reporter=tap tests/customer/*.test.mjs | tee ops-evidence/node.tap
           CHROME_PATH="$chrome" node tests/browser/customer-panel.mjs | tee ops-evidence/chrome.txt
@@ -34,7 +37,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ops-browser-d94e6d930276f43c5285aba39db0bd532e2129c9
+          name: ops-browser-dedicated-d94e6d930276f43c5285aba39db0bd532e2129c9
           path: |
             ops-evidence/
             customer-shots/*.png
