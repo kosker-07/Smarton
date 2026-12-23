@@ -100,21 +100,29 @@ class ActualTLS(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("SMARTON_REQUIRE_BROWSER_077")=="1",
                          "Chromium separate hosted acceptance not requested")
     def test_chromium_both_hosts(self):
+        import json
         binary=os.environ.get("CHROME_PATH","/usr/bin/chromium")
-        # Fixture-only per-leaf identity pin, not a global TLS bypass or
-        # owner setting. Python tests above require genuine hostname/trust.
-        for name in m.ROUTES:
-            with tempfile.TemporaryDirectory(dir=self.root.name) as profile:
-                args=[binary,"--headless","--no-first-run","--disable-background-networking",
-                      "--disable-component-update","--disable-sync","--no-proxy-server",
-                      "--disable-dev-shm-usage","--user-data-dir="+profile,
-                      "--ignore-certificate-errors-spki-list="+",".join(self.b.pins),
-                      "--host-resolver-rules=MAP smarton.localhost 127.0.0.1, MAP smarton-owner-idp.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                      "--dump-dom","https://"+name+":"+str(self.b.relay.server_address[1])+"/"]
-                output=subprocess.run(args,check=True,timeout=40,stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL).stdout
-                self.assertIn(("exact-fixture-"+name).encode(),output)
-                self.assertIn(name,self.b.routes)
+        helper=Path(__file__).with_name("private_sni_browser_077.mjs")
+        start=len(self.b.routes);calls=len(self.b.calls)
+        with tempfile.TemporaryDirectory(dir=self.root.name) as profile:
+            result=subprocess.run(["node",str(helper),binary,profile,str(self.b.relay.server_address[1]),
+                                   ",".join(self.b.pins)],timeout=90,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if result.returncode!=0:
+            # Helper emits only bounded sanitized diagnostic JSON. Never raw
+            # Chromium stderr or key values/arguments.
+            try:
+                diagnostic=json.loads(result.stderr.decode("utf-8").strip())
+                print(json.dumps({"browserProofFailure":diagnostic},sort_keys=True))
+            except (UnicodeError,ValueError):
+                print(json.dumps({"browserProofFailure":{"returnCode":result.returncode,"diagnosticUnavailable":True}}))
+            self.fail("actual Chromium CDP proof failed")
+        proof=json.loads(result.stdout)
+        self.assertEqual(proof,{"cases":[{"host":name,"dom":True,"httpsStatus":200,
+                                         "certificateSubjectMatches":True} for name in m.ROUTES],
+                                "outsideRequests":0,"actualChromium":True})
+        self.assertEqual(set(self.b.routes[start:]),set(m.ROUTES))
+        self.assertEqual(set(self.b.calls[calls:]),set(m.ROUTES))
+        print(json.dumps(proof,sort_keys=True))
     def test_real_fragmented_clienthello_and_exact_wire(self):
         inp,out=ssl.MemoryBIO(),ssl.MemoryBIO()
         ctx=ssl.create_default_context(cafile=str(self.b.certificates["smarton.localhost"]))
@@ -130,3 +138,4 @@ class ActualTLS(unittest.TestCase):
             self.assertEqual(name,"smarton.localhost");self.assertEqual(observed,wire)
 
 if __name__=="__main__":unittest.main()
+
