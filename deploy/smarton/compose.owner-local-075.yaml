@@ -109,7 +109,7 @@ services:
     networks:
       edge:
         ipv4_address: 172.29.241.2
-    ports: ["127.0.0.1:443:8443"]
+    # Docker internal-only networks intentionally do not publish host ports.
     volumes:
       - ./nginx.local.conf:/etc/nginx/nginx.conf:ro
       - "${SMARTON_LOCAL_075_ROOT:?}/web:/run/secrets:ro"
