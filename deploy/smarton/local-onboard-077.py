@@ -97,10 +97,28 @@ def operate(mode,details,values):
             need(int(time.time())<=r['expiresAt'])
     print('Owner-local '+mode+' committed; no identity or credential printed')
 
+def verify_onboarded(marker,values,details):
+    need(os.geteuid()==0 and not os.path.lexists(ACTOR))
+    exact_dir(ADMIN,(0,0,0o700),{'admin-password'})
+    password=profile_secret(ADMIN/'admin-password',{ROOTFILE});plan,pins=local.plan_load(ROOT)
+    with connect(local.ADMIN,password) as db:
+        proof=local.verify(db,plan,pins,marker['clusterId'],marker['ledgerSHA256'])
+    need(proof['productionApproved'] is False and proof['catalog']==local.EXPECTED and proof['priorLedgerSHA256']==marker['ledgerSHA256'])
+    approval,policy,binding,tenant,subject=values
+    with connect(local.ADMIN,password) as db:
+        local.endpoint(db,marker['clusterId'])
+        with db.transaction():
+            local.identity(db,marker['clusterId'])
+            row=db.execute("""SELECT a.consumed_at IS NOT NULL AND a.revoked_at IS NULL AND a.policy_digest=%s AND a.binding_digest=%s AND x.policy_digest=%s AND x.binding_digest=%s AND a.tenant_id=x.tenant_id AND a.subject=x.subject AND m.member_role='viewer' AND m.active FROM snapshot_v1.tenant_onboarding_approval a JOIN snapshot_v1.tenant_onboarding_audit x ON x.approval_digest=a.approval_digest JOIN snapshot_v1.membership m ON (m.tenant_id,m.subject)=(a.tenant_id,a.subject) WHERE a.approval_digest=%s AND a.tenant_id=%s AND a.subject=%s""",(policy,binding,policy,binding,approval,tenant,subject)).fetchall()
+            need(row==[(True,)])
+            need(db.execute('SELECT count(*) FROM snapshot_v1.queue_grant WHERE tenant_id=%s AND subject=%s AND active',(tenant,subject)).fetchone()==(0,))
+    print('Owner-local committed viewer verified; actual owner browser login NOT verified')
+
 def main():
-    need(len(sys.argv)==2 and sys.argv[1] in ('attest-approve','attest-apply','approve','apply'))
+    need(len(sys.argv)==2 and sys.argv[1] in ('attest-approve','attest-apply','approve','apply','verify-onboarded'))
     mode=sys.argv[1]; marker,values,details=context()
-    if mode.startswith('attest-'):
+    if mode=='verify-onboarded':verify_onboarded(marker,values,details)
+    elif mode.startswith('attest-'):
         sys.stdout.write(canonical(attest(mode[7:],marker,details)).decode('ascii'))
     else:operate(mode,details,values)
 

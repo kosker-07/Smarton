@@ -25,6 +25,8 @@ attest() { run --user 0:0 -v "$D/admin:/run/local-077-admin:ro" "$image" /app/de
 actor() { run --user 65534:65534 -v "$D/actor:/run/local-077-actor:ro" "$image" /app/deploy/smarton/local-onboard-077.py "$1"; }
 role() { sudo -n install -o 0 -g 65534 -m 0440 "$R/operator/previous-passwords/$1" "$D/actor/role-password"; }
 denied() { if "$@" >/dev/null 2>&1; then echo 'unexpected local onboarding acceptance' >&2; exit 1; fi; }
+verify_owner(){ run --user 0:0 -v "$D/admin:/run/local-077-admin:ro" "$image" /app/deploy/smarton/local-onboard-077.py verify-onboarded; }
+denied verify_owner
 attest apply; role tenant_onboarding_runtime; denied actor apply
 attest approve; denied actor apply; denied actor approve
 role tenant_onboarding_issuer
@@ -44,4 +46,5 @@ PY
 sudo -n install -o 0 -g 65534 -m 0440 "$D/bad.tmp" "$D/actor/attestation.json"; denied actor approve
 attest approve; actor approve; denied actor approve
 attest apply; role tenant_onboarding_runtime; actor apply; denied actor apply
+verify_owner
 printf '%s\n' '{"actualSeparateAttestIssuerRuntime":true,"approvalApplyCommitted":true,"missingApprovalDenied":true,"crossActionDenied":true,"wrongRoleDenied":true,"tamperedReceiptDenied":true,"expiredReceiptDenied":true,"replayDenied":true,"productionApproved":false,"externalProviderCalls":0}'
