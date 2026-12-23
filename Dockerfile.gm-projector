@@ -1,0 +1,13 @@
+# Explicit one-shot, nonroot, review-only unless exact final manifest is compiled.
+FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 sqlite-libs=3.54.1-r1
+COPY deploy/smarton/requirements.gm-projector.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+ && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip
+WORKDIR /app
+COPY internal/runtime/gm_approved_draft_projector.py internal/runtime/gm_projector_launch.py /app/internal/runtime/
+COPY internal/skills/role_execution.py internal/skills/loader.py internal/skills/role_envelope.py internal/skills/role_rules.py internal/skills/model_output.py internal/skills/gm_strategy_output.py internal/skills/role_artifact_output.py /app/internal/skills/
+COPY deploy/smarton/role-release-069.review.json /app/deploy/smarton/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+USER 65534:65534
+CMD ["/usr/local/bin/python3","-B","-m","internal.runtime.gm_projector_launch"]
