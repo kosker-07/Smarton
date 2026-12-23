@@ -1,0 +1,27 @@
+name: SMARTon Railway private PG16 review
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ops/roky-railway-private-pg-review']
+    paths:
+      - '.github/workflows/smarton-railway-private-pg-review.yml'
+  pull_request:
+    paths:
+      - 'deploy/smarton/railway-*'
+      - 'deploy/smarton/Dockerfile.railway-*'
+      - 'Dockerfile.railway-closed-db*'
+      - 'internal/runtime/railway_closed_db.py'
+      - 'tests/deploy/railway_private_container_ci.py'
+      - '.github/workflows/smarton-railway-private-pg-review.yml'
+permissions:
+  contents: read
+jobs:
+  private-pg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SMARTON_RAILWAY_CONTAINER_FIXTURE: 'yes'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Isolated PostgreSQL TLS, roles, migration and genuine closed app
+        run: PYTHONPATH=. python tests/deploy/railway_private_container_ci.py

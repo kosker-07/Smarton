@@ -1,0 +1,18 @@
+# Dedicated operator image, never included in customer/worker containers.
+# Official python:3.13-alpine (3.13.18) with exact fixed packages; no distribution Python or JWT copy.
+FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 sqlite-libs=3.54.1-r1
+COPY deploy/smarton/requirements.migrate.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+    && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip \
+    && ln -s /usr/local/bin/python3 /usr/bin/python3
+WORKDIR /app
+COPY internal/db/migration_authority.py internal/db/profile_migration.py internal/db/ga4_customer_migration.py internal/db/a13_migration.py internal/db/a13_source_migration.py /app/internal/db/
+COPY internal/db/*_up.sql /app/internal/db/
+COPY internal/db/021_a13_draft_projection.proposal.sql internal/db/022_a13_atomic_promotion.proposal.sql internal/db/023_a13_preapproved_claim.proposal.sql internal/db/024_a13_ga4_source_lineage.proposal.sql /app/internal/db/
+COPY deploy/smarton/entry.py deploy/smarton/roles.py /deployment/
+COPY deploy/smarton/railway_operator.py deploy/smarton/railway_private_network.py /deployment/
+RUN install -d -o 65534 -g 65534 -m 0700 /run/secrets /run/role-passwords
+ENV PYTHONNOUSERSITE=1 PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1
+USER 65534:65534
+ENTRYPOINT ["/usr/bin/python3","/deployment/railway_operator.py"]
