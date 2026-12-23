@@ -144,11 +144,22 @@ def populated_restore(shared,accepted,store,*,gm_key,gm_digest,gm_request,gm_pay
     # Restricted private archive; no dump content or digest of customer data
     # leaves the runner. Only aggregate row/hash equality evidence.
     def cli(command,port,archive):
+        # Same pinned PG16 image on both isolated fixture clusters supplies
+        # its exact matching client tools. Jammy host lacks client-16.
+        # Archive stays private on host; stream bytes over docker exec stdio.
         env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ')};env['PGPASSWORD']=pg.ADMIN_PASSWORD
-        common=['--host=127.0.0.1','--port='+str(port),'--username='+pg.ADMIN_USER,'--dbname='+pg.DB,'--no-password']
-        args=common+(['--format=custom','--schema=snapshot_v1','--schema=profile_v1','--file='+str(archive)] if command=='pg_dump' else ['--exit-on-error','--single-transaction',str(archive)])
-        p=subprocess.run([command,*args],env=env,capture_output=True,timeout=120)
-        if p.returncode!=0:raise AssertionError('049_'+command+'_failed')
+        container='release053-source' if port==source else 'release053-target' if port==target else None
+        if container is None or command not in ('pg_dump','pg_restore'):raise AssertionError('053_fixture_cli_scope')
+        version=subprocess.run(['docker','exec',container,command,'--version'],env=env,capture_output=True,timeout=10)
+        expect('053_exact_container_client_'+command,(version.returncode,version.stdout.decode().strip().startswith(command+' (PostgreSQL) 16.16')),(0,True))
+        common=['--host=127.0.0.1','--port=5432','--username='+pg.ADMIN_USER,'--dbname='+pg.DB,'--no-password']
+        if command=='pg_dump':
+            args=['docker','exec','--env','PGPASSWORD',container,command,*common,'--format=custom','--schema=snapshot_v1','--schema=profile_v1']
+            with archive.open('wb') as out:p=subprocess.run(args,env=env,stdout=out,stderr=subprocess.PIPE,timeout=120)
+        else:
+            args=['docker','exec','-i','--env','PGPASSWORD',container,command,*common,'--exit-on-error','--single-transaction']
+            with archive.open('rb') as inp:p=subprocess.run(args,env=env,stdin=inp,capture_output=True,timeout=120)
+        if p.returncode!=0:raise AssertionError('053_'+command+'_failed')
     old_mode=os.umask(0o077)
     try:
         with tempfile.TemporaryDirectory(prefix='smarton-049-private-') as folder:

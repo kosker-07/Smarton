@@ -19,13 +19,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Exact pinned fixture dependencies and PG16 tools
+      - name: Exact pinned fixture dependencies and sandboxed Chromium
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-16
-          /usr/lib/postgresql/16/bin/pg_dump --version | grep -E "^pg_dump \(PostgreSQL\) 16\."
-          /usr/lib/postgresql/16/bin/pg_restore --version | grep -E "^pg_restore \(PostgreSQL\) 16\."
           python -m venv "$RUNNER_TEMP/release053"
           "$RUNNER_TEMP/release053/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
           "$RUNNER_TEMP/release053/bin/python" -m playwright install --with-deps chromium
@@ -42,7 +38,6 @@ jobs:
             for i in $(seq 1 35); do docker exec "release053-$name" pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
             docker exec "release053-$name" pg_isready -h 127.0.0.1 -U smarton_ci
           done
-          export PATH="/usr/lib/postgresql/16/bin:$PATH"
           export SMARTON_GA4_EXT_SCREENSHOTS="$RUNNER_TEMP/smarton-ga4-ext-053" PYTHONDONTWRITEBYTECODE=1 FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes RESTORE_PGPORT=55433 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
           "$RUNNER_TEMP/release053/bin/python" -B tests/postgres/full_chain_053_harness.py | tee "$RUNNER_TEMP/review053.jsonl"
           python - "$RUNNER_TEMP/review053.jsonl" <<'PY'
