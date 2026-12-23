@@ -6,9 +6,11 @@ from pathlib import Path
 from datetime import timedelta
 from psycopg import errors
 ROLES=('seo_aso_source_approver','seo_aso_source_importer','seo_aso_review_reader')
-TABLES=('seo_aso_source_revision','seo_aso_source_snapshot','seo_aso_source_revocation','seo_aso_review_attempt_pin')
+TABLES=('seo_aso_membership_epoch','seo_aso_source_revision','seo_aso_source_snapshot','seo_aso_source_revocation','seo_aso_review_attempt_pin')
 P='snapshot_v1.seo_aso_'
 FUNCTIONS={
+ 'member_epoch_trigger()':(),
+ 'member_epoch(text,text)':(),
  'scope_lock(text,text,text)':(),
  'approve_revision(text,text,text,bigint,text,text,timestamptz)':(ROLES[0],),
  'revision_current(text,text,text,bigint)':(),
@@ -53,8 +55,9 @@ def run_race_checks(admin,tls,expect,*,ca,ledger):
             for role in ordinary:
                 expect('race_effective_table_'+role+'_'+table,c.execute("SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),has_any_column_privilege(%s,%s,'SELECT,INSERT,UPDATE,REFERENCES')",(role,q,role,q)).fetchone(),(False,False))
         sql="SELECT proname,oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND starts_with(proname,'seo_aso_')"
-        installed={name:oid for name,oid in c.execute(sql.replace('proname,oid','p.proname,p.oid')).fetchall()}
-        expect('race_exact_function_count',len(installed),len(FUNCTIONS));expect('race_exact_function_names',set(installed),{'seo_aso_'+x.split('(')[0] for x in FUNCTIONS})
+        raw_installed=c.execute(sql.replace('proname,oid','p.proname,p.oid')).fetchall();installed={name:oid for name,oid in raw_installed}
+        expect('race_exact_function_count',len(raw_installed),len(FUNCTIONS));expect('race_exact_function_names',set(installed),{'seo_aso_'+x.split('(')[0] for x in FUNCTIONS})
+        expect('epoch_exact_membership_trigger',c.execute("SELECT tgtype::int,tgenabled,tgisinternal,tgfoid='snapshot_v1.seo_aso_member_epoch_trigger()'::regprocedure FROM pg_trigger WHERE tgrelid='snapshot_v1.membership'::regclass AND tgname='seo_aso_member_epoch'").fetchall(),[(29,'O',False,True)])
         for sig,allowed in FUNCTIONS.items():
             q=P+sig;name=sig.split('(')[0]
             expect('race_fn_identity_'+name,c.execute("SELECT pg_get_userbyid(proowner),prosecdef,provolatile,cardinality(proconfig),replace(proconfig[1],' ','') FROM pg_proc WHERE oid=%s::regprocedure",(q,)).fetchone(),('snapshot_owner',True,'v',1,'search_path=pg_catalog,pg_temp'))
@@ -62,7 +65,7 @@ def run_race_checks(admin,tls,expect,*,ca,ledger):
             for role in ordinary:expect('race_effective_fn_'+role+'_'+name,c.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",(role,q)).fetchone(),(role in allowed,))
     for role in ROLES:
         with tls(role) as c:guard(c,role,True)
-        for label,sql in (('table','SELECT count(*) FROM snapshot_v1.seo_aso_source_snapshot'),('helper','SELECT snapshot_v1.seo_aso_scope_lock(NULL,NULL,NULL)')):
+        for label,sql in (('table','SELECT count(*) FROM snapshot_v1.seo_aso_source_snapshot'),('epoch_table','SELECT count(*) FROM snapshot_v1.seo_aso_membership_epoch'),('epoch_helper','SELECT snapshot_v1.seo_aso_member_epoch(NULL,NULL)'),('helper','SELECT snapshot_v1.seo_aso_scope_lock(NULL,NULL,NULL)')):
             try:
                 with tls(role) as c:guard(c,role,True);c.execute(sql)
             except errors.InsufficientPrivilege:expect('race_direct_denial_'+role+'_'+label,True,True)

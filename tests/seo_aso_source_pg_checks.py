@@ -6,7 +6,7 @@ from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from psycopg import errors
 ROLES=('seo_aso_source_approver','seo_aso_source_importer','seo_aso_review_reader')
-TABLES=('seo_aso_source_revision','seo_aso_source_snapshot','seo_aso_source_revocation','seo_aso_review_attempt_pin')
+TABLES=('seo_aso_membership_epoch','seo_aso_source_revision','seo_aso_source_snapshot','seo_aso_source_revocation','seo_aso_review_attempt_pin')
 PREFIX='snapshot_v1.seo_aso_'
 h=lambda s:hashlib.sha256(s).hexdigest()
 def run_checks(admin,tls,expect,*,ca):
@@ -83,9 +83,12 @@ def run_checks(admin,tls,expect,*,ca):
     expect('revoked_membership_denies_current',current(3),None)
     expect('revoked_membership_denies_pin',call(reader,'review_pin_current',pin3),False)
     expect('revoked_membership_denies_append',append(3,body),False)
-    # Re-enable only in synthetic fixture. Current schema has no membership generation;
-    # production must bind it and never silently revive stale consent on reactivation.
+    # Reactivation must never revive previously approved source or review pin.
     with admin() as c:c.execute('UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s',(tenant,subject))
+    expect('reactivated_member_old_digest_denied',current(3),None)
+    expect('reactivated_member_old_pin_denied',call(reader,'review_pin_current',pin3),False)
+    expect('reactivated_member_old_append_denied',append(3,body),False)
+    expect('reactivated_member_old_revision_reapproval_denied',approve(3),False)
     with admin() as c:soon=c.execute("SELECT clock_timestamp()+interval '2 seconds'").fetchone()[0]
     expect('short_revision_approved',approve(4,soon),True)
     expect('short_revision_source',append(4,body),True)
@@ -111,6 +114,31 @@ def run_checks(admin,tls,expect,*,ca):
     expect('a08_pin_current',call(reader,'review_pin_current',pin8),True)
     expect('a08_cross_role_pin_denied',call(reader,'review_pin_current',(*pin8[:2],'A07',*pin8[3:])),False)
     expect('a08_wrong_role_source_set_denied',call(reader,'pin_review_attempt',(*pin8[:-1],source_sha)),False)
+    # A08 role removed/re-added with active still true, then fresh approval succeeds.
+    with admin() as c:c.execute("UPDATE snapshot_v1.membership SET member_role='viewer' WHERE tenant_id=%s AND subject=%s",(tenant,subject))
+    expect('epoch_noop_preserves_pin',call(reader,'review_pin_current',pin8),True)
+    with admin() as c:
+        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,'fixture-other','viewer',true)",(tenant,))
+        c.execute("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject='fixture-other'",(tenant,))
+    expect('epoch_other_subject_preserves_pin',call(reader,'review_pin_current',pin8),True)
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s",(tenant,subject))
+        c.rollback()
+    expect('epoch_rollback_preserves_pin',call(reader,'review_pin_current',pin8),True)
+    with admin() as c:c.execute("UPDATE snapshot_v1.membership SET member_role='artifact_producer_A13' WHERE tenant_id=%s AND subject=%s",(tenant,subject))
+    expect('role_transition_digest_denied',call(reader,'review_current',(tenant,subject,a08,1)),None)
+    with admin() as c:c.execute("UPDATE snapshot_v1.membership SET member_role='viewer' WHERE tenant_id=%s AND subject=%s",(tenant,subject))
+    expect('viewer_restored_old_digest_denied',call(reader,'review_current',(tenant,subject,a08,1)),None)
+    expect('viewer_restored_old_pin_denied',call(reader,'review_pin_current',pin8),False)
+    expect('viewer_restored_old_revision_reapproval_denied',call(approver,'approve_revision',(tenant,subject,a08,1,approval,descriptor8,expiry)),False)
+    expect('viewer_restored_new_revision_approved',call(approver,'approve_revision',(tenant,subject,a08,2,approval,descriptor8,expiry)),True)
+    for k,i,b in rows:
+        expect('new_epoch_a08_source_'+k,call(importer,'append_source',(tenant,subject,a08,2,k,i,origin,1,b,h(b))),True)
+    sha8b=call(reader,'review_current',(tenant,subject,a08,2))
+    expect('new_epoch_source_digest_distinct',isinstance(sha8b,str) and sha8b!=sha8,True)
+    pin8b=(tenant,subject,a08,2,'fixture-job-a08-new','fixture-worker',1,'fixture-scope',2,h(b'job8b'),h(b'request8b'),sha8b)
+    expect('new_epoch_pin_approved',call(reader,'pin_review_attempt',pin8b),True)
+    expect('new_epoch_pin_current',call(reader,'review_pin_current',pin8b),True)
     for actor in ROLES:
         try:
             with tls(actor) as c:c.execute('SELECT count(*) FROM snapshot_v1.seo_aso_source_snapshot')

@@ -4,10 +4,58 @@
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,pg_temp;
+-- Review overlay only: track membership lifecycle without modifying canonical membership columns.
+CREATE TABLE snapshot_v1.seo_aso_membership_epoch(
+ tenant_id snapshot_v1.label NOT NULL, subject snapshot_v1.label NOT NULL,
+ epoch bigint NOT NULL CHECK(epoch>0), PRIMARY KEY(tenant_id,subject)
+);
+ALTER TABLE snapshot_v1.seo_aso_membership_epoch ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.seo_aso_membership_epoch FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE snapshot_v1.seo_aso_membership_epoch FROM PUBLIC,seo_aso_source_approver,seo_aso_source_importer,seo_aso_review_reader;
+-- Only the private trigger (which executes as owner) has write access.
+CREATE POLICY seo_aso_epoch_select ON snapshot_v1.seo_aso_membership_epoch FOR SELECT TO snapshot_owner USING(
+ pg_trigger_depth()>0 OR (session_user IN ('seo_aso_source_approver','seo_aso_source_importer','seo_aso_review_reader') AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.seo_aso_subject',true),''))
+);
+CREATE POLICY seo_aso_epoch_insert ON snapshot_v1.seo_aso_membership_epoch FOR INSERT TO snapshot_owner WITH CHECK(pg_trigger_depth()>0);
+CREATE POLICY seo_aso_epoch_update ON snapshot_v1.seo_aso_membership_epoch FOR UPDATE TO snapshot_owner USING(pg_trigger_depth()>0) WITH CHECK(pg_trigger_depth()>0);
+CREATE FUNCTION snapshot_v1.seo_aso_member_epoch_trigger() RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF TG_RELID IS DISTINCT FROM 'snapshot_v1.membership'::regclass::oid OR pg_trigger_depth()<=0 THEN RAISE EXCEPTION 'membership epoch trigger only'; END IF;
+ IF TG_OP NOT IN ('INSERT','UPDATE','DELETE') THEN RAISE EXCEPTION 'unexpected membership lifecycle'; END IF;
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.tenant_id,OLD.subject,OLD.member_role,OLD.active) IS NOT DISTINCT FROM (NEW.tenant_id,NEW.subject,NEW.member_role,NEW.active) THEN RETURN NULL; END IF;
+ END IF;
+ -- Membership mutation already owns the row lock; epochs are never deleted.
+ IF TG_OP IN ('DELETE','UPDATE') THEN
+  INSERT INTO snapshot_v1.seo_aso_membership_epoch AS e(tenant_id,subject,epoch) VALUES(OLD.tenant_id,OLD.subject,1)
+  ON CONFLICT(tenant_id,subject) DO UPDATE SET epoch=e.epoch+1;
+ END IF;
+ IF TG_OP='INSERT' THEN
+  INSERT INTO snapshot_v1.seo_aso_membership_epoch AS e(tenant_id,subject,epoch) VALUES(NEW.tenant_id,NEW.subject,1)
+  ON CONFLICT(tenant_id,subject) DO UPDATE SET epoch=e.epoch+1;
+ ELSIF TG_OP='UPDATE' THEN
+  IF (OLD.tenant_id,OLD.subject) IS DISTINCT FROM (NEW.tenant_id,NEW.subject) THEN
+   INSERT INTO snapshot_v1.seo_aso_membership_epoch AS e(tenant_id,subject,epoch) VALUES(NEW.tenant_id,NEW.subject,1)
+   ON CONFLICT(tenant_id,subject) DO UPDATE SET epoch=e.epoch+1;
+  END IF;
+ END IF;
+ RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION snapshot_v1.seo_aso_member_epoch_trigger() FROM PUBLIC;
+CREATE TRIGGER seo_aso_member_epoch AFTER INSERT OR UPDATE OR DELETE ON snapshot_v1.membership
+ FOR EACH ROW EXECUTE FUNCTION snapshot_v1.seo_aso_member_epoch_trigger();
+-- Caller holds the existing exact membership SHARE lock; pre-overlay rows are epoch 0.
+-- No source receipts predate this revised fresh disposable overlay.
+CREATE FUNCTION snapshot_v1.seo_aso_member_epoch(t text,s text) RETURNS bigint
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT coalesce((SELECT e.epoch FROM snapshot_v1.seo_aso_membership_epoch e WHERE (e.tenant_id,e.subject)=($1,$2)),0)
+$$;
+REVOKE ALL ON FUNCTION snapshot_v1.seo_aso_member_epoch(text,text) FROM PUBLIC;
 CREATE TABLE snapshot_v1.seo_aso_source_revision(
  tenant_id snapshot_v1.label NOT NULL, subject snapshot_v1.label NOT NULL,
  role_value text NOT NULL CHECK(role_value IN ('A07','A08')),
- revision bigint NOT NULL CHECK(revision>0), active boolean NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0), membership_epoch bigint NOT NULL CHECK(membership_epoch>=0), active boolean NOT NULL,
  expires_at timestamptz NOT NULL CHECK(isfinite(expires_at)), approval_sha text NOT NULL CHECK(approval_sha ~ '^[0-9a-f]{64}$'),
  approved_descriptors_sha text NOT NULL CHECK(approved_descriptors_sha ~ '^[0-9a-f]{64}$'),
  provider text NOT NULL CHECK(provider='openai'), purpose text NOT NULL CHECK(purpose='model_inference'),
@@ -81,14 +129,14 @@ DECLARE latest bigint; BEGIN
  IF session_user<>'seo_aso_source_approver' OR NOT snapshot_v1.seo_aso_scope_lock(t,s,r) OR rev IS NULL OR rev<1 OR approval IS NULL OR approval !~ '^[0-9a-f]{64}$' OR descriptor_sha IS NULL OR descriptor_sha !~ '^[0-9a-f]{64}$' OR expiry IS NULL OR NOT isfinite(expiry) OR expiry<=clock_timestamp() THEN RETURN false; END IF;
  SELECT coalesce(max(revision),0) INTO latest FROM snapshot_v1.seo_aso_source_revision WHERE (tenant_id,subject,role_value)=(t,s,r);
  IF latest=9223372036854775807 OR rev<>latest+1 THEN RETURN false; END IF;
- INSERT INTO snapshot_v1.seo_aso_source_revision(tenant_id,subject,role_value,revision,active,expires_at,approval_sha,approved_descriptors_sha,provider,purpose) VALUES(t,s,r,rev,true,expiry,approval,descriptor_sha,'openai','model_inference');
+ INSERT INTO snapshot_v1.seo_aso_source_revision(tenant_id,subject,role_value,revision,membership_epoch,active,expires_at,approval_sha,approved_descriptors_sha,provider,purpose) VALUES(t,s,r,rev,snapshot_v1.seo_aso_member_epoch(t,s),true,expiry,approval,descriptor_sha,'openai','model_inference');
  IF expiry<=clock_timestamp() OR snapshot_v1.recovery_is_open() IS NOT TRUE THEN RAISE SQLSTATE 'P7901' USING MESSAGE='seo_aso_expired'; END IF; RETURN true;
  EXCEPTION WHEN SQLSTATE 'P7901' THEN RETURN false;
 END $$;
 REVOKE ALL ON FUNCTION snapshot_v1.seo_aso_approve_revision(text,text,text,bigint,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snapshot_v1.seo_aso_approve_revision(text,text,text,bigint,text,text,timestamptz) TO seo_aso_source_approver;
 CREATE FUNCTION snapshot_v1.seo_aso_revision_current(t text,s text,r text,rev bigint) RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT 1 FROM snapshot_v1.seo_aso_source_revision x WHERE (x.tenant_id,x.subject,x.role_value,x.revision)=($1,$2,$3,$4) AND x.active AND isfinite(x.expires_at) AND x.expires_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM snapshot_v1.seo_aso_source_revision y WHERE (y.tenant_id,y.subject,y.role_value)=($1,$2,$3) AND y.revision>$4) AND NOT EXISTS(SELECT 1 FROM snapshot_v1.seo_aso_source_revocation v WHERE (v.tenant_id,v.subject,v.role_value,v.revision)=($1,$2,$3,$4)))
+ SELECT EXISTS(SELECT 1 FROM snapshot_v1.seo_aso_source_revision x WHERE (x.tenant_id,x.subject,x.role_value,x.revision)=($1,$2,$3,$4) AND x.membership_epoch=snapshot_v1.seo_aso_member_epoch($1,$2) AND x.active AND isfinite(x.expires_at) AND x.expires_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM snapshot_v1.seo_aso_source_revision y WHERE (y.tenant_id,y.subject,y.role_value)=($1,$2,$3) AND y.revision>$4) AND NOT EXISTS(SELECT 1 FROM snapshot_v1.seo_aso_source_revocation v WHERE (v.tenant_id,v.subject,v.role_value,v.revision)=($1,$2,$3,$4)))
 $$;
 REVOKE ALL ON FUNCTION snapshot_v1.seo_aso_revision_current(text,text,text,bigint) FROM PUBLIC;
 CREATE FUNCTION snapshot_v1.seo_aso_append_source(t text,s text,r text,rev bigint,k text,i text,o text,orev bigint,data bytea,digest_value text) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -113,7 +161,7 @@ CREATE FUNCTION snapshot_v1.seo_aso_source_set_sha(t text,s text,r text,rev bigi
 DECLARE result text; n int; kinds text[]; proof text; descriptors text; actual_descriptors text; expiry timestamptz; BEGIN
  IF NOT snapshot_v1.seo_aso_revision_current(t,s,r,rev) THEN RETURN NULL; END IF;
  SELECT approval_sha,approved_descriptors_sha,expires_at INTO proof,descriptors,expiry FROM snapshot_v1.seo_aso_source_revision WHERE (tenant_id,subject,role_value,revision)=(t,s,r,rev);
- SELECT count(*),array_agg(kind ORDER BY kind),encode(sha256(convert_to(jsonb_agg(jsonb_build_array(kind,source_id,origin_sha,origin_revision,content_sha) ORDER BY kind)::text,'UTF8')),'hex'),encode(sha256(convert_to(jsonb_build_array('seo-aso-source-set-v1',t,s,r,rev,proof,extract(epoch FROM expiry),'openai','model_inference',jsonb_agg(jsonb_build_array(kind,source_id,origin_sha,origin_revision,content_sha) ORDER BY kind))::text,'UTF8')),'hex') INTO n,kinds,actual_descriptors,result FROM snapshot_v1.seo_aso_source_snapshot WHERE (tenant_id,subject,role_value,revision)=(t,s,r,rev);
+ SELECT count(*),array_agg(kind ORDER BY kind),encode(sha256(convert_to(jsonb_agg(jsonb_build_array(kind,source_id,origin_sha,origin_revision,content_sha) ORDER BY kind)::text,'UTF8')),'hex'),encode(sha256(convert_to(jsonb_build_array('seo-aso-source-set-v2',t,s,r,rev,snapshot_v1.seo_aso_member_epoch(t,s),proof,extract(epoch FROM expiry),'openai','model_inference',jsonb_agg(jsonb_build_array(kind,source_id,origin_sha,origin_revision,content_sha) ORDER BY kind))::text,'UTF8')),'hex') INTO n,kinds,actual_descriptors,result FROM snapshot_v1.seo_aso_source_snapshot WHERE (tenant_id,subject,role_value,revision)=(t,s,r,rev);
  IF actual_descriptors IS DISTINCT FROM descriptors OR (r='A07' AND (n NOT IN (1,2) OR NOT 'public_marketing_page_snapshot'=ANY(kinds))) OR (r='A08' AND n<>3) OR NOT snapshot_v1.seo_aso_revision_current(t,s,r,rev) THEN RETURN NULL; END IF;
  RETURN result;
 END $$;
