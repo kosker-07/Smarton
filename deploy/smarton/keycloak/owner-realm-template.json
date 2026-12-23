@@ -1,0 +1,149 @@
+{
+  "realm": "smarton-owner",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "accessCodeLifespan": 60,
+  "browserFlow": "smarton-owner-browser",
+  "attributes": {},
+  "authenticationFlows": [
+    {
+      "alias": "smarton-owner-browser",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "owner-loa1",
+          "requirement": "CONDITIONAL",
+          "priority": 10
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "owner-loa2",
+          "requirement": "CONDITIONAL",
+          "priority": 20
+        }
+      ]
+    },
+    {
+      "alias": "owner-loa1",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorConfig": "loa1",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false
+        },
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorConfig": "pwd-amr",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "owner-loa2",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorConfig": "loa2",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorConfig": "otp-amr",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "loa1",
+      "config": {
+        "loa-condition-level": "1",
+        "loa-max-age": "0"
+      }
+    },
+    {
+      "alias": "loa2",
+      "config": {
+        "loa-condition-level": "2",
+        "loa-max-age": "0"
+      }
+    },
+    {
+      "alias": "pwd-amr",
+      "config": {
+        "default.reference.value": "pwd",
+        "default.reference.maxAge": "300"
+      }
+    },
+    {
+      "alias": "otp-amr",
+      "config": {
+        "default.reference.value": "mfa",
+        "default.reference.maxAge": "300"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "smarton-owner-web",
+      "name": "SMARTon owner viewer",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "redirectUris": [
+        "https://smarton-app-production.up.railway.app/oidc/callback"
+      ],
+      "webOrigins": [
+        "https://smarton-app-production.up.railway.app"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "client.secret.authentication.allowed.method": "client_secret_post",
+        "default.acr.values": "2",
+        "minimum.acr.value": "2",
+        "id.token.signed.response.alg": "RS256",
+        "acr.loa.map": "{\"1\":1,\"2\":2}"
+      },
+      "protocolMappers": [
+        {
+          "name": "owner-amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ]
+}

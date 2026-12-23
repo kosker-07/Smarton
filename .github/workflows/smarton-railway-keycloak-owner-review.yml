@@ -1,0 +1,25 @@
+name: SMARTon actual isolated Keycloak owner MFA protocol
+on:
+  push:
+    branches: ['ops/roky-railway-owner-keycloak-review']
+    paths:
+      - 'deploy/smarton/keycloak/**'
+      - 'tests/deploy/railway_keycloak_protocol_ci.py'
+      - '.github/workflows/smarton-railway-keycloak-owner-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-keycloak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pull only fixed public image manifests
+        run: |
+          docker pull quay.io/keycloak/keycloak@sha256:0e7db0ed311b10b5e379c6a6315a6c107b05e58e4b2eeb3ee551a9d2c8400f4f
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+      - name: Actual internal Keycloak PostgreSQL TLS and OTP protocol
+        run: python3 tests/deploy/railway_keycloak_protocol_ci.py deploy/smarton/keycloak/owner-realm-template.json

@@ -15,6 +15,8 @@ from .session_http import SessionCookieBridge,SESSION_COOKIE,_fixed,_cookie_map,
 from .private_oidc_token import (OwnerPrivateTokenRoute,load_owner_private_route,ISSUER as PRIVATE_ISSUER,
     AUTH_ENDPOINT as PRIVATE_AUTH,TOKEN_ENDPOINT as PRIVATE_TOKEN,JWKS_ENDPOINT as PRIVATE_JWKS)
 
+from .railway_owner_oidc_token_081 import (RailwayOwnerTokenRoute,load_railway_owner_route,
+    ENDPOINTS as RAILWAY_ENDPOINTS,TOKEN as RAILWAY_TOKEN,ISSUER_HOST as RAILWAY_HOST)
 _PRIVATE_ENDPOINTS=(PRIVATE_ISSUER,PRIVATE_AUTH,PRIVATE_TOKEN,PRIVATE_JWKS)
 
 _BIND="__Host-smarton-login-binding"
@@ -28,6 +30,7 @@ def _endpoint(value):
     try:
         u=urlsplit(value)
         if u.hostname=="smarton-owner-idp.localhost":return value in _PRIVATE_ENDPOINTS
+        if u.hostname==RAILWAY_HOST:return value in RAILWAY_ENDPOINTS
         return u.scheme=="https" and bool(u.hostname) and u.username is None and u.password is None and not u.query and not u.fragment and u.port in (None,443) and "\\" not in value
     except ValueError:return False
 
@@ -45,7 +48,7 @@ class ProviderPolicy:
 
     def __post_init__(self):
         endpoints=(self.issuer,self.authorization_endpoint,self.token_endpoint,self.jwks_endpoint)
-        if not all(map(_endpoint,endpoints)) or (any(x in _PRIVATE_ENDPOINTS for x in endpoints) and endpoints!=_PRIVATE_ENDPOINTS):
+        if not all(map(_endpoint,endpoints)) or (any(x in _PRIVATE_ENDPOINTS for x in endpoints) and endpoints!=_PRIVATE_ENDPOINTS) or (any(x in RAILWAY_ENDPOINTS for x in endpoints) and endpoints!=RAILWAY_ENDPOINTS):
             raise ValueError("provider endpoint")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",self.provider_ref) or type(self.client_id) is not str or not 1<=len(self.client_id)<=256:
             raise ValueError("provider policy")
@@ -67,8 +70,8 @@ class PinnedTokenExchange:
             raise ValueError("token exchange configuration")
         self._endpoint=policy.token_endpoint;self._client_id=policy.client_id
         self._provider=policy.provider_ref;self._secret=client_secret
-        if private_route is not None and (type(private_route) is not OwnerPrivateTokenRoute or private_route.endpoint!=policy.token_endpoint):raise ValueError('private identity route')
-        if policy.token_endpoint==PRIVATE_TOKEN and private_route is None:raise ValueError('private identity route required')
+        if private_route is not None and (type(private_route) not in (OwnerPrivateTokenRoute,RailwayOwnerTokenRoute) or private_route.endpoint!=policy.token_endpoint):raise ValueError('private identity route')
+        if policy.token_endpoint in (PRIVATE_TOKEN,RAILWAY_TOKEN) and private_route is None:raise ValueError('private identity route required')
         self._private_route=private_route
         self._opener=None if private_route is not None else build_opener(ProxyHandler({}),_NoRedirect(),HTTPSHandler(context=ssl.create_default_context()))
     def __call__(self,request):
@@ -119,6 +122,9 @@ def load_provider_files(root=Path("/run/secrets")):
         cookie_key=read("smarton-oidc-cookie-key",32);view_key=read("smarton-session-view-key",32)
         if len(cookie_key)!=32 or len(view_key)!=32 or cookie_key==view_key:raise ValueError()
         private_route=load_owner_private_route(policy,root=root)
+        railway_route=load_railway_owner_route(policy,root=root)
+        if private_route is not None and railway_route is not None:raise ValueError()
+        private_route=private_route or railway_route
         return policy,cookie_key,view_key,PinnedTokenExchange(policy,client_secret=client_secret,private_route=private_route)
     except Exception:raise ValueError("identity configuration unavailable") from None
 
