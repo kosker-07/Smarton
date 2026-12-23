@@ -129,7 +129,7 @@ def run():
     digest_value=_digest(token);expect('before_restore_session_valid',authority.verify_digest(digest_value) is not None,True)
     def startup(f,label,quarantined):
         readers={'profile_repository':ProfileRepository(f('profile_reader'),expected_database=pg.DB),'ga4_customer_repository':CustomerGA4Repository(f('ga4_customer_reader'),expected_database=pg.DB),
-          'ga4_extended_repository':CustomerGA4ExtendedRepository(f('ga4_report_reader'),expected_database=pg.DB),'a13_customer_repository':A13CustomerProjectionReader(f('a13_customer_reader'),expected_database=pg.DB),
+          'ga4_extended_repository':CustomerGA4ExtendedRepository(f('ga4_report_reader'),expected_database=pg.DB),'a13_customer_repository':CustomerA13ProjectionReader(f('a13_customer_reader'),expected_database=pg.DB),
           'gm_readiness_repository':GMReadinessRepository(f('gm_readiness_reader'),expected_database=pg.DB),'gm_final_status_repository':GMFinalStatusRepository(f('gm_final_status_reader'),expected_database=pg.DB)}
         for k,r in readers.items():expect(label+'_reader_ready_'+k,r.ready(),True)
         with tempfile.TemporaryDirectory() as directory:
