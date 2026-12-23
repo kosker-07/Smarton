@@ -1,0 +1,30 @@
+name: SMARTon proposed 020 GA4 customer observation actual PostgreSQL HTTPS
+on:
+  push:
+    branches: ['ops/roky-ga4-customer*']
+permissions: {}
+jobs:
+  observation:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual disposable patched PostgreSQL and customer HTTPS
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t ga4-customer-pg16 deploy/smarton
+          docker build -q -f Dockerfile.customer -t ga4-customer-image .
+          docker run -d --name ga4-customer-test -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=ga4_customer_disposable_test_only -e POSTGRES_DB=postgres ga4-customer-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec ga4-customer-test pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec ga4-customer-test pg_isready -h 127.0.0.1 -U smarton_ci
+          docker run --rm --network host -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 -e PGHOST=127.0.0.1 -e PGPORT=55432 -e PGDATABASE=postgres -e PGUSER=smarton_ci -e PGPASSWORD=ga4_customer_disposable_test_only --tmpfs /tmp --entrypoint /usr/bin/python3 ga4-customer-image -B tests/postgres/ga4_customer_observation_harness.py
+      - name: Cleanup disposable database
+        if: always()
+        run: docker rm -f ga4-customer-test || true

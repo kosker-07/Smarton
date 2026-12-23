@@ -161,14 +161,15 @@ class GenerationOIDC(_OIDCComposition):
         except BadInput:return _fixed(start,400)
         vault=path in ("/v1/admin/provider-key/rotate","/v1/admin/provider-key/cap","/v1/admin/provider-key/revoke","/v1/admin/provider-key/status")
         profile=path.startswith("/v1/profiles/")
-        protected=vault or profile or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
+        ga4_customer=path=="/v1/observations/ga4/latest"
+        protected=vault or profile or ga4_customer or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
         status=path=="/v1/session/status";logout=path=="/v1/session/logout"
         if not (protected or status or logout):return self._runtime(env,start)
         if not self._bridge._transport_ok(env):return _fixed(start,403)
         method=env.get("REQUEST_METHOD")
         if method not in ("GET","POST") or ((status or path=="/v1/jobs/status" or path.startswith("/v1/budgets/")) and method!="GET") or ((logout or (vault and not path.endswith("/status"))) and method!="POST") or (vault and path.endswith("/status") and method!="GET"):
             return _fixed(start,405)
-        if profile and method!="GET":return _fixed(start,405)
+        if (profile or ga4_customer) and method!="GET":return _fixed(start,405)
         if not self._bridge._origin_ok(env,method):return _fixed(start,403)
         if "HTTP_AUTHORIZATION" in env or any(name in env for name in _SPOOF):return _fixed(start,400)
         if (status or logout) and (env.get("HTTP_TRANSFER_ENCODING") or env.get("CONTENT_LENGTH") not in (None,"","0")):return _fixed(start,400)
@@ -194,6 +195,17 @@ class GenerationOIDC(_OIDCComposition):
                 context=self._current(binding,pointer)
                 if type(context) is not Context or context.mfa is not True:return _fixed(start,401,b'{"authenticated":false}')
                 return _fixed(start,200,json.dumps({"authenticated":True,"viewTag":tag},separators=(",",":")).encode("ascii"))
+            if ga4_customer:
+                if any(k in env for k in ("HTTP_X_ACCOUNT","HTTP_X_GA4_ACCOUNT","HTTP_X_RECEIPT","HTTP_X_RECEIPT_ID","HTTP_X_PROPERTY_ID","HTTP_X_STREAM_ID")):return _fixed(start,400)
+                if _decode_body(env,method) is not None:return _fixed(start,400)
+                if self._runtime._ga4_customer is None:return _fixed(start,503)
+                context=self._current(binding,pointer)
+                if type(context) is not Context or context.mfa is not True:return _fixed(start,401)
+                result=self._runtime._ga4_customer.latest(pointer.session_digest)
+                if self._current(binding,pointer)!=context:return _fixed(start,401)
+                body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+                def ga4_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])
+                return _fixed(ga4_start,result.status,body)
             if profile:
                 if _decode_body(env,method) is not None:return _fixed(start,400)
                 if self._runtime._profile is None:return _fixed(start,503)

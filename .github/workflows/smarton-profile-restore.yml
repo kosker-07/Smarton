@@ -1,7 +1,7 @@
 name: SMARTon profile actual two-cluster restore and quarantine
 on:
   push:
-    branches: ['ops/roky-profile-restore','ops/roky-rendered-profile']
+    branches: ['ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer']
 permissions: {}
 jobs:
   restore:

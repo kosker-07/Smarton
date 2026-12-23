@@ -1,7 +1,7 @@
 name: SMARTon profile actual Chromium HTTPS PostgreSQL
 on:
   push:
-    branches: ['ops/roky-profile-browser','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile']
+    branches: ['ops/roky-profile-browser','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer']
 permissions: {}
 jobs:
   browser:
