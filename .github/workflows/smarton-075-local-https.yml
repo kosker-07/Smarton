@@ -69,6 +69,21 @@ jobs:
           set -euo pipefail
           unset SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED
           sh deploy/smarton/local-owner-075.sh start
+          # Diagnose the real proxy before host-loopback assertions. No network,
+          # firewall, TLS or provider-policy changes. Never print full inspect.
+          compose() { docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile release "$@"; }
+          proxy="$(compose ps -aq proxy)"
+          customer="$(compose ps -q customer)"
+          test -n "$proxy" && test -n "$customer"
+          docker inspect "$proxy" | python -c 'import json,sys; d=json.load(sys.stdin)[0]; print(json.dumps({"proxyRunning":d["State"]["Running"],"proxyExit":d["State"]["ExitCode"],"requestedPorts":d["HostConfig"]["PortBindings"],"actualPorts":d["NetworkSettings"]["Ports"]})); assert d["State"]["Running"] is True'
+          if docker exec "$proxy" nginx -t >/dev/null 2>&1; then echo "proxyNginxConfigValid=true"; else echo "proxyNginxConfigValid=false"; exit 1; fi
+          echo "actual docker port result:"; docker port "$proxy" 8443/tcp || true
+          echo "actual host 443 TCP listener:"; ss -H -ltn 'sport = :443' || true
+          # Actual in-network TLS from the existing customer, using only
+          # public test CA sent via stdin; no added mount or fake TLS/auth.
+          docker exec -i "$customer" /usr/bin/python3 -c 'import socket,ssl,sys; ctx=ssl.create_default_context(cadata=sys.stdin.read()); s=ctx.wrap_socket(socket.create_connection(("172.29.241.2",8443),timeout=5),server_hostname="smarton.localhost"); s.sendall(b"GET /customer/ HTTP/1.1\r\nHost: smarton.localhost\r\nConnection: close\r\n\r\n"); line=s.makefile("rb").readline(256); print("actualInternalProxyTLSStatus="+line.decode("ascii").strip()); assert line.split()[1]==b"200"' < "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem"
+          # Actual bridge IP reachability from Docker host (diagnostic only).
+          if code="$(curl --silent --show-error --max-time 5 --cacert "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem" --connect-to smarton.localhost:443:172.29.241.2:8443 -o /dev/null -w '%{http_code}' "https://smarton.localhost/customer/")"; then echo "actualHostBridgeTLSStatus=$code"; else echo "actualHostBridgeTLSUnavailable=true"; fi
           for i in $(seq 1 30); do
             if curl --silent --max-time 4 --cacert "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem" --resolve smarton.localhost:443:127.0.0.1 -o /dev/null "https://smarton.localhost/customer/"; then break; fi
             sleep 1
