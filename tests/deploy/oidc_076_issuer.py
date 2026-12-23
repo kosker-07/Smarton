@@ -1,7 +1,7 @@
 """Private disposable, real HTTPS authorization-code/PKCE test issuer.
 No discovery, refresh, provider calls or real accounts.
 """
-import base64, hashlib, hmac, json, secrets, ssl, time
+import base64, hashlib, hmac, json, os, secrets, ssl, time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlencode
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -10,7 +10,8 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import hashes
 
 ROOT=Path('/run/oidc076')
-ISS='https://smarton-local-issuer.test'
+PRIVATE=os.environ.get('SMARTON_078_CI_DISPOSABLE')=='yes'
+ISS='https://smarton-owner-idp.localhost:8444' if PRIVATE else 'https://smarton-local-issuer.test'
 CLIENT='local-076'
 REDIRECT='https://smarton.localhost/oidc/callback'
 def secret(name):return (ROOT/name).read_text().strip()
@@ -29,6 +30,7 @@ class Server(BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def do_GET(self):
         try:
+            if PRIVATE and self.headers.get('Host')!='smarton-owner-idp.localhost:8444':raise ValueError()
             p=urlsplit(self.path);q=one(p.query)
             if p.path!='/authorize' or set(q)!={'response_type','scope','client_id','redirect_uri','state','nonce','code_challenge','code_challenge_method','prompt','max_age','acr_values'}:raise ValueError()
             if [q[k] for k in ('response_type','scope','client_id','redirect_uri','code_challenge_method','prompt','max_age','acr_values')]!=['code','openid',CLIENT,REDIRECT,'S256','login','300','mfa']:raise ValueError()
@@ -38,6 +40,7 @@ class Server(BaseHTTPRequestHandler):
         except Exception:self.respond(400)
     def do_POST(self):
         try:
+            if PRIVATE and self.headers.get('Host')!='smarton-owner-idp.localhost:8444':raise ValueError()
             n=int(self.headers['Content-Length']);assert 0<n<16384
             q=one(self.rfile.read(n).decode())
             if self.path=='/authenticate':
@@ -60,3 +63,4 @@ class Server(BaseHTTPRequestHandler):
 if __name__=='__main__':
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(ROOT/'tls-cert.pem',ROOT/'tls-key.pem')
     server=HTTPServer(('0.0.0.0',443),Server);server.socket=ctx.wrap_socket(server.socket,server_side=True);server.serve_forever()
+

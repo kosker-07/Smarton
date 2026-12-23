@@ -12,7 +12,10 @@ from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding,_uni
 from internal.contracts.http_boundary import _SPOOF,BadInput
 from internal.contracts.provider_response import json_body_length, verified_body
 from .session_http import SessionCookieBridge,SESSION_COOKIE,_fixed,_cookie_map,_TOKEN
-from .private_oidc_token import OwnerPrivateTokenRoute,load_owner_private_route
+from .private_oidc_token import (OwnerPrivateTokenRoute,load_owner_private_route,ISSUER as PRIVATE_ISSUER,
+    AUTH_ENDPOINT as PRIVATE_AUTH,TOKEN_ENDPOINT as PRIVATE_TOKEN,JWKS_ENDPOINT as PRIVATE_JWKS)
+
+_PRIVATE_ENDPOINTS=(PRIVATE_ISSUER,PRIVATE_AUTH,PRIVATE_TOKEN,PRIVATE_JWKS)
 
 _BIND="__Host-smarton-login-binding"
 _CALLBACK="/oidc/callback"
@@ -24,6 +27,7 @@ def _endpoint(value):
     if type(value) is not str or not value.isascii() or not 9<=len(value)<=1024 or any(ord(c)<33 for c in value):return False
     try:
         u=urlsplit(value)
+        if u.hostname=="smarton-owner-idp.localhost":return value in _PRIVATE_ENDPOINTS
         return u.scheme=="https" and bool(u.hostname) and u.username is None and u.password is None and not u.query and not u.fragment and u.port in (None,443) and "\\" not in value
     except ValueError:return False
 
@@ -40,7 +44,8 @@ class ProviderPolicy:
     mfa_acr:frozenset
 
     def __post_init__(self):
-        if not all(map(_endpoint,(self.issuer,self.authorization_endpoint,self.token_endpoint,self.jwks_endpoint))):
+        endpoints=(self.issuer,self.authorization_endpoint,self.token_endpoint,self.jwks_endpoint)
+        if not all(map(_endpoint,endpoints)) or (any(x in _PRIVATE_ENDPOINTS for x in endpoints) and endpoints!=_PRIVATE_ENDPOINTS):
             raise ValueError("provider endpoint")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",self.provider_ref) or type(self.client_id) is not str or not 1<=len(self.client_id)<=256:
             raise ValueError("provider policy")
@@ -63,6 +68,7 @@ class PinnedTokenExchange:
         self._endpoint=policy.token_endpoint;self._client_id=policy.client_id
         self._provider=policy.provider_ref;self._secret=client_secret
         if private_route is not None and (type(private_route) is not OwnerPrivateTokenRoute or private_route.endpoint!=policy.token_endpoint):raise ValueError('private identity route')
+        if policy.token_endpoint==PRIVATE_TOKEN and private_route is None:raise ValueError('private identity route required')
         self._private_route=private_route
         self._opener=None if private_route is not None else build_opener(ProxyHandler({}),_NoRedirect(),HTTPSHandler(context=ssl.create_default_context()))
     def __call__(self,request):
@@ -390,3 +396,4 @@ class GenerationOIDC(_OIDCComposition):
             return _fixed(start,303,b"",location="/customer/")
         except (ValueError,UnicodeError,BadInput):return _fixed(start,400)
         except Exception:return _fixed(start,503)
+

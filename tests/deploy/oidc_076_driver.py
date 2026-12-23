@@ -1,23 +1,30 @@
 """Real private HTTPS protocol; cookies exclusively from HTTPS response."""
-import http.client,json,ssl,socket
+import http.client,json,os,ssl,socket
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import urlsplit,urlencode
 APP='https://smarton.localhost'
-ISS='https://smarton-local-issuer.test'
-ROOT=Path('/run/oidc076')
+PRIVATE=os.environ.get('SMARTON_078_CI_DISPOSABLE')=='yes'
+ISS='https://smarton-owner-idp.localhost:8444' if PRIVATE else 'https://smarton-local-issuer.test'
+ROOT=Path(os.environ['RUNNER_TEMP'])/'oidc078-host-driver' if PRIVATE else Path('/run/oidc076')
+if PRIVATE:
+    assert os.environ.get('SMARTON_075_CI_DISPOSABLE')=='yes' and os.environ.get('SMARTON_076_CI_DISPOSABLE')=='yes' and ROOT.parent.resolve()==Path(os.environ['RUNNER_TEMP']).resolve() and ROOT.is_dir() and not ROOT.is_symlink()
 ctx=ssl.create_default_context(cafile=str(ROOT/'ca.pem'))
 class AppConnection(http.client.HTTPSConnection):
     def connect(self):
         # Fixed internal proxy DNS; TLS still verifies smarton.localhost.
-        sock=socket.create_connection(('proxy',8443),timeout=self.timeout)
+        sock=socket.create_connection(('127.0.0.1',443) if PRIVATE else ('proxy',8443),timeout=self.timeout)
         self.sock=ctx.wrap_socket(sock,server_hostname='smarton.localhost')
+class PrivateIssuerConnection(http.client.HTTPSConnection):
+    def connect(self):
+        sock=socket.create_connection(('127.0.0.1',8444),timeout=self.timeout)
+        self.sock=ctx.wrap_socket(sock,server_hostname='smarton-owner-idp.localhost')
 class Browser:
     def __init__(self):self.cookies={}
     def send(self,url,method='GET',fields=None,site='same-origin',tag=None,csrf=True):
-        u=urlsplit(url); assert u.scheme=='https' and u.netloc in ('smarton.localhost','smarton-local-issuer.test')
+        u=urlsplit(url); assert u.scheme=='https' and u.netloc in ('smarton.localhost',urlsplit(ISS).netloc)
         app=u.netloc=='smarton.localhost'
-        c=AppConnection(u.netloc,8443,context=ctx,timeout=8) if app else http.client.HTTPSConnection(u.netloc,443,context=ctx,timeout=8)
+        c=AppConnection(u.netloc,8443,context=ctx,timeout=8) if app else PrivateIssuerConnection(u.hostname,8444,context=ctx,timeout=8) if PRIVATE else http.client.HTTPSConnection(u.netloc,443,context=ctx,timeout=8)
         h={'Host':u.netloc,'Sec-Fetch-Site':site}
         if app:
             pairs=[(name,value) for name,(value,strict) in self.cookies.items() if not(strict and site=='cross-site')]
@@ -53,7 +60,7 @@ def main():
     def check(n,v):
         assert v,n
         checks.append(n)
-        print('076 passed: '+n,flush=True)
+        print(('078' if PRIVATE else '076')+' passed: '+n,flush=True)
     b=Browser()
     check('anonymous_session',b.send(APP+'/v1/session/status')[0]==401)
     check('anonymous_strategy',b.send(APP+'/v1/customer/strategy/approved-draft')[0]==401)
@@ -82,5 +89,6 @@ def main():
     check('logout',status==200 and json.loads(body)=={'authenticated':False})
     check('logout_session_denied',b.send(APP+'/v1/session/status')[0]==401)
     check('logout_prior_tag_denied',b.send(APP+'/v1/customer/connections/status',tag=tag)[0]==401)
-    print(json.dumps({'passed':len(checks),'checks':checks,'actualOidcProtocol':True,'actualOwnerLogin':False,'externalProviderCalls':0}))
+    print(json.dumps({'passed':len(checks),'checks':checks,'actualOidcProtocol':True,'actualOwnerLogin':False,'externalProviderCalls':0,**({'actualPrivateFixedPortProtocol':True} if PRIVATE else {})}))
 if __name__=='__main__':main()
+

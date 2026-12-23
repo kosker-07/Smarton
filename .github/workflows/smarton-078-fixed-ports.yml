@@ -1,0 +1,180 @@
+name: SMARTon 078 fixed private browser and OIDC lifecycle
+on:
+  push:
+    branches: ['ops/roky-smarton-fixed-078']
+permissions: {}
+jobs:
+  oidc-076-regression:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      SMARTON_075_CI_DISPOSABLE: "yes"
+      SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED: "yes"
+      # Official Docker Hub multi-platform index for nginx stable 1.30.7 Alpine 3.24.
+      # Disposable CI test candidate only, NOT owner/production release approval.
+      SMARTON_PROXY_IMAGE: docker.io/library/nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Confirm exact official proxy index and existing package pins
+        run: |
+          set -euo pipefail
+          docker pull "$SMARTON_PROXY_IMAGE"
+          docker image inspect "$SMARTON_PROXY_IMAGE" --format '{{json .RepoDigests}}' | python -c 'import json,sys; x=json.load(sys.stdin); assert any(i.endswith("@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce") and i.split("@")[0] in ("nginx","docker.io/library/nginx") for i in x); print("official nginx exact RepoDigest verified")'
+          docker image inspect "$SMARTON_PROXY_IMAGE" --format 'resolved proxy image ID={{.Id}}, platform={{.Os}}/{{.Architecture}}'
+          docker compose version
+          python -m py_compile deploy/smarton/local-bootstrap-075.py deploy/smarton/local-entry-075.py tests/deploy/owner_local_075_fixture.py
+          sh -n deploy/smarton/local-owner-075.sh
+          echo "SMARTON_LOCAL_075_ROOT=$RUNNER_TEMP/smarton-075-fixture" >> "$GITHUB_ENV"
+      - name: Generate isolated fixture, never print secrets
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          if docker volume inspect smarton-owner-local-075_local-db-data >/dev/null 2>&1; then exit 2; fi
+          touch "$RUNNER_TEMP/local075-cleanup-owned"
+          python tests/deploy/owner_local_075_fixture.py prepare
+          docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml config --quiet
+          docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release build
+          # Verify the pinned package inventory inside the built proxy image.
+          image="$(docker image inspect smarton-owner-local-075-proxy --format '{{.Id}}')"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "SMARTON_LOCAL_075_PROXY_BUILT_ID=$image" >> "$GITHUB_ENV"
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec 'apk info -v | grep -Fx busybox-1.37.0-r35; apk info -v | grep -Fx busybox-binsh-1.37.0-r35; apk info -v | grep -Fx ssl_client-1.37.0-r35; apk info -v | grep -Fx zlib-1.4-r0'
+      - name: Actual dedicated empty Compose DB and independent marker
+        run: |
+          set -euo pipefail
+          sh deploy/smarton/local-owner-075.sh db
+          cluster="$(sh deploy/smarton/local-owner-075.sh cluster-id)"
+          python tests/deploy/owner_local_075_fixture.py marker "$cluster"
+          printf '%s' "$cluster" > "$RUNNER_TEMP/local075-cluster"
+      - name: Actual 024 canonical bootstrap and exact 069 local operator
+        run: |
+          set -euo pipefail
+          sh deploy/smarton/local-owner-075.sh bootstrap
+          sh deploy/smarton/local-owner-075.sh fresh > "$RUNNER_TEMP/local075-receipt.json"
+          python tests/deploy/owner_local_075_fixture.py verify-marker "$(cat "$RUNNER_TEMP/local075-cluster")" "$RUNNER_TEMP/local075-receipt.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["productionApproved"] is False; print("actual 069 local operator verified without production approval")' "$RUNNER_TEMP/local075-receipt.json"
+      - name: Actual separate local approval and apply with private OIDC lifecycle
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          unset SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED
+          export SMARTON_076_CI_DISPOSABLE=yes
+          bash tests/deploy/oidc_077_run.sh
+      - name: Destroy only disposable hosted runner project
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/local075-cleanup-owned" ] && [ -n "${SMARTON_LOCAL_075_ROOT:-}" ] && [ "$SMARTON_LOCAL_075_ROOT" = "$RUNNER_TEMP/smarton-075-fixture" ]; then
+            docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release down -v || true
+            sudo rm -rf -- "$SMARTON_LOCAL_075_ROOT"
+          fi
+          rm -f -- "$RUNNER_TEMP/local075-cluster" "$RUNNER_TEMP/local075-receipt.json" "$RUNNER_TEMP/local075-cleanup-owned"
+  oidc-078-lifecycle:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      SMARTON_075_CI_DISPOSABLE: "yes"
+      SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED: "yes"
+      # Official Docker Hub multi-platform index for nginx stable 1.30.7 Alpine 3.24.
+      # Disposable CI test candidate only, NOT owner/production release approval.
+      SMARTON_PROXY_IMAGE: docker.io/library/nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Confirm exact official proxy index and existing package pins
+        run: |
+          set -euo pipefail
+          docker pull "$SMARTON_PROXY_IMAGE"
+          docker image inspect "$SMARTON_PROXY_IMAGE" --format '{{json .RepoDigests}}' | python -c 'import json,sys; x=json.load(sys.stdin); assert any(i.endswith("@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce") and i.split("@")[0] in ("nginx","docker.io/library/nginx") for i in x); print("official nginx exact RepoDigest verified")'
+          docker image inspect "$SMARTON_PROXY_IMAGE" --format 'resolved proxy image ID={{.Id}}, platform={{.Os}}/{{.Architecture}}'
+          docker compose version
+          python -m py_compile deploy/smarton/local-bootstrap-075.py deploy/smarton/local-entry-075.py tests/deploy/owner_local_075_fixture.py
+          sh -n deploy/smarton/local-owner-075.sh
+          echo "SMARTON_LOCAL_075_ROOT=$RUNNER_TEMP/smarton-075-fixture" >> "$GITHUB_ENV"
+      - name: Generate isolated fixture, never print secrets
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          if docker volume inspect smarton-owner-local-075_local-db-data >/dev/null 2>&1; then exit 2; fi
+          touch "$RUNNER_TEMP/local075-cleanup-owned"
+          python tests/deploy/owner_local_075_fixture.py prepare
+          docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml config --quiet
+          docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release build
+          # Verify the pinned package inventory inside the built proxy image.
+          image="$(docker image inspect smarton-owner-local-075-proxy --format '{{.Id}}')"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "SMARTON_LOCAL_075_PROXY_BUILT_ID=$image" >> "$GITHUB_ENV"
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec 'apk info -v | grep -Fx busybox-1.37.0-r35; apk info -v | grep -Fx busybox-binsh-1.37.0-r35; apk info -v | grep -Fx ssl_client-1.37.0-r35; apk info -v | grep -Fx zlib-1.4-r0'
+      - name: Actual dedicated empty Compose DB and independent marker
+        run: |
+          set -euo pipefail
+          sh deploy/smarton/local-owner-075.sh db
+          cluster="$(sh deploy/smarton/local-owner-075.sh cluster-id)"
+          python tests/deploy/owner_local_075_fixture.py marker "$cluster"
+          printf '%s' "$cluster" > "$RUNNER_TEMP/local075-cluster"
+      - name: Actual 024 canonical bootstrap and exact 069 local operator
+        run: |
+          set -euo pipefail
+          sh deploy/smarton/local-owner-075.sh bootstrap
+          sh deploy/smarton/local-owner-075.sh fresh > "$RUNNER_TEMP/local075-receipt.json"
+          python tests/deploy/owner_local_075_fixture.py verify-marker "$(cat "$RUNNER_TEMP/local075-cluster")" "$RUNNER_TEMP/local075-receipt.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["productionApproved"] is False; print("actual 069 local operator verified without production approval")' "$RUNNER_TEMP/local075-receipt.json"
+      - name: Actual separate local approval and apply with private OIDC lifecycle
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          unset SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED
+          export SMARTON_076_CI_DISPOSABLE=yes SMARTON_078_CI_DISPOSABLE=yes
+          bash tests/deploy/oidc_077_run.sh
+      - name: Destroy only disposable hosted runner project
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/local075-cleanup-owned" ] && [ -n "${SMARTON_LOCAL_075_ROOT:-}" ] && [ "$SMARTON_LOCAL_075_ROOT" = "$RUNNER_TEMP/smarton-075-fixture" ]; then
+            docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release down -v || true
+            sudo rm -rf -- "$SMARTON_LOCAL_075_ROOT"
+          fi
+          rm -f -- "$RUNNER_TEMP/local075-cluster" "$RUNNER_TEMP/local075-receipt.json" "$RUNNER_TEMP/local075-cleanup-owned"
+  fixed-private-browser:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual private TLS token and distinct browser paths
+        run: |
+          set -euo pipefail
+          export CHROME_PATH="$(command -v google-chrome)"
+          PYTHONPATH=. python3 tests/unit/test_private_oidc_token_077.py
+          SMARTON_REQUIRE_BROWSER_078=1 python3 tests/unit/test_private_ports_078.py
+      - name: Actual fixed Docker listeners, collision cleanup, browser and exact TLS
+        run: bash tests/deploy/front_channel_078.sh

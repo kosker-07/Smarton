@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit
 from internal.contracts.provider_response import json_body_length, verified_body
 
-ISSUER='https://smarton-owner-idp.localhost'
+ISSUER='https://smarton-owner-idp.localhost:8444'
 TOKEN_ENDPOINT=ISSUER+'/token'
 AUTH_ENDPOINT=ISSUER+'/authorize'
 JWKS_ENDPOINT=ISSUER+'/jwks'
@@ -51,7 +51,7 @@ def _post_exact(endpoint,address,port,context,payload):
     if endpoint!=TOKEN_ENDPOINT or type(payload)is not bytes or not 0<len(payload)<=16384:
         raise ValueError('identity token endpoint unavailable')
     u=urlsplit(endpoint)
-    if (u.scheme,u.netloc,u.path,u.query,u.fragment)!=('https','smarton-owner-idp.localhost','/token','',''):
+    if (u.scheme,u.netloc,u.path,u.query,u.fragment)!=('https','smarton-owner-idp.localhost:8444','/token','',''):
         raise ValueError('identity token endpoint unavailable')
     if context.verify_mode!=ssl.CERT_REQUIRED or not context.check_hostname:
         raise ValueError('identity TLS unavailable')
@@ -81,7 +81,8 @@ class OwnerPrivateTokenRoute:
     endpoint=TOKEN_ENDPOINT
     def __init__(self,ca_pem):
         # No global trust store, environment CA, or caller-specific hostname.
-        self.__context=ssl.create_default_context(cadata=ca_pem)
+        self.__context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.__context.load_verify_locations(cadata=ca_pem)
         if self.__context.verify_mode!=ssl.CERT_REQUIRED or not self.__context.check_hostname:
             raise ValueError('identity TLS unavailable')
     def post(self,endpoint,payload):
@@ -102,3 +103,4 @@ def load_owner_private_route(policy,env=os.environ,root=CA.parent):
         or (policy.issuer,policy.authorization_endpoint,policy.token_endpoint,policy.jwks_endpoint)!=(ISSUER,AUTH_ENDPOINT,TOKEN_ENDPOINT,JWKS_ENDPOINT)):
         raise ValueError('private identity policy unavailable')
     return OwnerPrivateTokenRoute(_private_ca(path))
+

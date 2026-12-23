@@ -63,10 +63,10 @@ class PrivateIdentityTokenTests(unittest.TestCase):
         with patch('socket.getaddrinfo',side_effect=numeric_only):
             raw=self.post()
         self.assertEqual(json.loads(raw),{'id_token':'controlled-local-test-token'})
-        self.assertEqual(self.server.received,[('/token','smarton-owner-idp.localhost',self.payload)])
+        self.assertEqual(self.server.received,[('/token','smarton-owner-idp.localhost:8444',self.payload)])
     def test_ssrf_and_wrong_path_rejected_before_socket(self):
         for u in ('https://example.invalid/token','https://127.0.0.1/token',route.ISSUER+'/admin',
-          route.TOKEN_ENDPOINT+'?next=https://example.invalid',route.ISSUER+':444/token','http://smarton-owner-idp.localhost/token'):
+          route.TOKEN_ENDPOINT+'?next=https://example.invalid','https://smarton-owner-idp.localhost:444/token','https://smarton-owner-idp.localhost/token','http://smarton-owner-idp.localhost/token'):
             with self.subTest(u=u),patch('socket.create_connection',side_effect=AssertionError('must not connect')):
                 with self.assertRaises(ValueError):self.post(u)
         self.assertEqual(self.server.received,[])
@@ -121,3 +121,4 @@ class PrivateIdentityTokenTests(unittest.TestCase):
         with self.assertRaises(ValueError):route.load_owner_private_route(p,env={},root=root)
 
 if __name__=='__main__':unittest.main()
+

@@ -112,9 +112,9 @@ case "${1:-}" in
     if [ "$private_idp" = 1 ]; then
         [ "${SMARTON_LOCAL_077_BROWSER_ROUTE_REVIEWED:-}" = yes ] || { printf '%s\n' 'Approved private issuer browser authorization route required; HOLD.' >&2; exit 2; }
         # Recheck the exact issuer just before binding; never route arbitrary
-        # hostnames or accept a generic upstream.
+        # hostnames or accept a generic upstream. Two fixed ports preserve ECH.
         verify_private_issuer
-        exec sudo python3 -I "$(pwd)/local-loopback-077.py"
+        exec sudo python3 -I "$(pwd)/local-loopback-078.py"
     fi
     exec sudo python3 -I "$(pwd)/local-loopback-075.py"
     ;;
@@ -131,5 +131,6 @@ case "${1:-}" in
     ;;
   *) printf '%s\n' 'Use db, cluster-id, bootstrap, fresh, identity-network, start, relay, or check explicitly.' >&2; exit 2;;
 esac
+
 
 
