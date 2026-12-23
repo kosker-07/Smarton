@@ -2,7 +2,7 @@
 """Disposable, fully local Keycloak/PG contract proof. No production credentials or external issuer.
 Run on an isolated Linux Docker CI machine with images already pulled. Failure prints only stage.
 """
-import base64, hashlib, hmac, http.cookiejar, json, os, pathlib, secrets, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, http.cookiejar, json, os, pathlib, re, secrets, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
 KEYCLOAK="quay.io/keycloak/keycloak@sha256:0e7db0ed311b10b5e379c6a6315a6c107b05e58e4b2eeb3ee551a9d2c8400f4f"
@@ -47,7 +47,7 @@ def checkjwt(token,jwks,issuer,client,nonce):
     return c
 def main(template):
     global STAGE
-    suffix=secrets.token_hex(6); net="smarton-kc-"+suffix; pg=net+"-pg"; kc=net+"-kc"
+    suffix=secrets.token_hex(6); net="smarton-kc-"+suffix; pg=net+"-pg"; kc=net+"-kc"; scrub=[]
     # Caller must pre-pull; no pulls occur during execution.
     STAGE="verify pinned local images"
     for image in (PG,KEYCLOAK): call("docker","image","inspect",image)
@@ -64,7 +64,7 @@ def main(template):
             ext=write(name+".ext","subjectAltName=DNS:"+host+"\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
             call("openssl","x509","-req","-in",str(p/(name+".csr")),"-CA",str(p/"ca.pem"),"-CAkey",str(p/"ca.key"),"-CAcreateserial","-days","1","-extfile",ext,"-out",str(p/(name+".pem")))
         os.chmod(p/"id.key",0o444); os.chmod(p/"id.pem",0o444); os.chmod(p/"ca.pem",0o444)
-        dbpass=secrets.token_urlsafe(32); pgadmin=secrets.token_urlsafe(32); csecret=secrets.token_urlsafe(32); pw=secrets.token_urlsafe(24); totp=secrets.token_hex(10); totp2=secrets.token_hex(10); totp3=secrets.token_hex(10); totp4=secrets.token_hex(10)
+        dbpass=secrets.token_urlsafe(32); pgadmin=secrets.token_urlsafe(32); csecret=secrets.token_urlsafe(32); pw=secrets.token_urlsafe(24); totp=secrets.token_hex(10); totp2=secrets.token_hex(10); totp3=secrets.token_hex(10); totp4=secrets.token_hex(10);scrub=[dbpass,pgadmin,csecret,pw,totp,totp2,totp3,totp4]
         realm=json.loads(pathlib.Path(template).read_text()); client=realm["clients"][0]; client_id=client["clientId"]; callback="https://localhost:18444/oidc/callback"; origin="https://localhost:18443"; issuer=origin+"/realms/"+realm["realm"]; endpoint=issuer+"/protocol/openid-connect"
         client["redirectUris"]=[callback]; client["webOrigins"]=["https://localhost:18444"]; client["secret"]=csecret
         def user(name,seed):
@@ -119,7 +119,8 @@ exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tm
             try: response=o.open(urllib.request.Request(u,data=None if data is None else urllib.parse.urlencode(data).encode(),headers=headers or {}),timeout=12)
             except urllib.error.HTTPError as e: response=e
             with response: return response.status,response.headers,response.read()
-        for _ in range(180):
+        end=time.monotonic()+180
+        while time.monotonic()<end:
             try:
                 status,_,raw=req(opener(),issuer+"/.well-known/openid-configuration")
                 if status==200: break
@@ -181,8 +182,23 @@ exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tm
         result=call("docker","exec",pg,"psql","-XAt","-U","postgres","-d","keycloak","-c","SELECT count(*) FILTER(WHERE ssl),count(*) FILTER(WHERE NOT ssl) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE a.datname='keycloak' AND a.client_addr IS NOT NULL;").decode().strip()
         good,bad=map(int,result.split("|")); require(good>0 and bad==0)
         print("PASS: actual Keycloak 26.8.4 + PG16 TLS; missing PKCE, password-only, wrong/no OTP, ACR downgrade, signed MFA, wrong verifier, code replay")
+    except Exception:
+        # Public CI: only redact-safe startup diagnostics while no auth challenge
+        # or token exists. Never print request/response bodies, fixture creds or JSON.
+        if STAGE=="start pinned production-mode Keycloak":
+            for name in (kc,pg):
+                result=subprocess.run(["docker","inspect","--format","{{.State.Status}} {{.State.ExitCode}}",name],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+                print("container status",result.stdout.decode(errors="replace").strip()[:80])
+                logs=subprocess.run(["docker","logs","--tail","100",name],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+                for line in (logs.stdout+logs.stderr).decode(errors="replace").splitlines():
+                    if not re.search(r'ERROR|WARN|Exception|Caused by|FATAL|failed|Failed',line):continue
+                    for v in scrub:
+                        if v:line=line.replace(v,"<redacted>")
+                    if re.search(r'(?i)secretData|password[=:]|client_secret[=:]|authorization[=:]|cookie[=:]|token[=:]|credentialData',line):continue
+                    print("startup diagnostic:",line[:400])
+        raise
     finally:
-        for container in (kc,pg): subprocess.run(["docker","rm","-f","-v",container],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        for container in (kc,pg): subprocess.run(["docker","rm","-f","-v",container],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
         subprocess.run(["docker","network","rm",net],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 if __name__=="__main__":
     try: main(sys.argv[1])
