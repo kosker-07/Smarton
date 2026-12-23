@@ -1,5 +1,8 @@
 # SMARTon — mandatory agent entrypoint
 
+## Engineering handoff — 23 December 2026, 11:45 TRT (candidate only)
+Read the latest [checkpoint](docs/CHECKPOINT.md) first. Main owner decisions remain authoritative; branch-local older instructions do not relax the $100 combined editable cap, SIWC HOLD, five-task minimum or no publication/spend. Resume the isolated candidate and verify exact 021/022 PG16 receipts before considering migration adoption. Never use queue finish before an atomic artifact receipt or label A13 analysis as final GM strategy. Do not claim customer readiness without actual approved provider/GA4 and independent acceptance.
+
 ## Owner work-queue order — 23 December 2026, 02:57 TRT
 Maintain **at least five open, non-duplicate, in-scope work cards per D01–D12 development role** (60 minimum). Authoritative live routing and initial cards: [MVP_WORKER_QUEUE.json](docs/MVP_WORKER_QUEUE.json) (from CHECKPOINT relative path: MVP_WORKER_QUEUE.json). During every 30-minute round: inspect individual worker ACK, actual branch/SHA and CI evidence, close only independently verified completed cards, replenish each below five and ensure at least one executable fallback; if a worker is stalled or unavailable, record it and assign an available substitute, never falsely mark running/accepted. Do not use exhausted Codex accounts, exceed access limits, invent filler, or mix SMARTon with other projects. Local developer model gate, USD 100 editable total ceiling, real GA4 read-only and draft-only customer delivery constraints remain binding.
 
