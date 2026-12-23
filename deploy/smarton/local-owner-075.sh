@@ -30,15 +30,17 @@ compose() {
   fi
 }
 verify_identity_network() {
-  docker network inspect smarton-owner-local-075_edge | python3 -I -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and [x["Subnet"] for x in d["IPAM"]["Config"]]==["172.29.241.0/29"]'
+  docker network inspect smarton-owner-local-075_edge | python3 -I -c 'import json,sys,re; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and [x["Subnet"] for x in d["IPAM"]["Config"]]==["172.29.241.0/29"] and re.fullmatch(r"[a-f0-9]{64}",d["Id"]); print(d["Id"])'
 }
 verify_private_issuer() {
   id="${SMARTON_LOCAL_077_ISSUER_CONTAINER_ID:?approved private issuer container ID required}"
   image="${SMARTON_LOCAL_077_ISSUER_IMAGE_ID:?approved exact private issuer image ID required}"
+  inventory="${SMARTON_LOCAL_077_ISSUER_MOUNTS_SHA256:?exact approved issuer mount inventory required}"
   printf '%s\n' "$id" | grep -Eq '^[a-f0-9]{64}$'
   printf '%s\n' "$image" | grep -Eq '^sha256:[a-f0-9]{64}$'
-  verify_identity_network
-  docker container inspect "$id" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)[0]; n=d["NetworkSettings"]["Networks"]; assert d["Id"]==sys.argv[1] and d["Image"]==sys.argv[2] and d["State"]["Running"] is True and set(n)=={"smarton-owner-local-075_edge"} and n["smarton-owner-local-075_edge"]["IPAddress"]=="172.29.241.4" and not d["HostConfig"]["PortBindings"] and d["HostConfig"]["NetworkMode"]!="host" and not d["HostConfig"]["Privileged"]; h=d["HostConfig"]; assert not h.get("CapAdd") and "ALL" in (h.get("CapDrop") or []) and not h.get("Devices") and h.get("PidMode")!="host" and h.get("IpcMode")!="host" and h.get("ReadonlyRootfs") is True and any(x.startswith("no-new-privileges") for x in (h.get("SecurityOpt") or [])); bad=lambda x: x in ("/","/var","/var/run","/run") or any(x==v or x.startswith(v+"/") for v in ("/proc","/sys","/dev","/run/user","/var/run")) or any(v in x for v in ("docker.sock","containerd.sock")); assert all(not bad(str(m.get(k,""))) for k in ("Source","Destination") for m in d.get("Mounts",[]))' "$id" "$image"
+  printf '%s\n' "$inventory" | grep -Eq '^[a-f0-9]{64}$'
+  edge="$(verify_identity_network)"
+  docker container inspect "$id" | python3 -I "$(pwd)/verify-private-issuer-077.py" "$SMARTON_LOCAL_075_ROOT" "$inventory" "$id" "$image" "$edge"
 }
 compose config --quiet
 proxy_image() {
@@ -79,7 +81,7 @@ case "${1:-}" in
     compose --profile operator run --rm --no-deps operator verify
     [ -z "$(compose ps -a -q customer)" ] && [ -z "$(compose --profile release ps -a -q proxy)" ] || exit 2
     compose up --no-start --no-deps --no-build customer
-    verify_identity_network
+    verify_identity_network >/dev/null
     printf '%s\n' 'Private edge exists. Owner issuer/browser route must be independently approved before start.'
     ;;
   start)
@@ -122,3 +124,4 @@ case "${1:-}" in
     ;;
   *) printf '%s\n' 'Use db, cluster-id, bootstrap, fresh, identity-network, start, relay, or check explicitly.' >&2; exit 2;;
 esac
+

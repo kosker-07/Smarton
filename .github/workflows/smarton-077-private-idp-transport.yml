@@ -20,5 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           PYTHONPATH=. python3 tests/unit/test_private_oidc_token_077.py
+          python3 tests/unit/test_verify_private_issuer_077.py
           python3 -m py_compile internal/runtime/private_oidc_token.py internal/runtime/public_oidc.py deploy/smarton/entry-local-074.py
           sh -n deploy/smarton/local-owner-075.sh
+

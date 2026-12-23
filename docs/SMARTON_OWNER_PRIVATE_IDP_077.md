@@ -44,7 +44,7 @@ Owner must separately supply the approved real issuer attached **only** to
 `smarton-owner-local-075_edge`, fixed IP .4, no host ports, no privileged or
 host-network/PID/IPC container, read-only root filesystem, all capabilities
 dropped, no added capabilities/devices, no Docker/containerd socket or
-proc/sys/dev mounts, no-new-privileges. Its exact container/image IDs must be provided as
+proc/sys/dev mounts, no-new-privileges. Additionally, the configured issuer user must be an exact independently reviewed numeric nonroot UID:GID, its edge NetworkID must match the inspected private network, and its host mounts must be limited to individually reviewed read-only regular bind files (no directories, links, unnamed/named volumes or writable host mounts). Its exact container/image IDs must be provided as
 `SMARTON_LOCAL_077_ISSUER_CONTAINER_ID` and `SMARTON_LOCAL_077_ISSUER_IMAGE_ID`.
 The 075 `start` phase verifies those, the fixed network identity, and requires
 explicit `SMARTON_LOCAL_077_BROWSER_ROUTE_REVIEWED=yes` before start. No actual
@@ -62,3 +62,12 @@ provider, customer credentials, or external traffic, and the public route
 cannot accept test address/port overrides. This is transport acceptance only;
 the new compose/owner route still requires a hosted isolated integration and
 actual approved owner front-channel/issuer before use.
+
+### Reviewed mount inventory (required before owner start)
+Create root-owned non-group/world-writable `identity-issuer/` and `identity-issuer/files/` under the dedicated owner-local root. Store only dedicated issuer files there, each root-owned regular file, no symlinks/hardlinks. Confidential issuer files must be root:reviewed-gid mode 0440; non-secret public files can be root:root 0444. The customer, operator, database or other host directories must never be mounted. No writable host mount is allowed; optional /tmp tmpfs only. An issuer requiring persistent writes is HOLD pending separate review. The root-owned non-writable `identity-issuer/mount-inventory.json` must contain exact schema, numeric uid/gid, exact reviewed image ID and each read-only file/destination:
+
+```json
+{"schema":1,"uid":65534,"gid":65534,"image":"sha256:<reviewed image digest>","mounts":[{"file":"issuer-cert.pem","destination":"/run/owner-issuer/issuer-cert.pem","readOnly":true}]}
+```
+Review actual protected files outside GitHub. Set `SMARTON_LOCAL_077_ISSUER_MOUNTS_SHA256` to the exact independently approved manifest SHA-256. Do not generate approval from unreviewed Docker inspect output. Verification checks exact image/user/edge/host isolation and mount inventory, no content printed. Front-channel review remains HOLD until separately confirmed. Unit fixtures do not verify a live owner issuer.
+
