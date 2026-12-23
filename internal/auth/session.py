@@ -71,8 +71,11 @@ class PostgresSessionAuthority:
 
     def verify(self, token):
         digest = _digest(token)
-        if digest is None:
-            return None
+        return self.verify_digest(digest)
+
+    def verify_digest(self,digest):
+        """Trusted server-only digest lookup; never parse digest from HTTP."""
+        if type(digest) is not bytes or len(digest)!=32:return None
         with self._transaction("session_resolver") as db:
             rows = db.execute("SELECT * FROM snapshot_v1.resolve_customer_session(%s)",(digest,)).fetchall()
             if not rows:
@@ -114,8 +117,11 @@ class PostgresSessionAuthority:
         regardless of whether an active matching row was present. Uncertain DB
         failures raise SessionUnavailable; caller retains cookie for retry.
         """
-        digest=_digest(token)
-        if digest is None:return False
+        return self.revoke_digest(_digest(token))
+
+    def revoke_digest(self,digest):
+        """Trusted server-only revocation of an exact 32-byte digest."""
+        if type(digest) is not bytes or len(digest)!=32:return False
         with self._transaction("session_revoker") as db:
             row=db.execute("SELECT snapshot_v1.revoke_customer_session_by_digest(%s)",(digest,)).fetchone()
             if row not in ((True,),(False,)) or type(row[0]) is not bool:raise ValueError("session")

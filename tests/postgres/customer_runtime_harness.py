@@ -37,12 +37,13 @@ def main():
                     artifact_reviewer="synthetic_artifact_reviewer",artifact_reader="synthetic_artifact_reader",
                     artifact_audit_review="synthetic_artifact_audit_review",
                     recovery_operator="synthetic_recovery_operator",recovery_auditor="synthetic_recovery_auditor")
-    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
+    pg.ROLES.update({r:"synthetic_"+r for r in ("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime")})
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as owner:
         versions=migrate(owner,expected_database=pg.DB)["applied"]
-    if versions[-8:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority","013_budget_read_authority"]:
+    if versions[-11:]!=["006_connector_aggregate","007_budget_authority","008_oidc_challenge","009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine","012_role_attempt_authority","013_budget_read_authority","014_production_provider_authority","015_ga4_observation","016_browser_session_generation"]:
         raise AssertionError("canonical_006_010_required")
     pg.seed()
     for tenant in ("Lale","Çam"):
@@ -58,6 +59,8 @@ def main():
             db.execute("""INSERT INTO snapshot_v1.connector_grant(tenant_id,subject,source,account,scope,generation,expires_at)
                        VALUES(%s,'Okur','ga4_firebase','shared','property:read:sessions',1,%s)""",(tenant,now+3600))
             db.execute("INSERT INTO snapshot_v1.connector_aggregate VALUES(%s,'ga4_firebase','shared','sessions',%s,%s,%s)",(tenant,day,now,total))
+            db.execute("INSERT INTO snapshot_v1.connector_grant(tenant_id,subject,source,account,scope,generation,expires_at) VALUES(%s,'Okur','google_play_console','shared','app:read:storeListingAcquisitions',1,%s)",(tenant,now+3600))
+            db.execute("INSERT INTO snapshot_v1.connector_aggregate VALUES(%s,'google_play_console','shared','storeListingAcquisitions',%s,%s,%s)",(tenant,day,now,total))
     # Actual durable challenge consumption with a signed synthetic ID token.
     # No real browser binding, redirect, code exchange or provider is wired.
     key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
@@ -177,16 +180,19 @@ def main():
             expect("verified_tenant_cam",request("GET",path,other),(200,{"name":"özet","version":1,"total":37}))
             expect("cross_tenant_read_denied",request("GET","/v1/snapshots/"+quote("yalnız")+"/versions/1",token),(404,{}))
             expect("no_session",request("GET",path),(401,{}))
-            aggregate={"action":"read_authorized_aggregate","source":"ga4_firebase","account":"shared","metric":"sessions"}
-            expect("broker_verified_tenant",runtime.read_verified_aggregate(token,aggregate).data["sessions"],12)
-            expect("broker_cross_tenant_same_account",runtime.read_verified_aggregate(other,aggregate).data["sessions"],34)
+            ga4={"action":"read_authorized_aggregate","source":"ga4_firebase","account":"shared","metric":"sessions"}
+            expect("ga4_disabled_no_legacy_fixture",runtime.read_verified_aggregate(token,ga4).decision,Decision.UNAVAILABLE)
+            expect("ga4_disabled_no_legacy_other_tenant",runtime.read_verified_aggregate(other,ga4).decision,Decision.UNAVAILABLE)
+            aggregate={"action":"read_authorized_aggregate","source":"google_play_console","account":"shared","metric":"storeListingAcquisitions"}
+            expect("broker_verified_tenant",runtime.read_verified_aggregate(token,aggregate).data["storeListingAcquisitions"],12)
+            expect("broker_cross_tenant_same_account",runtime.read_verified_aggregate(other,aggregate).data["storeListingAcquisitions"],34)
             expect("broker_unverified_token",runtime.read_verified_aggregate("bad",aggregate).decision,Decision.UNAUTHORIZED)
             with conn("connector_revoker") as db:
                 pg.bind(db,"Lale")
                 db.execute("SELECT set_config('smarton.connector_subject','Okur',true)")
-                db.execute("UPDATE snapshot_v1.connector_grant SET active=false WHERE account='shared'")
+                db.execute("UPDATE snapshot_v1.connector_grant SET active=false WHERE account='shared' AND source='google_play_console'")
             expect("broker_grant_revoked",runtime.read_verified_aggregate(token,aggregate).decision,Decision.RECONNECT_REQUIRED)
-            expect("broker_other_tenant_preserved",runtime.read_verified_aggregate(other,aggregate).data["sessions"],34)
+            expect("broker_other_tenant_preserved",runtime.read_verified_aggregate(other,aggregate).data["storeListingAcquisitions"],34)
             with conn("connector_audit_review") as db:
                 pg.bind(db,"Lale")
                 db.execute("SELECT set_config('smarton.connector_subject','Okur',true)")

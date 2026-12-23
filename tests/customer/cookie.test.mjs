@@ -22,7 +22,7 @@ function fixture(){
 }
 test("cookie mode no bearer and no invented name or snapshot",async()=>{
  const f=fixture();assert.deepEqual(await f.session.getAccount(),{verified:true,verifiedSession:true});
- assert.equal(f.session.getSessionToken,undefined);assert.equal(f.session.signIn,undefined);
+ assert.equal(f.session.getSessionToken,undefined);assert.equal(f.session.canSignIn,false);
  assert.equal((await f.client.snapshot("x",1)).state,"AVAILABLE");
  assert.equal(f.calls.find(x=>x.url.includes("/snapshots/")).opt.headers["X-SMARTON-Session-View"],A);
 });
@@ -72,4 +72,15 @@ test("old successful logout response does not confirm while replacement session 
  const out=f.session.signOut();await wait;f.setTag(B);release();
  assert.equal(await out,false);await assert.rejects(f.session.getAccount());await assert.rejects(f.session.signOut());
  assert.equal(f.calls.filter(x=>x.url.endsWith("/logout")).every(x=>x.opt.headers["X-SMARTON-Session-View"]===A),true);
+});
+
+test("sign-in only becomes available after exact verified public readiness response",async()=>{
+ for(const [status,value,enabled] of [[200,{available:true},true],[503,{},false],[200,{available:true,extra:1},false],[200,{available:false},false]]){
+  const s=createCookieSession({origin,fetchImpl:async(url,opt)=>{
+    assert.equal(opt.credentials,"same-origin");
+    if(url.endsWith("/session/status"))return response(401,{authenticated:false});
+    assert.equal(url,origin+"/login/status");return response(status,value);
+  }});
+  assert.equal(await s.getAccount(),null);assert.equal(s.canSignIn,enabled);
+ }
 });

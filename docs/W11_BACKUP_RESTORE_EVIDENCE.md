@@ -143,3 +143,20 @@ An additional negative grant on role_attempt is rejected unchanged and
 rolled back. No other 012 object is added; later unexpected differences
 must be separately diagnosed and reviewed. No migration or production
 permission changes, no release or external reconciliation.
+
+## Exact canonical 014–016 narrow extensions
+
+Actual #53 candidate 69f229c8bc12d44c99b712d4c2b41cb14f176540
+run 51201208894/job 158144462015 diagnosed exactly twelve relation ACL
+representations: prior eight plus production_dispatch (014),
+ga4_live_observation and ga4_live_ok (015), browser_session_binding (016).
+Every source ACL was explicit owner default and target NULL, all non-ACL
+fields byte-identical, effective privilege differences zero, all other
+catalog categories exact and source fingerprint/target ledger equal.
+Only those four additions gated by their exact canonical migration pins
+are admitted to the fixture normalization allowlist. No other table or
+role is included. The original exact fingerprint, row hashes, effective
+ACL checks, original negative grants and rollback stay unchanged;
+each new object also must reject a deliberately injected unauthorized
+SELECT grant without changing catalog and roll it back. This is isolated
+fixture restoration only, not a production permission repair.

@@ -11,6 +11,8 @@
 !internal/connectors/
 !internal/connectors/postgres.py
 !internal/connectors/read_broker.py
+!internal/connectors/ga4_live.py
+!internal/connectors/marketing_reports.py
 !internal/queue/
 !internal/queue/*.py
 !internal/runtime/

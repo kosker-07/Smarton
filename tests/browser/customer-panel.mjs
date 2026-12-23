@@ -21,8 +21,36 @@ const queueCounts=n=>Object.fromEntries(queueKeys.map((k,i)=>[k,n===0?0:n+i]));
 let budgetMode="unavailable",holdBudget=false,releaseBudget=null,budgetCalls=0;
 const budgetFixture=(kind,periodStart,currency,n)=>({schemaVersion:1,kind,periodStart,currency,unit:"minor_currency_unit",
   capMinor:n,heldMinor:n?200:0,settledMinor:n?300:0,unknownHeldMinor:n?50:0,unknownHoldCount:n?2:0,availableMinor:n?n-500:0});
+let publicFlow=false,loginExpired=true,loginActive=false,callbackLaxOnly=false,publicStarts=0;
+let providerVisits=0,callbackVisits=0,callbackFacts=null,providerHasCustomerCookie=false;
+const testBinding="q".repeat(43),strictBrowser="__Host-smarton-browser-session="+testBinding,laxBinding="__Host-smarton-login-binding="+testBinding;
 const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:readFileSync(join(tlsDir,"cert.pem"))},(req,res)=>{
  const json=(status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store",...headers});res.end(JSON.stringify(value))};
+ if(publicFlow){
+   const cookie=req.headers.cookie||"";
+   if(req.url==="/login/status")return json(200,{available:true});
+   if(req.url==="/login"){
+     if(!cookie.includes(strictBrowser)){res.writeHead(303,{Location:"/login","Set-Cookie":[strictBrowser+"; Path=/; Secure; HttpOnly; SameSite=Strict",laxBinding+"; Path=/; Secure; HttpOnly; SameSite=Lax"]});return res.end();}
+     publicStarts++;res.writeHead(303,{Location:fixtureIssuer+"__oidc_fixture","Set-Cookie":"__Host-smarton-oidc=fixture; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"});return res.end();
+   }
+   if(req.url==="/__oidc_fixture"){
+     // Commit an actual separate-site document first. A chain of server
+     // redirects from the customer page can retain initiator-site context
+     // and is not an unambiguous test of a cross-site user return.
+     providerVisits++;providerHasCustomerCookie=cookie.includes("__Host-smarton");
+     res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"});
+     return res.end('<!doctype html><title>Fixture identity provider</title><a id="return-to-customer" href="'+url+'oidc/callback">Continue</a>');
+   }
+   if(req.url==="/oidc/callback"){
+     callbackVisits++;
+     callbackFacts={lax:cookie.includes(laxBinding),challenge:cookie.includes("__Host-smarton-oidc=fixture"),
+       strict:cookie.includes(strictBrowser),crossSite:req.headers["sec-fetch-site"]==="cross-site"};
+     callbackLaxOnly=callbackFacts.lax&&callbackFacts.challenge&&!callbackFacts.strict&&callbackFacts.crossSite;
+     if(loginExpired||!callbackLaxOnly)return json(403,{});
+     loginActive=true;res.writeHead(303,{Location:url});return res.end();
+   }
+   if(req.url==="/v1/session/status")return loginActive&&cookie.includes(strictBrowser)?json(200,{authenticated:true,viewTag:fixtureTag}):json(401,{authenticated:false});
+ }
  if(req.url==="/v1/session/status"){
    if(replacementEnabled&&req.headers.cookie===replacementCookie)return json(200,{authenticated:true,viewTag:replacementTag});
    return cookieEnabled&&req.headers.cookie===fixtureCookie?json(200,{authenticated:true,viewTag:fixtureTag}):json(401,{authenticated:false});
@@ -69,19 +97,20 @@ const server=https.createServer({key:readFileSync(join(tlsDir,"key.pem")),cert:r
  if(!allowed.has(name)){res.writeHead(404);return res.end();}
  const type=types[name.slice(name.lastIndexOf("."))];res.writeHead(200,{"Content-Type":type+"; charset=utf-8","Cache-Control":"no-store"});res.end(readFileSync(join(root,name)));
 });
-server.listen(0,"127.0.0.1");await once(server,"listening");const url="https://127.0.0.1:"+server.address().port+"/";
+server.listen(0,"127.0.0.1");await once(server,"listening");const url="https://127.0.0.1:"+server.address().port+"/";const fixtureIssuer="https://smarton-idp.test:"+server.address().port+"/";
 const profile=mkdtempSync(join(tmpdir(),"smarton-customer-chrome-"));
 const chrome=spawn(process.env.CHROME_PATH||"/usr/bin/chromium",[
  "--headless","--remote-debugging-pipe",`--user-data-dir=${profile}`,
- "--ignore-certificate-errors","--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run",
- "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--disable-dev-shm-usage","about:blank"
+ "--ignore-certificate-errors","--no-proxy-server","--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run",
+ "--host-resolver-rules=MAP smarton-idp.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--disable-dev-shm-usage","about:blank"
 ],{stdio:["ignore","ignore","inherit","pipe","pipe"]});
 const closed=once(chrome,"close");
-let sessionId,seq=0,buf="";const pending=new Map(),outside=[];
+let sessionId,seq=0,buf="";const pending=new Map(),outside=[],topNavigations=[];
 chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
  buf+=chunk;const frames=buf.split("\0");buf=frames.pop();
  for(const frame of frames){if(!frame)continue;const m=JSON.parse(frame);
- if(m.method==="Network.requestWillBeSent"&&/^https?:/.test(m.params.request.url)&&!m.params.request.url.startsWith(url))outside.push(m.params.request.url);
+ if(m.method==="Network.requestWillBeSent"&&/^https?:/.test(m.params.request.url)&&!m.params.request.url.startsWith(url)&&!m.params.request.url.startsWith(fixtureIssuer))outside.push(m.params.request.url);
+ if(m.sessionId===sessionId&&m.method==="Page.frameNavigated"&&!m.params.frame.parentId)topNavigations.push(m.params.frame.url);
  if(m.id&&pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id)}}
 });
 function send(method,params={}){
@@ -93,6 +122,40 @@ function send(method,params={}){
 }
 async function evaluate(expression){const result=await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});assert(!result.exceptionDetails,result.exceptionDetails?.exception?.description);return result.result.value;}
 const paint=()=>evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+// A cross-site top-level navigation destroys the previous Runtime execution
+// context. Use actual mouse input instead of awaiting JS .click() across
+// that boundary; require the exact new top-level frame and loaded document.
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const transitionError=e=>e instanceof Error&&e.message==="Inspected target navigated or closed";
+async function waitNavigation(expected,from,condition="true"){
+ const until=Date.now()+12000;
+ while(Date.now()<until){
+   if(topNavigations.slice(from).includes(expected)){
+     try{
+       if(await evaluate("location.href==="+JSON.stringify(expected)+"&&document.readyState==='complete'&&("+condition+")"))return;
+     }catch(e){if(!transitionError(e))throw e;}
+   }
+   await delay(40);
+ }
+ throw new Error("Expected top-level navigation/load not observed: "+expected);
+}
+async function clickNavigate(selector,expected,condition="true"){
+ const rect=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+ assert(rect&&Number.isFinite(rect.x)&&Number.isFinite(rect.y),"transition target visible");
+ const from=topNavigations.length;
+ await send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...rect});
+ try{await send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...rect});}
+ catch(e){if(!transitionError(e))throw e;}
+ // Even if the release reply was interrupted by navigation, no retry:
+ // the desired exact frame event + DOM state is mandatory.
+ await waitNavigation(expected,from,condition);
+}
+async function navigateLoaded(expected,condition="true"){
+ const from=topNavigations.length;
+ await send("Page.navigate",{url:expected});
+ await waitNavigation(expected,from,condition);
+}
+
 const chooseBudget=()=>evaluate(`(()=>{const f=document.querySelector('.budget-scope');for(const [name,value] of [['kind','operating'],['period','2026-12'],['currency','USD']]){
  const input=f.elements.namedItem(name);input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));}return !f.querySelector('button').disabled;})()`);
 const submitBudget=()=>evaluate("document.querySelector('.budget-scope button').click()");
@@ -322,6 +385,22 @@ try{
  await evaluate("document.querySelector('.primary').click()");
  for(let i=0;i<80;i++){await paint();if(await evaluate("!document.querySelector('.primary').disabled"))break;}
  check(await evaluate(`fetch('/v1/session/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>v.authenticated===true&&v.viewTag===${JSON.stringify(replacementTag)})`),"retry cannot revoke replacement B");
+ // Local second-site redirect simulates browser cookie behavior only; actual
+ // PostgreSQL/HTTPS harness independently executes the signed callback code.
+ publicFlow=true;loginExpired=true;loginActive=false;
+ await navigateLoaded(url,"!!document.querySelector('.primary')&&!document.querySelector('.primary').disabled");
+ check(await evaluate("document.querySelector('.primary').textContent==='Sign in'&&!document.querySelector('.primary').disabled"),"configured login enabled");
+ await clickNavigate(".primary",fixtureIssuer+"__oidc_fixture","!!document.querySelector('#return-to-customer')");
+ check(providerVisits===1&&publicStarts===1&&!providerHasCustomerCookie,"separate-site IdP document loaded with no customer cookies "+JSON.stringify({providerVisits,publicStarts,providerHasCustomerCookie,page:await evaluate("location.hostname+location.pathname")}));
+ await clickNavigate("#return-to-customer",url+"oidc/callback");
+ check(callbackVisits===1&&callbackLaxOnly&&!loginActive,"cross-site expired callback sees only Lax credential and denies "+JSON.stringify(callbackFacts));
+ loginExpired=false;
+ await navigateLoaded(url,"!!document.querySelector('.primary')&&!document.querySelector('.primary').disabled");
+ await clickNavigate(".primary",fixtureIssuer+"__oidc_fixture","!!document.querySelector('#return-to-customer')");
+ check(providerVisits===2&&publicStarts===2&&!providerHasCustomerCookie,"retry reaches separate-site IdP with no customer cookies");
+ await clickNavigate("#return-to-customer",url,"document.querySelector('.status-strip')?.innerText.includes('Verified session')");
+ check(callbackVisits===2&&callbackLaxOnly&&loginActive&&await evaluate("document.querySelector('.status-strip')?.innerText.includes('Verified session')"),"retry obtains verified Strict session after cross-site return "+JSON.stringify(callbackFacts));
+ check(await evaluate("!document.cookie.includes('__Host-smarton')"),"browser credentials remain HttpOnly");
  check(outside.length===0,"no outside network");
  console.log(JSON.stringify({checks,failed:0,externalRequests:outside.length,screenshots:6}));
 }finally{try{await send("Browser.close")}catch{}chrome.kill();await closed.catch(()=>{});server.close();rmSync(profile,{recursive:true,force:true});rmSync(tlsDir,{recursive:true,force:true});}

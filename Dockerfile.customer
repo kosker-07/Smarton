@@ -7,7 +7,7 @@ WORKDIR /app
 COPY internal/auth/ /app/internal/auth/
 COPY internal/budget/report.py internal/budget/http_adapter.py /app/internal/budget/
 COPY internal/contracts/ /app/internal/contracts/
-COPY internal/connectors/postgres.py internal/connectors/read_broker.py /app/internal/connectors/
+COPY internal/connectors/postgres.py internal/connectors/read_broker.py internal/connectors/ga4_live.py internal/connectors/marketing_reports.py /app/internal/connectors/
 COPY internal/queue/ /app/internal/queue/
 COPY internal/runtime/ /app/internal/runtime/
 COPY web/customer/ /app/web/customer/

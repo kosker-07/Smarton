@@ -37,6 +37,13 @@ _PLAN = (
      "873c1e63d1388d05a14cf01061123935d4ac5b6741e5d94a01b9682730230f17"),
     ("013_budget_read_authority","013_budget_read_authority_up.sql",
      "6b6d2719f1d76b1f4a724673e3dd5edb4b8360078b1a01e0c0f8fde828d6d96b"),
+    ("014_production_provider_authority","014_production_provider_authority_up.sql",
+     "2dd405aff6eceb5a677dee34a4e8b40664e7837a756b12937b4cd91d45ce5ac2"),
+    ("015_ga4_observation","015_ga4_observation_up.sql",
+     "c9757ac79a2df36dd349facd783b858a16ffddb37281909fe42ee104962ba215"),
+    ("016_browser_session_generation","016_browser_session_generation_up.sql",
+     "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),
+
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -85,6 +92,12 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review")))
     if version >= "013":
         expected=tuple(sorted(expected+("budget_report_reader","budget_read_fixture_seed","budget_read_revoker")))
+    if version >= "014":
+        expected=tuple(sorted(expected+("production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")))
+    if version >= "015":
+        expected=tuple(sorted(expected+("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader")))
+    if version >= "016":
+        expected=tuple(sorted(expected+("browser_session_runtime",)))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -150,6 +163,12 @@ def _verify_schema(conn, version):
         required_tables |= {"role_attempt_grant","role_attempt","role_attempt_audit"}
     if version >= "013":
         required_tables |= {"budget_read_grant"}
+    if version >= "014":
+        required_tables |= {"production_provider_approval","production_dispatch","production_usage_receipt"}
+    if version >= "015":
+        required_tables |= {"ga4_live_binding","ga4_live_observation","ga4_live_ok"}
+    if version >= "016":
+        required_tables |= {"browser_session_binding"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -188,6 +207,18 @@ def _verify_schema(conn, version):
     if version >= "013":
         required.update({("budget_read_grant","budget_read_insert"),("budget_read_grant","budget_read_revoke"),
                          ("membership","budget_read_member"),("membership","budget_read_member_lock")})
+    if version >= "014":
+        required.update({("role_attempt_grant","production_grant_insert"),("production_provider_approval","production_approval_insert"),("production_provider_approval","production_approval_revoke")})
+    if version >= "015":
+        for table in ("ga4_live_binding","ga4_live_observation","ga4_live_ok"):
+            required.remove((table,"tenant_boundary"))
+            required.add((table,"ga4_owner_boundary"))
+        required.update({("ga4_live_binding","ga4_approver_insert"),("ga4_live_binding","ga4_approver_read"),
+            ("ga4_live_binding","ga4_approver_revoke"),("ga4_live_binding","ga4_binding_lock"),
+            ("connector_grant","ga4_grant_owner_read"),("connector_grant","ga4_grant_owner_lock"),
+            ("membership","ga4_member_read"),("membership","ga4_member_lock"),
+            ("queue_job","ga4_job_read"),("queue_job","ga4_job_lock"),
+            ("queue_grant","ga4_queue_grant_read"),("queue_grant","ga4_queue_grant_lock")})
     if set(policies)!=required:
         _blocked("policy_drift")
 

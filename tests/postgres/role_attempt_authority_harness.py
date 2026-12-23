@@ -18,6 +18,8 @@ from internal.budget.authority import BudgetAuthority
 from internal.budget.postgres import Request
 from internal.contracts.service import Context,Submission
 from internal.recovery.quarantine import RecoveryQuarantine
+from internal.runtime.worker import QueueWorker,WorkerScope,Tick
+from threading import Event
 
 def h(value):return sha256(value.encode()).hexdigest()
 def main():
@@ -25,7 +27,8 @@ def main():
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review","budget_runtime",
       "budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime","artifact_writer","artifact_evidence_writer",
       "artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor",
-      "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker")})
+      "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -49,17 +52,21 @@ def main():
             conn.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_producer_GM',true)",(t,worker))
             conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES(%s,'Okur',true,statement_timestamp()+interval '1 hour')",(t,))
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority","013_budget_read_authority"])
+        expect("upgrade_only_012",migrate(conn,expected_database=pg.DB)["applied"],["012_role_attempt_authority","013_budget_read_authority","014_production_provider_authority","015_ga4_observation","016_browser_session_generation"])
         expect("ledger_011_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:10],ledger)
     queue=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
     budget=BudgetAuthority(factory("budget_runtime"),factory("budget_receipt_issuer"),factory("budget_reconciler"),expected_database=pg.DB)
     period=date(2026,12,1)
-    def make(name,*,tenant="Lale",cents=1,microusd=None,ttl=50):
+    def make(name,*,tenant="Lale",cents=1,microusd=None,ttl=50,production=False,claimed_key=None):
         ctx=Context(tenant,"Okur",True,True)
-        expect(name+"_submit",queue.submit(ctx,name),Submission.COMMITTED)
-        lease=queue.claim(tenant,"Okur",name,worker,seconds=60)
-        if lease is None:raise AssertionError("lease")
-        key=ExecutionKey(tenant,"Okur",name,worker,lease.generation)
+        if claimed_key is None:
+            expect(name+"_submit",queue.submit(ctx,name),Submission.COMMITTED)
+            lease=queue.claim(tenant,"Okur",name,worker,seconds=60)
+            if lease is None:raise AssertionError("lease")
+            key=ExecutionKey(tenant,"Okur",name,worker,lease.generation)
+        else:
+            key=claimed_key
+            expect(name+"_dispatched_scope",(key.tenant,key.subject,key.job_id,key.worker_actor),(tenant,"Okur",name,worker))
         job=replace(fixture.auth.role_job,tenant=tenant,actor_id=worker,
                     inputs=tuple(replace(x,tenant=tenant) for x in fixture.auth.role_job.inputs))
         reserve="r-"+name
@@ -73,19 +80,19 @@ def main():
         a=replace(fixture.auth,key=key,role_job=job,scope_grant_id="scope-"+name,reservation_id=reserve,
             idempotency_key="idem-"+name,deadline=deadline,lease_until=lease_until,
             grant_expires_at=now+ttl,reservation_expires_at=now+ttl,
-            model="gpt-fixture-only",reserved_microusd=cents*10000 if microusd is None else microusd)
-        vals=dict(tenant_id=tenant,subject="Okur",job_id=name,worker_actor=worker,lease_generation=lease.generation,
+            model="gpt-approved-test" if production else "gpt-fixture-only",reserved_microusd=cents*10000 if microusd is None else microusd)
+        vals=dict(tenant_id=tenant,subject="Okur",job_id=name,worker_actor=worker,lease_generation=key.lease_generation,
             role=a.role,skill=a.skill,version=a.version,skill_sha256=a.skill_sha256,envelope_sha256=a.envelope_sha256,
             manifest_sha256=a.manifest_sha256,role_job_sha256=_digest(job),authority_sha256=_digest(a),policy_version=a.policy_version,
             scope_grant_id=a.scope_grant_id,scope_generation=a.scope_generation,reservation_id=reserve,
             reservation_generation=a.reservation_generation,reserved_microusd=a.reserved_microusd,model=a.model,route=a.route,
             idempotency_key=a.idempotency_key,deadline=deadline,lease_until=lease_until,grant_expires_at=a.grant_expires_at,
             reservation_expires_at=a.reservation_expires_at,max_input_tokens=a.max_input_tokens,max_output_tokens=a.max_output_tokens,
-            fixture_only=True,active=True,kill_switch_clear=True,inputs_reviewed=True)
-        with db("role_attempt_fixture_seed") as conn:
+            fixture_only=not production,active=True,kill_switch_clear=True,inputs_reviewed=True)
+        with db("production_grant_issuer" if production else "role_attempt_fixture_seed") as conn:
             pg.bind(conn,tenant)
             conn.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(["%s"]*len(_COLUMNS))+")",tuple(vals[c] for c in _COLUMNS))
-        repo=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=pg.DB,fixture_mode=True)
+        repo=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=pg.DB,fixture_mode=not production,production_mode=production)
         return repo,a,request,vals
     def audit_setup(repo,a,request_hash):
         expect(a.key.job_id+"_skill_audit",repo.audit(AuditEvent("SKILL_LOAD","ALLOW",None,manifest_sha256=a.manifest_sha256,skill_sha256=a.skill_sha256)),True)
@@ -249,6 +256,149 @@ def main():
     with pg.admin_connect(pg.DB) as conn:
         expect("no_raw_output_storage",conn.execute("""SELECT count(*) FROM information_schema.columns WHERE table_schema='snapshot_v1'
               AND table_name='role_attempt' AND (column_name LIKE '%bytes%' OR column_name LIKE '%content%' OR data_type='bytea')""").fetchone()[0],0)
+    # Production-shaped authority is explicit and independently approved.
+    # The real HTTPS adapter is injected with a synthetic transport callback;
+    # no network, actual credentials or charge is exercised.
+    from internal.skills.openai_transport import OpenAIResponsesTransport,_payload
+    from internal.skills.production_receipt import ProductionUsageReviewer
+    production,ap,preq,pvals=make("production",production=True)
+    expect("production_no_approval_denied",production.current(ap.key),None)
+    def approved_evidence(key,artifact_id):
+        ref=next(item for item in ap.role_job.inputs if item.id==artifact_id)
+        return ApprovedEvidence(key.tenant,ref.id,ref.digest,ref.kind.encode(),True,"openai",ap.scope_grant_id)
+    # Isolated approval preparation uses reviewed exact inputs and schema only.
+    preview=fixture.build(audit=lambda _:True,evidence=approved_evidence,model_routes={"gpt-primary":frozenset({"gpt-approved-test"})})
+    _,request=preview._prepare(ap.key,ap)
+    payload=h(_payload(request).decode("ascii"))
+    with db("production_provider_approver") as conn:
+        pg.bind(conn,ap.key.tenant)
+        conn.execute("""INSERT INTO snapshot_v1.production_provider_approval
+          (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '45 seconds')""",
+          (ap.key.tenant,ap.key.subject,ap.key.job_id,ap.key.lease_generation,_digest(ap),ap.model,request.request_sha256,payload,h("approved-config"),"ref-fixture-credential"))
+    # Actual DB denies impossible pre-send quote and excessive approved input
+    # even though a canonical hold and independent approval row exist.
+    for name,approved_tokens,cap in (("overquote",1000,1),("oversized-input",1001,10000)):
+        bad,ab,_,_=make(name,production=True)
+        with db("production_provider_approver") as conn:
+            pg.bind(conn,ab.key.tenant)
+            conn.execute("""INSERT INTO snapshot_v1.production_provider_approval
+              (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,
+               approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
+              VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000000,1000000,%s,clock_timestamp()+interval '45 seconds')""",
+              (ab.key.tenant,ab.key.subject,ab.key.job_id,ab.key.lease_generation,_digest(ab),ab.model,h(name+"request"),h(name+"body"),h("approved-config"),"ref-fixture-credential",approved_tokens,cap))
+        expect(name+"_database_current_denied",bad.current(ab.key),None)
+        expect(name+"_no_attempt",attempt_row(ab),None)
+    expect("production_approved_current",production.current(ap.key),ap)
+    expect("production_no_presend_permit",production.consume_dispatch(request,payload),None)
+    with pg.admin_connect(pg.DB) as conn:
+        expiry_value,expiry_epoch=conn.execute("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '25 seconds' WHERE tenant_id='Lale' AND subject='Okur' RETURNING expires_at,floor(extract(epoch FROM expires_at))::bigint").fetchone()
+    wrong_hash=h("wrong-production-request")
+    audit_setup(production,ap,wrong_hash)
+    expect("production_wrong_request_claim_denied",production.claim(AttemptBinding(ap,wrong_hash)),None)
+    calls=[]
+    def fake_openai_once(body,credential,timeout):
+        calls.append(h(body.decode("ascii")))
+        return json.dumps({"id":"resp_fixture_prod","status":"completed","model":ap.model,
+          "output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":fixture.transport_reply.raw_reply.decode()}]}],
+          "usage":{"input_tokens":10,"output_tokens":5}}).encode()
+    review=ProductionUsageReviewer(factory("production_usage_reviewer"),ap.key,lambda evidence:Usage(evidence.input_tokens,evidence.output_tokens,12),expected_database=pg.DB)
+    def exact_permit(req,digest):
+        expect("production_wrong_payload_denied",production.consume_dispatch(req,h("wrong-payload")),None)
+        permit=production.consume_dispatch(req,digest)
+        expect("production_permit_includes_queue_expiry",permit.deadline,expiry_epoch)
+        # Simulate a queue grant expiring during a credential-resolution delay
+        # in isolated fixture; recheck must refuse the existing durable permit.
+        with pg.admin_connect(pg.DB) as conn:
+            conn.execute("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id='Lale' AND subject='Okur'")
+        expect("production_expired_queue_grant_reverify_denied",production.reverify_dispatch(req,digest),None)
+        # Restore only the historical fixture grant to exercise positive path.
+        with pg.admin_connect(pg.DB) as conn:
+            conn.execute("UPDATE snapshot_v1.queue_grant SET expires_at=%s WHERE tenant_id='Lale' AND subject='Okur'",(expiry_value,))
+        return permit
+    excess_review=ProductionUsageReviewer(factory("production_usage_reviewer"),ap.key,
+       lambda evidence:Usage(evidence.input_tokens,evidence.output_tokens,2001),expected_database=pg.DB)
+    cap_review=ProductionUsageReviewer(factory("production_usage_reviewer"),ap.key,
+       lambda evidence:Usage(evidence.input_tokens,evidence.output_tokens,10001),expected_database=pg.DB)
+    def verify_exact(evidence):
+        expect("actual_over_quote_receipt_denied",excess_review(evidence),None)
+        expect("actual_over_owner_cap_receipt_denied",cap_review(evidence),None)
+        return review(evidence)
+    transport=OpenAIResponsesTransport(consume_permit=exact_permit,reverify_permit=production.reverify_dispatch,token_count=lambda *_:100,resolve_credential=lambda *_:"synthetic-credential-never-sent",
+       verify_usage=verify_exact,allowed_models=frozenset({ap.model}),enabled=True,send_once=fake_openai_once)
+    coord=fixture.build(current=production.current,claim=production.claim,finish=production.finish,audit=production.audit,
+       evidence=approved_evidence,transport=transport,clock=time.time,model_routes={"gpt-primary":frozenset({ap.model})})
+    prod_result=coord.execute(ap.key)
+    expect("production_mock_provider_success_review_pending",prod_result.state,State.REVIEW_PENDING)
+    expect("production_exact_body_one_send",calls,[payload])
+    expect("production_verified_usage_persisted",attempt_row(ap),("REVIEW_PENDING",prod_result.output_sha256,10,5,12))
+    expect("production_permit_single_use",production.consume_dispatch(request,payload),None)
+    expect("production_no_auto_retry",coord.execute(ap.key).state,State.DENIED)
+    expect("production_no_second_transport",len(calls),1)
+    expect("production_receipt_does_not_settle",hold_state(ap),"HELD")
+    with pg.admin_connect(pg.DB) as conn:
+        conn.execute("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '1 hour' WHERE tenant_id='Lale' AND subject='Okur'")
+    # Separate production-shaped attempt: exact permit consumed, normalized
+    # completion proposed but independent usage receipt deliberately absent.
+    absent,amiss,_,_=make("production-missing-receipt",production=True)
+    def missing_evidence(key,artifact_id):
+        ref=next(item for item in amiss.role_job.inputs if item.id==artifact_id)
+        return ApprovedEvidence(key.tenant,ref.id,ref.digest,ref.kind.encode(),True,"openai",amiss.scope_grant_id)
+    preview2=fixture.build(audit=lambda _:True,evidence=missing_evidence,model_routes={"gpt-primary":frozenset({amiss.model})})
+    _,request2=preview2._prepare(amiss.key,amiss)
+    payload2=h(_payload(request2).decode("ascii"))
+    with db("production_provider_approver") as conn:
+        pg.bind(conn,amiss.key.tenant)
+        conn.execute("""INSERT INTO snapshot_v1.production_provider_approval
+          (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '45 seconds')""",
+          (amiss.key.tenant,amiss.key.subject,amiss.key.job_id,amiss.key.lease_generation,_digest(amiss),amiss.model,request2.request_sha256,payload2,h("approved-config"),"ref-fixture-credential"))
+    cmiss,bmiss=claim_send(absent,amiss,request2.request_sha256)
+    expect("production_missing_receipt_permit_consumed",absent.consume_dispatch(request2,payload2) is not None,True)
+    out=b'{"fixture":"missing-receipt"}';out_sha=sha256(out).hexdigest()
+    expect("production_missing_receipt_precommit",absent.audit(AuditEvent("PRECOMMIT","REVIEW_PENDING",request2.request_sha256,out_sha)),True)
+    expect("production_missing_receipt_finish_unknown",absent.finish(cmiss,bmiss,Completion(State.REVIEW_PENDING,
+       request2.request_sha256,out_sha,out,h("missing-raw"),Usage(10,5,12))),State.UNKNOWN_EXTERNAL)
+    expect("production_missing_receipt_no_output",attempt_row(amiss)[:2],("UNKNOWN_EXTERNAL",None))
+    expect("production_missing_receipt_unknown_hold",hold_state(amiss),"UNKNOWN_EXTERNAL")
+    # Actual worker process loop on a dedicated scope. Only the disposable
+    # fixture can mint 012 synthetic grants; never in production launch.
+    worker_name="runtime-worker-fixture"
+    expect("worker_job_queued",queue.submit(Context("Çam","Okur",True,True),worker_name),Submission.COMMITTED)
+    worker_calls=[];worker_authorities=[]
+    def factory_for_claim(key):
+        repo,authority,_,_=make(worker_name,tenant="Çam",claimed_key=key)
+        worker_authorities.append(authority)
+        def approved_evidence(k,artifact_id):
+            ref=next(x for x in authority.role_job.inputs if x.id==artifact_id)
+            return ApprovedEvidence(k.tenant,ref.id,ref.digest,ref.kind.encode(),True,"openai",authority.scope_grant_id)
+        def deterministic_transport(request):
+            worker_calls.append(request.request_sha256)
+            return fixture.transport_reply
+        return fixture.build(current=repo.current,claim=repo.claim,finish=repo.finish,audit=repo.audit,
+            evidence=approved_evidence,transport=deterministic_transport,clock=time.time,
+            model_routes={"gpt-primary":frozenset({"gpt-fixture-only"})})
+    scope=WorkerScope("Çam","Okur",worker)
+    disabled_worker=QueueWorker(queue,scope,ready=lambda:False,coordinator_for=factory_for_claim,receipt_confirmed=lambda *_:False)
+    expect("worker_prerequisite_hold",disabled_worker.run(Event()),Tick.HOLD)
+    def queue_state():
+        with pg.admin_connect(pg.DB) as conn:
+            return conn.execute("""SELECT state,generation,draft_sha256 FROM snapshot_v1.queue_job
+                WHERE tenant_id='Çam' AND subject='Okur' AND request_key=%s""",(worker_name,)).fetchone()
+    expect("worker_hold_no_claim",queue_state(),("PLANNED",0,None))
+    actual_worker=QueueWorker(queue,scope,ready=lambda:True,coordinator_for=factory_for_claim,receipt_confirmed=lambda *_:False)
+    expect("worker_real_attempt_without_content_not_promoted",actual_worker.run(Event()),Tick.NOT_PROMOTED)
+    expect("worker_exactly_one_transport",len(worker_calls),1)
+    expect("worker_persisted_attempt",attempt_row(worker_authorities[0])[0],"REVIEW_PENDING")
+    expect("worker_digest_only_no_queue_promotion",queue_state(),("RUNNING",1,None))
+    # No real provider or completion receipt exists; expire only this
+    # isolated fixture lease and prove conservative reconciliation.
+    with pg.admin_connect(pg.DB) as conn:
+        conn.execute("""UPDATE snapshot_v1.queue_job SET lease_until=statement_timestamp()-interval '1 second'
+          WHERE tenant_id='Çam' AND subject='Okur' AND request_key=%s""",(worker_name,))
+    expect("worker_sweep_does_not_retry",actual_worker.tick(),Tick.IDLE)
+    expect("worker_unknown_terminal",queue_state(),("UNKNOWN_EXTERNAL",1,None))
+    expect("worker_no_second_transport",len(worker_calls),1)
     quarantine,aq,_,_=make("recovery")
     qh=h("recovery-request");cq,bq=claim_send(quarantine,aq,qh)
     op=RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB)
