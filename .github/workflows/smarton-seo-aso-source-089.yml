@@ -39,7 +39,7 @@ jobs:
           docker restart cr18-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
-          export PYTHONDONTWRITEBYTECODE=1 SMARTON_SEO_ASO_DISPOSABLE_ONLY=yes SMARTON_SEO_ASO_RACE_ONLY=yes SMARTON_SEO_ASO_GRANT_BINDING_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" SMARTON_SEO_ASO_TEST_CA="$RUNNER_TEMP/cr18.pem"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_SEO_ASO_DISPOSABLE_ONLY=yes SMARTON_SEO_ASO_RACE_ONLY=yes SMARTON_SEO_ASO_GRANT_BINDING_ONLY=yes SMARTON_SEO_ASO_GRANT_RACE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" SMARTON_SEO_ASO_TEST_CA="$RUNNER_TEMP/cr18.pem"
           PYTHONPATH=. "$RUNNER_TEMP/cr18venv/bin/python" -B tests/media/seo_aso_disposable_review_089.py | tee "$RUNNER_TEMP/cr18.jsonl"
           python3 - "$RUNNER_TEMP/cr18.jsonl" <<'PY'
           import json, sys
@@ -50,6 +50,7 @@ jobs:
           assert {"race_source_revoke_intended_blocker","race_revoke_no_stale_pin","race_source_expiry_intended_blocker","race_expiry_no_stale_pin","race_member_deactivate_intended_blocker","race_member_no_stale_pin","race_recovery_quarantine_intended_blocker","race_recovery_no_digest","race_final_quarantined","race_ledger_unchanged","race_no_provider_dispatch"} <= set(result["checks"])
           assert {"reactivated_member_old_digest_denied","reactivated_member_old_pin_denied","reactivated_member_old_append_denied","reactivated_member_old_revision_reapproval_denied","epoch_noop_preserves_pin","epoch_other_subject_preserves_pin","epoch_rollback_preserves_pin","new_epoch_source_digest_distinct","new_epoch_pin_current"} <= set(result["checks"])
           assert {"binding_exact_A07","binding_current_A07","binding_exact_A08","binding_current_A08","binding_worker_reactivation_no_replay","binding_source_revoked_no_replay","binding_grant_after_revoke_denied","binding_exact_three_rows","binding_no_role_attempt","binding_canonical_ledger_unchanged"} <= set(result["checks"])
+          assert result["passed"]>1620 and {"binding_exact_three_rows","binding_exact_five_rows","binding_race_bind_worker_intended_blocker","binding_race_bind_worker_actual_denial","binding_race_bind_grant_intended_blocker","binding_race_bind_grant_actual_denial","binding_race_current_worker_intended_blocker","binding_race_current_worker_actual_denial","binding_race_current_worker_reactivation_denied","binding_race_current_grant_intended_blocker","binding_race_current_grant_actual_denial"} <= set(result["checks"])
           PY
       - name: Remove only this disposable cluster
         if: always()

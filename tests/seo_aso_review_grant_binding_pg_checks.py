@@ -2,7 +2,7 @@
 No claim, production activation, provider interaction, or external spend.
 Run after 088 baseline and before terminal quarantine.
 """
-import hashlib,json,os
+import hashlib,json,os,time,threading
 from pathlib import Path
 from psycopg import errors
 from datetime import datetime,timezone,timedelta
@@ -10,7 +10,7 @@ ROLES=('seo_aso_source_approver','seo_aso_source_importer','seo_aso_review_reade
 h=lambda x:hashlib.sha256(x if isinstance(x,bytes) else x.encode()).hexdigest()
 def run_review_grant_binding_checks(admin,tls,expect,*,ca,ledger):
     db='smarton_seo_aso_review_fixture'; ca=Path(ca).resolve()
-    if os.environ.get('SMARTON_SEO_ASO_DISPOSABLE_ONLY')!='yes' or os.environ.get('SMARTON_SEO_ASO_GRANT_BINDING_ONLY')!='yes' or not ca.is_file() or os.environ.get('SMARTON_SEO_ASO_TEST_CA')!=str(ca): raise ValueError('fixture only')
+    if os.environ.get('SMARTON_SEO_ASO_DISPOSABLE_ONLY')!='yes' or os.environ.get('SMARTON_SEO_ASO_GRANT_BINDING_ONLY')!='yes' or os.environ.get('SMARTON_SEO_ASO_GRANT_RACE_ONLY')!='yes' or not ca.is_file() or os.environ.get('SMARTON_SEO_ASO_TEST_CA')!=str(ca): raise ValueError('fixture only')
     def guard(c,u):
         if (c.info.host,c.info.port,c.info.dbname,c.info.user,c.autocommit)!=('127.0.0.1',55432,db,u,False):raise ValueError('wrong fixture')
         if c.execute("SELECT current_database(),session_user,current_user,current_setting('server_version_num')::int/10000").fetchone()!=(db,u,u,16):raise ValueError('wrong server')
@@ -85,9 +85,79 @@ def run_review_grant_binding_checks(admin,tls,expect,*,ca,ledger):
     for suffix,wrong,missing in [('missing',None,True),('policy',{'policy_version':'role-artifact-v2'},False),('skill',{'skill_sha256':h('wrong')},False),('job',{'role_job_sha256':h('other')},False),('scope',{'scope_generation':2},False),('inactive',{'active':False,'kill_switch_clear':False},False)]:
         a=seed('A07',suffix,wrong,missing)
         expect('binding_deny_'+suffix,call(ROLES[2],'bind_review_grant',a),None)
+    # Separate transactions use current, actual PostgreSQL row locks. A
+    # revocation transaction must be the observed blocking PID; neither a
+    # sleep nor a timeout/error qualifies as a denial or evidence.
+    def concurrent_denial(role,phase,revocation):
+        label='binding_race_'+phase+'_'+revocation
+        a=seed(role,'race-'+phase+'-'+revocation); t,s,r,rev,j,w,g=a
+        req=None
+        if phase=='current':
+            req=call(ROLES[2],'bind_review_grant',a)
+            expect(label+'_prebound',isinstance(req,str) and len(req)==64,True)
+            expect(label+'_before',call(ROLES[2],'review_grant_current',(*a,req)),True)
+        name='review_grant_current' if phase=='current' else 'bind_review_grant'
+        args=(*a,req) if phase=='current' else a
+        result=[]; waiter_pid=[]; ready=threading.Event(); done=threading.Event(); th=None
+        def waiter():
+            try:
+                with tls(ROLES[2]) as c:
+                    guard(c,ROLES[2])
+                    c.execute("SET LOCAL lock_timeout='10s'")
+                    c.execute("SET LOCAL statement_timeout='12s'")
+                    for k,v in (('smarton.tenant',t),('smarton.seo_aso_subject',s)):c.execute('SELECT set_config(%s,%s,true)',(k,v))
+                    waiter_pid.append(c.execute('SELECT pg_backend_pid()').fetchone()[0]);ready.set()
+                    row=c.execute('SELECT snapshot_v1.seo_aso_'+name+'('+','.join(['%s']*len(args))+')',args).fetchone()
+                    restored=c.execute("SELECT current_setting('smarton.seo_aso_subject',true)").fetchone()[0]
+                    result.append(('row',row,restored))
+            except Exception as e:result.append(('error',type(e).__name__,getattr(e,'sqlstate',None)))
+            finally:ready.set();done.set()
+        try:
+            with admin() as holder:
+                guard(holder,'smarton_ci')
+                holder_pid=holder.execute('SELECT pg_backend_pid()').fetchone()[0]
+                if revocation=='worker':
+                    expect(label+'_holder',holder.execute("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s RETURNING active",(t,w)).fetchone(),(False,))
+                else:
+                    expect(label+'_holder',holder.execute("UPDATE snapshot_v1.role_attempt_grant SET active=false,kill_switch_clear=false WHERE tenant_id=%s AND subject=%s AND job_id=%s AND lease_generation=%s RETURNING active,kill_switch_clear",(t,s,j,g)).fetchone(),(False,False))
+                th=threading.Thread(target=waiter,daemon=True);th.start()
+                if not ready.wait(3) or not waiter_pid:raise AssertionError(label+'_waiter_connection')
+                observed=False;deadline=time.monotonic()+3
+                with admin() as monitor:
+                    guard(monitor,'smarton_ci')
+                    while time.monotonic()<deadline and not done.is_set():
+                        monitor.execute('SELECT pg_stat_clear_snapshot()')
+                        state=monitor.execute('SELECT wait_event_type,pg_blocking_pids(pid) FROM pg_stat_activity WHERE pid=%s',(waiter_pid[0],)).fetchone()
+                        if state is not None and state[0]=='Lock' and holder_pid in state[1]:observed=True;break
+                        time.sleep(.02)
+                    expect(label+'_intended_blocker',observed,True)
+                    expect(label+'_blocked_until_commit',done.is_set(),False)
+            if not done.wait(13):raise AssertionError(label+'_waiter_timeout')
+            expect(label+'_actual_denial',result,[('row',(False if phase=='current' else None,),s)])
+        finally:
+            if th is not None:th.join(13)
+        with admin() as c:
+            guard(c,'smarton_ci')
+            expect(label+'_binding_rows',c.execute("SELECT count(*) FROM snapshot_v1.seo_aso_review_grant_binding WHERE tenant_id=%s AND subject=%s AND job_id=%s AND lease_generation=%s",(t,s,j,g)).fetchone()[0],1 if phase=='current' else 0)
+            expect(label+'_attempt_rows',c.execute("SELECT count(*) FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(t,s,j)).fetchone()[0],0)
+            expect(label+'_dispatch_rows',c.execute("SELECT count(*) FROM snapshot_v1.production_dispatch WHERE tenant_id=%s AND subject=%s AND job_id=%s",(t,s,j)).fetchone()[0],0)
+            if revocation=='worker':
+                c.execute("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s",(t,w))
+        if phase=='current' and revocation=='worker':
+            expect(label+'_reactivation_denied',call(ROLES[2],'review_grant_current',(*a,req)),False)
+        elif phase=='bind' and revocation=='grant':
+            expect(label+'_fresh_binding_still_denied',call(ROLES[2],'bind_review_grant',a),None)
     with admin() as c:
         guard(c,'smarton_ci')
         expect('binding_exact_three_rows',c.execute('SELECT count(*) FROM snapshot_v1.seo_aso_review_grant_binding').fetchone()[0],3)
+    # Both sorted membership orders tested (A07 viewer<worker; A08 actor<viewer).
+    concurrent_denial('A07','bind','worker')
+    concurrent_denial('A08','bind','grant')
+    concurrent_denial('A08','current','worker')
+    concurrent_denial('A07','current','grant')
+    with admin() as c:
+        guard(c,'smarton_ci')
+        expect('binding_exact_five_rows',c.execute('SELECT count(*) FROM snapshot_v1.seo_aso_review_grant_binding').fetchone()[0],5)
         expect('binding_no_role_attempt',c.execute("SELECT count(*) FROM snapshot_v1.role_attempt WHERE tenant_id LIKE 'seo-aso-binding-%'").fetchone()[0],0)
         expect('binding_canonical_ledger_unchanged',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),ledger)
         for role in ROLES:
