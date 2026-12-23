@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -m 0700 "$RUNNER_TEMP/role057-mounts"
-          export PYTHONDONTWRITEBYTECODE=1 SMARTON_045_DISPOSABLE_ONLY=yes SMARTON_057_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE057_CA="$RUNNER_TEMP/role057.pem" ROLE052_TEST_CA="$RUNNER_TEMP/role057.pem" ROLE057_MOUNTS="$RUNNER_TEMP/role057-mounts"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_045_DISPOSABLE_ONLY=yes SMARTON_057_DISPOSABLE_ONLY=yes SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE057_CA="$RUNNER_TEMP/role057.pem" ROLE052_TEST_CA="$RUNNER_TEMP/role057.pem" ROLE057_MOUNTS="$RUNNER_TEMP/role057-mounts"
           "$RUNNER_TEMP/role057/bin/python" -B tests/postgres/full_chain_057_harness.py | tee "$RUNNER_TEMP/role057.jsonl"
           python - "$RUNNER_TEMP/role057.jsonl" <<'PY'
           import json,sys
