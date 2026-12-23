@@ -1,5 +1,8 @@
 # SMARTon AI Growth Engine — V1.6
 
+## Deployment isolation override — 24 December 2026, 02:02 TRT
+Actual SMARTon product deployment must use its separately billed Railway workspace, private dedicated PostgreSQL and distinct runtime/service identities. BED4BOOK resources, deployments, data, network, runners and budget must remain unaffected. The customer-facing HTTPS app must pass real login/MFA, tenant isolation, database persistence and authorized real integration acceptance before declaring READY; a fail-closed shell or a previous demo is never a replacement product. Preserve USD 100 adjustable combined server+GPT cap, no automatic provider spend, advertising actions or publication. Explicit owner-only enrollment and credential storage are permitted only through reviewed secure pathways.
+
 ## Customer connection register — 24 December 2026, 01:31 TRT (current, supersedes older connection descriptions)
 
 Owner authorized acceptance of the existing platform invitations and verification only, with no advertising spend or publication. The dedicated marketing mailbox is now actually accessible and the four supplied invitations were inspected. No mailbox password, activation code, invitation URL, private account/project identifier, token, key, customer data or other private source is stored here.

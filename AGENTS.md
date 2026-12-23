@@ -1,5 +1,8 @@
 # SMARTon — mandatory agent entrypoint
 
+## Owner deployment override — 24 December 2026, 02:02 TRT
+Use a separately billed SMARTon-only Railway workspace and isolated private PostgreSQL, never affect BED4BOOK or any shared services, limits, runners, DNS or credentials. The owner expressly approved separate Railway and reasonable cost while retaining USD 100 adjustable server+GPT ceiling; no advertisement spend/publishing, provider authorization still required. Replace the old demo only after the actual gated application works; the present fail-closed screen is not a ready product. Prioritize real database, real authenticated owner/customer panel and independent acceptance; customer GA4/GPT/Higgsfield remain separate external dependencies. Do not restart the superseded Hostinger SMARTon route.
+
 ## Owner access instruction — 24 December 2026, 01:31 TRT
 Add verified available customer information to the project and independently verify each integration. Use current [customer connection register](docs/SPECIFICATION.md) and [checkpoint](docs/CHECKPOINT.md). Marketing mailbox and Firebase interactive access are verified only; never conflate this with GA4 Data API, real customer app login, customer provider credential, or live connector READY. Monitor customer email and update exact redacted evidence upon grants. Confirm least-privilege service identity and real data; no browser session reuse, secrets or customer-specific identifiers in repository. No spending/publishing, no unauthorized terms/security changes. 
 
