@@ -15,7 +15,7 @@ ROOT=Path('/run/secrets')
 PLAN='smarton-process-authorization'
 CA='smarton-db-ca.pem'
 REVIEW_MANIFEST_SHA='c5b8990010fed72fc312522bf03e315a20c01ce762f2e18580d391466b486ce1'
-COMMON_WORKER=('queue_runtime','queue_reviewer','role_attempt_runtime','production_usage_reviewer')
+COMMON_WORKER=('queue_runtime','role_attempt_runtime','production_usage_reviewer')
 PROCESS_ROLES={
     'A01_WORKER':COMMON_WORKER+('a01_plan_reader','a01_source_reader','a01_promotion_writer'),
     'A02_WORKER':COMMON_WORKER+('a02_plan_reader','a02_source_reader','a01_derived_reader','a02_promotion_writer'),
@@ -25,10 +25,10 @@ PROCESS_ROLES={
     'A02_PLANNER':('a02_plan_reader','a02_source_reader','a01_derived_reader','a02_hold_writer'),
     'A14_PLANNER':('a14_plan_reader','a14_worker_reader','a14_hold_writer'),
     'GM_PLANNER':('gm_input_reader','gm_hold_writer'),
-    'A01_EVIDENCE_REVIEW':('a01_review_source_reader','artifact_evidence_writer'),
-    'A02_A14_EVIDENCE_REVIEW':('a02a14_review_reader','artifact_evidence_writer'),
-    'A01_INDEPENDENT_REVIEW':('a01_review_source_reader','artifact_reviewer'),
-    'A02_A14_INDEPENDENT_REVIEW':('a02a14_review_reader','artifact_reviewer'),
+    'A01_EVIDENCE_REVIEW':('a01_review_source_reader','artifact_evidence_writer','artifact_reader'),
+    'A02_A14_EVIDENCE_REVIEW':('a02a14_review_reader','artifact_evidence_writer','artifact_reader'),
+    'A01_INDEPENDENT_REVIEW':('a01_review_source_reader','artifact_reviewer','artifact_reader','queue_reviewer'),
+    'A02_A14_INDEPENDENT_REVIEW':('a02a14_review_reader','artifact_reviewer','artifact_reader','queue_reviewer'),
     'GM_INDEPENDENT_REVIEW':('gm_final_review_writer',), # 051 separate, blocked below
 }
 _HEX=re.compile('[a-f0-9]{64}',re.ASCII)
