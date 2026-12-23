@@ -19,7 +19,7 @@ from internal.runtime.customer import CustomerRuntime,ConnectionFactories
 from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
 from internal.queue.postgres import PostgresQueue
-from internal.db.migration_authority import migrate
+from internal.db.migration_authority import migrate,_PLAN
 
 
 class Quiet(WSGIRequestHandler):
@@ -47,7 +47,7 @@ def main():
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:
         versions=migrate(db,expected_database=pg.DB)["applied"]
-    require("canonical_018",versions[-1]=="018_tenant_onboarding")
+    require("canonical_018",versions==[v for v,_,_ in _PLAN] and versions[-1]=="018_tenant_onboarding")
     pg.seed()
     tenants=("Lale","Çam")
     totals={"Lale":12,"Çam":37}

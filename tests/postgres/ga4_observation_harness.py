@@ -32,15 +32,17 @@ def main():
     def expect(name,a,b):
         if a!=b:raise AssertionError(name)
         checks.append(name)
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:13]), db("snapshot_owner") as conn:
+    with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0][:3]<="014")), db("snapshot_owner") as conn:
         expect("canonical_014",len(migrate(conn,expected_database=pg.DB)["applied"]),13)
         prior_ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+    initial_014_ledger=prior_ledger
     pg.seed()
     for version in ("015_ga4_observation","016_browser_session_generation","017_customer_api_vault","018_tenant_onboarding"):
         with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)), db("snapshot_owner") as conn:
             expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
             ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
             expect("previous_ledger_preserved_"+version[:3],ledger[:-1],prior_ledger)
+            expect("canonical_014_ledger_preserved_"+version[:3],ledger[:len(initial_014_ledger)],initial_014_ledger)
             prior_ledger=ledger
     with db("snapshot_owner") as conn:
         expect("canonical_018_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
