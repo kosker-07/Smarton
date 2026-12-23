@@ -121,6 +121,11 @@ const copy = {
 
     "app.name":"SMARTon", "app.customer":"Customer panel", "language.label":"Language",
     "panel.skip":"Skip to content", "panel.navigation":"Customer navigation", "panel.service":"Service",
+    "source.title":"Source observation status", "source.scope":"Read-only recorded observations, not a live connection check.",
+    "source.refresh":"Check source status", "source.observed":"Current observation", "source.unverified":"Not verified",
+    "source.observed_at":"Observed (UTC):", "source.shared":"GA4 and Firebase refer to the same approved app-stream evidence, not separate connections.",
+    "source.no_authority":"No provider request, publication or spending authority. Unverified means no current approved observation is available.",
+    "source.ga4":"Google Analytics 4", "source.firebase":"Firebase Analytics", "source.google_play":"Google Play Console", "source.app_store":"App Store Connect", "source.apple_ads":"Apple Ads", "source.meta":"Meta / Instagram",
     "panel.readiness":"Operational readiness", "panel.connected_account":"Verified account", "panel.connection_notice":"Only verified data and permissions are displayed.",
     "panel.section_unavailable":"This section is not connected to a verified service.",
     "panel.section_unavailable_hint":"No metrics, active agents or campaigns are inferred from missing data.",
@@ -323,6 +328,11 @@ const copy = {
 
     "app.name":"SMARTon", "app.customer":"Müşteri paneli", "language.label":"Dil",
     "panel.skip":"İçeriğe geç", "panel.navigation":"Müşteri menüsü", "panel.service":"Servis",
+    "source.title":"Kaynak gözlem durumu", "source.scope":"Salt okunur, kayıtlı gözlemler; canlı bağlantı kontrolü değildir.",
+    "source.refresh":"Kaynak durumunu kontrol et", "source.observed":"Güncel gözlem", "source.unverified":"Doğrulanmadı",
+    "source.observed_at":"Gözlem (UTC):", "source.shared":"GA4 ve Firebase aynı onaylı uygulama akışının kanıtını gösterir; iki ayrı bağlantı değildir.",
+    "source.no_authority":"Sağlayıcı isteği, yayın veya harcama yetkisi yok. Doğrulanmadı: güncel onaylı gözlem bulunamadı.",
+    "source.ga4":"Google Analytics 4", "source.firebase":"Firebase Analytics", "source.google_play":"Google Play Console", "source.app_store":"App Store Connect", "source.apple_ads":"Apple Ads", "source.meta":"Meta / Instagram",
     "panel.readiness":"Operasyon durumu", "panel.connected_account":"Doğrulanmış hesap", "panel.connection_notice":"Yalnızca doğrulanmış veriler ve yetkiler gösterilir.",
     "panel.section_unavailable":"Bu bölüm doğrulanmış bir servise bağlı değil.",
     "panel.section_unavailable_hint":"Eksik verilerden ölçüm, aktif ajan veya kampanya sonucu üretilmez.",

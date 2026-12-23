@@ -1,3 +1,4 @@
+import {SOURCE_STATUS_KEYS,projectSourceStatus} from "./api.mjs";
 import {renderStrategy,recoveryHold,reserveAdmission,clearAdmissionHold,admissionOutcome} from "./strategy.mjs";
 import {renderGMFinalStatus,gmFinalStatusProjection} from "./gm-final-status.mjs";
 import {renderGMReadiness,gmReadinessProjection} from "./gm-readiness.mjs";
@@ -52,6 +53,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  let strategyStorage=null;try{strategyStorage=sessionStorage}catch{}
  let strategyState=recoveryHold(strategyStorage),strategyBinding=null,strategyRevision=0,strategyRender=null;
  let gm=null,gmLoading=false,gmRevision=0,gmRender=null;
+ let sourceStatus=null,sourceLoading=false,sourceRevision=0,sourceRender=null;
  let finalGM=null,finalGMLoading=false,finalGMRevision=0,finalGMRender=null;
  let a13=null,a13Loading=false,a13Revision=0,a13Render=null;
  let ga4=null,ga4Loading=false,ga4Revision=0,ga4Render=null;
@@ -72,7 +74,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const method=account||logoutPending?"signOut":"signIn";
    if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function"||(method==="signIn"&&session?.mode==="cookie"&&session.canSignIn!==true))return;
    authBusy=true;generation++;loading=false;
-   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearStrategy(false);activeBinding=null;}
+   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();clearStrategy(false);activeBinding=null;}
    render();
    // Login/logout is initiated only by the customer. A trusted provider must
    // confirm signout (or signal signedOut) before we read account state again.
@@ -85,6 +87,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  controls.append(lang,refreshButton,authButton);header.append(brand,controls);
  const layout=el("div","layout"),sidebar=el("nav","glass sidebar"),nav=el("div","nav-list"),navButtons={};
  for(const name of VIEWS){const b=el("button","nav-button");b.type="button";const title=el("span");b.append(icon(name),title);b.addEventListener("click",()=>{
+   if(view==="connections"&&name!==view)clearSources();
    if(view==="profiles"&&name!==view)clearProfile();
    if(view==="reports"&&name!==view)clearGA4();
    if(view==="strategy"&&name!==view){clearA13();clearGM();}
@@ -157,6 +160,40 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    if(!current())return;
    strategyState=after===true?admissionOutcome(reply):"UNKNOWN";
    strategyRender?.update({state:strategyState,enabled:strategyEnabled()});
+ }
+ function sourceEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.sourceStatus==="function";}
+ function clearSources(){sourceRevision++;sourceStatus=null;sourceLoading=false;sourceRender?.();}
+ async function readSources(){
+   if(disposed||!sourceEnabled()||sourceLoading||view!=="connections")return;
+   const binding=activeBinding,ticket=generation,revision=++sourceRevision;
+   const current=()=>!disposed&&view==="connections"&&ticket===generation&&revision===sourceRevision&&activeBinding===binding&&sourceEnabled();
+   sourceStatus=null;sourceLoading=true;sourceRender?.();
+   const before=await bounded(()=>session.verifyViewTag(binding));let reply=null;
+   if(current()&&before===true)reply=await bounded(()=>client.sourceStatus(binding));
+   const after=current()?await bounded(()=>session.verifyViewTag(binding)):false;
+   if(!current())return;
+   sourceStatus=before===true&&after===true&&reply?.state==="AVAILABLE"?projectSourceStatus(reply.sourceStatus):null;
+   sourceLoading=false;sourceRender?.();
+ }
+ function renderSources(){
+   const section=el("section","queue-block"),head=el("div","queue-heading"),summary=el("div");
+   summary.append(el("h2",null,t("source.title")),el("p","subline",t("source.scope")));
+   const button=el("button","action",t("source.refresh"));button.type="button";button.addEventListener("click",()=>void readSources());head.append(summary,button);section.append(head);
+   const grid=el("dl","queue-grid"),cells={};
+   for(const key of SOURCE_STATUS_KEYS){
+     const card=el("div","queue-cell");card.dataset.sourceKey=key;
+     const title=el("dt",null,t("source."+key)),value=el("dd"),date=el("p","queue-note");
+     value.setAttribute("role","status");card.append(title,value,date);grid.append(card);cells[key]={value,date};
+   }
+   section.append(grid,el("p","queue-note",t("source.shared")),el("p","queue-note",t("source.no_authority")));content.append(section);
+   sourceRender=()=>{
+     button.disabled=!sourceEnabled()||sourceLoading;section.setAttribute("aria-busy",String(sourceLoading));
+     for(const key of SOURCE_STATUS_KEYS){
+       const row=sourceStatus?.sources?.[key],cell=cells[key];
+       cell.value.textContent=t(sourceLoading?"state.loading":row?.state==="OBSERVED"?"source.observed":"source.unverified");
+       cell.date.textContent=row?.state==="OBSERVED"?t("source.observed_at")+" "+new Date(row.asOf*1000).toISOString().replace("T"," ").replace(".000Z","Z"):"";
+     }
+   };sourceRender();
  }
  function finalGMEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.gmFinalStatus==="function";}
  function clearFinalGM(){finalGMRevision++;finalGM=null;finalGMLoading=false;finalGMRender?.update({loading:false,finalStatus:null,enabled:finalGMEnabled()});}
@@ -369,13 +406,13 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  const refreshPanel=()=>refresh();
  function renderContent(){
    if(vaultPassword)vaultPassword.value="";vaultPassword=null;vaultConfirm=false;
-   budgetRender=null;profileRender=null;ga4Render=null;strategyRender=null;a13Render=null;gmRender=null;finalGMRender=null;extRender=null;
+   budgetRender=null;profileRender=null;ga4Render=null;strategyRender=null;a13Render=null;gmRender=null;finalGMRender=null;extRender=null;sourceRender=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";title.tabIndex=-1;
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(view==="strategy"){strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
-   if(view==="connections"){renderVault();return;}
+   if(view==="connections"){renderSources();renderVault();return;}
    if(view==="budget"){renderBudget();return;}
    if(view==="profiles"){profileRender=renderProfiles(content,{t,locale,enabled:profileEnabled(),kind:profileKind,version:profileVersion,loading:profileLoading,profile,onScope:setProfileScope,onRead:(k,v)=>void readProfile(k,v)});return;}
    if(view==="agents"){
@@ -444,7 +481,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  async function refresh(){
    if(disposed||authBusy)return;
    if(logoutPending){await verifyLogout();return;}
-   const ticket=++generation;suspendStrategy();loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();clearProfile(true);clearGA4();clearA13();clearGM();activeBinding=null;render();
+   const ticket=++generation;suspendStrategy();loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
    const a=identity?.value;
    if(disposed||ticket!==generation)return;
@@ -481,7 +518,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  render();void refresh();
- return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();clearProfile(true);clearGA4();clearA13();clearGM();suspendStrategy();try{unsubscribe?.()}finally{root.replaceChildren();}}});
+ return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();suspendStrategy();try{unsubscribe?.()}finally{root.replaceChildren();}}});
 }
 
 

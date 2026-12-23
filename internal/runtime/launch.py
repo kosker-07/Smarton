@@ -17,6 +17,7 @@ from .ga4_extended_customer_repository import CustomerGA4ExtendedRepository
 from .a13_customer_repository import CustomerA13ProjectionReader
 from .gm_readiness_repository import GMReadinessRepository
 from .gm_final_status_repository import GMFinalStatusRepository
+from .play_country_status_repository import PlayCountryStatusRepository
 from .public_oidc import GenerationOIDC,load_provider_files
 from internal.auth.browser_generation import BrowserGenerations
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
@@ -49,6 +50,7 @@ class RuntimeConfiguration:
     gm_readiness_enabled: bool=False
     ga4_extended_enabled: bool=False
     gm_final_status_enabled: bool=False
+    play_country_status_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -115,6 +117,13 @@ def load_configuration(environ, parse_conninfo):
             any(_PREFIX+role in environ for role in ("GM_FINAL_REVIEW_WRITER","GM_HOLD_WRITER","GM_PROMOTION_WRITER"))):raise ValueError("GM final status configuration")
         if gm_final_status=="1":roles=(*roles,"gm_final_status_reader")
         elif _PREFIX+"GM_FINAL_STATUS_READER" in environ:raise ValueError("unexpected GM final status connection")
+        play_status=environ.get("SMARTON_PLAY_COUNTRY_STATUS_ENABLE","0")
+        if (play_status not in ("0","1") or
+            (play_status=="1" and (enabled!="1" or environ.get("SMARTON_PLAY_COUNTRY_STATUS_READ_AUTHORIZED")!="1")) or
+            (play_status=="0" and environ.get("SMARTON_PLAY_COUNTRY_STATUS_READ_AUTHORIZED","0")!="0") or
+            any(_PREFIX+role in environ for role in ("PLAY_COUNTRY_APPROVER","PLAY_COUNTRY_WRITER"))):raise ValueError("Play country status configuration")
+        if play_status=="1":roles=(*roles,"play_country_status_reader")
+        elif _PREFIX+"PLAY_COUNTRY_STATUS_READER" in environ:raise ValueError("unexpected Play status connection")
         configs = {}
         for role in roles:
             dsn = environ[_PREFIX + role.upper()]
@@ -138,7 +147,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1",gm_final_status=="1")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1",gm_final_status=="1",play_status=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -154,7 +163,7 @@ class UnconfiguredIdentityRuntime:
             path = _path(environ)
         except BadInput:
             return self._runtime(environ,start_response)
-        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/","/v1/profiles/","/v1/observations/")):
+        if path in ("/v1/jobs","/v1/jobs/status","/v1/customer/connections/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/","/v1/profiles/","/v1/observations/")):
             start_response("503 Service Unavailable", [("Content-Type","application/json"),
                            ("Cache-Control","no-store"), ("X-Content-Type-Options","nosniff"),
                            ("Content-Length","2"), *_SECURITY])
@@ -192,12 +201,13 @@ def create_application():
                 expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
         ga4_customer_repository=CustomerGA4Repository(factory("ga4_customer_reader"),expected_database=config.database) if config.ga4_customer_enabled else None
         ga4_extended_repository=CustomerGA4ExtendedRepository(factory("ga4_report_reader"),expected_database=config.database) if config.ga4_extended_enabled else None
+        play_country_status_repository=PlayCountryStatusRepository(factory("play_country_status_reader"),expected_database=config.database) if config.play_country_status_enabled else None
         gm_final_status_repository=GMFinalStatusRepository(factory("gm_final_status_reader"),expected_database=config.database) if config.gm_final_status_enabled else None
         gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
         a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
         profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
         runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository)
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository)
         return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
             cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 

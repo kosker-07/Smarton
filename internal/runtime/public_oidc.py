@@ -1,4 +1,5 @@
 """Explicit customer OIDC composition. No live provider configured by default."""
+from internal.runtime.source_status import status as source_status_read
 from dataclasses import dataclass
 from urllib.parse import urlsplit,urlencode,parse_qsl
 from urllib.request import build_opener,HTTPSHandler,HTTPRedirectHandler,ProxyHandler,Request
@@ -166,14 +167,15 @@ class GenerationOIDC(_OIDCComposition):
         a13_customer=path=="/v1/observations/a13/latest"
         gm_readiness=path=="/v1/observations/gm/readiness"
         gm_final_status=path=="/v1/customer/strategy/final-status"
-        protected=vault or profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
+        source_status=path=="/v1/customer/connections/status"
+        protected=source_status or vault or profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
         status=path=="/v1/session/status";logout=path=="/v1/session/logout"
         if not (protected or status or logout):return self._runtime(env,start)
         if not self._bridge._transport_ok(env):return _fixed(start,403)
         method=env.get("REQUEST_METHOD")
         if method not in ("GET","POST") or ((status or path=="/v1/jobs/status" or path.startswith("/v1/budgets/")) and method!="GET") or ((logout or (vault and not path.endswith("/status"))) and method!="POST") or (vault and path.endswith("/status") and method!="GET"):
             return _fixed(start,405)
-        if (profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status) and method!="GET":return _fixed(start,405)
+        if (source_status or profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status) and method!="GET":return _fixed(start,405)
         if not self._bridge._origin_ok(env,method):return _fixed(start,403)
         if "HTTP_AUTHORIZATION" in env or any(name in env for name in _SPOOF):return _fixed(start,400)
         if (status or logout) and (env.get("HTTP_TRANSFER_ENCODING") or env.get("CONTENT_LENGTH") not in (None,"","0")):return _fixed(start,400)
@@ -199,6 +201,16 @@ class GenerationOIDC(_OIDCComposition):
                 context=self._current(binding,pointer)
                 if type(context) is not Context or context.mfa is not True:return _fixed(start,401,b'{"authenticated":false}')
                 return _fixed(start,200,json.dumps({"authenticated":True,"viewTag":tag},separators=(",",":")).encode("ascii"))
+            if source_status:
+                if any(k in env for k in ("HTTP_X_ACCOUNT","HTTP_X_GA4_ACCOUNT","HTTP_X_PROPERTY_ID","HTTP_X_STREAM_ID","HTTP_X_SUBJECT","HTTP_X_SOURCE","HTTP_X_RECEIPT","HTTP_X_RECEIPT_ID","HTTP_X_PACKAGE","HTTP_X_COUNTRY")):return _fixed(start,400)
+                if env.get("QUERY_STRING","") or _decode_body(env,method) is not None:return _fixed(start,400)
+                context=self._current(binding,pointer)
+                if type(context) is not Context or context.mfa is not True:return _fixed(start,401)
+                result=source_status_read(self._runtime._ga4_customer,self._runtime._play_country_status,pointer.session_digest)
+                if self._current(binding,pointer)!=context:return _fixed(start,401)
+                body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+                def source_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])
+                return _fixed(source_start,result.status,body)
             if gm_final_status:
                 if any(k in env for k in ("HTTP_X_JOB","HTTP_X_JOB_ID","HTTP_X_REQUEST_KEY","HTTP_X_ARTIFACT","HTTP_X_ARTIFACT_ID","HTTP_X_RECEIPT","HTTP_X_RECEIPT_ID","HTTP_X_ACCOUNT","HTTP_X_SUBJECT","HTTP_X_WORKER","HTTP_X_INPUT","HTTP_X_EVIDENCE","HTTP_X_SCOPE_GRANT")):return _fixed(start,400)
                 if env.get("QUERY_STRING","") or _decode_body(env,method) is not None:return _fixed(start,400)
