@@ -106,3 +106,6 @@ footer{padding:.7rem .3rem;color:var(--muted);font-size:.875rem;}
 
 /* Mobile explicit section navigation: maintain visible heading/focus. */
 #view-title{scroll-margin-block-start:1rem;}
+
+.a13-block .queue-heading{flex-wrap:wrap;}
+.a13-actions{margin:.25rem 0 0;padding-inline-start:1.25rem;}

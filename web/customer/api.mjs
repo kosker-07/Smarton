@@ -42,6 +42,17 @@ export function projectGA4Observation(value,now=Math.floor(Date.now()/1000)){
   // reporting day. Never infer a viewer-local day from the observation time.
   return Object.freeze({source:value.source,metric:value.metric,day:value.day,asOf:value.asOf,sessions:value.sessions});
 }
+export const A13_ACTIONS=Object.freeze(["draft_attribution_evidence","read_authorized_aggregate"]);
+export function projectA13Analysis(value){
+ if(!exact(value,["kind","source","actionCodes","modelConfidence","evidenceCount","reviewState","finalStrategy"])||
+    value.kind!=="A13_ANALYSIS_DRAFT"||value.source!=="OPENAI_GPT"||value.finalStrategy!==false||
+    !["REVIEW_PENDING","ACCEPTED"].includes(value.reviewState)||!Array.isArray(value.actionCodes)||
+    value.actionCodes.length>2||value.actionCodes.some(code=>!A13_ACTIONS.includes(code))||
+    new Set(value.actionCodes).size!==value.actionCodes.length||
+    typeof value.modelConfidence!=="number"||!Number.isFinite(value.modelConfidence)||value.modelConfidence<0||value.modelConfidence>1||
+    value.evidenceCount!==3)return null;
+ return Object.freeze({...value,actionCodes:Object.freeze([...value.actionCodes])});
+}
 export const PROFILE_KINDS=Object.freeze(["product","brand","market","price","goal"]);
 const PROFILE_FIELDS=Object.freeze({
   product:["title","description","price_cents","currency","age_min","age_max"],
@@ -305,6 +316,14 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    a13Latest:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/observations/a13/latest",{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const analysis=status===200?projectA13Analysis(value):null;
+        return analysis?{state:"AVAILABLE",analysis}:null;
+      }});
+    },
     ga4Latest:(expectedBinding)=>{
       if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
         return Promise.resolve(result("AUTH_REQUIRED"));
