@@ -1,7 +1,7 @@
 name: SMARTon 066 source observation cards actual PG16 HTTPS Chromium
 on:
   push:
-    branches: ['ops/roky-source-status-066*']
+    branches: ['ops/roky-source-status-066*', 'ops/roky-smarton-068*']
 permissions: {}
 jobs:
   browser:

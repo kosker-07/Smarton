@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
+import time
 import json,os,re,secrets,subprocess,tempfile
 import w07_service_harness as pg
 from internal.runtime.role_process_preflight import PROCESS_ROLES,PLAN,CA,REVIEW_MANIFEST_SHA,dsn_name,inventory
@@ -20,8 +21,10 @@ def secure_write(target,raw,runner):
     if command(['sudo','stat','-c','%u:%g:%a',str(target)]).stdout.strip()!=b'0:65534:440':raise AssertionError('fixture secret ownership')
 class IsolatedWorker:
     def __init__(self,role,*,scope,plan,store,model,credential_ref,configuration_sha256,reply,response_id,expected_payload,calls,expect,
-                 gm_approved_authority_sha=None,gm_role_job=None,gm_source_items=None):
+                 gm_approved_authority_sha=None,gm_role_job=None,gm_source_items=None,defer_gm_authority=False):
         if (pg.HOST,pg.PORT,pg.ADMIN_USER,pg.ADMIN_PASSWORD,os.getenv('SMARTON_057_DISPOSABLE_ONLY'))!=('127.0.0.1','55432','smarton_ci','shared_role_union_disposable_test_only','yes'):raise AssertionError('fixture only')
+        if defer_gm_authority and (role!='GM' or os.getenv('SMARTON_065_FULL_CHAIN_DISPOSABLE_ONLY')!='yes' or gm_approved_authority_sha is not None or expected_payload is not None):raise AssertionError('fixture GM preparation only')
+        self._gm_unbound=defer_gm_authority is True
         self.role=role;self.process=role+'_WORKER';self.key=plan.key;self.store=store;self.calls=calls;self.expect=expect;self.run=0
         self.runner=Path(os.environ['RUNNER_TEMP']).resolve()
         expect('057_'+role+'_actual_internal_network',json.loads(command(['docker','network','inspect','role057-internal']).stdout)[0]['Internal'],True)
@@ -60,8 +63,70 @@ class IsolatedWorker:
         expect('057_'+role+'_exact_secret_set',set(command(['sudo','ls','-A',str(self.secrets)]).stdout.decode().splitlines()),inventory(self.process))
         self.spec={'role':role,'refs':[asdict(r) for r in job.inputs],'scopeGeneration':scope_generation,'credentialRef':credential_ref,'configuration':configuration_sha256,
             'model':model,'expectedPayload':expected_payload,'reply':reply,'responseId':response_id,'gm':gm}
+        self._warm_id=None
+        if self._gm_unbound:self._warm_start()
+    def _warm_start(self):
+        # Same exact least-role container and immutable mounts, started
+        # before any timed grant exists. Only preflight can run until
+        # the once-written, root-owned binding appears.
+        secure_write(self.inp/'fixture.json',json.dumps({**self.spec,'mode':'tick'},separators=(',',':'),allow_nan=False).encode(),self.runner)
+        label='057_GM_tick_1'
+        cid=command(['docker','create','--label','smarton.fixture=065-warm','--network','role057-internal','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
+          '--pids-limit','64','--memory','256m','--user','65534:65534','--env','SMARTON_057_DISPOSABLE_ONLY=yes','--env','SMARTON_065_WARM_GM_FIXTURE=yes',
+          '--mount',f'type=bind,source={self.secrets},target=/run/secrets,readonly',
+          '--mount',f'type=bind,source={self.inp},target=/fixture-input,readonly',
+          '--mount',f'type=bind,source={self.out},target=/fixture-output','role057-worker-fixture']).stdout.decode().strip()
+        if not re.fullmatch('[a-f0-9]{64}',cid):raise AssertionError('fixture container id')
+        try:
+            info=json.loads(command(['docker','inspect',cid]).stdout)[0];hc=info['HostConfig']
+            self.expect(label+'_nonroot_internal_readonly',(info['Config']['User'],hc['NetworkMode'],hc['ReadonlyRootfs'],hc['CapDrop']),('65534:65534','role057-internal',True,['ALL']))
+            self.expect(label+'_no_new_privileges',any(x.startswith('no-new-privileges') for x in hc['SecurityOpt']),True)
+            self.expect(label+'_exact_mounts',sorted((m['Destination'],m['RW'],m['Source']) for m in info['Mounts']),sorted([('/run/secrets',False,str(self.secrets)),('/fixture-input',False,str(self.inp)),('/fixture-output',True,str(self.out))]))
+            command(['docker','start',cid])
+            end=time.monotonic()+20
+            ready=None
+            while time.monotonic()<end:
+                logs=command(['docker','logs',cid],check=False).stdout.decode().strip()
+                if logs:
+                    ready=json.loads(logs.splitlines()[0]);break
+                time.sleep(.05)
+            self.expect('065_GM_warm_exact_tls_before_grant',ready,{'fixtureWarmReady':True,'actualTlsRoles':len(PROCESS_ROLES[self.process]),'noExecution':True})
+            self._warm_id=cid
+        except BaseException:
+            command(['docker','rm','-f',cid],check=False);raise
+    def _warm_result(self):
+        cid=self._warm_id;self._warm_id=None
+        try:
+            command(['docker','wait',cid])
+            state=json.loads(command(['docker','inspect',cid]).stdout)[0]['State']
+            log=command(['docker','logs',cid]).stdout.decode().strip().splitlines()
+            if state['ExitCode']!=0 or len(log)!=2:
+                print(json.dumps({'fixture_child_failed':'065_warm_GM','exitCode':state['ExitCode'],'logLines':len(log)}),flush=True)
+                raise AssertionError('065 warm GM execution failed')
+            data=json.loads(log[-1]);label='057_GM_tick_1'
+            self.expect(label+'_tls_roles',data['actualTlsRoles'],len(PROCESS_ROLES[self.process]))
+            self.expect(label+'_no_external_and_review_denied',(data['externalProviderCalls'],data['reviewDenied']),(0,True))
+            print(json.dumps({'fixture_GM_phase_timing':data.get('fixtureTiming',{})}),flush=True)
+            return data
+        finally:
+            command(['docker','rm','-f',cid],check=False)
+            command(['sudo','rm','-f',str(self.inp/'binding.json')])
+    def bind_exact_gm_request(self,authority_sha,payload_sha):
+        if not self._gm_unbound or self.role!='GM' or self.run!=0 or self.spec['gm']['authority'] is not None or self.spec['expectedPayload'] is not None:raise AssertionError('fixture GM binding state')
+        if not all(type(x)is str and re.fullmatch('[a-f0-9]{64}',x) for x in (authority_sha,payload_sha)):raise AssertionError('fixture exact SHA')
+        self.spec['gm']['authority']=authority_sha
+        self.spec['expectedPayload']=payload_sha
+        if self._warm_id is None:raise AssertionError('fixture warm GM missing')
+        if any(command(['sudo','test','-e',str(self.inp/name)],check=False).returncode==0 for name in ('binding.json','binding.pending')):raise AssertionError('fixture once binding')
+        secure_write(self.inp/'binding.pending',json.dumps({'authority':authority_sha,'payload':payload_sha},separators=(',',':')).encode(),self.runner)
+        command(['sudo','mv',str(self.inp/'binding.pending'),str(self.inp/'binding.json')])
+        self._gm_unbound=False
     def _process(self,mode):
+        if self._gm_unbound:raise AssertionError('fixture GM cannot execute before exact grant binding')
         self.run+=1
+        if self._warm_id is not None:
+            if self.run!=1 or mode!='tick':raise AssertionError('fixture warm first tick only')
+            return self._warm_result()
         secure_write(self.inp/'fixture.json',json.dumps({**self.spec,'mode':mode},separators=(',',':'),allow_nan=False).encode(),self.runner)
         label='057_'+self.role+'_'+mode+'_'+str(self.run)
         cid=command(['docker','create','--network','role057-internal','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
@@ -81,6 +146,7 @@ class IsolatedWorker:
                 print(json.dumps({'fixture_child_failed':label,'exitCode':state['ExitCode'],'diagnostic':started.stdout.decode(errors='replace').strip()[:256],'stderrBytes':len(started.stderr)}),flush=True)
                 raise AssertionError(label+'_failed')
             data=json.loads(started.stdout.decode().strip())
+            if self.role=='GM':print(json.dumps({'fixture_GM_phase_timing':data.get('fixtureTiming',{})}),flush=True)
             self.expect(label+'_tls_roles',data['actualTlsRoles'],len(PROCESS_ROLES[self.process]))
             self.expect(label+'_no_external_and_review_denied',(data['externalProviderCalls'],data['reviewDenied']),(0,True))
             return data

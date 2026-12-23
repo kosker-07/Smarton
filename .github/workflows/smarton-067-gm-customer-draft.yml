@@ -1,7 +1,7 @@
 name: SMARTon 067 actual approved GM draft projection and customer browser
 on:
   push:
-    branches: ['ops/roky-smarton-067*']
+    branches: ['ops/roky-smarton-067*', 'ops/roky-smarton-068*']
 permissions: {}
 jobs:
   full-chain:

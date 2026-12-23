@@ -49,7 +49,7 @@ from internal.runtime.worker import WorkerScope,QueueWorker,Tick
 
 def h(value):return sha256(value if isinstance(value,bytes) else value.encode()).hexdigest()
 
-def produce_a01_a02():
+def produce_a01_a02(*,schema_setup=None):
     if pg.HOST!='127.0.0.1' or pg.ADMIN_USER!='smarton_ci' or pg.ADMIN_PASSWORD!='shared_role_union_disposable_test_only':
         raise AssertionError('fixture only')
     derived_scenario='success'
@@ -86,51 +86,72 @@ def produce_a01_a02():
     pg.ROLES.update(passwords)
     with admin() as c:expect('canonical024',migrate_a13_source(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['current'],'024_a13_ga4_source_lineage')
     with db('snapshot_owner') as c:expect('exact024',verify_a13_source(c,expected_database=pg.DB)['current'],'024_a13_ga4_source_lineage')
-    roles=('a01_derived_approver', 'a01_derived_projector', 'a01_derived_reader', 'a01_hold_writer', 'a01_plan_reader', 'a01_promotion_writer', 'a01_review_source_reader', 'a01_source_approver', 'a01_source_importer', 'a01_source_reader', 'a02_aggregate_approver', 'a02_aggregate_importer', 'a02_hold_writer', 'a02_market_approver', 'a02_market_importer', 'a02_plan_reader', 'a02_promotion_writer', 'a02_source_reader', 'a14_aggregate_approver', 'a14_aggregate_reader', 'a14_history_approver', 'a14_history_importer', 'a14_history_reader', 'a14_hold_writer', 'a14_plan_approver', 'a14_plan_reader', 'a14_promotion_writer', 'a14_worker_reader', 'gm_evidence_approver', 'gm_hold_writer', 'gm_input_reader', 'gm_readiness_reader','a02a14_review_reader','gm_promotion_writer')
-    pg.ROLES.update({r:'fixture_'+secrets.token_hex(24) for r in roles})
-    with admin() as c:
-        ledger=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
-        for role in roles:
-            c.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
-            c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
-        c.execute('ALTER ROLE a01_source_importer SET log_parameter_max_length=0')
-        c.execute('ALTER ROLE a01_source_importer SET log_parameter_max_length_on_error=0')
-        for role in ('a01_derived_projector','a02_aggregate_importer','a02_market_importer','a14_history_importer','gm_promotion_writer'):
-            c.execute(sql.SQL('ALTER ROLE {} SET log_parameter_max_length=0').format(sql.Identifier(role)))
-            c.execute(sql.SQL('ALTER ROLE {} SET log_parameter_max_length_on_error=0').format(sql.Identifier(role)))
-        for name in ('025_gm_evidence_readiness','026_a13_validated_aggregates','027_a01_public_evidence_intake',
-          '028_gm_input_binding','029_gm_evidence_hardening','030_a01_source_fenced_worker',
-          '031_a01_public_derived_projection','032_gm_scoped_preclaim_proof','033_a02_typed_source_intake','034_a14_historical_evidence',
-          '035_a01_atomic_hold','037_a02_source_fenced_worker','038_a14_exact_source_worker','039_gm_atomic_hold','041_a02_atomic_hold'):
-            c.execute((pg.ROOT/('internal/db/'+name+'.proposal.sql')).read_text(),prepare=False)
-        pins=json.loads((pg.ROOT/'tests/postgres/role_union_043_pins.json').read_text())
-        def check_pins(label,values):
-            for sig,digest in values.items():
-                expect(label+sig,c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone(),(digest,))
-        check_pins('pre_union_',pins['before'])
-        c.execute((pg.ROOT/'internal/db/043_shared_role_authority_union.proposal.sql').read_text(),prepare=False)
-        check_pins('post_union_',pins['after'])
-        expect('canonical_helper_independent_pin',pins['after']['snapshot_v1.a13_source_lineage_current(text,text,text,text,bigint,text)'],'8a6e57c0f75d3b0b56769271ba8e330dae8344ea7490ca22efe5e1663bb91531')
-        # Restricted holders can execute only their exact entrypoints, not shared budget_apply nor raw tables.
-        holders={'a01_hold_writer':'reserve_a01_operating(text,text,text,text,bigint,text,bigint,text)',
-          'a02_hold_writer':'reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)',
-          'a14_hold_writer':'reserve_a14_operating(text,text,text,text,bigint,text,bigint,text)',
-          'gm_hold_writer':'reserve_gm_operating(text,text,text,text,bigint,text,bigint,text,text,text,text)'}
-        for role,sig in holders.items():
-            expect('restricted_holder_'+role,c.execute("""SELECT has_function_privilege(%s,to_regprocedure(%s),'EXECUTE'),
-                 NOT has_function_privilege(%s,'snapshot_v1.budget_apply(text,text,text,text,date,text,bigint,text,boolean,bytea,bigint)','EXECUTE'),
-                 NOT EXISTS(SELECT 1 FROM pg_class x JOIN pg_namespace n ON n.oid=x.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.relkind IN ('r','p','v','m','f')
-                   AND (has_any_column_privilege(%s,x.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,x.oid,'DELETE,TRUNCATE,TRIGGER'))),
-                 NOT EXISTS(SELECT 1 FROM pg_proc x JOIN pg_namespace n ON n.oid=x.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.oid<>to_regprocedure(%s) AND has_function_privilege(%s,x.oid,'EXECUTE'))""",
-                 (role,'snapshot_v1.'+sig,role,role,role,'snapshot_v1.'+sig,role)).fetchone(),(True,True,True,True))
-        expect('owner_only_union_internal',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.attempt_current_row(text,text,text,text,bigint)','EXECUTE')").fetchone(),(True,))
-        expect('all_role_bound_hold_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.role_attempt_grant'::regclass AND tgname IN ('a01_require_bound_hold','a02_require_bound_hold','a14_require_bound_hold','gm_require_bound_hold') AND tgenabled='O'").fetchone(),(4,))
-        expect('all_role_bound_provider_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.production_provider_approval'::regclass AND tgname IN ('a01_require_bound_provider','a02_require_bound_provider','a14_require_bound_provider','gm_require_bound_provider') AND tgenabled='O'").fetchone(),(4,))
-        for proposal in ('042_a02_review_sources','042_a14_review_sources','042_a02_a14_review_lineage'):
-            c.execute((pg.ROOT/('internal/db/'+proposal+'.proposal.sql')).read_text(),prepare=False)
-        # Recheck unchanged shared authority after loading independent source review.
-        check_pins('after_review_',pins['after'])
-        expect('review_only_027_030_035_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),ledger)
+    if schema_setup is None:
+        roles=('a01_derived_approver', 'a01_derived_projector', 'a01_derived_reader', 'a01_hold_writer', 'a01_plan_reader', 'a01_promotion_writer', 'a01_review_source_reader', 'a01_source_approver', 'a01_source_importer', 'a01_source_reader', 'a02_aggregate_approver', 'a02_aggregate_importer', 'a02_hold_writer', 'a02_market_approver', 'a02_market_importer', 'a02_plan_reader', 'a02_promotion_writer', 'a02_source_reader', 'a14_aggregate_approver', 'a14_aggregate_reader', 'a14_history_approver', 'a14_history_importer', 'a14_history_reader', 'a14_hold_writer', 'a14_plan_approver', 'a14_plan_reader', 'a14_promotion_writer', 'a14_worker_reader', 'gm_evidence_approver', 'gm_hold_writer', 'gm_input_reader', 'gm_readiness_reader','a02a14_review_reader','gm_promotion_writer')
+        pg.ROLES.update({r:'fixture_'+secrets.token_hex(24) for r in roles})
+        with admin() as c:
+            ledger=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
+            for role in roles:
+                c.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
+                c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
+            c.execute('ALTER ROLE a01_source_importer SET log_parameter_max_length=0')
+            c.execute('ALTER ROLE a01_source_importer SET log_parameter_max_length_on_error=0')
+            for role in ('a01_derived_projector','a02_aggregate_importer','a02_market_importer','a14_history_importer','gm_promotion_writer'):
+                c.execute(sql.SQL('ALTER ROLE {} SET log_parameter_max_length=0').format(sql.Identifier(role)))
+                c.execute(sql.SQL('ALTER ROLE {} SET log_parameter_max_length_on_error=0').format(sql.Identifier(role)))
+            for name in ('025_gm_evidence_readiness','026_a13_validated_aggregates','027_a01_public_evidence_intake',
+              '028_gm_input_binding','029_gm_evidence_hardening','030_a01_source_fenced_worker',
+              '031_a01_public_derived_projection','032_gm_scoped_preclaim_proof','033_a02_typed_source_intake','034_a14_historical_evidence',
+              '035_a01_atomic_hold','037_a02_source_fenced_worker','038_a14_exact_source_worker','039_gm_atomic_hold','041_a02_atomic_hold'):
+                c.execute((pg.ROOT/('internal/db/'+name+'.proposal.sql')).read_text(),prepare=False)
+            pins=json.loads((pg.ROOT/'tests/postgres/role_union_043_pins.json').read_text())
+            def check_pins(label,values):
+                for sig,digest in values.items():
+                    expect(label+sig,c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone(),(digest,))
+            check_pins('pre_union_',pins['before'])
+            c.execute((pg.ROOT/'internal/db/043_shared_role_authority_union.proposal.sql').read_text(),prepare=False)
+            check_pins('post_union_',pins['after'])
+            expect('canonical_helper_independent_pin',pins['after']['snapshot_v1.a13_source_lineage_current(text,text,text,text,bigint,text)'],'8a6e57c0f75d3b0b56769271ba8e330dae8344ea7490ca22efe5e1663bb91531')
+            # Restricted holders can execute only their exact entrypoints, not shared budget_apply nor raw tables.
+            holders={'a01_hold_writer':'reserve_a01_operating(text,text,text,text,bigint,text,bigint,text)',
+              'a02_hold_writer':'reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)',
+              'a14_hold_writer':'reserve_a14_operating(text,text,text,text,bigint,text,bigint,text)',
+              'gm_hold_writer':'reserve_gm_operating(text,text,text,text,bigint,text,bigint,text,text,text,text)'}
+            for role,sig in holders.items():
+                expect('restricted_holder_'+role,c.execute("""SELECT has_function_privilege(%s,to_regprocedure(%s),'EXECUTE'),
+                     NOT has_function_privilege(%s,'snapshot_v1.budget_apply(text,text,text,text,date,text,bigint,text,boolean,bytea,bigint)','EXECUTE'),
+                     NOT EXISTS(SELECT 1 FROM pg_class x JOIN pg_namespace n ON n.oid=x.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.relkind IN ('r','p','v','m','f')
+                       AND (has_any_column_privilege(%s,x.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,x.oid,'DELETE,TRUNCATE,TRIGGER'))),
+                     NOT EXISTS(SELECT 1 FROM pg_proc x JOIN pg_namespace n ON n.oid=x.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.oid<>to_regprocedure(%s) AND has_function_privilege(%s,x.oid,'EXECUTE'))""",
+                     (role,'snapshot_v1.'+sig,role,role,role,'snapshot_v1.'+sig,role)).fetchone(),(True,True,True,True))
+            expect('owner_only_union_internal',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.attempt_current_row(text,text,text,text,bigint)','EXECUTE')").fetchone(),(True,))
+            expect('all_role_bound_hold_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.role_attempt_grant'::regclass AND tgname IN ('a01_require_bound_hold','a02_require_bound_hold','a14_require_bound_hold','gm_require_bound_hold') AND tgenabled='O'").fetchone(),(4,))
+            expect('all_role_bound_provider_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.production_provider_approval'::regclass AND tgname IN ('a01_require_bound_provider','a02_require_bound_provider','a14_require_bound_provider','gm_require_bound_provider') AND tgenabled='O'").fetchone(),(4,))
+            for proposal in ('042_a02_review_sources','042_a14_review_sources','042_a02_a14_review_lineage'):
+                c.execute((pg.ROOT/('internal/db/'+proposal+'.proposal.sql')).read_text(),prepare=False)
+            # Recheck unchanged shared authority after loading independent source review.
+            check_pins('after_review_',pins['after'])
+            expect('review_only_027_030_035_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),ledger)
+    else:
+        if os.getenv("SMARTON_065_FULL_CHAIN_DISPOSABLE_ONLY")!="yes":raise AssertionError("065 fixture only")
+        ledger=schema_setup(admin,expect)
+        with admin() as c:
+            # Restricted holders can execute only their exact entrypoints, not shared budget_apply nor raw tables.
+            holders={'a01_hold_writer':'reserve_a01_operating(text,text,text,text,bigint,text,bigint,text)',
+              'a02_hold_writer':'reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)',
+              'a14_hold_writer':'reserve_a14_operating(text,text,text,text,bigint,text,bigint,text)',
+              'gm_hold_writer':'reserve_gm_operating(text,text,text,text,bigint,text,bigint,text,text,text,text)'}
+            for role,sig in holders.items():
+                expect('restricted_holder_'+role,c.execute("""SELECT has_function_privilege(%s,to_regprocedure(%s),'EXECUTE'),
+                     NOT has_function_privilege(%s,'snapshot_v1.budget_apply(text,text,text,text,date,text,bigint,text,boolean,bytea,bigint)','EXECUTE'),
+                     NOT EXISTS(SELECT 1 FROM pg_class x JOIN pg_namespace n ON n.oid=x.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.relkind IN ('r','p','v','m','f')
+                       AND (has_any_column_privilege(%s,x.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,x.oid,'DELETE,TRUNCATE,TRIGGER'))),
+                     NOT EXISTS(SELECT 1 FROM pg_proc x JOIN pg_namespace n ON n.oid=x.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.oid<>to_regprocedure(%s) AND has_function_privilege(%s,x.oid,'EXECUTE'))""",
+                     (role,'snapshot_v1.'+sig,role,role,role,'snapshot_v1.'+sig,role)).fetchone(),(True,True,True,True))
+            expect('owner_only_union_internal',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.attempt_current_row(text,text,text,text,bigint)','EXECUTE')").fetchone(),(True,))
+            expect('all_role_bound_hold_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.role_attempt_grant'::regclass AND tgname IN ('a01_require_bound_hold','a02_require_bound_hold','a14_require_bound_hold','gm_require_bound_hold') AND tgenabled='O'").fetchone(),(4,))
+            expect('all_role_bound_provider_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.production_provider_approval'::regclass AND tgname IN ('a01_require_bound_provider','a02_require_bound_provider','a14_require_bound_provider','gm_require_bound_provider') AND tgenabled='O'").fetchone(),(4,))
+            expect("065_exact_fixture_ledger_unchanged_after_acl_checks",c.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall(),ledger)
     worker='fixture-a01';tenant='Lale';subject='Okur';jobid='fixture-a01-draft'
     for t in (tenant,'Çam'):
         with db('snapshot_seed') as c:
@@ -573,7 +594,7 @@ def produce_a01_a02():
             expect('accepted_a02_current_sources',review_reader.accepted(target_key,'A02_market_matrix',digest2),True)
             with admin() as c:expect('a02_exact_three_lineage_retained',c.execute("SELECT count(*) FROM snapshot_v1.a02_output_source WHERE job_id=%s",(a02job,)).fetchone(),(3,))
             return dict(db=db,factory=factory,admin=admin,expect=expect,checks=checks,tenant=tenant,subject=subject,
-                d=d,foreign=foreign,other=other,ctx=ctx,queue=queue,budget=budget,period=period,vcipher=vcipher,vref=vref,vals=vals,ledger=ledger,
+                d=d,foreign=foreign,other=other,ctx=ctx,queue=queue,budget=budget,period=period,vcipher=vcipher,vref=vref,vals=vals,ledger=ledger,release065=schema_setup is not None,
                 accepted={'A01_competitor_profile':(jobid,1,'draft-'+digest,digest),
                           'A02_market_matrix':(a02job,1,'draft-'+digest2,digest2)},
                 raw={'A01_competitor_profile':raw,'A02_market_matrix':raw2},
