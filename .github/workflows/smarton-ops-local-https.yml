@@ -1,0 +1,88 @@
+name: SMARTon Ops local HTTPS path
+on:
+  push:
+    branches: ['ops/local-https-56']
+permissions: {}
+jobs:
+  https:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SMARTON_SECRET_DIR: /opt/smarton-local-ci
+      SMARTON_LOCAL_EDGE_CIDR: 10.213.78.0/24
+      SMARTON_LOCAL_DB_CIDR: 10.213.79.0/24
+      # Official library/nginx stable-alpine index digest, Docker Hub, 14 Dec 2026.
+      SMARTON_PROXY_IMAGE: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Checkout exact commit
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Deployment regressions and exact proxy image
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests/deploy -v
+          docker pull -q "$SMARTON_PROXY_IMAGE"
+          docker run --rm --network none "$SMARTON_PROXY_IMAGE" nginx -v
+      - name: Prepare with a disposable CI identity (never used outside this job)
+        run: |
+          set -euo pipefail
+          cat > /tmp/run.sh <<'S'
+          exec sudo --preserve-env=SMARTON_SECRET_DIR,SMARTON_LOCAL_EDGE_CIDR,SMARTON_LOCAL_DB_CIDR,SMARTON_PROXY_IMAGE deploy/smarton/local-https.sh "$@"
+          S
+          bash /tmp/run.sh prepare
+          if bash /tmp/run.sh init; then echo 'started without identity'; exit 1; fi
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=smarton-local)"
+          sudo python3 - <<'PY'
+          import json, os, secrets, subprocess
+          from pathlib import Path
+          d = Path(os.environ.get("D", "/opt/smarton-local-ci")) / "identity"
+          key = subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048"],check=True,capture_output=True).stdout
+          pub = subprocess.run(["openssl","pkey","-pubout"],input=key,check=True,capture_output=True).stdout.decode()
+          b = "https://idp.invalid"
+          policy = {"issuer":b,"authorization_endpoint":b+"/authorize","token_endpoint":b+"/token","jwks_endpoint":b+"/jwks",
+                    "client_id":"ci-disposable","provider_ref":"ci-disposable","keys":{"ci-key":pub},
+                    "bindings":{"ci-only":{"tenant":"ci-only","subject":"ci-only"}},"mfa_acr":["mfa"]}
+          for name, value in (("smarton-oidc-policy.json",json.dumps(policy).encode()),("smarton-oidc-client-secret",secrets.token_hex(32).encode()),
+                              ("smarton-oidc-cookie-key",secrets.token_bytes(32)),("smarton-session-view-key",secrets.token_bytes(32))):
+              (d/name).write_bytes(value); os.chown(d/name,65534,65534); os.chmod(d/name,0o400)
+          PY
+      - name: Probe unmodified base network with the real proxy (diagnostic)
+        run: |
+          set -uo pipefail
+          cd deploy/smarton
+          export SMARTON_OIDC_ENABLE=1 SMARTON_BIND_ADDRESS=127.0.0.1
+          c() { sudo --preserve-env=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE,SMARTON_BIND_ADDRESS docker compose -p smarton-base-probe -f compose.yaml -f compose.local.yaml "$@"; }
+          c up -d --wait smarton-db && c --profile bootstrap run --rm bootstrap && c up -d --wait customer
+          echo "BASE customer edge address: $(docker inspect -f '{{(index .NetworkSettings.Networks "smarton-base-probe_edge").IPAddress}}' smarton-base-probe-customer-1)"
+          if c --profile release up -d proxy; then echo 'BASE proxy start: OK'; else echo 'BASE proxy start: FAILED'; fi
+          c --profile release down --volumes
+      - name: Start, verify HTTPS, spoof rejection and restart
+        run: |
+          set -euo pipefail
+          bash /tmp/run.sh init
+          bash /tmp/run.sh check
+          docker inspect -f '{{.Name}} {{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}' $(docker ps -q --filter label=com.docker.compose.project=smarton-local)
+          sudo cat "$SMARTON_SECRET_DIR/local-ca-cert.pem" > /tmp/ca.pem
+          via="$(curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.localhost:443:127.0.0.1 https://smarton.localhost/login/status)"
+          spoof="$(docker run --rm --network smarton-local_edge --entrypoint curl "$SMARTON_PROXY_IMAGE" -sS -o /dev/null -w '%{http_code}' -H 'Host: smarton.localhost' -H 'X-Forwarded-Proto: https' http://10.213.78.3:8080/login/status)"
+          echo "login_status via_proxy=$via direct_spoofed_https=$spoof"
+          test "$spoof" = 403
+          test "$via" != 403 && test "$via" -lt 500
+          if curl -sS --max-time 5 -o /dev/null --resolve smarton.localhost:443:127.0.0.1 https://smarton.localhost/customer/; then echo 'untrusted CA accepted'; exit 1; fi
+          bash /tmp/run.sh stop
+          bash /tmp/run.sh start
+          bash /tmp/run.sh check
+          echo 'HTTPS verified after restart'
+      - name: Diagnose
+        if: failure()
+        run: docker ps -a; docker logs smarton-local-customer-1 2>&1 | tail -20 || true; docker logs smarton-local-proxy-1 2>&1 | tail -20 || true
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          docker ps -aq | xargs -r docker rm -f
+          sudo rm -rf "$SMARTON_SECRET_DIR"

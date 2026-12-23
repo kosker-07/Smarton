@@ -1,4 +1,5 @@
 """Explicit secret-file and deployment entrypoints, never print credentials."""
+import ipaddress
 import os
 from pathlib import Path
 import sys
@@ -12,6 +13,18 @@ HOST = "smarton-db"
 ORIGINS = {"production": "https://smarton.4you-tech.com", "local": "https://smarton.localhost"}
 CA = "/run/secrets/smarton-db-ca.pem"
 SECRET_ROOT = Path("/run/role-passwords")
+TRUSTED_PROXY = "172.29.241.2"
+
+
+def trusted_proxy(env, profile):
+    """One exact proxy peer. Only the owner-PC profile may move it off the default."""
+    if "SMARTON_TRUSTED_PROXY" not in env:
+        return TRUSTED_PROXY
+    value = env.pop("SMARTON_TRUSTED_PROXY")
+    address = ipaddress.IPv4Address(value)
+    if profile != "local" or not address.is_private or address.is_loopback or address.is_unspecified:
+        raise ValueError("trusted proxy override denied")
+    return str(address)
 
 
 def secret(path):
@@ -50,6 +63,7 @@ def customer():
             any(k.startswith("SMARTON_VAULT") for k in env) or
             any(Path("/run/secrets").glob("smarton-vault-*"))):
         raise ValueError("local mode cannot activate delivery credentials")
+    proxy=trusted_proxy(env,profile)
     ga4=env.get("SMARTON_GA4_ENABLE","0")
     if ga4 not in ("0","1") or (ga4=="1" and env.get("SMARTON_GA4_READONLY_AUTHORIZED")!="1"):
         raise ValueError("GA4 read-only authorization unavailable")
@@ -81,7 +95,7 @@ def customer():
     argv = ["/usr/bin/gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2",
             "--timeout", "30", "--limit-request-line", "2048", "--limit-request-fields", "40",
             "--limit-request-field_size", "4096", "--worker-tmp-dir", "/tmp",
-            "--forwarded-allow-ips", "172.29.241.2", "internal.runtime.launch:create_application()"]
+            "--forwarded-allow-ips", proxy, "internal.runtime.launch:create_application()"]
     os.execve(argv[0], argv, env)
 
 

@@ -1,0 +1,27 @@
+# Owner-PC HTTPS with verified unused CIDRs. Use through local-https.sh together
+# with compose.yaml and compose.local.yaml. Production defaults stay unchanged.
+services:
+  smarton-db:
+    volumes:
+      - "${SMARTON_SECRET_DIR:?}/local-pg_hba.conf:/deployment/pg_hba.conf:ro"
+  customer:
+    environment:
+      SMARTON_TRUSTED_PROXY: "${SMARTON_LOCAL_PROXY_IP:?derived by local-https.sh}"
+    networks:
+      database: {}
+      edge:
+        # Fixed, so the customer can never take the trusted proxy address.
+        ipv4_address: "${SMARTON_LOCAL_CUSTOMER_IP:?derived by local-https.sh}"
+  proxy:
+    networks:
+      edge:
+        ipv4_address: "${SMARTON_LOCAL_PROXY_IP:?}"
+networks:
+  edge:
+    ipam:
+      config: !override
+        - subnet: "${SMARTON_LOCAL_EDGE_CIDR:?verified unused private CIDR required}"
+  database:
+    ipam:
+      config: !override
+        - subnet: "${SMARTON_LOCAL_DB_CIDR:?verified unused private CIDR required}"
