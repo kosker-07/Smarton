@@ -1,5 +1,8 @@
 # SMARTon — current checkpoint
 
+## Customer follow-up sent — 23 December 2026
+Owner approved the consolidated polite reply from the founder mailbox in the original SMARTon support thread; successfully sent and verified. Requested existing GA4 Viewer and read-only service/API setup, Firebase initial terms, Play invitation/two-step setup, and Apple authentication/invitations. Meta remains separate. Do not disclose any received credential or re-send quoted credential; none was included in the outgoing reply. Track relevant customer responses, verify actual least-privilege grants, and update specification/checkpoint; external email only within owner-approved content.
+
 ## Multi-platform access verification — 23 December 2026, 14:39 TRT
 Google login verified. GA4 existing property not accessible; named Firebase project shows initial terms gate; Play Console redirects to developer signup and asks for two-step verification. App Store Connect and Apple Ads show separate Apple sign-in, no existing Apple session verified. Meta declared unconnected. No account creation, terms acceptance, 2FA change, provider write, or data retrieval performed. Drafted one polite owner-voice email to customer for existing Viewer grant/read-only service account, Firebase initial terms, Play invite/security, Apple access/secure authentication and Meta later; sending awaits owner approval. Keep actual customer credentials private.
 
