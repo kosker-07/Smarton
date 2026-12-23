@@ -1,5 +1,5 @@
 """Disposable-only worker container entry; never packaged in production."""
-import json,os
+import json,os,re,time
 from pathlib import Path
 from hashlib import sha256
 from internal.runtime.role_process_preflight import load_mount,manifest_roles,verify_roles,PROCESS_ROLES
@@ -28,19 +28,33 @@ def expect(x):
 def h(raw):return sha256(raw).hexdigest()
 def main():
     expect(os.getenv('SMARTON_057_DISPOSABLE_ONLY')=='yes')
+    started=time.monotonic();phases={};query_stats={}
     plan,cfg=load_mount()
     expect(plan.process in ('A01_WORKER','A02_WORKER','A14_WORKER','GM_WORKER') and plan.database=='smarton_w07_service')
     expect(all(c['host']=='role057-pg16' and c.get('port','5432')=='5432' for c in cfg.values()))
     role=plan.process.split('_')[0]
     strict=manifest_roles(Path('/app/deploy/smarton/role-release-049.review.json').read_bytes())
-    def connect(r):return psycopg.connect(**cfg[r],autocommit=False)
+    warm=os.getenv('SMARTON_065_WARM_GM_FIXTURE')=='yes'
+    expect(not warm or role=='GM')
+    class TimedConnection(psycopg.Connection):
+        def execute(self,query,params=None,*,prepare=None,binary=False):
+            t=time.monotonic()
+            try:return super().execute(query,params,prepare=prepare,binary=binary)
+            finally:
+                if role=='GM':
+                    names=re.findall(r'snapshot_v1\.([a-z0-9_]+)\(',query) if type(query)is str else []
+                    name=names[0] if names else 'other'
+                    item=query_stats.setdefault(name,[0,0]);item[0]+=1;item[1]+=round((time.monotonic()-t)*1000)
+    def connect(r):return TimedConnection.connect(**cfg[r],autocommit=False)
     def factory(r):
         expect(r in cfg)
         return lambda:connect(r)
     expect(verify_roles(plan,connect,strict))
+    phases['verified_roles_ms']=round((time.monotonic()-started)*1000)
     expect('queue_reviewer' not in cfg and not any('hold_writer' in r for r in cfg))
     inp=Path('/fixture-input')
-    spec=json.loads(read_secret(inp/'fixture.json',65536))
+    original_spec=read_secret(inp/'fixture.json',65536)
+    spec=json.loads(original_spec)
     expect(set(spec)=={'mode','role','refs','scopeGeneration','credentialRef','configuration','model','expectedPayload','reply','responseId','gm'})
     expect(spec['role']==role and spec['scopeGeneration']==plan.scope_generation and spec['mode'] in ('ready','tick'))
     key=ExecutionKey(plan.scope.tenant,plan.scope.subject,plan.job,plan.scope.actor,plan.generation)
@@ -81,10 +95,26 @@ def main():
     if role!='GM':expect(spec['gm'] is None and set(x.name for x in inp.iterdir())=={'fixture.json'})
     else:expect(set(x.name for x in inp.iterdir())=={'fixture.json','sources'})
     model=spec['model'];calls=[]
+    if warm:
+        expect(spec['mode']=='tick' and spec['expectedPayload'] is None and g['authority'] is None)
+        expect(all(private_resolver(k,d) is not None for k,d in allowed))
+        phases['warm_preflight_ms']=round((time.monotonic()-started)*1000)
+        print(json.dumps({'fixtureWarmReady':True,'actualTlsRoles':len(cfg),'noExecution':True}),flush=True)
+        end=time.monotonic()+35
+        binding=inp/'binding.json'
+        while not binding.exists() and time.monotonic()<end:time.sleep(.02)
+        expect(binding.is_file() and read_secret(inp/'fixture.json',65536)==original_spec)
+        sealed=json.loads(read_secret(binding,4096))
+        expect(type(sealed)is dict and set(sealed)=={'authority','payload'} and all(type(v)is str and re.fullmatch('[a-f0-9]{64}',v) for v in sealed.values()))
+        expect({x.name for x in inp.iterdir()}=={'fixture.json','sources','binding.json'})
+        g['authority']=sealed['authority'];spec['expectedPayload']=sealed['payload']
+        phases['sealed_binding_ms']=round((time.monotonic()-started)*1000)
+    active_started=time.monotonic()
     expect(model=='gpt-approved-test' or (isinstance(model,str) and model.startswith('gpt-')))
     def fixture_send(body,credential,timeout):
         expect(credential=='sk-synthetic-never-sent-a01' and h(body)==spec['expectedPayload'])
         expect(not calls);calls.append(h(body))
+        phases['synthetic_callback_active_ms']=round((time.monotonic()-active_started)*1000)
         return json.dumps({'id':spec['responseId'],'status':'completed','model':model,'output':[{'type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':json.dumps(spec['reply'])}]}],'usage':{'input_tokens':10,'output_tokens':5}}).encode()
     cipher=VaultCipher(lambda _:b'z'*32,'fixture-v1')
     transport=OpenAIResponsesTransport(consume_permit=repo.consume_dispatch,reverify_permit=repo.reverify_dispatch,token_count=lambda *_:100,
@@ -104,10 +134,12 @@ def main():
             expect(not calls)
             print(json.dumps({'ready':ready,'actualTlsRoles':len(cfg),'reviewDenied':True,'syntheticCallbacks':0,'externalProviderCalls':0}),flush=True)
         else:
+            phases['worker_tick_start_active_ms']=round((time.monotonic()-active_started)*1000)
             result=worker.tick()
+            phases['worker_tick_end_active_ms']=round((time.monotonic()-active_started)*1000)
             files=[p for p in store.path.iterdir() if p.is_file() and not p.name.startswith('.')]
             output=h(files[0].read_bytes()) if len(files)==1 else None
-            print(json.dumps({'tick':result.value,'outputSHA256':output,'callbackPayloads':calls,'actualTlsRoles':len(cfg),'reviewDenied':True,'syntheticCallbacks':len(calls),'externalProviderCalls':0}),flush=True)
+            print(json.dumps({'tick':result.value,'outputSHA256':output,'callbackPayloads':calls,'actualTlsRoles':len(cfg),'reviewDenied':True,'syntheticCallbacks':len(calls),'externalProviderCalls':0,'fixtureTiming':{'phases':phases,'topSqlMs':sorted(query_stats.items(),key=lambda x:-x[1][1])[:12]} if role=='GM' else {}}),flush=True)
     finally:store.close()
 if __name__=='__main__':
     try:main()

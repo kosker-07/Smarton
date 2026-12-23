@@ -58,7 +58,7 @@ jobs:
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           assert result['gm_final_independent_isolated'] and result['release065_exact_fixture']
           checks=set(result['checks'])
-          assert {'065_exact_accepted_catalog_and_acl','065_exact_accepted_fixture_ledger','065_before_GM_ledger_catalog_acl','065_before_independent_GM_ledger_catalog_acl','065_after_revocations_ledger_catalog_acl','065_actual_host_verified_tls','065_GM_secure_mount_prepared_without_grant','065_GM_exact_binding_before_first_execution'}.issubset(checks)
+          assert {'065_exact_accepted_catalog_and_acl','065_exact_accepted_fixture_ledger','065_before_GM_ledger_catalog_acl','065_before_independent_GM_ledger_catalog_acl','065_after_revocations_ledger_catalog_acl','065_actual_host_verified_tls','065_GM_secure_mount_prepared_without_grant','065_GM_exact_binding_before_first_execution','065_GM_warm_exact_tls_before_grant'}.issubset(checks)
           assert all('059_GM_'+phase+'_container_exact_no_writable_mounts' in checks and '059_GM_'+phase+'_container_actual_source_proof' in checks for phase in ('evidence','review','accept'))
           assert '059_GM_current_stale_container_actual_tls_roles' in checks
           assert all('057_'+r+'_exact_private_return' in checks and '057_'+r+'_exactly_one_callback' in checks for r in ('A01','A02','A14','GM'))
@@ -67,6 +67,7 @@ jobs:
       - name: Remove only disposable fixture
         if: always()
         run: |
+          for cid in $(docker ps -aq --filter label=smarton.fixture=065-warm); do docker rm -f "$cid" || true; done
           docker rm -f role057-pg16 || true
           docker network rm role057-internal || true
           sudo rm -rf -- "$RUNNER_TEMP/role057-mounts"
