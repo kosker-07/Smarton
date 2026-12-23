@@ -1,0 +1,18 @@
+# Only explicit delivery-approved production profile; never combine with compose.local.yaml.
+# Operator must provide exact private files and policy, no API plaintext key environment.
+services:
+  customer:
+    environment:
+      SMARTON_RUNTIME_PROFILE: production
+      SMARTON_PROVIDER_MODE: customer_api_key
+      SMARTON_DELIVERY_AUTHORIZED: "${SMARTON_DELIVERY_AUTHORIZED:?explicit 1 required}"
+      SMARTON_VAULT_KEY_VERSION: "${SMARTON_VAULT_KEY_VERSION:?version required}"
+    secrets:
+      - smarton-vault-writer-password
+      - source: smarton-vault-master
+        target: "smarton-vault-master-${SMARTON_VAULT_KEY_VERSION:?}"
+secrets:
+  smarton-vault-writer-password:
+    file: "${SMARTON_SECRET_DIR:?}/delivery/vault-writer-password"
+  smarton-vault-master:
+    file: "${SMARTON_SECRET_DIR:?}/delivery/vault-master-${SMARTON_VAULT_KEY_VERSION:?}"

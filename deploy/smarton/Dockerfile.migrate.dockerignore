@@ -1,0 +1,9 @@
+**
+!internal/
+!internal/db/
+!internal/db/migration_authority.py
+!internal/db/*_up.sql
+!deploy/
+!deploy/smarton/
+!deploy/smarton/entry.py
+!deploy/smarton/roles.py

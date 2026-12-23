@@ -19,7 +19,7 @@ def main():
       "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review",
       "budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver",
       "production_provider_revoker","production_usage_reviewer","ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader",
-      "browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
+      "browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver","tenant_onboarding_issuer","tenant_onboarding_revoker","tenant_onboarding_runtime","tenant_onboarding_auditor")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(label,a,b):
@@ -29,7 +29,7 @@ def main():
     def factory(role):return lambda:db(role)
     with db("snapshot_owner") as conn:
         applied=migrate(conn,expected_database=pg.DB)["applied"]
-        expect("exact_017_canonical_ready",applied[-1],"017_customer_api_vault")
+        expect("exact_017_canonical_ready",applied[-1],"018_tenant_onboarding")
     pg.seed()
     session=PostgresSessionAuthority(factory("session_resolver"),factory("session_issuer"),factory("session_revoker"),expected_database=pg.DB)
     def new_binding(tenant,label):

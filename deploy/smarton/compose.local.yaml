@@ -1,0 +1,14 @@
+# Explicit owner-PC only override. Docker Compose >=2.24.4 required for !override.
+name: smarton-local
+services:
+  customer:
+    environment:
+      SMARTON_RUNTIME_PROFILE: local
+      SMARTON_PROVIDER_MODE: local_chatgpt
+      SMARTON_GA4_ENABLE: "0"
+      SMARTON_DELIVERY_AUTHORIZED: "0"
+  proxy:
+    ports: !override
+      - "127.0.0.1:443:8443"
+    volumes:
+      - ./nginx.local.conf:/etc/nginx/nginx.conf:ro

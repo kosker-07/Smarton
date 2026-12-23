@@ -1,0 +1,18 @@
+# Separately authorized exact GA4 read-only connection, never loaded by default.
+# It affects customer web only; worker has its restricted committed-receipt reader.
+services:
+  customer:
+    environment:
+      SMARTON_GA4_READONLY_AUTHORIZED: "${SMARTON_GA4_READONLY_AUTHORIZED:?explicit separate authorization required}"
+      SMARTON_GA4_ENABLE: "${SMARTON_GA4_ENABLE:?explicit 1 only after scoped read-only approval}"
+    secrets:
+      - smarton-ga4-binding.json
+      - smarton-ga4-observation-dsn
+      - smarton-ga4-service-account.json
+secrets:
+  smarton-ga4-binding.json:
+    file: "${SMARTON_SECRET_DIR:?}/ga4/smarton-ga4-binding.json"
+  smarton-ga4-observation-dsn:
+    file: "${SMARTON_SECRET_DIR:?}/ga4/smarton-ga4-observation-dsn"
+  smarton-ga4-service-account.json:
+    file: "${SMARTON_SECRET_DIR:?}/ga4/smarton-ga4-service-account.json"

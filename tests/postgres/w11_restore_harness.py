@@ -30,7 +30,7 @@ def main():
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
       "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
       "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor","role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
-    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver","tenant_onboarding_issuer","tenant_onboarding_revoker","tenant_onboarding_runtime","tenant_onboarding_auditor")})
     pg.ROLES.update({r:"composite_fixture_"+r for r in ("production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
     checks=[]
     def expect(name,actual,expected):
@@ -282,9 +282,12 @@ def main():
         "c9757ac79a2df36dd349facd783b858a16ffddb37281909fe42ee104962ba215"),("ga4_live_observation","ga4_live_ok")),
       (("016_browser_session_generation","016_browser_session_generation_up.sql",
         "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),("browser_session_binding",)),
-      # Actual #55 restore51207485311 job158165532697: two further owner-default ACLs only.
+      # Exact #56 c37516ec run 51207878342 job 158166859563 observed
+      # only these two extra 017 owner-default -> NULL relation ACLs.
+      # 018 adds no additional representation allowance.
       (("017_customer_api_vault","017_customer_api_vault_up.sql",
-        "6b5566bc3b06b6f4744d10c67c072c3b01931c17c58211a31d01f45de799c436"),("customer_api_vault","tenant_model_allocation")))
+        "6b5566bc3b06b6f4744d10c67c072c3b01931c17c58211a31d01f45de799c436"),
+       ("customer_api_vault","tenant_model_allocation")))
     extra_tables=set()
     for pin,tables in known_extensions:
         if pin in _PLAN:extra_tables.update(tables)

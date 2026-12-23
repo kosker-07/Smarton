@@ -41,13 +41,13 @@ def main():
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
         "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review",
         "recovery_operator","recovery_auditor","role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
-    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver","tenant_onboarding_issuer","tenant_onboarding_revoker","tenant_onboarding_runtime","tenant_onboarding_auditor")})
     pg.ROLES.update({r:"composite_fixture_"+r for r in ("production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:
         versions=migrate(db,expected_database=pg.DB)["applied"]
-    require("canonical_017",versions==[v for v,_,_ in _PLAN] and versions[-1]=="017_customer_api_vault")
+    require("canonical_018",versions==[v for v,_,_ in _PLAN] and versions[-1]=="018_tenant_onboarding")
     pg.seed()
     tenants=("Lale","Çam")
     totals={"Lale":12,"Çam":37}
@@ -257,7 +257,7 @@ def main():
             evidence.append(phase(2));evidence.append(phase(4))
         finally:
             server.shutdown();server_thread.join(10)
-    print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"fixture":"canonical_002_017_synthetic",
+    print(json.dumps({"candidate":os.environ.get("PR_CANDIDATE"),"fixture":"canonical_002_018_synthetic",
         "process_peak_rss_kib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "provider_calls":0,"actual_spend":0,"checks":"PASS","phases":evidence},sort_keys=True))
 if __name__=="__main__":main()
