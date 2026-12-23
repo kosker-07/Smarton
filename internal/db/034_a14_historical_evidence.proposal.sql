@@ -84,7 +84,7 @@ CREATE FUNCTION snapshot_v1.a14_history_normalized(k text,raw bytea) RETURNS byt
      FOREACH x IN ARRAY ARRAY['periodStart','periodEndExclusive','channel','currency'] LOOP
        IF jsonb_typeof(r->x) IS DISTINCT FROM 'string' THEN RETURN NULL; END IF;
      END LOOP;
-     IF r->>'periodStart' !~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' OR r->>'periodEndExclusive' !~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' THEN RETURN NULL; END IF;
+     IF r->>'periodStart' !~ '^(20[0-9]{2}|2100)-[0-9]{2}-[0-9]{2}$' OR r->>'periodEndExclusive' !~ '^(20[0-9]{2}|2100)-[0-9]{2}-[0-9]{2}$' THEN RETURN NULL; END IF;
      a:=(r->>'periodStart')::date;b:=(r->>'periodEndExclusive')::date;
      IF to_char(a,'YYYY-MM-DD')<>r->>'periodStart' OR to_char(b,'YYYY-MM-DD')<>r->>'periodEndExclusive'
      OR a<date '2010-01-01' OR b>date '2100-12-31' OR b-a NOT BETWEEN 1 AND 366
@@ -113,7 +113,7 @@ CREATE FUNCTION snapshot_v1.a14_history_normalized(k text,raw bytea) RETURNS byt
      END LOOP;
      IF r->>'recordId' !~ '^exp-[a-f0-9]{32}$' OR r->>'baselineReceiptId' !~ '^cmp-[a-f0-9]{32}$'
      OR r->>'baselineSourceSHA256' !~ '^[a-f0-9]{64}$' OR r->>'baselineSourceSHA256'=repeat('0',64) OR r->>'baselineSourceSHA256'=r->>'sourceSHA256'
-     OR r->>'testStart' !~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' OR r->>'testEndExclusive' !~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' THEN RETURN NULL; END IF;
+     OR r->>'testStart' !~ '^(20[0-9]{2}|2100)-[0-9]{2}-[0-9]{2}$' OR r->>'testEndExclusive' !~ '^(20[0-9]{2}|2100)-[0-9]{2}-[0-9]{2}$' THEN RETURN NULL; END IF;
      a:=(r->>'testStart')::date;b:=(r->>'testEndExclusive')::date;
      IF to_char(a,'YYYY-MM-DD')<>r->>'testStart' OR to_char(b,'YYYY-MM-DD')<>r->>'testEndExclusive'
      OR a<date '2010-01-01' OR b>date '2100-12-31' OR b-a NOT BETWEEN 1 AND 366
