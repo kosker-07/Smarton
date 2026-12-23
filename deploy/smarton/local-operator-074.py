@@ -38,6 +38,11 @@ def main():
     def connect():
         return psycopg.connect(host=local.HOST,port=5432,dbname=local.DB,user=local.ADMIN,password=admin,
             sslmode='verify-full',sslrootcert=str(ca),connect_timeout=5)
+    # Check independently pinned cluster identity BEFORE submitting any
+    # other role credential; a TLS-valid same-name DB is not sufficient.
+    with connect() as db:
+        local.endpoint(db,marker['clusterId'])
+        with db.transaction():local.identity(db,marker['clusterId'])
     if sys.argv[1]=='fresh':
         roles=path/'role-passwords'
         if not roles.is_dir() or roles.is_symlink() or {p.name for p in roles.iterdir()}!=set(plan.document['roles']):

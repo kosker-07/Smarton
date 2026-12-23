@@ -55,6 +55,12 @@ def exact_cli(plan, passwords, previous_passwords, admin_password, cluster_id, c
                     'SMARTON_PROVIDER_MODE=local_chatgpt','SMARTON_DELIVERY_AUTHORIZED=0',
                     'SMARTON_GA4_ENABLE=0',sys.executable,str(ROOT/'deploy/smarton/local-operator-074.py'),mode)
                 return json.loads(result.stdout)
+            wrong={**marker,'clusterId':'1000000000000'}
+            put(operator/'cluster.json',canonical(wrong))
+            try:cli('fresh')
+            except subprocess.CalledProcessError:pass
+            else:raise AssertionError('wrong local marker accepted')
+            put(operator/'cluster.json',canonical(marker))
             fresh=cli('fresh')
             marker['ledgerSHA256']=fresh['priorLedgerSHA256']
             put(operator/'cluster.json',canonical(marker))
