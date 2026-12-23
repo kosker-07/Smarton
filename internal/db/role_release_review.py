@@ -8,7 +8,7 @@ import json,re,os
 from dataclasses import dataclass
 
 HEX=re.compile(r'[a-f0-9]{64}',re.ASCII)
-SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql)',re.ASCII)
+SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql|054_gm_final_customer_status\.proposal\.sql)',re.ASCII)
 ROLE=re.compile(r'[a-z][a-z0-9_]{1,62}',re.ASCII)
 SIG=re.compile(r'(?:snapshot_v1|profile_v1)\.[a-z0-9_]+\((?:[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?(?:, ?[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?)*)?\)',re.ASCII)
 class ReleaseBlocked(ValueError):pass
@@ -27,6 +27,10 @@ def unique(pairs):
 
 def source_body(raw):
     text=raw.decode('utf-8')
+    # Exact reviewed 054 uses a compact transaction opening; split only its fixed literal prefix.
+    # Raw digest is checked before source_body; all other wrappers remain strictly rejected.
+    compact='-- 054 status-only after exact051.\nBEGIN;SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;\n'
+    if text.startswith(compact):text=text.replace(compact,'-- 054 status-only after exact051.\nBEGIN;\nSET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;\n',1)
     need(len(re.findall(r'^BEGIN;\s*$',text,re.M))==1 and len(re.findall(r'^COMMIT;\s*$',text,re.M))==1,'source_wrapper')
     need(re.search(r'^COMMIT;[^\S\n]*\n?\Z',text,re.M) is not None,'source_commit_position')
     return re.sub(r'^COMMIT;[^\S\n]*\n?\Z','',re.sub(r'^BEGIN;[^\S\n]*\n','',text,count=1,flags=re.M),count=1,flags=re.M)

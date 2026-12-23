@@ -5,7 +5,7 @@ class PackageTests(unittest.TestCase):
     def test_customer_exact_copy_and_no_worker_paths(self):
         text=(ROOT/'Dockerfile.customer').read_text()
         ignore=(ROOT/'Dockerfile.customer.dockerignore').read_text()
-        for n in ('customer.py','launch.py','public_oidc.py','session_http.py','profile_repository.py','ga4_customer_repository.py','a13_customer_repository.py','gm_readiness_repository.py','ga4_extended_customer_repository.py'):
+        for n in ('customer.py','launch.py','public_oidc.py','session_http.py','profile_repository.py','ga4_customer_repository.py','a13_customer_repository.py','gm_readiness_repository.py','ga4_extended_customer_repository.py','gm_final_status_repository.py'):
             self.assertIn('internal/runtime/'+n,text);self.assertIn('!internal/runtime/'+n,ignore)
         self.assertIn('internal/connectors/ga4_extended_contract.py',text);self.assertIn('!internal/connectors/ga4_extended_contract.py',ignore)
         self.assertNotIn('COPY internal/runtime/ /app/internal/runtime/',text)

@@ -45,10 +45,32 @@ class PostgresQueue:
     def __init__(self, connect, review_connect):
         self._connect=connect
         self._review_connect=review_connect
+        self._worker_only=False
+        self._review_only=False
+
+    @classmethod
+    def for_worker(cls, connect):
+        """Explicit runtime-only queue; no review credentials or review path."""
+        if cls is not PostgresQueue or not callable(connect):
+            raise ValueError("queue_worker_configuration")
+        result=cls(connect,None)
+        result._worker_only=True
+        return result
+
+    @classmethod
+    def for_reviewer(cls, review_connect):
+        """Explicit review-only queue; no worker credentials or claim path."""
+        if cls is not PostgresQueue or not callable(review_connect):
+            raise ValueError("queue_reviewer_configuration")
+        result=cls(None,review_connect)
+        result._review_only=True
+        return result
 
     @contextmanager
     def _tx(self, tenant, review=False, *, read_only=False):
         if not _label(tenant): raise ValueError("tenant")
+        if review and self._worker_only: raise QueueStorageError("review_unavailable")
+        if not review and self._review_only: raise QueueStorageError("runtime_unavailable")
         try:
             with (self._review_connect if review else self._connect)() as conn:
                 expected="queue_reviewer" if review else "queue_runtime"
@@ -121,7 +143,7 @@ class PostgresQueue:
 
     def ready(self):
         try:
-            for review in (False,True):
+            for review in ((False,) if self._worker_only else (True,) if self._review_only else (False,True)):
                 with self._tx("readiness",review=review) as conn:
                     if not self._ready_role(conn,review): return False
             return True
