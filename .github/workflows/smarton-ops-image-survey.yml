@@ -1,0 +1,41 @@
+name: SMARTon Ops image survey
+on:
+  push:
+    branches: ['ops/image-survey-56']
+permissions: {}
+jobs:
+  survey:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+    steps:
+      - run: |
+          set -uo pipefail
+          docker pull -q "$GRYPE"
+          cat > /tmp/s.py <<'PY'
+          import collections, json, sys
+          m = json.load(open("/tmp/o.json"))["matches"]
+          u = {(x["vulnerability"]["id"], x["vulnerability"]["severity"]) for x in m}
+          print("SURVEY", sys.argv[1], "packages", dict(collections.Counter(x["vulnerability"]["severity"] for x in m)), "unique", dict(collections.Counter(s for _, s in u)))
+          for x in sorted(m, key=lambda x: x["vulnerability"]["id"]):
+              v, a = x["vulnerability"], x["artifact"]
+              if v["severity"] in ("Critical", "High") and len(u) < 60: print("ITEM", sys.argv[1], v["severity"], v["id"], a["name"], a["version"], a["type"], v["fix"]["state"], *v["fix"]["versions"])
+          PY
+          while read n i; do
+            docker run --rm -v grype:/.cache "$GRYPE" "registry:$i" -q -o json > /tmp/o.json || { echo "SURVEY $n FAILED"; continue; }
+            python3 /tmp/s.py "$n"
+          done <<'L'
+          nginx-stable-slim nginx@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+          nginx-mainline-slim nginx@sha256:16e1ee2677b0d3bd86f318c5d92e53e77fd84ee60a51313f712b805367059865
+          nginx-trixie nginx@sha256:3365b0811db5367912f2591c660ec6b4ec3795f3a9e02f675104d1bd25bbb652
+          pg16-alpine postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          pg16-alpine3.24 postgres@sha256:42914b05f8e415ea80eb523e0e969468b03c9275dbe9de3fe7d465d2b0f3b7c9
+          pg16-trixie postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          py313-alpine python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+          py314-alpine python@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
+          alpine alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+          L
+          for i in postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e; do docker run --rm --network none --entrypoint sh $i -c 'cat /etc/alpine-release; (postgres --version; python3 --version; python3 -c "import ssl;print(ssl.OPENSSL_VERSION)"; id postgres) 2>/dev/null'; done
+          docker run --rm --entrypoint sh python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e -c 'apk update -q; for p in busybox busybox-binsh ssl_client zlib libexpat sqlite-libs openssl libcrypto3 xz-libs libxml2 icu-libs; do echo "REPO $(apk policy $p | tr -d "\n" | cut -c1-160)"; done'
