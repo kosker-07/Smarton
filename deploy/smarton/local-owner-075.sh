@@ -109,6 +109,13 @@ case "${1:-}" in
     if [ "${SMARTON_075_CI_DISPOSABLE:-}" = yes ]; then
         exec sudo -n timeout --signal=TERM --kill-after=5s 75s python3 -I "$(pwd)/local-loopback-075.py"
     fi
+    if [ "$private_idp" = 1 ]; then
+        [ "${SMARTON_LOCAL_077_BROWSER_ROUTE_REVIEWED:-}" = yes ] || { printf '%s\n' 'Approved private issuer browser authorization route required; HOLD.' >&2; exit 2; }
+        # Recheck the exact issuer just before binding; never route arbitrary
+        # hostnames or accept a generic upstream.
+        verify_private_issuer
+        exec sudo python3 -I "$(pwd)/local-loopback-077.py"
+    fi
     exec sudo python3 -I "$(pwd)/local-loopback-075.py"
     ;;
   check)
@@ -124,4 +131,5 @@ case "${1:-}" in
     ;;
   *) printf '%s\n' 'Use db, cluster-id, bootstrap, fresh, identity-network, start, relay, or check explicitly.' >&2; exit 2;;
 esac
+
 
