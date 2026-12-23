@@ -15,6 +15,7 @@ from types import MappingProxyType
 from .loader import ReviewedSkillLoader, ContractDenied, _id, _hex
 from .role_envelope import RoleJob, _tenant
 from .model_output import OutputPolicy, Usage, normalize_reply, reply_schema
+from .gm_strategy_output import POLICY_VERSION as GM_STRATEGY_POLICY, gm_reply_schema, normalize_gm_reply
 
 REVIEWED_MANIFEST="a63320d824449adb0dd7541e9dc50cf41d77a4304c7397ee51c480371587d590"
 _ROUTES=frozenset({"gpt-primary","gpt-fallback","gpt-repair"})
@@ -181,10 +182,10 @@ class RoleExecutionCoordinator:
     audit(AuditEvent) returns True only on acknowledged durable audit.
     """
     def __init__(self,manifest,content,*,expected_manifest_sha256,model_routes,
-                 current,evidence,claim,finish,transport,audit,clock=time.time):
+                 current,evidence,claim,finish,transport,audit,clock=time.time,enable_gm_strategy_v2=False):
         if (expected_manifest_sha256!=REVIEWED_MANIFEST or type(expected_manifest_sha256) is not str
             or not all(map(callable,(current,evidence,claim,finish,transport,audit,clock)))
-            or type(model_routes) is not dict or not model_routes):
+            or type(model_routes) is not dict or not model_routes or type(enable_gm_strategy_v2) is not bool):
             raise ValueError("execution configuration")
         routes={}
         for route,models in model_routes.items():
@@ -193,6 +194,7 @@ class RoleExecutionCoordinator:
                 raise ValueError("execution configuration")
             routes[route]=models
         self._models=MappingProxyType(routes)
+        self._gm_strategy_v2=enable_gm_strategy_v2
         self._audit=audit;self._clock=clock
         self._current=current;self._evidence=evidence;self._claim=claim;self._finish=finish;self._transport=transport
         self._loader=ReviewedSkillLoader(manifest,expected_sha256=expected_manifest_sha256,
@@ -229,7 +231,13 @@ class RoleExecutionCoordinator:
             or type(a.scope_action) is not str or a.scope_action!="model_inference"
             or type(a.reservation_purpose) is not str or a.reservation_purpose!="model_inference"):
             raise ContractDenied("execution_authority")
+    def _gm_contract(self,a):
+        requested=a.policy_version==GM_STRATEGY_POLICY
+        if requested != self._gm_strategy_v2 or (requested and a.role!="GM"):
+            raise ContractDenied("gm_strategy_authority")
+        return requested
     def _prepare(self,key,a):
+        gm=self._gm_contract(a)
         contract=self._loader.load(a.role,a.skill,a.version,a.skill_sha256)
         if contract.envelope.digest!=a.envelope_sha256:raise ContractDenied("execution_envelope")
         policy=OutputPolicy(contract,frozenset(x.id for x in a.role_job.inputs),
@@ -250,7 +258,7 @@ class RoleExecutionCoordinator:
             total+=len(record.content)
             if total>_MAX_BYTES:raise ContractDenied("execution_evidence")
             inputs.append(record)
-        schema_json=_json(reply_schema(policy))
+        schema_json=_json(gm_reply_schema(policy) if gm else reply_schema(policy))
         request_hash=_sha(_json({"authority":asdict(a),"input_hashes":[x.sha256 for x in inputs],
                                 "schema_sha256":_sha(schema_json)}))
         request=TransportRequest(a.route,a.model,request_hash,a.idempotency_key,contract.digest,
@@ -342,7 +350,7 @@ class RoleExecutionCoordinator:
         except Exception:
             return self._finalize(claim,authority,State.AUTHORIZATION_CHANGED,raw_sha=raw_sha,usage=usage)
         try:
-            normalized=normalize_reply(raw,policy,route=authority.route,usage=usage)
+            normalized=(normalize_gm_reply if self._gm_contract(authority) else normalize_reply)(raw,policy,route=authority.route,usage=usage)
             output=_json(normalized)
             state=State.REVIEW_PENDING if normalized["status"]=="DRAFT" else State.BLOCKED
         except Exception:
