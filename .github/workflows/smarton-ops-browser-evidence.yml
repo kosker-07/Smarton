@@ -1,0 +1,42 @@
+# Ops evidence only. Runs unmodified product and test files at a pinned candidate SHA.
+name: SMARTon Ops exact-head browser evidence
+on:
+  push:
+    branches: ['ci/browser-evidence-56']
+permissions: {}
+jobs:
+  browser:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CANDIDATE: d94e6d930276f43c5285aba39db0bd532e2129c9
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Checkout exact public candidate
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Customer contracts and real Chrome
+        run: |
+          set -euo pipefail
+          mkdir -p ops-evidence
+          chrome="$(command -v google-chrome || command -v chromium)"
+          { echo "candidate=$(git rev-parse HEAD)"; echo "workflow=$GITHUB_SHA"; echo "run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"; node --version; "$chrome" --version; } | tee ops-evidence/meta.txt
+          node --test --test-reporter=tap tests/customer/*.test.mjs | tee ops-evidence/node.tap
+          CHROME_PATH="$chrome" node tests/browser/customer-panel.mjs | tee ops-evidence/chrome.txt
+          git diff --exit-code
+          sha256sum customer-shots/*.png | tee ops-evidence/screenshots.sha256
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ops-browser-d94e6d930276f43c5285aba39db0bd532e2129c9
+          path: |
+            ops-evidence/
+            customer-shots/*.png
+          if-no-files-found: error
+          retention-days: 14
