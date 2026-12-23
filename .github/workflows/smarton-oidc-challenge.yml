@@ -47,13 +47,14 @@ jobs:
           set -euo pipefail
           [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
           git init -q
-          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
-          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-          git checkout -q --detach FETCH_HEAD
-          for PIN in 38c85d66eeef68d08b53bc71107b5a5a52d61ece 92f6b8492c8b12e33b2d7583621b9bfaff2a89ea 6650b5ca1642d3ddfccf3bbaeb4aaa0803472a2c 069baf3ebc88982933f87009d41e3056d50be219 7bdf5a88f292ac5f328672d91acf6acff34ae046 7a5d5bd5a43f0f23510cdc140a46530be7200428; do
-            git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$PIN"
-            test "$(git rev-parse FETCH_HEAD)" = "$PIN"
+          PINS=(38c85d66eeef68d08b53bc71107b5a5a52d61ece 92f6b8492c8b12e33b2d7583621b9bfaff2a89ea 6650b5ca1642d3ddfccf3bbaeb4aaa0803472a2c 069baf3ebc88982933f87009d41e3056d50be219 7bdf5a88f292ac5f328672d91acf6acff34ae046 7a5d5bd5a43f0f23510cdc140a46530be7200428)
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE" "${PINS[@]}"
+          test "$(git rev-parse "$CANDIDATE^{commit}")" = "$CANDIDATE"
+          for PIN in "${PINS[@]}"; do
+            test "$(git rev-parse "$PIN^{commit}")" = "$PIN"
           done
+          git checkout -q --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
       - name: Install disposable PostgreSQL test driver
         run: |
           set -euo pipefail
