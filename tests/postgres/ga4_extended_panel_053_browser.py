@@ -71,12 +71,12 @@ def _browser(origin,cert,authority,gen,binding,late,late_digest,foreign,other,ex
         try:
             page=open_page(binding);foreign_page=open_page(foreign);other_page=open_page(other);old_page=open_page(late)
             expect('no_automatic_report_fetch',page.evaluate('extFixture.records.length'),0)
-            # Same current HTTPS browser, same source DB: strict GM readiness plus actual A13 accepted projection.
+            # Same current HTTPS browser, same source DB: strict GM readiness plus canonical latest-only A13 behavior.
             page.get_by_role('button',name='Strategy',exact=True).click()
             with page.expect_response(lambda r:urlsplit(r.url).path=='/v1/observations/gm/readiness') as gm:page.get_by_role('button',name='Check GM evidence',exact=True).click()
             expect('053_browser_GM_readiness_status',gm.value.status,200);body=gm.value.json();expect('053_browser_exact_six_ready',set(body['inputs'].values()),{'READY'});expect('053_browser_GM_never_authorizes_generation',body['generationAuthorized'],False)
             with page.expect_response(lambda r:urlsplit(r.url).path=='/v1/observations/a13/latest') as a13:page.get_by_role('button',name='View analysis draft',exact=True).click()
-            expect('053_browser_A13_projection_status',a13.value.status,200);expect('053_browser_A13_accepted_review',a13.value.json()['reviewState'],'ACCEPTED')
+            expect('053_browser_A13_superseded_latest_no_stale_fallback',a13.value.status,404);expect('053_browser_A13_denial_empty',a13.value.json(),{});page.get_by_text('No verified analysis draft available',exact=True).wait_for()
             page.get_by_role('button',name='Reports',exact=True).click()
 
             with page.expect_response(lambda r:urlsplit(r.url).path=='/v1/observations/ga4/latest') as r:page.get_by_role('button',name='View observation',exact=True).click()

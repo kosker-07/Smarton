@@ -365,7 +365,17 @@ def gm_fixture(shared,second,accepted,store):
     final_review,final_actor=run_final_review(shared,gm_key,gm_digest,private_read(gm_key,gm_digest),private_read)
     from role_release_053_populated_restore import populated_restore
     populated_restore(shared,accepted,store,gm_key=gm_key,gm_digest=gm_digest,gm_request=gm_request,gm_payload=gm_payload,model=gm_authority.model,final_actor=final_actor)
+    # Canonical024 latest-only A13 reader must refuse the superseded older
+    # projection once current strategy is GM, despite exact stored A13 parent.
+    # Prove actual accepted A13 lineage + exact GM backlink separately.
+    a13_job,a13_gen,a13_receipt,a13_sha=accepted['A13_attribution_evidence']
+    with admin() as c:
+        expect('053_exact_accepted_A13_projection_and_GM_backlink',c.execute("""SELECT p.job_id,p.lease_generation,p.output_sha256,q.state,x.source_id,x.source_sha256
+         FROM snapshot_v1.a13_draft_projection p JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(p.tenant_id,p.subject,p.job_id)
+         JOIN snapshot_v1.gm_output_source x ON (x.tenant_id,x.subject,x.source_sha256)=(p.tenant_id,p.subject,p.output_sha256)
+         WHERE p.tenant_id=%s AND p.subject=%s AND p.job_id=%s AND x.job_id=%s AND x.source_kind='A13_attribution_evidence'""",(tenant,subject,a13_job,gm_job)).fetchone(),(a13_job,a13_gen,a13_sha,'ACCEPTED',a13_receipt,a13_sha))
     # Source remains OPEN; same actual fulfilled chain in customer HTTPS browser.
+
     from ga4_extended_panel_053_browser import verify_browser
     from internal.runtime.ga4_customer_repository import CustomerGA4Repository
     from internal.runtime.a13_customer_repository import CustomerA13ProjectionReader
