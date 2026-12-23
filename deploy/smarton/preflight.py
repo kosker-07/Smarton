@@ -71,6 +71,12 @@ def validate_a13_inputs(root,environ,identity_enable):
     enabled=environ.get('SMARTON_A13_CUSTOMER_ENABLE','0')
     operator=environ.get('SMARTON_A13_CUSTOMER_OPERATOR_ENABLE','0')
     approved=environ.get('SMARTON_A13_CUSTOMER_READ_AUTHORIZED','0')
+    source=environ.get('SMARTON_A13_SOURCE_ENABLE','0')
+    source_op=environ.get('SMARTON_A13_SOURCE_OPERATOR_ENABLE','0')
+    if (source not in ('0','1') or source_op not in ('0','1') or (source=='1' and enabled!='1')
+        or (source_op=='1' and (enabled!='0' or operator!='0' or source!='0' or identity_enable!='0' or
+            any(environ.get(k,'0')!='0' for k in ('SMARTON_PROFILE_OPERATOR_ENABLE','SMARTON_PROFILE_ENABLE','SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','SMARTON_GA4_CUSTOMER_ENABLE','SMARTON_GA4_CUSTOMER_READ_AUTHORIZED'))))):
+        raise ValueError('isolated A13 source mode required')
     if (enabled not in ('0','1') or operator not in ('0','1') or approved!=enabled or enabled==operator=='1'
         or (enabled=='1' and (identity_enable!='1' or environ.get('SMARTON_GA4_CUSTOMER_ENABLE')!='1' or environ.get('SMARTON_PROFILE_ENABLE')!='1'))
         or (operator=='1' and any(environ.get(k,'0')!='0' for k in ('SMARTON_PROFILE_OPERATOR_ENABLE','SMARTON_PROFILE_ENABLE','SMARTON_GA4_CUSTOMER_OPERATOR_ENABLE','SMARTON_GA4_CUSTOMER_ENABLE','SMARTON_GA4_CUSTOMER_READ_AUTHORIZED')))):
@@ -84,6 +90,7 @@ def validate_a13_inputs(root,environ,identity_enable):
         verify(root/'a13'/'customer',(A13_CUSTOMER_READER,))
     if operator=='1':
         verify(root/'a13'/'operator',A13_OPERATOR_WRITERS)
+    if operator=='1' or source_op=='1':
         try:admin=(root/'db-admin-password').lstat()
         except OSError:raise ValueError('A13 admin unavailable') from None
         if not stat.S_ISREG(admin.st_mode) or (admin.st_uid,admin.st_gid,stat.S_IMODE(admin.st_mode)) not in ((65534,65534,0o400),(0,65534,0o440)) or not 32<=admin.st_size<=1025:

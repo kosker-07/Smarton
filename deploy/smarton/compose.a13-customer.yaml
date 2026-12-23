@@ -2,10 +2,12 @@
 services:
   migrate:
     environment:
+      SMARTON_A13_SOURCE_ENABLE: '${SMARTON_A13_SOURCE_ENABLE:-0}'
       SMARTON_A13_CUSTOMER_ENABLE: '${SMARTON_A13_CUSTOMER_ENABLE:?explicit 1 for reviewed 023}'
       SMARTON_A13_CUSTOMER_READ_AUTHORIZED: '${SMARTON_A13_CUSTOMER_READ_AUTHORIZED:?explicit read authority required}'
   customer:
     environment:
+      SMARTON_A13_SOURCE_ENABLE: '${SMARTON_A13_SOURCE_ENABLE:-0}'
       SMARTON_A13_CUSTOMER_ENABLE: '${SMARTON_A13_CUSTOMER_ENABLE:?explicit 1 for reviewed 023}'
       SMARTON_A13_CUSTOMER_READ_AUTHORIZED: '${SMARTON_A13_CUSTOMER_READ_AUTHORIZED:?explicit read authority required}'
     secrets: [smarton-a13-customer-reader-password]

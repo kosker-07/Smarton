@@ -1,0 +1,21 @@
+# Explicit reviewed 024 upgrade operator only. Never start with customer mounts.
+services:
+  a13-source-migrate:
+    profiles: [a13-source-operator]
+    build:
+      context: ../..
+      dockerfile: deploy/smarton/Dockerfile.migrate
+    command: [a13_source_migrate]
+    environment:
+      SMARTON_A13_SOURCE_OPERATOR_ENABLE: '${SMARTON_A13_SOURCE_OPERATOR_ENABLE:?explicit reviewed operator 1 required}'
+      SMARTON_A13_CUSTOMER_ENABLE: '0'
+      SMARTON_A13_CUSTOMER_READ_AUTHORIZED: '0'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    networks: [database]
+    depends_on:
+      smarton-db:
+        condition: service_healthy
+    secrets: [smarton-db-ca.pem, db-admin-password]
+    restart: 'no'

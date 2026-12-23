@@ -14,3 +14,6 @@
 !deploy/smarton/requirements.migrate.txt
 !deploy/smarton/entry.py
 !deploy/smarton/roles.py
+
+!internal/db/a13_source_migration.py
+!internal/db/024_a13_ga4_source_lineage.proposal.sql
