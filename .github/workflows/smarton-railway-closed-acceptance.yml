@@ -1,0 +1,51 @@
+name: SMARTon isolated Railway closed image acceptance
+on:
+  push:
+    branches: ['ops/roky-railway-customer-isolation']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact customer derivative
+        run: docker build -f Dockerfile.railway-closed -t smarton-closed:test .
+      - name: Run image with no external network
+        run: |
+          set -euo pipefail
+          docker run --detach --name smarton-closed --network none --read-only --tmpfs /tmp -e SMARTON_RAILWAY_CLOSED=1 -e SMARTON_ORIGIN=https://example.up.railway.app -e PORT=8080 smarton-closed:test
+          trap 'docker rm -f smarton-closed >/dev/null 2>&1 || true' EXIT
+          docker exec -i smarton-closed python - <<'PY'
+          import http.client,time
+          host='example.up.railway.app'
+          def request(path,method='GET',headers=None):
+              c=http.client.HTTPConnection('127.0.0.1',8080,timeout=3)
+              try:
+                  c.request(method,path,headers={'Host':host,**(headers or {})})
+                  r=c.getresponse()
+                  return r.status,dict(r.getheaders()),r.read()
+              finally:c.close()
+          for i in range(30):
+              try:
+                  if request('/health')[0]==200:break
+              except OSError:pass
+              time.sleep(1)
+          else:raise AssertionError('no live image')
+          from internal.runtime.customer import _ASSETS
+          cases=[('/', 'GET', {},308),('/ready','GET',{},503),('/health','GET',{},200),('/health','GET',{'Host':'healthcheck.railway.app'},200),('/customer/','GET',{'Host':'invalid'},421),('/customer/','POST',{},405),('/customer/?x=1','GET',{},400),('/customer/','GET',{'Cookie':'invalid'},503),('/customer/','GET',{'Authorization':'Bearer invalid'},503)]
+          cases += [(path,method,{},200) for path in _ASSETS for method in ('GET','HEAD')]
+          cases += [(path,'GET',{},503) for path in ('/login/status','/login','/logout','/session/status','/v1/jobs','/oidc/callback','/customer/../../etc/passwd')]
+          for path,method,headers,status in cases:
+              s,h,b=request(path,method,headers)
+              assert s==status,(path,method,s,status)
+              assert 'no-store' in h.get('Cache-Control',''),(path,h)
+              if path=='/customer/' and method=='GET' and status==200: assert b'NOT READY' in b and b'customer-root' in b
+              if path=='/ready': assert b==b'{}'
+              if method=='HEAD':assert not b
+          print(f'{len(cases)}/{len(cases)} actual HTTP checks passed')
+          PY
