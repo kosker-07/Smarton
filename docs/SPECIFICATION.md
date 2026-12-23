@@ -1,5 +1,24 @@
 # SMARTon AI Growth Engine — V1.6
 
+## Customer connection register — 24 December 2026, 01:31 TRT (current, supersedes older connection descriptions)
+
+Owner authorized acceptance of the existing platform invitations and verification only, with no advertising spend or publication. The dedicated marketing mailbox is now actually accessible and the four supplied invitations were inspected. No mailbox password, activation code, invitation URL, private account/project identifier, token, key, customer data or other private source is stored here.
+
+| Integration | Latest actual observation | Product activation and next gate |
+|---|---|---|
+| Dedicated marketing identity/mail | Authenticated Gmail account; original four invitations visible. | Operational correspondence only. Not customer application OIDC, not provider credential. Continue monitoring approved mailbox, no automated message sending without authority. |
+| Firebase | Accepted the existing invitation/first-use terms; actual existing project overview loads, analytics dashboard reachable. Firebase welcome message arrived. | Interactive project access verified. No app data or Firebase API/service credentials verified; do not create app/project, mint keys, change roles or claim connector READY. |
+| GA4 | Actual Firebase Analytics dashboard states linked Google Analytics administrator must grant access. | HOLD. Customer must grant direct Viewer on the **existing** property; authorized private service identity and Analytics Data API read-only permission must independently succeed. Before activation run a real aggregate read and record redacted receipt, source date, scope, exact effective role, freshness and timestamp. No fake zero/data. |
+| Google Play | Original invitation valid until 16 Jan 2027; developer agreement/Console Terms and age attestation gate. | HOLD pending explicit authorized acceptance and any required authentication; then verify actual existing app/role read-only before any connector or A08 source. No new account, publish or security change. |
+| App Store Connect | Actual invitation page says expired/no longer valid. | HOLD; new invitation required. Verify existing role and read-only app data after authorization; no new account. |
+| Apple Ads | Official Apple account sign-in reached; supplied secure credential was rejected. | HOLD; correct existing Apple account/authorization required; no reset, retry, credential reuse, spend or campaign writes without authority. |
+| OpenAI | Customer-owned dedicated API access requested in the marketing follow-up. | HOLD until customer API credential, project consent and tested encrypted vault/cap/real draft. USD100 adjustable initial operating limit; **combined server+GPT ceiling remains USD100**, subtract infrastructure committed/actual costs; no billable developer fallback. |
+| Higgsfield | Dedicated API access requested in same follow-up. | HOLD until customer API organization/key, documented rights, prepaid availability and separately agreed media cap, existing CR18 strict readiness. No paid generation, asset publication or ad spend. |
+| Meta | Previously declared unconnected. | Separate future permission; not required for restricted MVP. |
+
+Customer follow-up sent from authorized dedicated marketing account at 01:29 TRT; verified Sent record. Requested direct GA4 Viewer, a fresh App Store invitation, correct Apple account, dedicated OpenAI/Higgsfield credentials (encrypted attachment/password separate), adjustable OpenAI limit and separate agreed media budget. Store any received secrets only in approved private credential entry/vault, never in this public repository or fixture. Do not treat receipt of a key or interactive browser session as integration completion. Keep marketing account browser cookies and provider credentials separate. Actual customer login/PG persistence/real GA4/GPT draft and independent final deployment acceptance remain gates.
+
+
 ## Customer connection review — 23 December 2026, 14:39 TRT
 Actual platform check after successful marketing Google sign-in: GA4 property not visible (provisioning redirect); Firebase named project route loads its project title but blocks further access on initial Terms and Conditions acceptance; Google Play Console routes to developer signup/2-step verification rather than the existing app. Do not accept customer legal terms, create a developer account, or change customer account security without customer authorization. App Store Connect and Apple Ads require Apple Account authentication; invitation roles and authorized API access not independently verified. Meta remains declared unconnected. Request customer assistance with existing grants, first-use steps and secure read-only service/API identity; no wider privilege or spend. No actual app data or private credentials in repository.
 

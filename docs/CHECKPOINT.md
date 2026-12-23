@@ -1,5 +1,10 @@
 # SMARTon — current checkpoint
 
+## Current access milestone and integration actions — 24 December 2026, 01:31 TRT
+
+See current customer connection register at [SPECIFICATION.md](SPECIFICATION.md). Verified actual marketing mailbox, Firebase existing project access and welcome message. GA4 actual dashboard explicitly denies until linked Analytics administrator grants access. Three other invitations were tested: Play valid awaiting separate agreements; App Store invitation expired; Apple Ads correct account login pending. Owner approved the customer follow-up, actual marketing sent record at 01:29. OpenAI and Higgsfield dedicated API requests included, not granted yet. No secrets, private identifiers, production authorization, provider data, paid calls, campaign writes or publication were added. D05/D10/D11/D12 and PM queue now prioritizes actual secure connector readiness and independent verification once customer grants arrive. Existing test-only source passes do not prove production access. The exact integrated candidate 7edd76b6b727bbb6568c5e98ffb7d41abce0c562 had 40/40 CI; docs-only revision does not change runtime. Separate review-only PG media 2819 and source 1697 pass; not canonical and no live provider. Next verify actual owner-PC and real restricted customer path instead of adding synthetic-only features. No test threshold changes.
+
+
 ## Customer follow-up sent — 23 December 2026
 Owner approved the consolidated polite reply from the founder mailbox in the original SMARTon support thread; successfully sent and verified. Requested existing GA4 Viewer and read-only service/API setup, Firebase initial terms, Play invitation/two-step setup, and Apple authentication/invitations. Meta remains separate. Do not disclose any received credential or re-send quoted credential; none was included in the outgoing reply. Track relevant customer responses, verify actual least-privilege grants, and update specification/checkpoint; external email only within owner-approved content.
 

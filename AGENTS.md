@@ -1,5 +1,8 @@
 # SMARTon — mandatory agent entrypoint
 
+## Owner access instruction — 24 December 2026, 01:31 TRT
+Add verified available customer information to the project and independently verify each integration. Use current [customer connection register](docs/SPECIFICATION.md) and [checkpoint](docs/CHECKPOINT.md). Marketing mailbox and Firebase interactive access are verified only; never conflate this with GA4 Data API, real customer app login, customer provider credential, or live connector READY. Monitor customer email and update exact redacted evidence upon grants. Confirm least-privilege service identity and real data; no browser session reuse, secrets or customer-specific identifiers in repository. No spending/publishing, no unauthorized terms/security changes. 
+
 ## Owner work-queue order — 23 December 2026, 02:57 TRT
 Maintain **at least five open, non-duplicate, in-scope work cards per D01–D12 development role** (60 minimum). Authoritative live routing and initial cards: [MVP_WORKER_QUEUE.json](docs/MVP_WORKER_QUEUE.json) (from CHECKPOINT relative path: MVP_WORKER_QUEUE.json). During every 30-minute round: inspect individual worker ACK, actual branch/SHA and CI evidence, close only independently verified completed cards, replenish each below five and ensure at least one executable fallback; if a worker is stalled or unavailable, record it and assign an available substitute, never falsely mark running/accepted. Do not use exhausted Codex accounts, exceed access limits, invent filler, or mix SMARTon with other projects. Local developer model gate, USD 100 editable total ceiling, real GA4 read-only and draft-only customer delivery constraints remain binding.
 

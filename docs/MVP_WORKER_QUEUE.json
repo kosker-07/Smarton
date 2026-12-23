@@ -89,7 +89,7 @@
       "id": "MVP-D01-04",
       "owner": "D01",
       "role": "Project manager",
-      "task": "Track genuine customer login/GA4/API access without storing credential values; escalate only unmet inputs",
+      "task": "Track actual customer login and channel grants/API dependencies per current connection register; marketing mailbox and Firebase interactive only verified. Follow approved 01:29 marketing reply; no repeat outreach or credential values.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
@@ -278,7 +278,7 @@
       "id": "MVP-D05-05",
       "owner": "D05",
       "role": "Backend connectors",
-      "task": "When customer supplies genuine GA4 permission, run one allowed current aggregate query and record actual receipt without credential value",
+      "task": "When customer grants existing GA4 direct Viewer AND authorized private read-only service identity/Data API access, execute one actual aggregate query; exact source/expiry/receipt, no credential or PII.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
@@ -494,7 +494,7 @@
       "id": "MVP-D10-04",
       "owner": "D10",
       "role": "AI skills/connectors",
-      "task": "Check upstream skill license/security for any MVP-used dependency; no unreviewed code activation",
+      "task": "Review skill/provider provenance and secure OpenAI/Higgsfield API delivery; maintain separate media budget/rights/adapter gates; do not activate unreviewed or unavailable external skill.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
@@ -593,7 +593,7 @@
       "id": "MVP-D12-05",
       "owner": "D12",
       "role": "Test automation",
-      "task": "Prepare and execute final true GA4→GPT draft and customer login E2E once permitted, no simulation acceptance",
+      "task": "Execute independent real customer login and persist PG plus GA4 aggregate→real GPT draft when private customer permissions/key/cap valid; verify explicit HOLD when absent; no fixture as acceptance.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
@@ -638,7 +638,7 @@
       "id": "MVP-D05-06",
       "owner": "D05",
       "role": "Backend connectors",
-      "task": "Map verified customer channel invitation/grant/actual-read status, reconcile existing private GA4 intake; no fake connections or duplicate requests.",
+      "task": "Reconcile actual Firebase interactive access and explicit linked Analytics admin denial; do not mark GA4/API ready. Maintain verified connection register; use real service-account scope only.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
