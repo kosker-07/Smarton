@@ -110,7 +110,7 @@ def produce_a13_a14(shared):
         refs.append(ArtifactInput(ident,tenant,kind,h(content),prov,None,True))
     job=RoleJob(tenant,tuple(refs),(),worker)
     now=int(time.time())
-    a=Authority(key,'A13',SKILL,'w10-v1',SKILL_SHA,ENVELOPE_SHA,REVIEWED_MANIFEST,job,'policy-1','fixture-grant',1,
+    a=Authority(key,'A13',SKILL,'w10-v1',SKILL_SHA,ENVELOPE_SHA,REVIEWED_MANIFEST,job,'policy-1','fixture-a13-grant',1,
      'fixture-a13-hold',1,'operating','USD',10000,'gpt-approved-test','gpt-primary','openai','fixture-a13-idem',deadline,lease_until,now+50,now+50,
      1000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     vals=dict(tenant_id=tenant,subject=subject,job_id=jobid,worker_actor=worker,lease_generation=key.lease_generation,
