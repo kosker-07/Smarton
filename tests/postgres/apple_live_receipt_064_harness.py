@@ -35,6 +35,8 @@ def main():
     pg.seed()
     with admin() as c:
         prior=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
+        # Same disposable hardened DB provisioning as exact057 role preflight.
+        c.execute(sql.SQL('REVOKE CREATE,TEMPORARY ON DATABASE {} FROM PUBLIC').format(sql.Identifier(pg.DB)))
         for r in ('apple_binding_approver','apple_observation_writer','apple_customer_reader'):
             pg.ROLES[r]='fixture_'+secrets.token_hex(24)
             c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(r),sql.Literal(pg.ROLES[r])))
@@ -45,7 +47,12 @@ def main():
     approver=AppleBindingApprover(factory('apple_binding_approver'),expected_database=pg.DB)
     writer=AppleObservationStore(factory('apple_observation_writer'),expected_database=pg.DB)
     reader=CustomerAppleRepository(factory('apple_customer_reader'),expected_database=pg.DB)
-    expect('exact_acl_all',approver.ready() and writer.ready() and reader.ready(),True)
+    readiness=[approver.ready(),writer.ready(),reader.ready()]
+    if not all(readiness):
+        for role in ('apple_binding_approver','apple_observation_writer','apple_customer_reader'):
+            with db(role) as c:
+                print(json.dumps({'fixture_role':role,'db_privileges':c.execute("SELECT has_database_privilege(current_user,current_database(),'CREATE'),has_database_privilege(current_user,current_database(),'TEMPORARY')").fetchone(),'function_acl':c.execute("SELECT n.nspname||'.'||p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege(current_user,p.oid,'EXECUTE') ORDER BY 1").fetchall()}),flush=True)
+    expect('exact_acl_all',readiness,[True,True,True])
     for role in ('apple_binding_approver','apple_observation_writer','apple_customer_reader','connector_reader','connector_seed'):
         with db(role) as c:
             expect(role+'_no_raw_read',c.execute("SELECT has_table_privilege(current_user,'snapshot_v1.apple_live_receipt','SELECT')").fetchone(),(False,))
