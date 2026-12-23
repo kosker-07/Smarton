@@ -1,7 +1,7 @@
 # SMARTon — mandatory agent entrypoint
 
-## Engineering handoff — 23 December 2026, 13:24 TRT (candidate only)
-Read [checkpoint](docs/CHECKPOINT.md). A02/A14 independent proof 4/4; shared role union 5/5; actual GM worker 140/140 on a seeded-history test only; strict seeded history denial 111/111. True A01/A02/A13/A14 same-schema chain 313/313; strict GM positive still running. Actual 045 rollback rehearsal 40/40, 046 read-only GA4 catalogue 54/54. All provider calls synthetic, no live/customer/model access. Final canonical package, full strict positive/restore, real customer consent+key+identity still required. $100 editable combined ceiling; SIWC HOLD/no alternate; ≥5 work cards, no publishing/ad spend.
+## Engineering handoff — 23 December 2026, 13:23 TRT (candidate only)
+Read [checkpoint](docs/CHECKPOINT.md). A02/A14 independent proof 4/4; shared role union 5/5; actual GM worker 140/140 on a seeded-history test only; strict seeded history denial 111/111. True A01/A02/A13/A14 same-schema chain 313/313; strict GM positive 345/345 passed. Actual 045 rollback rehearsal 40/40, 046 read-only GA4 catalogue 54/54. All provider calls synthetic, no live/customer/model access. Final canonical package, populated restore, real customer consent+key+identity still required. $100 editable combined ceiling; SIWC HOLD/no alternate; ≥5 work cards, no publishing/ad spend.
 
 
 ## Engineering handoff — 23 December 2026, 13:05 TRT (candidate only)
