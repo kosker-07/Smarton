@@ -123,7 +123,13 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
                             expect('067_browser_exact_body',reply.json(),draft_body)
                             expect('067_browser_no_store',reply.headers.get('cache-control'),'no-store')
                             page.locator('[data-gm-customer-draft]').get_by_text(objective,exact=True).wait_for()
-                        else:expect('067_browser_empty_denial',reply.json(),{})
+                        else:
+                            # App deliberately cancels non-success fetch bodies. Chromium
+                            # cannot retrieve a cancelled response via CDP. Assert the
+                            # actual UI status/headers, then make a separate explicit
+                            # same-session GET that consumes the denial body.
+                            expect('067_browser_denial_no_store',reply.headers.get('cache-control'),'no-store')
+                            expect('067_browser_denial_view_tag',reply.headers.get('x-smarton-session-view'),tag)
                     read_draft('Read approved draft',200,strategy['objective']['en'])
                     expect('067_EN_actual_recommendation',page.locator('[data-gm-customer-draft]').get_by_text(strategy['recommendations'][0]['title']['en'],exact=True).count(),1)
 
@@ -154,6 +160,7 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
                     read_draft('Onaylı taslağı oku',404)
                     page.locator('[data-gm-customer-draft]').get_by_text('Güncel onaylı strateji içeriği bulunmuyor.',exact=True).wait_for()
                     expect('067_old_content_cleared',page.locator('[data-gm-customer-draft]').get_by_text(strategy['objective']['tr'],exact=True).count(),0)
+                    expect('067_browser_empty_denial',direct(_DRAFT),{'status':404,'body':{}})
                     expect('054_actual_PG_revoked_stale',repo.latest(digest).body,body('ACCEPTED_STALE'))
                     read('Son durumu kontrol et','ACCEPTED_STALE','Daha önce kabul edildi; kaynak onayları değişti veya süresi doldu.')
                     expect('054_mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'),True)
