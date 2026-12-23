@@ -1,0 +1,50 @@
+name: SMARTon actual independent GM customer final status and strict chain
+on:
+  push:
+    branches: ['ops/roky-smarton-054*']
+permissions: {}
+jobs:
+  full-chain:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        dispatch: ['0', '1']
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned fixture dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          python -m venv "$RUNNER_TEMP/chain"
+          "$RUNNER_TEMP/chain/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/chain/bin/python" -m playwright install --with-deps chromium
+      - name: Rigid read-only status projection
+        run: node --test tests/customer/gm-final-status-client.test.mjs
+      - name: Actual strict four roles, GM final independent review and revocation
+        env:
+          FULL_CHAIN_GM_DISPATCH: ${{ matrix.dispatch }}
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t chain054-pg16 deploy/smarton
+          docker run -d --name chain054-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres chain054-pg16 >/dev/null
+          for i in $(seq 1 35); do docker exec chain054-db pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec chain054-db pg_isready -h 127.0.0.1 -U smarton_ci
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
+          "$RUNNER_TEMP/chain/bin/python" -B tests/postgres/full_chain_054_harness.py
+      - name: Cleanup disposable database
+        if: always()
+        run: docker rm -f chain054-db || true

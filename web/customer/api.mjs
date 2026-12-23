@@ -66,6 +66,11 @@ export function projectGMReadiness(value){
     value.generationAuthorized!==false)return null;
  return Object.freeze({...value,inputs:Object.freeze(Object.fromEntries(GM_EVIDENCE_KEYS.map(k=>[k,value.inputs[k]])))});
 }
+export const GM_FINAL_STATES=Object.freeze(["NOT_AVAILABLE","REQUEST_PENDING","REVIEW_REQUIRED","ACCEPTED_CURRENT","ACCEPTED_STALE"]);
+export function projectGMFinalStatus(v){
+ if(!exact(v,["kind","state","generationAuthorized","executionAuthorized"])||v.kind!=="GM_FINAL_STATUS"||!GM_FINAL_STATES.includes(v.state)||v.generationAuthorized!==false||v.executionAuthorized!==false)return null;
+ return Object.freeze({...v});
+}
 export const A13_ACTIONS=Object.freeze(["draft_attribution_evidence","read_authorized_aggregate"]);
 export function projectA13Analysis(value){
  if(!exact(value,["kind","source","actionCodes","modelConfidence","evidenceCount","reviewState","finalStrategy"])||
@@ -340,6 +345,14 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    gmFinalStatus:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/customer/strategy/final-status",{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const finalStatus=status===200?projectGMFinalStatus(value):null;
+        return finalStatus?{state:"AVAILABLE",finalStatus}:null;
+      }});
+    },
     gmReadiness:(expectedBinding)=>{
       if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
         return Promise.resolve(result("AUTH_REQUIRED"));

@@ -1,6 +1,16 @@
 // Customer-facing locale contract, not demo HTML. No network or fake values.
 const copy = {
   en: {
+    "gm.final.title":"Independent final draft review",
+    "gm.final.read":"Check final status",
+    "gm.final.scope":"Read-only current strategy draft status.",
+    "gm.final.unavailable":"Final status unavailable.",
+    "gm.final.NOT_AVAILABLE":"No current reviewed draft.",
+    "gm.final.REQUEST_PENDING":"Strategy request pending.",
+    "gm.final.REVIEW_REQUIRED":"Draft requires independent review.",
+    "gm.final.ACCEPTED_CURRENT":"Independently accepted draft; source approvals current.",
+    "gm.final.ACCEPTED_STALE":"Previously accepted draft; source approvals changed or expired.",
+    "gm.final.no_execution":"This status never authorizes generation, publishing or spending.",
     "gm.title":"GM strategy evidence checklist",
     "gm.scope":"Review the six evidence categories for the latest queued strategy request. No new provider request is made.",
     "gm.read":"Check GM evidence",
@@ -193,6 +203,16 @@ const copy = {
     "report.not_verified":"No verified report available", "report.confidence":"Confidence",
   },
   tr: {
+    "gm.final.title":"Bağımsız nihai taslak incelemesi",
+    "gm.final.read":"Son durumu kontrol et",
+    "gm.final.scope":"Güncel strateji taslağının salt okunur durumu.",
+    "gm.final.unavailable":"Son durum kullanılamıyor.",
+    "gm.final.NOT_AVAILABLE":"Güncel incelenmiş taslak yok.",
+    "gm.final.REQUEST_PENDING":"Strateji isteği bekliyor.",
+    "gm.final.REVIEW_REQUIRED":"Taslak bağımsız inceleme bekliyor.",
+    "gm.final.ACCEPTED_CURRENT":"Bağımsız kabul edildi; kaynak onayları güncel.",
+    "gm.final.ACCEPTED_STALE":"Daha önce kabul edildi; kaynak onayları değişti veya süresi doldu.",
+    "gm.final.no_execution":"Bu durum üretim, yayın veya harcama yetkisi vermez.",
     "gm.title":"GM strateji kanıt kontrolü",
     "gm.scope":"Son strateji kuyruğu talebi için altı kanıt kategorisini inceleyin. Yeni sağlayıcı isteği yapılmaz.",
     "gm.read":"GM kanıtlarını kontrol et",
