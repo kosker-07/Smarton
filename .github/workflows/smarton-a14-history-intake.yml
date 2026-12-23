@@ -1,0 +1,57 @@
+name: SMARTon A14 exact historical receipts proposal
+on:
+  push:
+    branches: ['ops/roky-a14-history-intake*']
+permissions: {}
+jobs:
+  history:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [revocation, expiry]
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact fixture driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          python -m venv "$RUNNER_TEMP/a14"
+          "$RUNNER_TEMP/a14/bin/python" -m pip install --require-hashes --only-binary=:all -r tests/postgres/profile-browser-requirements.txt
+      - name: Typed historical normalizer and exact reader contracts
+        run: PYTHONPATH=. "$RUNNER_TEMP/a14/bin/python" -m unittest discover -s tests/runtime -p "test_a14_historical_evidence.py"
+      - name: Actual isolated PG16 history approvals, exact baseline links, scoped consent and revocation
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t a14-history-pg16 deploy/smarton
+          docker run -d --name a14-history-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=a14_history_disposable_test_only -e POSTGRES_DB=postgres a14-history-pg16 >/dev/null
+          for i in $(seq 1 35); do docker exec a14-history-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec a14-history-pg pg_isready -h 127.0.0.1 -U smarton_ci
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=a14_history_disposable_test_only A14_HISTORY_FIXTURE="${{ matrix.scenario }}"
+          "$RUNNER_TEMP/a14/bin/python" -B tests/postgres/a14_historical_evidence_harness.py | tee "$RUNNER_TEMP/a14-history-evidence.json"
+          python - "$RUNNER_TEMP/a14-history-evidence.json" <<'PY'
+          import json,sys
+          v=json.load(open(sys.argv[1]))
+          assert v['passed']>=90 and v['failed']==0 and len(v['checks'])==v['passed']
+          assert v['actual_pg16'] and v['synthetic_examples_only'] and not v['canonical034_adopted']
+          assert not v['a14_full_role_executed']
+          assert v['external_provider_calls']==v['external_source_fetches']==0
+          assert 'both_kinds_denied_campaign' in v['checks'] and 'both_kinds_denied_experiment' in v['checks']
+          assert ('paired_reader_waits_other_consent_revoke' if v['scenario']=='revocation' else 'expiry_while_live_job_lease') in v['checks']
+          PY
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f a14-history-pg || true
