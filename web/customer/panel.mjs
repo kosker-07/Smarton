@@ -1,6 +1,7 @@
-import {SOURCE_STATUS_KEYS,projectSourceStatus} from "./api.mjs";
+import {SOURCE_STATUS_KEYS,projectSourceStatus,projectGMCustomerDraft} from "./api.mjs";
 import {renderStrategy,recoveryHold,reserveAdmission,clearAdmissionHold,admissionOutcome} from "./strategy.mjs";
 import {renderGMFinalStatus,gmFinalStatusProjection} from "./gm-final-status.mjs";
+import {renderGMCustomerDraft} from "./gm-customer-draft.mjs";
 import {renderGMReadiness,gmReadinessProjection} from "./gm-readiness.mjs";
 import {renderA13Analysis,a13Projection} from "./a13.mjs";
 import {renderGA4Observation,ga4Projection} from "./ga4.mjs";
@@ -55,6 +56,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  let gm=null,gmLoading=false,gmRevision=0,gmRender=null;
  let sourceStatus=null,sourceLoading=false,sourceRevision=0,sourceRender=null;
  let finalGM=null,finalGMLoading=false,finalGMRevision=0,finalGMRender=null;
+ let gmDraft=null,gmDraftLoading=false,gmDraftRevision=0,gmDraftRender=null;
  let a13=null,a13Loading=false,a13Revision=0,a13Render=null;
  let ga4=null,ga4Loading=false,ga4Revision=0,ga4Render=null;
  let extKind="overview",ext=null,extLoading=false,extRevision=0,extRender=null;
@@ -195,6 +197,20 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
      }
    };sourceRender();
  }
+ function gmDraftEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.gmCustomerDraft==="function";}
+ function clearGMDraft(){gmDraftRevision++;gmDraft=null;gmDraftLoading=false;gmDraftRender?.update({enabled:gmDraftEnabled(),loading:false,draft:null});}
+ async function readGMDraft(){
+   if(disposed||!gmDraftEnabled()||gmDraftLoading||view!=="strategy")return;
+   const binding=activeBinding,ticket=generation,revision=++gmDraftRevision;
+   const current=()=>!disposed&&view==="strategy"&&ticket===generation&&revision===gmDraftRevision&&activeBinding===binding&&gmDraftEnabled();
+   gmDraft=null;gmDraftLoading=true;gmDraftRender?.update({enabled:true,loading:true,draft:null});
+   const before=await bounded(()=>session.verifyViewTag(binding));let reply=null;
+   if(current()&&before===true)reply=await bounded(()=>client.gmCustomerDraft(binding));
+   const after=current()?await bounded(()=>session.verifyViewTag(binding)):false;
+   if(!current())return;
+   gmDraft=before===true&&after===true&&reply?.state==="AVAILABLE"?projectGMCustomerDraft(reply.draft):null;
+   gmDraftLoading=false;gmDraftRender?.update({enabled:gmDraftEnabled(),loading:false,draft:gmDraft});
+ }
  function finalGMEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.gmFinalStatus==="function";}
  function clearFinalGM(){finalGMRevision++;finalGM=null;finalGMLoading=false;finalGMRender?.update({loading:false,finalStatus:null,enabled:finalGMEnabled()});}
  async function readFinalGM(){
@@ -208,10 +224,11 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const after=current()?await bounded(()=>session.verifyViewTag(binding)):false;
    if(!current())return;
    finalGM=before===true&&after===true?gmFinalStatusProjection(reply):null;
+   if(finalGM?.state!=="ACCEPTED_CURRENT")clearGMDraft();
    finalGMLoading=false;finalGMRender?.update({loading:false,finalStatus:finalGM,enabled:finalGMEnabled()});
  }
  function gmEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.gmReadiness==="function";}
- function clearGM(){clearFinalGM();gmRevision++;gm=null;gmLoading=false;gmRender?.update({loading:false,readiness:null,enabled:gmEnabled()});}
+ function clearGM(){clearGMDraft();clearFinalGM();gmRevision++;gm=null;gmLoading=false;gmRender?.update({loading:false,readiness:null,enabled:gmEnabled()});}
  async function readGM(){
    if(disposed||!gmEnabled()||gmLoading||view!=="strategy")return;
    const binding=activeBinding,ticket=generation,revision=++gmRevision;
@@ -406,11 +423,11 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  const refreshPanel=()=>refresh();
  function renderContent(){
    if(vaultPassword)vaultPassword.value="";vaultPassword=null;vaultConfirm=false;
-   budgetRender=null;profileRender=null;ga4Render=null;strategyRender=null;a13Render=null;gmRender=null;finalGMRender=null;extRender=null;sourceRender=null;
+   budgetRender=null;profileRender=null;ga4Render=null;strategyRender=null;a13Render=null;gmRender=null;finalGMRender=null;gmDraftRender=null;extRender=null;sourceRender=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";title.tabIndex=-1;
    content.append(title,el("p","subline",t("panel.connection_notice")));
-   if(view==="strategy"){strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
+   if(view==="strategy"){strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
    if(view==="connections"){renderSources();renderVault();return;}
    if(view==="budget"){renderBudget();return;}

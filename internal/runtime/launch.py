@@ -17,6 +17,7 @@ from .ga4_extended_customer_repository import CustomerGA4ExtendedRepository
 from .a13_customer_repository import CustomerA13ProjectionReader
 from .gm_readiness_repository import GMReadinessRepository
 from .gm_final_status_repository import GMFinalStatusRepository
+from .gm_customer_draft_repository import GMCustomerDraftRepository
 from .play_country_status_repository import PlayCountryStatusRepository
 from .apple_customer_repository import CustomerAppleRepository
 from .public_oidc import GenerationOIDC,load_provider_files
@@ -53,6 +54,7 @@ class RuntimeConfiguration:
     gm_final_status_enabled: bool=False
     play_country_status_enabled: bool=False
     apple_customer_enabled: bool=False
+    gm_customer_draft_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -117,6 +119,13 @@ def load_configuration(environ, parse_conninfo):
             (gm_final_status=="1" and (enabled!="1" or gm_readiness!="1" or environ.get("SMARTON_GM_FINAL_STATUS_READ_AUTHORIZED")!="1")) or
             (gm_final_status=="0" and environ.get("SMARTON_GM_FINAL_STATUS_READ_AUTHORIZED","0")!="0") or
             any(_PREFIX+role in environ for role in ("GM_FINAL_REVIEW_WRITER","GM_HOLD_WRITER","GM_PROMOTION_WRITER"))):raise ValueError("GM final status configuration")
+        gm_customer_draft=environ.get("SMARTON_GM_CUSTOMER_DRAFT_ENABLE","0")
+        if (gm_customer_draft not in ("0","1") or
+            (gm_customer_draft=="1" and (enabled!="1" or gm_final_status!="1" or environ.get("SMARTON_GM_CUSTOMER_DRAFT_READ_AUTHORIZED")!="1")) or
+            (gm_customer_draft=="0" and environ.get("SMARTON_GM_CUSTOMER_DRAFT_READ_AUTHORIZED","0")!="0") or
+            _PREFIX+"GM_CUSTOMER_DRAFT_WRITER" in environ):raise ValueError("GM draft read configuration")
+        if gm_customer_draft=="1":roles=(*roles,"gm_customer_draft_reader")
+        elif _PREFIX+"GM_CUSTOMER_DRAFT_READER" in environ:raise ValueError("unexpected GM draft connection")
         if gm_final_status=="1":roles=(*roles,"gm_final_status_reader")
         elif _PREFIX+"GM_FINAL_STATUS_READER" in environ:raise ValueError("unexpected GM final status connection")
         play_status=environ.get("SMARTON_PLAY_COUNTRY_STATUS_ENABLE","0")
@@ -156,7 +165,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1",gm_final_status=="1",play_status=="1",apple_customer=="1")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1",gm_final_status=="1",play_status=="1",apple_customer=="1",gm_customer_draft=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -212,12 +221,13 @@ def create_application():
         ga4_extended_repository=CustomerGA4ExtendedRepository(factory("ga4_report_reader"),expected_database=config.database) if config.ga4_extended_enabled else None
         apple_customer_repository=CustomerAppleRepository(factory("apple_customer_reader"),expected_database=config.database) if config.apple_customer_enabled else None
         play_country_status_repository=PlayCountryStatusRepository(factory("play_country_status_reader"),expected_database=config.database) if config.play_country_status_enabled else None
+        gm_customer_draft_repository=GMCustomerDraftRepository(factory("gm_customer_draft_reader"),expected_database=config.database) if config.gm_customer_draft_enabled else None
         gm_final_status_repository=GMFinalStatusRepository(factory("gm_final_status_reader"),expected_database=config.database) if config.gm_final_status_enabled else None
         gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
         a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
         profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
         runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository)
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository,gm_customer_draft_repository=gm_customer_draft_repository)
         return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
             cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 

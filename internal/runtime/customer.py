@@ -33,6 +33,7 @@ _ASSETS={
     "/customer/main.mjs":("main.mjs","text/javascript; charset=utf-8"),
     "/customer/api.mjs":("api.mjs","text/javascript; charset=utf-8"),
     "/customer/gm-readiness.mjs":("gm-readiness.mjs","text/javascript; charset=utf-8"),
+    "/customer/gm-customer-draft.mjs":("gm-customer-draft.mjs","text/javascript; charset=utf-8"),
     "/customer/gm-final-status.mjs":("gm-final-status.mjs","text/javascript; charset=utf-8"),
     "/customer/a13.mjs":("a13.mjs","text/javascript; charset=utf-8"),
     "/customer/strategy.mjs":("strategy.mjs","text/javascript; charset=utf-8"),
@@ -147,6 +148,7 @@ from .ga4_extended_customer_repository import CustomerGA4ExtendedRepository
 from .a13_customer_repository import CustomerA13ProjectionReader
 from .gm_readiness_repository import GMReadinessRepository
 from .gm_final_status_repository import GMFinalStatusRepository
+from .gm_customer_draft_repository import GMCustomerDraftRepository
 from .play_country_status_repository import PlayCountryStatusRepository
 from .apple_customer_repository import CustomerAppleRepository
 
@@ -154,7 +156,7 @@ from .apple_customer_repository import CustomerAppleRepository
 class CustomerRuntime:
     """WSGI callable; session management methods are trusted server-only APIs."""
     def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
-                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None,profile_repository=None,ga4_customer_repository=None,a13_customer_repository=None,gm_readiness_repository=None,ga4_extended_repository=None,gm_final_status_repository=None,play_country_status_repository=None,apple_customer_repository=None):
+                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None,profile_repository=None,ga4_customer_repository=None,a13_customer_repository=None,gm_readiness_repository=None,ga4_extended_repository=None,gm_final_status_repository=None,play_country_status_repository=None,apple_customer_repository=None,gm_customer_draft_repository=None):
         if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
                 for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
                 or not 1<=len(expected_database)<=63 or "\x00" in expected_database
@@ -168,6 +170,7 @@ class CustomerRuntime:
                 or (a13_customer_repository is not None and type(a13_customer_repository) is not CustomerA13ProjectionReader)
                 or (gm_readiness_repository is not None and type(gm_readiness_repository) is not GMReadinessRepository)
                 or (gm_final_status_repository is not None and type(gm_final_status_repository) is not GMFinalStatusRepository)
+                or (gm_customer_draft_repository is not None and type(gm_customer_draft_repository) is not GMCustomerDraftRepository)
                 or (apple_customer_repository is not None and type(apple_customer_repository) is not CustomerAppleRepository)
                 or (play_country_status_repository is not None and type(play_country_status_repository) is not PlayCountryStatusRepository)
                 or (ga4_extended_repository is not None and type(ga4_extended_repository) is not CustomerGA4ExtendedRepository)):
@@ -183,6 +186,7 @@ class CustomerRuntime:
         self._a13_customer=a13_customer_repository
         self._gm_readiness=gm_readiness_repository
         self._gm_final_status=gm_final_status_repository
+        self._gm_customer_draft=gm_customer_draft_repository
         self._play_country_status=play_country_status_repository
         self._apple_customer=apple_customer_repository
         self._ga4_extended=ga4_extended_repository
@@ -204,6 +208,7 @@ class CustomerRuntime:
                     and (self._a13_customer is None or self._a13_customer.ready())
                     and (self._gm_readiness is None or self._gm_readiness.ready())
                     and (self._gm_final_status is None or self._gm_final_status.ready())
+                    and (self._gm_customer_draft is None or self._gm_customer_draft.ready())
                     and (self._play_country_status is None or self._play_country_status.ready())
                     and (self._apple_customer is None or self._apple_customer.ready())
                     and (self._ga4_extended is None or self._ga4_extended.ready()))
