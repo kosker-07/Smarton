@@ -114,8 +114,9 @@ def populated_restore(shared,accepted,store,*,gm_key,gm_digest,gm_request,gm_pay
     expect('049_six_gm_backlinks',captured[('snapshot_v1','gm_output_source')][0],6)
     # Distinct fresh target cluster, fresh unique credentials never printed.
     sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
-    from roles import CANONICAL
-    canonical_roles=tuple(CANONICAL)
+    from roles import CANONICAL,OWNER
+    canonical_roles=(OWNER,*CANONICAL)
+    if len(set(canonical_roles))!=len(canonical_roles):raise AssertionError("049_duplicate_canonical_role")
     target_pw={r:'restore049_'+secrets.token_hex(32) for r in (*canonical_roles,'profile_reader','profile_writer','profile_approver','ga4_customer_reader',*A13_ROLES,*plan.document['roles'])}
     def target_db(role,dbname=pg.DB,autocommit=False):
         return psycopg.connect(host='127.0.0.1',port=target,dbname=dbname,user=role,password=pg.ADMIN_PASSWORD if role==pg.ADMIN_USER else target_pw[role],autocommit=autocommit,connect_timeout=5)
