@@ -1,0 +1,62 @@
+name: SMARTon A14 post-production independent review lineage
+on:
+  push:
+    branches: ['ops/roky-042-review*']
+permissions: {}
+jobs:
+  worker:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [success, legacy_accept]
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact fixture dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          python -m venv "$RUNNER_TEMP/a14"
+          "$RUNNER_TEMP/a14/bin/python" -m pip install --require-hashes --only-binary=:all -r tests/postgres/profile-browser-requirements.txt
+      - name: Exact source plan, role content and authority tests
+        run: |
+          PYTHONPATH=.:tests/runtime "$RUNNER_TEMP/a14/bin/python" -m unittest test_a14_source_plan test_a14_historical_evidence
+          PYTHONPATH=.:tests/skills "$RUNNER_TEMP/a14/bin/python" -m unittest test_role_artifact_output test_gm_strategy_output test_role_execution test_contracts test_role_envelope
+      - name: Exact review source tests
+        run: PYTHONPATH=. "$RUNNER_TEMP/a14/bin/python" -m unittest discover -s tests/runtime -p "test_a02_a14_review.py"
+      - name: Actual disposable PostgreSQL16 A13 acceptance and A14 exact source worker
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t a14-worker-pg16 deploy/smarton
+          docker run -d --name a14-worker-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=a14_review_disposable_test_only -e POSTGRES_DB=postgres a14-worker-pg16 >/dev/null
+          for i in $(seq 1 35); do docker exec a14-worker-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec a14-worker-pg pg_isready -h 127.0.0.1 -U smarton_ci
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=a14_review_disposable_test_only ROLE_REVIEW_FIXTURE="${{ matrix.scenario }}"
+          "$RUNNER_TEMP/a14/bin/python" -B tests/postgres/a14_review_lineage_harness.py | tee "$RUNNER_TEMP/a14-worker-evidence.json"
+          python - "$RUNNER_TEMP/a14-worker-evidence.json" <<'PY'
+          import json,sys
+          v=json.load(open(sys.argv[1]))
+          assert v['passed']>=85 and v['failed']==0 and len(v['checks'])==v['passed']
+          assert v['actual_pg16'] and v['actual_a13_derived_aggregate'] and not v['canonical038_adopted']
+          assert not v['review042_adopted'] and v['review_scenario'] in ('success','legacy_accept') and v['external_provider_calls']==0 and v['synthetic_a13_callbacks']==1
+          assert v['synthetic_a14_callbacks']==(1 if v['scenario']=='success' else 0)
+          assert 'exact_three_source_seal' in v['checks']
+          if v['review_scenario']=='success':
+            assert 'three_immutable_exact_source_backlinks' in v['checks'] and 'a14_draft_not_authorization' in v['checks']
+          PY
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f a14-worker-pg || true
