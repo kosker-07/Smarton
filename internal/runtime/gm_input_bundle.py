@@ -6,7 +6,7 @@ a server-owned local file boundary, never a path from model or customer.
 """
 from dataclasses import dataclass
 from hashlib import sha256
-import re
+import re, math
 from internal.skills.role_envelope import ArtifactInput,RoleJob
 from internal.skills.role_execution import ApprovedEvidence,ExecutionKey
 
@@ -21,6 +21,10 @@ _KINDS={
 _ID=re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}",re.ASCII)
 _SHA=re.compile(r"[a-f0-9]{64}",re.ASCII)
 _VALID_BYTES=16384
+_MAX_TOTAL_BYTES=65536
+
+def _valid_clock(value):
+    return type(value) in (int,float) and math.isfinite(value) and value>0
 
 @dataclass(frozen=True,repr=False)
 class GMInputSource:
@@ -60,14 +64,16 @@ def bind_gm_sources(key,scope_grant_id,repository,resolve_private,*,clock):
     if type(key) is not ExecutionKey or not _id(scope_grant_id) or not callable(repository) or not callable(resolve_private) or not callable(clock):return None
     try:
         now=clock()
-        if type(now) not in (int,float) or now<=0:return None
+        if not _valid_clock(now):return None
         rows=repository(key,scope_grant_id)
         if type(rows) is not tuple or len(rows)!=6 or any(type(s) is not GMInputSource for s in rows):return None
         if {s.kind for s in rows}!=set(_KINDS) or len({s.id for s in rows})!=6 or len({s.digest for s in rows})!=6:return None
-        refs=[];evidence=[];used_jobs=set()
+        refs=[];evidence=[];used_jobs=set();total=0
         for s in sorted(rows,key=lambda x:x.kind):
+            observed=clock()
+            if not _valid_clock(observed):return None
             if ((s.tenant,s.subject,s.job_id,s.worker,s.scope_grant_id)!=(key.tenant,key.subject,key.job_id,key.worker_actor,scope_grant_id)
-                or s.verified is not True or not _id(s.id) or not _sha(s.digest) or type(s.expires_at) is not int or s.expires_at<=clock()):return None
+                or s.verified is not True or not _id(s.id) or not _sha(s.digest) or type(s.expires_at) is not int or s.expires_at<=observed):return None
             provenance,role=_KINDS[s.kind]
             if role is None:
                 if any(v is not None for v in (s.source_job,s.source_generation,s.producer)) or type(s.content) is not bytes:return None
@@ -78,10 +84,13 @@ def bind_gm_sources(key,scope_grant_id,repository,resolve_private,*,clock):
                 source_key=ExecutionKey(key.tenant,key.subject,s.source_job,s.producer,s.source_generation)
                 raw=resolve_private(source_key,s.digest)
             if type(raw) is not bytes or not 0<len(raw)<=_VALID_BYTES or _digest(raw)!=s.digest:return None
+            total+=len(raw)
+            if total>_MAX_TOTAL_BYTES:return None
             raw.decode("utf-8",errors="strict")
             refs.append(ArtifactInput(s.id,key.tenant,s.kind,s.digest,provenance,role,True,producer_id=s.producer))
             evidence.append(ApprovedEvidence(key.tenant,s.id,s.digest,raw,True,"openai",scope_grant_id))
-        if any(s.expires_at<=clock() for s in rows):return None
+        observed=clock()
+        if not _valid_clock(observed) or any(s.expires_at<=observed for s in rows):return None
         # Deterministic source identity order matches the signed role job.
         job=RoleJob(key.tenant,tuple(refs),(),key.worker_actor)
         return GMInputBinding(job,tuple(evidence),tuple((s.kind,s.id,s.digest) for s in sorted(rows,key=lambda x:x.kind)))

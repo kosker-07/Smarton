@@ -3,11 +3,11 @@ from contextlib import closing
 from internal.skills.role_execution import ExecutionKey
 from .gm_input_bundle import GMInputSource
 _ROLE="gm_input_reader"
-_SIG="snapshot_v1.resolve_gm_inputs(text,text,text,text,text)"
+_SIG="snapshot_v1.resolve_gm_inputs(text,text,text,text,text,bigint)"
 class GMInputRepository:
     def __init__(self,connections,*,expected_database):self._factory=connections;self._db=expected_database
     def resolve(self,key,scope_grant_id):
-        if type(key) is not ExecutionKey:return ()
+        if type(key) is not ExecutionKey or type(key.lease_generation) is not int or key.lease_generation not in (1,2):return ()
         try:
             with closing(self._factory()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!="IDLE":return ()
@@ -26,10 +26,15 @@ class GMInputRepository:
                       NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND
                       (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(_SIG,)).fetchone()
                     if acl!=(True,)*4:return ()
+                    proc=db.execute("""SELECT p.prosecdef,pg_get_userbyid(p.proowner)='snapshot_owner',
+                      cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp',
+                      has_function_privilege(current_user,p.oid,'EXECUTE')
+                      FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(_SIG,)).fetchone()
+                    if proc!=(True,)*4:return ()
                     for name,value in (("smarton.tenant",key.tenant),("smarton.gm_worker",key.worker_actor)):
                         if db.execute("SELECT set_config(%s,%s,true)",(name,value)).fetchone()!=(value,):return ()
-                    rows=db.execute("SELECT * FROM snapshot_v1.resolve_gm_inputs(%s,%s,%s,%s,%s)",
-                        (key.tenant,key.subject,key.job_id,key.worker_actor,scope_grant_id)).fetchall()
+                    rows=db.execute("SELECT * FROM snapshot_v1.resolve_gm_inputs(%s,%s,%s,%s,%s,%s)",
+                        (key.tenant,key.subject,key.job_id,key.worker_actor,scope_grant_id,key.lease_generation)).fetchall()
                     if len(rows)!=6 or any(len(r)!=8 for r in rows):return ()
                     return tuple(GMInputSource(key.tenant,key.subject,key.job_id,key.worker_actor,scope_grant_id,*r,True) for r in rows)
         except Exception:return ()

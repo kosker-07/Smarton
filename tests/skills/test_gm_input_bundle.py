@@ -14,8 +14,8 @@ class Test(unittest.TestCase):
             rows.append(row)
             if role:self.raw[(ExecutionKey("tenant","subject",source_job,producer,1),digest)]=value
         self.rows=tuple(rows)
-    def runit(self,rows=None,resolve=None):
-        return bind_gm_sources(self.key,"scope",lambda *_:self.rows if rows is None else rows,resolve or (lambda key,digest:self.raw.get((key,digest))),clock=lambda:100)
+    def runit(self,rows=None,resolve=None,clock=lambda:100):
+        return bind_gm_sources(self.key,"scope",lambda *_:self.rows if rows is None else rows,resolve or (lambda key,digest:self.raw.get((key,digest))),clock=clock)
     def test_all_six_exact_sources(self):
         b=self.runit();self.assertIsNotNone(b);self.assertEqual(len(b.role_job.inputs),6);self.assertEqual(len(b.evidence),6)
         self.assertEqual({x.kind for x in b.role_job.inputs},set(_KINDS));self.assertTrue(all(x.model_input_authorized is True for x in b.evidence))
@@ -27,4 +27,24 @@ class Test(unittest.TestCase):
         self.assertIsNone(self.runit((*self.rows[:3],replace(self.rows[3],source_job=self.rows[2].source_job),*self.rows[4:])))
     def test_input_resolver_not_called_for_incomplete(self):
         calls=[];self.assertIsNone(self.runit(self.rows[:3],lambda *x:calls.append(x)));self.assertEqual(calls,[])
+    def test_clock_finite_every_read(self):
+        for val in (float('nan'),float('inf'),float('-inf'),False):
+            self.assertIsNone(self.runit(clock=lambda:val))
+        times=iter([100,float('nan')])
+        self.assertIsNone(self.runit(clock=lambda:next(times)))
+    def test_aggregate_limit(self):
+        rows=[];values={}
+        for i,row in enumerate(self.rows):
+            raw=bytes([65+i])*12000
+            digest=h(raw)
+            rows.append(replace(row,digest=digest,content=None if row.producer else raw))
+            values[digest]=raw
+        self.assertIsNone(self.runit(tuple(rows),lambda _,digest:values[digest]))
+        rows=[];values={}
+        for i,row in enumerate(self.rows):
+            raw=bytes([65+i])*10000
+            digest=h(raw)
+            rows.append(replace(row,digest=digest,content=None if row.producer else raw))
+            values[digest]=raw
+        self.assertIsNotNone(self.runit(tuple(rows),lambda _,digest:values[digest]))
 if __name__=="__main__":unittest.main()
