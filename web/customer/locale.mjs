@@ -1,6 +1,16 @@
 // Customer-facing locale contract, not demo HTML. No network or fake values.
 const copy = {
   en: {
+    "ga4.title":"GA4 sessions",
+    "ga4.scope":"Latest approved, recorded observation. This does not make a new provider request.",
+    "ga4.read":"View observation",
+    "ga4.unavailable":"No verified observation available",
+    "ga4.observed":"Observed, not final",
+    "ga4.sessions":"Sessions",
+    "ga4.day":"Reporting date (property-local)",
+    "ga4.asof":"Observed at (UTC)",
+    "ga4.disclaimer":"Missing or denied data is unavailable, not zero. Recorded sessions are not a final report or live activity.",
+
     "nav.profiles":"Marketing profiles",
     "profile.title":"Approved marketing profiles",
     "profile.scope":"Choose a profile and optionally a specific version.",
@@ -122,6 +132,16 @@ const copy = {
     "report.not_verified":"No verified report available", "report.confidence":"Confidence",
   },
   tr: {
+    "ga4.title":"GA4 oturumları",
+    "ga4.scope":"En son onaylanmış ve kaydedilmiş gözlem. Yeni sağlayıcı isteği yapılmaz.",
+    "ga4.read":"Gözlemi görüntüle",
+    "ga4.unavailable":"Doğrulanmış gözlem kullanılamıyor",
+    "ga4.observed":"Gözlemlenen, kesinleşmemiş",
+    "ga4.sessions":"Oturumlar",
+    "ga4.day":"Rapor tarihi (mülkün yerel tarihi)",
+    "ga4.asof":"Gözlem zamanı (UTC)",
+    "ga4.disclaimer":"Eksik veya erişimi reddedilen veri kullanılamaz; sıfır değildir. Kaydedilen oturumlar kesin rapor veya canlı etkinlik değildir.",
+
     "nav.profiles":"Pazarlama profilleri",
     "profile.title":"Onaylı pazarlama profilleri",
     "profile.scope":"Profil kategorisini ve isteğe bağlı sürümü seçin.",

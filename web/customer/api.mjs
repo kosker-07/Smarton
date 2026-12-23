@@ -30,6 +30,18 @@ export function projectBudgetReport(scope,value){
 }
 
 // The profile service accepts only an approved, typed public-marketing projection.
+// Exact committed GA4 observation projection; missing is never numeric zero.
+export function projectGA4Observation(value,now=Math.floor(Date.now()/1000)){
+  if(!exact(value,["source","metric","day","asOf","sessions"])||value.source!=="ga4_firebase"||value.metric!=="sessions"||
+    typeof value.day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value.day)||!Number.isSafeInteger(value.asOf)||
+    value.asOf<1||value.asOf>253402300799||!Number.isSafeInteger(now)||value.asOf>now||value.asOf<now-172800||
+    !Number.isSafeInteger(value.sessions)||value.sessions<0||Object.is(value.sessions,-0))return null;
+  const day=new Date(value.day+"T00:00:00.000Z");
+  if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==value.day)return null;
+  // The server has already validated the preceding completed property-local
+  // reporting day. Never infer a viewer-local day from the observation time.
+  return Object.freeze({source:value.source,metric:value.metric,day:value.day,asOf:value.asOf,sessions:value.sessions});
+}
 export const PROFILE_KINDS=Object.freeze(["product","brand","market","price","goal"]);
 const PROFILE_FIELDS=Object.freeze({
   product:["title","description","price_cents","currency","age_min","age_max"],
@@ -293,6 +305,14 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    ga4Latest:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/observations/ga4/latest",{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const observation=status===200?projectGA4Observation(value):null;
+        return observation?{state:"AVAILABLE",observation}:null;
+      }});
+    },
     profileLatest:(kind,expectedBinding)=>{
       if(!PROFILE_KINDS.includes(kind))return Promise.resolve(result("INVALID_REQUEST"));
       if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))

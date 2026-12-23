@@ -30,7 +30,7 @@ from internal.connectors.postgres import PostgresReadBroker
 from internal.contracts.service import Context
 from internal.recovery.quarantine import RecoveryQuarantine
 
-def main():
+def main(*,browser_checks=False):
     if pg.HOST!='127.0.0.1' or pg.ADMIN_USER!='smarton_ci' or pg.ADMIN_PASSWORD!='ga4_customer_disposable_test_only':
         raise AssertionError('synthetic fixture only')
     sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
@@ -165,6 +165,11 @@ def main():
                 expect('actual_https_receipt_header_denied',req(path,ba,ta,{'X-Receipt-Id':'synthetic'})[0],400)
                 expect('actual_https_write_denied',req(path,ba,ta,method='POST')[0],405)
                 expect('actual_https_no_bearer',req(path,headers={'Authorization':'Bearer '+a})[0],400)
+                if browser_checks:
+                    from ga4_rendered_browser_harness import verify_ga4_browser
+                    verify_ga4_browser(origin=origin,cert=cert,authority=authority,generations=gen,
+                                       expected_a=expected_a,expected_b=expected_b,other_binding=bc,expect=expect)
+
                 original=reader.latest
                 def replace_generation_after_read(d):
                     result=original(d)
@@ -226,5 +231,5 @@ def main():
         expect('only_fixture_writer_created_observation_rows',c.execute("SELECT count(*) FROM snapshot_v1.ga4_live_observation").fetchone(),(5,))
         expect('every_observation_has_committed_ok',c.execute("SELECT count(*) FROM snapshot_v1.ga4_live_observation o JOIN snapshot_v1.ga4_live_ok k USING(tenant_id,subject,receipt_sha256)").fetchone(),(5,))
         expect('read_or_denied_mutation_never_changed_totals',c.execute("SELECT sum(total) FROM snapshot_v1.ga4_live_observation").fetchone()[0],26)
-    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'actual_postgres':16,'actual_https':True,'provider_calls':0}))
+    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'actual_postgres':16,'actual_https':True,'actual_chromium':browser_checks,'provider_calls':0}))
 if __name__=='__main__':main()

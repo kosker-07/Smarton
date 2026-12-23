@@ -99,3 +99,6 @@ footer{padding:.7rem .3rem;color:var(--muted);font-size:.875rem;}
 .profile-records dt{color:var(--muted);}
 @media(max-width:58rem){.profile-scope{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:28rem){.profile-scope{grid-template-columns:minmax(0,1fr);}}
+.ga4-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+.ga4-grid dd{overflow-wrap:anywhere;}
+@media(max-width:48rem){.ga4-grid{grid-template-columns:1fr;}.ga4-block .queue-heading{flex-wrap:wrap;}}

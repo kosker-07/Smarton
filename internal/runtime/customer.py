@@ -32,6 +32,7 @@ _ASSETS={
     "/customer/panel.css":("panel.css","text/css; charset=utf-8"),
     "/customer/main.mjs":("main.mjs","text/javascript; charset=utf-8"),
     "/customer/api.mjs":("api.mjs","text/javascript; charset=utf-8"),
+    "/customer/ga4.mjs":("ga4.mjs","text/javascript; charset=utf-8"),
     "/customer/profile.mjs":("profile.mjs","text/javascript; charset=utf-8"),
     "/customer/panel.mjs":("panel.mjs","text/javascript; charset=utf-8"),
     "/customer/locale.mjs":("locale.mjs","text/javascript; charset=utf-8"),
