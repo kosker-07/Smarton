@@ -43,7 +43,8 @@ _PLAN = (
      "c9757ac79a2df36dd349facd783b858a16ffddb37281909fe42ee104962ba215"),
     ("016_browser_session_generation","016_browser_session_generation_up.sql",
      "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),
-
+    ("017_customer_api_vault","017_customer_api_vault_up.sql",
+     "6b5566bc3b06b6f4744d10c67c072c3b01931c17c58211a31d01f45de799c436"),
 )
 _REQUIRED={"tenant","membership","source","read_grant","snapshot","budget","reservation","outbox","queue_grant","queue_job","queue_event"}
 _LOCK=7162857602340091
@@ -98,6 +99,8 @@ def _runtime_roles(conn, version):
         expected=tuple(sorted(expected+("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader")))
     if version >= "016":
         expected=tuple(sorted(expected+("browser_session_runtime",)))
+    if version >= "017":
+        expected=tuple(sorted(expected+("vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")))
     rows=conn.execute("""SELECT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
            r.rolcreatedb,r.rolinherit,r.rolreplication,
            NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
@@ -169,6 +172,8 @@ def _verify_schema(conn, version):
         required_tables |= {"ga4_live_binding","ga4_live_observation","ga4_live_ok"}
     if version >= "016":
         required_tables |= {"browser_session_binding"}
+    if version >= "017":
+        required_tables |= {"vault_admin_grant","customer_api_vault","vault_admin_audit","owner_monthly_spend_policy","tenant_model_allocation"}
     rows=conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='snapshot_v1' AND c.relkind='r'""").fetchall()
@@ -219,6 +224,11 @@ def _verify_schema(conn, version):
             ("membership","ga4_member_read"),("membership","ga4_member_lock"),
             ("queue_job","ga4_job_read"),("queue_job","ga4_job_lock"),
             ("queue_grant","ga4_queue_grant_read"),("queue_grant","ga4_queue_grant_lock")})
+    if version >= "017":
+        required.update({("vault_admin_grant","vault_grant_insert"),("vault_admin_grant","vault_grant_revoke"),
+                         ("browser_session_binding","vault_binding_read"),("browser_session_binding","vault_binding_lock"),
+                         ("customer_session","vault_session_read"),("customer_session","vault_session_lock"),
+                         ("membership","vault_admin_member"),("membership","vault_admin_member_lock")})
     if set(policies)!=required:
         _blocked("policy_drift")
 

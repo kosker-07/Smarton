@@ -23,6 +23,7 @@ from internal.connectors.read_broker import Result,Decision
 from internal.contracts.service import Context
 from internal.auth.oidc_identity import OIDCIdentityVerifier
 from internal.budget.http_adapter import BudgetHttpAdapter
+from internal.vault.customer_keys import VaultAdminRepository
 
 _ASSET_ROOT=Path(__file__).resolve().parents[2]/"web"/"customer"
 _ASSETS={
@@ -136,14 +137,15 @@ def _sessions_ready(factories):
 class CustomerRuntime:
     """WSGI callable; session management methods are trusted server-only APIs."""
     def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
-                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None):
+                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None):
         if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
                 for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
                 or not 1<=len(expected_database)<=63 or "\x00" in expected_database
                 or (identity_provider_ready is not None and not callable(identity_provider_ready))
                 or (oidc_verifier is not None and type(oidc_verifier) is not OIDCIdentityVerifier)
                 or (budget_adapter is not None and type(budget_adapter) is not BudgetHttpAdapter)
-                or (ga4_broker_factory is not None and not callable(ga4_broker_factory))):
+                or (ga4_broker_factory is not None and not callable(ga4_broker_factory))
+                or (vault_admin is not None and type(vault_admin) is not VaultAdminRepository)):
             raise ValueError("runtime configuration")
         origin=urlsplit(allowed_origin)
         if origin.scheme!="https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
@@ -165,7 +167,8 @@ class CustomerRuntime:
             return (self._identity_ready() and _sessions_ready(guarded)
                     and self._authority.verify(secrets.token_urlsafe(32)) is None and queue.ready() and self._broker.ready())
         self._boundary=HttpBoundary(Service.from_reader(reader,submit=queue.submit,queue_ready=all_ready,job_status=queue.status,
-                                    budget_report=budget_adapter.read if budget_adapter is not None else None),
+                                    budget_report=budget_adapter.read if budget_adapter is not None else None,
+                                    vault_admin=vault_admin.handle if vault_admin is not None else None),
                                     self._authority.verify,allowed_origin)
         # Read exact, shipped assets at composition. No runtime path-to-file translation.
         self._assets={route:(media,(_ASSET_ROOT/name).read_bytes()) for route,(name,media) in _ASSETS.items()}

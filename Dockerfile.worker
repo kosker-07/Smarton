@@ -1,8 +1,9 @@
 # Separate non-root worker process, no legacy demo or test fixtures.
 FROM python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd
-RUN apt-get update -qq && apt-get install --no-install-recommends -y -qq python3-psycopg ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && apt-get install --no-install-recommends -y -qq python3-psycopg python3-cryptography ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY internal/queue/postgres.py /app/internal/queue/
+COPY internal/vault/customer_keys.py /app/internal/vault/
 COPY internal/contracts/service.py /app/internal/contracts/
 COPY internal/budget/report.py /app/internal/budget/
 COPY internal/artifacts/postgres.py /app/internal/artifacts/

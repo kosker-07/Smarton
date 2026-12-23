@@ -29,6 +29,16 @@ export function projectBudgetReport(scope,value){
   return Object.freeze({...value});
 }
 
+export const validProviderKeyStatus=value=>exact(value,["state","deliveryAuthorized","configured","monthlyCapMinor"])&&
+  value.state==="AVAILABLE"&&value.deliveryAuthorized===true&&typeof value.configured==="boolean"&&
+  (value.monthlyCapMinor===null||(Number.isSafeInteger(value.monthlyCapMinor)&&value.monthlyCapMinor>0));
+export function parseUsdCap(raw){
+  if(typeof raw!=="string"||!/^\d{1,14}(?:[.,]\d{1,2})?$/.test(raw))return null;
+  const [whole,fraction=""]=raw.replace(",",".").split(".");
+  const amount=BigInt(whole)*100n+BigInt(fraction.padEnd(2,"0"));
+  return amount>0n&&amount<=BigInt(Number.MAX_SAFE_INTEGER)?Number(amount):null;
+}
+
 // JSON.parse alone accepts repeated object keys; scan the already syntactically
 // valid bounded payload to reject duplicates, including escaped aliases.
 function parseUnique(raw){
@@ -238,6 +248,40 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    // Key management is cookie/verified view-tag only, never bearer and
+    // never returns or stores the submitted credential. Callers must clear
+    // password inputs before invoking this method.
+    providerKeyStatus:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/admin/provider-key/status",{expectedBinding,project:(v,status)=>{
+        if(status!==200||!exact(v,["deliveryAuthorized","configured","monthlyCapMinor"]))return null;
+        const projected={state:"AVAILABLE",deliveryAuthorized:v.deliveryAuthorized,configured:v.configured,monthlyCapMinor:v.monthlyCapMinor};
+        return validProviderKeyStatus(projected)?projected:null;
+      }});
+    },
+    rotateProviderKey:(apiKey,monthlyCapMinor,expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding)||
+        typeof apiKey!=="string"||!/^sk-[A-Za-z0-9_-]{17,509}$/.test(apiKey)||
+        !(monthlyCapMinor===null||(Number.isSafeInteger(monthlyCapMinor)&&monthlyCapMinor>0)))
+        return Promise.resolve(result("INVALID_REQUEST"));
+      return request("/v1/admin/provider-key/rotate",{method:"POST",expectedBinding,
+        body:JSON.stringify({apiKey,monthlyCapMinor}),project:(v,status)=>
+        status===200&&exact(v,["configured"])&&v.configured===true?{state:"CONFIGURED"}:null});
+    },
+    setProviderCap:(monthlyCapMinor,expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding)||
+        !(monthlyCapMinor===null||(Number.isSafeInteger(monthlyCapMinor)&&monthlyCapMinor>0)))
+        return Promise.resolve(result("INVALID_REQUEST"));
+      return request("/v1/admin/provider-key/cap",{method:"POST",expectedBinding,
+        body:JSON.stringify({monthlyCapMinor}),project:(v,status)=>
+        status===200&&exact(v,["configured"])&&v.configured===true?{state:"CONFIGURED"}:null});
+    },
+    revokeProviderKey:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))return Promise.resolve(result("INVALID_REQUEST"));
+      return request("/v1/admin/provider-key/revoke",{method:"POST",expectedBinding,body:"{}",
+        project:(v,status)=>status===200&&exact(v,["configured"])&&v.configured===false?{state:"REVOKED"}:null});
+    },
     budgetReport:(scope,expectedBinding)=>{
       if(!validBudgetScope(scope))return Promise.resolve(result("INVALID_REQUEST"));
       // Copy validated primitives before awaiting network, so mutable input

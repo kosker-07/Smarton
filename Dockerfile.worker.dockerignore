@@ -3,6 +3,8 @@
 !internal/
 !internal/queue/
 !internal/queue/*.py
+!internal/vault/
+!internal/vault/customer_keys.py
 !internal/contracts/
 !internal/contracts/service.py
 !internal/budget/

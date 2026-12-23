@@ -21,7 +21,7 @@ def main():
       "artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor",
       "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review",
       "budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
-    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(n,a,b):
@@ -51,7 +51,7 @@ def main():
         for kind,currency,cap in (("ads","USD",0),("operating","EUR",20),("operating","TRY",2**53)):
             conn.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap) VALUES('Lale',%s,%s,%s,%s)",(kind,period,currency,cap))
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_013",migrate(conn,expected_database=pg.DB)["applied"],["013_budget_read_authority","014_production_provider_authority","015_ga4_observation","016_browser_session_generation"])
+        expect("upgrade_only_013",migrate(conn,expected_database=pg.DB)["applied"],["013_budget_read_authority","014_production_provider_authority","015_ga4_observation","016_browser_session_generation","017_customer_api_vault"])
         expect("ledger_012_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:len(ledger)],ledger)
     def grant(s,ttl=60):
         with db("budget_read_fixture_seed") as conn:

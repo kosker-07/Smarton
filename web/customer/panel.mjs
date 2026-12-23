@@ -1,4 +1,4 @@
-import {QUEUE_KEYS,validQueueCounts,BUDGET_KINDS,BUDGET_CURRENCIES,validBudgetScope,projectBudgetReport} from "./api.mjs";
+import {QUEUE_KEYS,validQueueCounts,BUDGET_KINDS,BUDGET_CURRENCIES,validBudgetScope,projectBudgetReport,validProviderKeyStatus,parseUsdCap} from "./api.mjs";
 import {chooseLocale,text,apiLabel,jobLabel,budgetMinor} from "./locale.mjs";
 
 const VIEWS=["overview","strategy","agents","competitors","creative","connections","budget","reports","audit"];
@@ -42,6 +42,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  let view="overview",generation=0,account=null,snapshot=null,queue=unknown(),health=unknown(),ready=unknown(),loading=false;
  let budget=unknown(),budgetLoading=false,budgetRevision=0,budgetRender=null,activeBinding=null;
  let budgetSelection={kind:"",periodStart:"",currency:""};
+ let vault=unknown(),vaultBusy=false,vaultRevision=0,vaultFeedback=null,vaultPassword=null,vaultConfirm=false;
  let disposed=false,unsubscribe=null,authBusy=false,logoutPending=false,logoutConfirmed=false;
  const t=k=>text(locale,k), label=s=>apiLabel(locale,s);
  root.replaceChildren();
@@ -55,7 +56,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const method=account||logoutPending?"signOut":"signIn";
    if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function"||(method==="signIn"&&session?.mode==="cookie"&&session.canSignIn!==true))return;
    authBusy=true;generation++;loading=false;
-   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);activeBinding=null;}
+   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);clearVault();activeBinding=null;}
    render();
    // Login/logout is initiated only by the customer. A trusted provider must
    // confirm signout (or signal signedOut) before we read account state again.
@@ -142,11 +143,87 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    form.addEventListener("submit",event=>{event.preventDefault();void readBudget();});
    budgetRender();
  }
+ function clearVault(){
+   if(vaultPassword)vaultPassword.value="";
+   vaultPassword=null;vaultRevision++;vault=unknown();vaultBusy=false;vaultFeedback=null;vaultConfirm=false;
+ }
+ function availableVault(){return !!account&&session?.mode==="cookie"&&!!activeBinding&&!logoutPending&&validProviderKeyStatus(vault);}
+ async function changeVault(operation,password,capInput){
+   // Clear the DOM immediately even on invalid input, permission failure,
+   // navigation, uncertain network outcome or duplicate submission.
+   let secret=password?.value||"";if(password)password.value="";
+   if(disposed||loading||authBusy||!availableVault()||vaultBusy){secret="";return;}
+   const cap=parseUsdCap(capInput?.value??"");
+   if((operation==="rotate"&&(!/^sk-[A-Za-z0-9_-]{17,509}$/.test(secret)||cap===null))||
+      (operation==="cap"&&cap===null)){secret="";vaultFeedback="vault.invalid";renderContent();return;}
+   const binding=activeBinding,ticket=generation,revision=++vaultRevision;
+   vaultBusy=true;vaultFeedback=null;vaultConfirm=false;
+   let pending;
+   try{
+     if(operation==="rotate")pending=client.rotateProviderKey(secret,cap,binding);
+     else if(operation==="cap")pending=client.setProviderCap(cap,binding);
+     else if(operation==="revoke")pending=client.revokeProviderKey(binding);
+   }catch{pending=null;}
+   secret="";renderContent();
+   const reply=await bounded(()=>pending);
+   if(disposed||ticket!==generation||revision!==vaultRevision||logoutPending||activeBinding!==binding)return;
+   const expected=operation==="revoke"?"REVOKED":"CONFIGURED";
+   if(reply?.state!==expected||Object.keys(reply).length!==1){
+     vault=unknown();vaultBusy=false;vaultFeedback="vault.uncertain";renderContent();return;
+   }
+   const checked=await bounded(()=>client.providerKeyStatus(binding));
+   if(disposed||ticket!==generation||revision!==vaultRevision||logoutPending||activeBinding!==binding)return;
+   const known=validProviderKeyStatus(checked)&&checked.configured===(operation!=="revoke")&&
+      (operation==="revoke"||checked.monthlyCapMinor===cap);
+   vault=known?checked:unknown();vaultBusy=false;vaultFeedback=known?"vault.success":"vault.uncertain";renderContent();
+ }
+ function renderVault(){
+   const section=el("section","queue-block vault-block");
+   const head=el("div","queue-heading"),summary=el("div");
+   summary.append(el("h2",null,t("vault.title")),el("p","subline",t("vault.access_hint")));
+   const allow=availableVault();
+   const badge=el("span","queue-badge",t(vaultBusy?"vault.working":allow?"vault.delivery":"vault.unavailable"));
+   badge.dataset.state=allow?"AVAILABLE":"UNKNOWN";if(!vaultFeedback)badge.setAttribute("role","status");head.append(summary,badge);section.append(head);
+   if(vaultFeedback){const feedback=el("p","vault-feedback",t(vaultFeedback));feedback.setAttribute("role","status");section.append(feedback);}
+   if(!allow){
+     const refresh=el("button","action",t("vault.refresh"));refresh.type="button";refresh.disabled=!account||loading||authBusy||logoutPending||session?.mode!=="cookie";
+     refresh.addEventListener("click",()=>void refreshPanel());section.append(refresh);content.append(section);return;
+   }
+   section.append(recordList([["vault.key_status",t(vault.configured?"vault.configured":"vault.not_configured")],
+     ["vault.current_cap",vault.monthlyCapMinor===null?t("vault.no_cap"):budgetMinor(locale,vault.monthlyCapMinor,"USD")]]));
+   const form=el("form","vault-form"),password=el("input"),cap=el("input");
+   password.type="password";password.autocomplete="new-password";password.spellcheck=false;password.maxLength=512;
+   password.setAttribute("autocapitalize","off");password.setAttribute("autocorrect","off");vaultPassword=password;
+   cap.type="text";cap.inputMode="decimal";cap.autocomplete="off";cap.maxLength=17;
+   cap.value=vault.monthlyCapMinor===null?"100":String(BigInt(vault.monthlyCapMinor)/100n)+"."+String(BigInt(vault.monthlyCapMinor)%100n).padStart(2,"0");
+   for(const [control,labelKey] of [[password,"vault.key"],[cap,"vault.cap_input"]]){
+      const field=el("label","budget-field");field.append(el("span",null,t(labelKey)),control);form.append(field);
+      control.disabled=vaultBusy;
+   }
+   const rotate=el("button","action primary",t("vault.rotate"));rotate.type="submit";rotate.disabled=vaultBusy;
+   // Use a separate class: the header's primary sign-out is not duplicated.
+   rotate.className="action vault-submit";
+   const update=el("button","action",t("vault.update_cap"));update.type="button";update.disabled=vaultBusy||!vault.configured;
+   const revoke=el("button","action",t(vaultConfirm?"vault.confirm_revoke":"vault.revoke"));revoke.type="button";revoke.disabled=vaultBusy||!vault.configured;
+   revoke.addEventListener("click",()=>{
+     password.value="";
+     if(!vaultConfirm){vaultConfirm=true;revoke.textContent=t("vault.confirm_revoke");return;}
+     void changeVault("revoke",password,cap);
+   });
+   update.addEventListener("click",()=>void changeVault("cap",password,cap));
+   form.addEventListener("submit",event=>{event.preventDefault();void changeVault("rotate",password,cap);});
+   const actions=el("div","vault-actions");actions.append(rotate,update,revoke);form.append(actions);
+   section.append(form,el("p","queue-note",t("vault.key_hint")),el("p","queue-note",t("vault.cap_suggested")),
+     el("p","queue-note",t("vault.no_fallback")));content.append(section);
+ }
+ const refreshPanel=()=>refresh();
  function renderContent(){
+   if(vaultPassword)vaultPassword.value="";vaultPassword=null;vaultConfirm=false;
    budgetRender=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";
    content.append(title,el("p","subline",t("panel.connection_notice")));
+   if(view==="connections"){renderVault();return;}
    if(view==="budget"){renderBudget();return;}
    if(view==="agents"){
      const section=el("section","queue-block");
@@ -214,11 +291,11 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  async function refresh(){
    if(disposed||authBusy)return;
    if(logoutPending){await verifyLogout();return;}
-   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();clearBudget();activeBinding=null;render();
+   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
    const a=identity?.value;
    if(disposed||ticket!==generation)return;
-   let nextAccount=null,nextSnapshot=null,nextQueue=unknown();
+   let nextAccount=null,nextSnapshot=null,nextQueue=unknown(),nextVault=unknown();
    if(session?.mode==="cookie"&&safeObject(a)&&a.verified===true&&a.verifiedSession===true){
       nextAccount={verifiedSession:true};
    }else if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
@@ -236,14 +313,20 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
      if(latest!==identity.binding)nextQueue=unknown();
      if(disposed||ticket!==generation||logoutPending)return;
    }
+   if(nextAccount&&session?.mode==="cookie"&&typeof client?.providerKeyStatus==="function"&&typeof identity.binding==="string"&&identity.binding){
+     const checked=await bounded(()=>client.providerKeyStatus(identity.binding));
+     if(disposed||ticket!==generation||logoutPending)return;
+     const latest=await bounded(()=>session.getViewTag?.());
+     if(latest===identity.binding&&validProviderKeyStatus(checked))nextVault=checked;
+   }
    if(disposed||ticket!==generation||logoutPending)return;
    // Commit a complete generation atomically; late prior-session reads cannot
    // mutate state even when locale/navigation causes an unrelated rerender.
    health=safeObject(h)&&typeof h.state==="string"?h:unknown();
    ready=safeObject(r)&&typeof r.state==="string"?r:unknown();
-   account=nextAccount;snapshot=nextSnapshot;queue=nextQueue;activeBinding=nextAccount&&typeof identity?.binding==="string"?identity.binding:null;loading=false;render();
+   account=nextAccount;snapshot=nextSnapshot;queue=nextQueue;vault=nextVault;activeBinding=nextAccount&&typeof identity?.binding==="string"?identity.binding:null;loading=false;render();
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  render();void refresh();
- return Object.freeze({refresh,destroy(){disposed=true;generation++;try{unsubscribe?.()}finally{root.replaceChildren();}}});
+ return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();try{unsubscribe?.()}finally{root.replaceChildren();}}});
 }
