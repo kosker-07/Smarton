@@ -5,6 +5,7 @@ on:
     branches: ['ops/roky-railway-private-pg-review']
     paths:
       - '.github/workflows/smarton-railway-private-pg-review.yml'
+      - 'tests/deploy/railway_private_container_ci.py'
   pull_request:
     paths:
       - 'deploy/smarton/railway-*'
