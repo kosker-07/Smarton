@@ -195,7 +195,7 @@ def _record_ok(record, scope):
             and _uuid(record.idempotency_key) and type(record.state) is str
             and record.state in VALID_LOCAL and type(record.revision) is int and record.revision >= 1
             and ((record.request_id is None and record.state in ("prepared","unknown"))
-                 or (_uuid(record.request_id) and record.state not in ("prepared",))))
+                 or (_uuid(record.request_id) and record.state not in ("prepared","unknown"))))
 
 
 def _parse(raw):
@@ -345,5 +345,9 @@ class HiggsfieldAdapter:
             # 400 can be a race with start. Reconcile by current exact status.
             if type(reply) is not WireReply or not ((reply.status==202 and reply.body==b"") or reply.status==400):
                 return self._unknown(r,"cancel_unconfirmed")
+        except Exception:return self._unknown(r,"cancel_unconfirmed")
+        # Release the durable cancel claim before the next status I/O. The
+        # acknowledgment cannot establish canceled state or verified refund.
+        try:self._repo.record_reason(r,"cancel_acknowledged")
         except Exception:return self._unknown(r,"cancel_unconfirmed")
         return self.poll(scope)
