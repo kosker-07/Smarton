@@ -4,10 +4,23 @@ A future reviewed client must implement the injected exchange exactly and
 call before_send immediately before first byte. It may not retry or redirect.
 """
 import threading,time
+from dataclasses import dataclass
 from hashlib import sha256
 from urllib.parse import urlsplit,parse_qsl,urlencode
 from .higgsfield_transport import (HOST,MODEL_IMAGE,MODEL_VIDEO,MAX_RESPONSE,DispatchPermit,WireReply,_json,_parse,_record_ok,_https_url,_scope_ok)
 from internal.contracts.provider_response import json_body_length,verified_body,validated_headers
+
+@dataclass(frozen=True,slots=True,repr=False)
+class ExchangeDeadline:
+    monotonic_until: float
+    wall_until: float
+    abandoned: threading.Event
+    monotonic: object=time.monotonic
+    clock: object=time.time
+
+    def remaining(self):
+        if self.abandoned.is_set():return 0.0
+        return min(self.monotonic_until-self.monotonic(),self.wall_until-self.clock())
 
 class BoundedMediaTransport:
     def __init__(self,*,exchange,clock=time.time,monotonic=time.monotonic,timeout_seconds=30):
@@ -46,6 +59,7 @@ class BoundedMediaTransport:
         def left():
             return min(deadline-self._mono(),expiry/1000-self._clock())
         done=threading.Event(); abandoned=threading.Event(); result=[]; once=threading.Lock(); sent=False
+        exchange_deadline=ExchangeDeadline(deadline,expiry/1000,abandoned,self._mono,self._clock)
         def before_send():
             nonlocal sent
             with once:
@@ -57,7 +71,7 @@ class BoundedMediaTransport:
             try:
                 # Injected test exchange must perform no byte emission unless
                 # before_send succeeds; deadline/limit include response reading.
-                response=self._exchange(scope,method,url,dict(headers),body,deadline,MAX_RESPONSE,before_send)
+                response=self._exchange(scope,method,url,dict(headers),body,exchange_deadline,MAX_RESPONSE,before_send)
                 if not sent or abandoned.is_set() or left()<=0:raise TimeoutError("transport_deadline")
                 status=response.status
                 if type(status) is not int or not 200<=status<=599 or 300<=status<400:raise ValueError("transport_status")

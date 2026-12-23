@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           /usr/bin/python3 -m venv "$RUNNER_TEMP/cr18venv"
           "$RUNNER_TEMP/cr18venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
-          "$RUNNER_TEMP/cr18venv/bin/python" -B -m unittest discover -s tests/media -p test_higgsfield_transport.py -v
+          "$RUNNER_TEMP/cr18venv/bin/python" -B -m unittest discover -s tests/media -p 'test_higgsfield*py' -v
       - name: Isolated PG16 verified TLS and real canonical source plus review proposal
         run: |
           set -euo pipefail
