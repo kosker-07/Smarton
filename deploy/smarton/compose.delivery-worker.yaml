@@ -25,7 +25,7 @@ services:
       - smarton-queue-reviewer-dsn
       - smarton-role-attempt-dsn
       - smarton-production-usage-reviewer-dsn
-      - smarton-artifact-writer-dsn
+      - smarton-a13-promotion-writer-dsn
       - smarton-ga4-strategy-reader-dsn
       - smarton-provider-authorization
       - source: smarton-worker-evidence-one
@@ -54,8 +54,8 @@ secrets:
     file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-role-attempt-dsn"
   smarton-production-usage-reviewer-dsn:
     file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-production-usage-reviewer-dsn"
-  smarton-artifact-writer-dsn:
-    file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-artifact-writer-dsn"
+  smarton-a13-promotion-writer-dsn:
+    file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-a13-promotion-writer-dsn"
   smarton-ga4-strategy-reader-dsn:
     file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-ga4-strategy-reader-dsn"
   smarton-provider-authorization:

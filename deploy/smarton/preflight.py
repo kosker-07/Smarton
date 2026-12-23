@@ -142,7 +142,7 @@ def validate(environ):
         ids=[environ.get("SMARTON_WORKER_EVIDENCE_"+n,"") for n in ("ONE","TWO","THREE")]
         if len(set(ids))!=3 or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",v) for v in ids):raise ValueError("worker evidence IDs")
         names=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn",
-               "smarton-production-usage-reviewer-dsn","smarton-artifact-writer-dsn","smarton-ga4-strategy-reader-dsn",
+               "smarton-production-usage-reviewer-dsn","smarton-a13-promotion-writer-dsn","smarton-ga4-strategy-reader-dsn",
                "smarton-provider-authorization",*("smarton-evidence-"+v for v in ids))
         exact_protected_folder(p/"delivery"/"worker",names)
         plan=json.loads((p/"delivery"/"worker"/"smarton-provider-authorization").read_bytes())

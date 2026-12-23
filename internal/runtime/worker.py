@@ -32,16 +32,17 @@ class QueueWorker:
     coordinator from current lease and 014 authority (not model/user DTO).
     receipt_confirmed(key,digest) must independently establish committed
     exact content/receipt, not simply acknowledge an inferred digest.
+    Atomic production promotion replaces the two legacy calls with one verified transaction.
     A15 is separate: this worker never calls queue.accept.
     """
-    def __init__(self,queue,scope,*,ready,coordinator_for,receipt_confirmed,job_key=None):
+    def __init__(self,queue,scope,*,ready,coordinator_for,receipt_confirmed=None,atomic_promote=None,job_key=None):
         if type(queue) is not PostgresQueue or type(scope) is not WorkerScope or not all(
-            callable(x) for x in (ready,coordinator_for,receipt_confirmed)):
+            callable(x) for x in (ready,coordinator_for)) or (callable(receipt_confirmed)==callable(atomic_promote)) or (receipt_confirmed is not None and not callable(receipt_confirmed)) or (atomic_promote is not None and not callable(atomic_promote)):
             raise ValueError("worker_configuration")
         if job_key is not None and (type(job_key) is not str or not _ID.fullmatch(job_key)):raise ValueError("worker_job")
         self._job_key=job_key
         self._queue=queue;self._scope=scope;self._ready=ready
-        self._coordinator=coordinator_for;self._receipt=receipt_confirmed
+        self._coordinator=coordinator_for;self._receipt=receipt_confirmed;self._promote=atomic_promote
     def tick(self):
         s=self._scope
         try:
@@ -68,6 +69,8 @@ class QueueWorker:
             # to customer review unless the exact content receipt is durable.
             digest=result.output_sha256
             if type(digest) is not str or not re.fullmatch("[a-f0-9]{64}",digest):return Tick.HOLD
+            if self._promote is not None:
+                return Tick.REVIEW_PENDING if self._promote(key,digest) is True else Tick.NOT_PROMOTED
             if self._receipt(key,digest) is not True:return Tick.NOT_PROMOTED
             if not self._queue.finish(s.tenant,s.subject,key.job_id,s.actor,key.lease_generation,digest):return Tick.HOLD
             return Tick.REVIEW_PENDING

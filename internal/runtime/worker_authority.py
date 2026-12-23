@@ -10,13 +10,13 @@ from internal.runtime.worker import QueueWorker,WorkerScope
 from internal.queue.postgres import PostgresQueue
 from internal.skills.role_envelope import ArtifactInput,RoleJob
 from internal.skills.role_execution import (RoleExecutionCoordinator,REVIEWED_MANIFEST,ApprovedEvidence,State,Usage)
-from internal.artifacts.postgres import ArtifactAuthority,ArtifactActor,ArtifactJob
+from internal.runtime.a13_promotion import A13Promotion
 
 _SAFE=re.compile(r"[A-Za-z0-9_-]{1,96}",re.ASCII)
 _HEX=re.compile(r"[a-f0-9]{64}",re.ASCII)
 _ROOT=Path("/run/secrets")
 _DRAFT=Path("/var/lib/smarton/private-drafts")
-_ROLES=("queue_runtime","queue_reviewer","role_attempt_runtime","production_usage_reviewer","artifact_writer",
+_ROLES=("queue_runtime","queue_reviewer","role_attempt_runtime","production_usage_reviewer","a13_promotion_writer",
         "ga4_strategy_reader")
 _FILES={role:"smarton-"+role.replace("_","-")+"-dsn" for role in _ROLES}
 _FILES["role_attempt_runtime"]="smarton-role-attempt-dsn"
@@ -159,7 +159,7 @@ def create_authorized_worker(scope,paths):
     manifest,content=_reviewed()
     job=RoleJob(scope.tenant,tuple(refs),(),scope.actor)
     def ready():
-        if time.time()>=d["expires_at"] or read_secret(plan_path)!=raw:return False
+        if time.time()>=d["expires_at"] or read_secret(plan_path)!=raw or not promotion.ready():return False
         # Metadata only before lease; the key itself is inaccessible until
         # exact consumed PRESEND and can never be read for readiness.
         k=ExecutionKey(scope.tenant,scope.subject,d["job"],scope.actor,1)
@@ -169,8 +169,7 @@ def create_authorized_worker(scope,paths):
         if not ready():return False
         result=ga4.read(key.tenant,key.subject,key.job_id,key.worker_actor,key.lease_generation,d["ga4_account"],d["ga4_receipt_sha"])
         return type(result) is dict and _json(result)==_json(expected_ga4)
-    def denied_factory():_fail()
-    artifacts=ArtifactAuthority(factory("artifact_writer"),denied_factory,denied_factory,denied_factory,expected_database=d["database"])
+    promotion=A13Promotion(factory("a13_promotion_writer"),expected_database=d["database"],private_store=store,authority_current=ga4_current)
     def coordinator_for(key):
         repo=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=d["database"],production_mode=True)
         resolver=TenantKeyResolver(repo,cipher,key,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
@@ -220,9 +219,4 @@ def create_authorized_worker(scope,paths):
         return RoleExecutionCoordinator(manifest,content,expected_manifest_sha256=REVIEWED_MANIFEST,
             model_routes={"gpt-primary":frozenset({d["model"]})},current=current,evidence=evidence,
             claim=repo.claim,finish=finish,transport=transport,audit=repo.audit)
-    def receipt(key,digest):
-        if not store.contains(key,digest) or not ga4_current(key):return False
-        actor=ArtifactActor(scope.tenant,scope.actor,"A13",True)
-        ref=ArtifactJob(key.subject,key.job_id,key.lease_generation)
-        return artifacts.record_draft(actor,ref,"draft-"+digest,"A13_attribution_evidence",digest) in ("registered","replay")
-    return QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,receipt_confirmed=receipt,job_key=d["job"])
+    return QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,atomic_promote=promotion.promote,job_key=d["job"])

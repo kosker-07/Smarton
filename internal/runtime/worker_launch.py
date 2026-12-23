@@ -5,7 +5,7 @@ from pathlib import Path
 from internal.runtime.worker import QueueWorker, WorkerScope, Tick
 
 _SECRET_ROOT=Path("/run/secrets")
-_REQUIRED_FILES=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn","smarton-provider-authorization")
+_REQUIRED_FILES=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn","smarton-provider-authorization","smarton-a13-promotion-writer-dsn")
 class WorkerUnavailable(RuntimeError):pass
 
 def create_worker():
