@@ -6,7 +6,7 @@ import w07_service_harness as pg
 from role_container_supervisor_057 import command,secure_write,h
 from internal.runtime.role_process_preflight import PLAN,CA,REVIEW_MANIFEST_SHA,dsn_name
 SOURCE='gm_final_source_reader';WRITER='gm_final_review_writer'
-ROLES={'evidence':(SOURCE,'artifact_evidence_writer'),'review':(SOURCE,'artifact_reviewer'),'accept':(WRITER,'artifact_reviewer'),'current':(WRITER,)}
+ROLES={'evidence':(SOURCE,'artifact_evidence_writer'),'review':(SOURCE,'artifact_reviewer','artifact_reader'),'accept':(WRITER,'artifact_reviewer','artifact_reader'),'current':(WRITER,)}
 def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,source_items,expect,target=None,current=None):
     if (pg.HOST,pg.PORT,pg.ADMIN_USER,pg.ADMIN_PASSWORD,os.getenv('SMARTON_059_DISPOSABLE_ONLY'))!=('127.0.0.1','55432','smarton_ci','shared_role_union_disposable_test_only','yes'):raise AssertionError('fixture only')
     runner=Path(os.environ['RUNNER_TEMP']).resolve();mounts=Path(os.environ['ROLE057_MOUNTS']).resolve()

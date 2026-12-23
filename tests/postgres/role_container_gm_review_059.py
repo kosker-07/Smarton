@@ -11,7 +11,7 @@ from internal.skills.role_execution import ExecutionKey
 from internal.artifacts.postgres import ArtifactAuthority,ArtifactActor,ArtifactJob,ArtifactReference
 SOURCE='gm_final_source_reader'
 WRITER='gm_final_review_writer'
-ROLES={'evidence':(SOURCE,'artifact_evidence_writer'),'review':(SOURCE,'artifact_reviewer'),'accept':(WRITER,'artifact_reviewer'),'current':(WRITER,)}
+ROLES={'evidence':(SOURCE,'artifact_evidence_writer'),'review':(SOURCE,'artifact_reviewer','artifact_reader'),'accept':(WRITER,'artifact_reviewer','artifact_reader'),'current':(WRITER,)}
 def need(v):
     if not v:raise AssertionError('059 review process invariant')
 def h(raw):return sha256(raw).hexdigest()
