@@ -75,36 +75,4 @@ class PrivateA13ProjectionCollector:
                 return db.execute('SELECT snapshot_v1.publish_a13_projection(%s,%s,%s,%s,%s,%s)',(*args,raw)).fetchone()==(True,)
         except Exception:return False
 
-def project_customer_a13(body):
-    if type(body) is not dict or set(body)!={'kind','source','actionCodes','modelConfidence','evidenceCount','reviewState','finalStrategy'}:return None
-    if body['kind']!='A13_ANALYSIS_DRAFT' or body['source']!='OPENAI_GPT' or body['finalStrategy'] is not False:return None
-    if type(body['reviewState']) is not str or body['reviewState'] not in ('REVIEW_PENDING','ACCEPTED'):return None
-    codes=body['actionCodes']
-    if type(codes) is not list or len(codes)>2 or any(type(c) is not str or c not in ACTIONS for c in codes) or len(set(codes))!=len(codes):return None
-    conf=body['modelConfidence']
-    if type(conf) not in (int,float) or not math.isfinite(conf) or not 0<=conf<=1:return None
-    if type(body['evidenceCount']) is not int or body['evidenceCount']!=3:return None
-    return {**body,'actionCodes':list(codes)}
-
-class CustomerA13ProjectionReader:
-    """Fixed digest-only read. No raw draft store path or provider client."""
-    def __init__(self,connections,*,expected_database):
-        self._connections=connections;self._db=expected_database
-    def ready(self):
-        try:
-            with _transaction(self._connections,READER,self._db) as db:
-                _acl(db,READER);return True
-        except Exception:return False
-    def latest(self,digest):
-        if type(digest) is not bytes or len(digest)!=32:return Response(401)
-        try:
-            with _transaction(self._connections,READER,self._db) as db:
-                _acl(db,READER)
-                rows=db.execute('SELECT * FROM snapshot_v1.read_customer_a13_projection(%s)',(digest,)).fetchall()
-                _need(len(rows)==1)
-                status,body=rows[0]
-                if status==200:
-                    projected=project_customer_a13(body);_need(projected is not None);return Response(200,projected)
-                _need(type(status) is int and status in (401,404) and body=={})
-                return Response(status,{})
-        except Exception:return Response(503)
+from .a13_customer_repository import project_customer_a13, CustomerA13ProjectionReader
