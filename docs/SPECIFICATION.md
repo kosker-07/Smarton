@@ -1,5 +1,9 @@
 # SMARTon AI Growth Engine — V1.6
 
+## Customer connection review — 23 December 2026, 14:39 TRT
+Actual platform check after successful marketing Google sign-in: GA4 property not visible (provisioning redirect); Firebase named project route loads its project title but blocks further access on initial Terms and Conditions acceptance; Google Play Console routes to developer signup/2-step verification rather than the existing app. Do not accept customer legal terms, create a developer account, or change customer account security without customer authorization. App Store Connect and Apple Ads require Apple Account authentication; invitation roles and authorized API access not independently verified. Meta remains declared unconnected. Request customer assistance with existing grants, first-use steps and secure read-only service/API identity; no wider privilege or spend. No actual app data or private credentials in repository.
+
+
 ## Customer connection verification — 23 December 2026, 14:36 TRT
 Interactive sign-in to the dedicated customer marketing identity succeeded; Google Analytics showed the correct signed-in identity but redirected the supplied property route to the first-time provisioning screen instead of a property/report. The claimed Viewer grant is therefore not verified; no analytics data was retrieved and no account/property was created. Customer administrator must check the existing property's Viewer assignment. The protected GA4 connector independently requires an authorized service-account identity and Analytics Data API read-only configuration; human login/password is not a connector credential. No private credential in GitHub, logs, or fixtures. Do not use a new property, broader role, write actions, publishing, or advertising spend as workaround.
 

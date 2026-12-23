@@ -1,5 +1,9 @@
 # SMARTon — current checkpoint
 
+## Multi-platform access verification — 23 December 2026, 14:39 TRT
+Google login verified. GA4 existing property not accessible; named Firebase project shows initial terms gate; Play Console redirects to developer signup and asks for two-step verification. App Store Connect and Apple Ads show separate Apple sign-in, no existing Apple session verified. Meta declared unconnected. No account creation, terms acceptance, 2FA change, provider write, or data retrieval performed. Drafted one polite owner-voice email to customer for existing Viewer grant/read-only service account, Firebase initial terms, Play invite/security, Apple access/secure authentication and Meta later; sending awaits owner approval. Keep actual customer credentials private.
+
+
 ## Customer access verification — 23 December 2026, 14:36 TRT
 Dedicated marketing account authenticated successfully on Google; correct identity confirmed. The supplied GA4 property path redirected to Google Analytics provisioning and no property/report was accessible. No account creation or change was attempted; no customer analytics data imported. Existing property's Viewer access needs customer-admin confirmation. Actual app GA4 broker uses separate approved service-account identity via protected resolver with read-only scope; verify existing secure setup or seek relevant grant/API configuration if absent. Human account credential remains private (not stored in public repository). No live model calls, publishing, or ad spend.
 
