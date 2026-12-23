@@ -12,6 +12,7 @@ from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding,_uni
 from internal.contracts.http_boundary import _SPOOF,BadInput
 from internal.contracts.provider_response import json_body_length, verified_body
 from .session_http import SessionCookieBridge,SESSION_COOKIE,_fixed,_cookie_map,_TOKEN
+from .private_oidc_token import OwnerPrivateTokenRoute,load_owner_private_route
 
 _BIND="__Host-smarton-login-binding"
 _CALLBACK="/oidc/callback"
@@ -56,16 +57,21 @@ class PinnedTokenExchange:
     Client secret is injected through a mounted secret, never logged. The
     provider must explicitly support client_secret_post; no implicit fallback.
     """
-    def __init__(self,policy,*,client_secret):
+    def __init__(self,policy,*,client_secret,private_route=None):
         if type(policy) is not ProviderPolicy or type(client_secret) is not str or not 1<=len(client_secret)<=1024 or any(ord(c)<33 for c in client_secret):
             raise ValueError("token exchange configuration")
         self._endpoint=policy.token_endpoint;self._client_id=policy.client_id
         self._provider=policy.provider_ref;self._secret=client_secret
-        self._opener=build_opener(ProxyHandler({}),_NoRedirect(),HTTPSHandler(context=ssl.create_default_context()))
+        if private_route is not None and (type(private_route) is not OwnerPrivateTokenRoute or private_route.endpoint!=policy.token_endpoint):raise ValueError('private identity route')
+        self._private_route=private_route
+        self._opener=None if private_route is not None else build_opener(ProxyHandler({}),_NoRedirect(),HTTPSHandler(context=ssl.create_default_context()))
     def __call__(self,request):
         if request.provider_ref!=self._provider:raise ValueError("provider mismatch")
         payload=urlencode({"grant_type":"authorization_code","code":request.code,"redirect_uri":request.redirect_uri,
           "client_id":self._client_id,"client_secret":self._secret,"code_verifier":request.pkce_verifier}).encode("ascii")
+        if self._private_route is not None:
+            try:return self._parse_response(self._private_route.post(self._endpoint,payload))
+            except Exception:raise ValueError('token exchange unavailable') from None
         req=Request(self._endpoint,data=payload,headers={"Accept":"application/json","Accept-Encoding":"identity","Content-Type":"application/x-www-form-urlencoded"},method="POST")
         deadline=time.monotonic()+10
         try:
@@ -80,12 +86,15 @@ class PinnedTokenExchange:
                     if not chunk:break
                     raw.extend(chunk)
                     if len(raw)>65536:raise ValueError("provider response")
-                data=json.loads(verified_body(raw,declared,65536).decode("utf-8"),object_pairs_hook=_unique,
-                    parse_constant=lambda _:(_ for _ in ()).throw(ValueError("provider response")))
-                token=data.get("id_token") if type(data) is dict else None
-                if type(token) is not str or not 1<=len(token)<=16384:raise ValueError("provider response")
-                return ExchangeResult(token)
+                return self._parse_response(verified_body(raw,declared,65536))
         except Exception:raise ValueError("token exchange unavailable") from None
+    @staticmethod
+    def _parse_response(raw):
+        data=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,
+            parse_constant=lambda _:(_ for _ in ()).throw(ValueError("provider response")))
+        token=data.get("id_token") if type(data) is dict else None
+        if type(token) is not str or not 1<=len(token)<=16384:raise ValueError("provider response")
+        return ExchangeResult(token)
 
 def load_provider_files(root=Path("/run/secrets")):
     """Fixed operator-mounted references, no request or environment URLs."""
@@ -103,7 +112,8 @@ def load_provider_files(root=Path("/run/secrets")):
         client_secret=read("smarton-oidc-client-secret",1024).decode("utf-8").strip()
         cookie_key=read("smarton-oidc-cookie-key",32);view_key=read("smarton-session-view-key",32)
         if len(cookie_key)!=32 or len(view_key)!=32 or cookie_key==view_key:raise ValueError()
-        return policy,cookie_key,view_key,PinnedTokenExchange(policy,client_secret=client_secret)
+        private_route=load_owner_private_route(policy,root=root)
+        return policy,cookie_key,view_key,PinnedTokenExchange(policy,client_secret=client_secret,private_route=private_route)
     except Exception:raise ValueError("identity configuration unavailable") from None
 
 class _OIDCComposition:

@@ -25,6 +25,7 @@
 !internal/runtime/customer.py
 !internal/runtime/launch.py
 !internal/runtime/public_oidc.py
+!internal/runtime/private_oidc_token.py
 !internal/runtime/session_http.py
 !internal/runtime/profile_repository.py
 !internal/runtime/ga4_customer_repository.py

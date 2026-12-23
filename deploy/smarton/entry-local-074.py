@@ -21,6 +21,10 @@ def main():
     names={'smarton-db-ca.pem','smarton-oidc-policy.json','smarton-oidc-client-secret',
         'smarton-oidc-cookie-key','smarton-session-view-key','smarton-profile-reader-password',
         'smarton-ga4-customer-reader-password','smarton-a13-customer-reader-password'}
+    route=e.get('SMARTON_PRIVATE_IDP_ROUTE_ENABLE','0')
+    if route not in ('0','1'):raise ValueError('private identity route flag')
+    if route=='1':
+        names.add('smarton-private-idp-ca.pem')
     names.update('smarton-local-074-'+r.replace('_','-')+'-password' for r in READERS)
     if {p.name for p in secrets.iterdir()}!=names or any(p.is_symlink() or not p.is_file() for p in secrets.iterdir()):
         raise ValueError('exact local customer secret inventory')

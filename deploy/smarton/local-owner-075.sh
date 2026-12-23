@@ -15,7 +15,31 @@ case "$SMARTON_LOCAL_075_ROOT" in /*) ;; *) exit 2;; esac
 [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ]
 [ -z "${COMPOSE_FILE:-}" ] && [ -z "${COMPOSE_PROJECT_NAME:-}" ]
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" in unix://*) ;; *) exit 2;; esac
-compose() { docker compose -p smarton-owner-local-075 -f compose.owner-local-075.yaml "$@"; }
+private_idp="${SMARTON_PRIVATE_IDP_ROUTE_ENABLE:-0}"
+case "$private_idp" in
+  0) ;;
+  1) [ "${SMARTON_LOCAL_077_ISSUER_REVIEWED:-}" = yes ] &&
+     [ "${SMARTON_075_CI_DISPOSABLE:-}" != yes ] || { printf '%s\n' 'Private owner issuer review required; HOLD.' >&2; exit 2; };;
+  *) exit 2;;
+esac
+compose() {
+  if [ "$private_idp" = 1 ]; then
+    docker compose -p smarton-owner-local-075 -f compose.owner-local-075.yaml -f compose.owner-private-idp-077.yaml "$@"
+  else
+    docker compose -p smarton-owner-local-075 -f compose.owner-local-075.yaml "$@"
+  fi
+}
+verify_identity_network() {
+  docker network inspect smarton-owner-local-075_edge | python3 -I -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and [x["Subnet"] for x in d["IPAM"]["Config"]]==["172.29.241.0/29"]'
+}
+verify_private_issuer() {
+  id="${SMARTON_LOCAL_077_ISSUER_CONTAINER_ID:?approved private issuer container ID required}"
+  image="${SMARTON_LOCAL_077_ISSUER_IMAGE_ID:?approved exact private issuer image ID required}"
+  printf '%s\n' "$id" | grep -Eq '^[a-f0-9]{64}$'
+  printf '%s\n' "$image" | grep -Eq '^sha256:[a-f0-9]{64}$'
+  verify_identity_network
+  docker container inspect "$id" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)[0]; n=d["NetworkSettings"]["Networks"]; assert d["Id"]==sys.argv[1] and d["Image"]==sys.argv[2] and d["State"]["Running"] is True and set(n)=={"smarton-owner-local-075_edge"} and n["smarton-owner-local-075_edge"]["IPAddress"]=="172.29.241.4" and not d["HostConfig"]["PortBindings"] and d["HostConfig"]["NetworkMode"]!="host" and not d["HostConfig"]["Privileged"]; h=d["HostConfig"]; assert not h.get("CapAdd") and "ALL" in (h.get("CapDrop") or []) and not h.get("Devices") and h.get("PidMode")!="host" and h.get("IpcMode")!="host" and h.get("ReadonlyRootfs") is True and any(x.startswith("no-new-privileges") for x in (h.get("SecurityOpt") or [])); bad=lambda x: x in ("/","/var","/var/run","/run") or any(x==v or x.startswith(v+"/") for v in ("/proc","/sys","/dev","/run/user","/var/run")) or any(v in x for v in ("docker.sock","containerd.sock")); assert all(not bad(str(m.get(k,""))) for k in ("Source","Destination") for m in d.get("Mounts",[]))' "$id" "$image"
+}
 compose config --quiet
 proxy_image() {
     actual="$(docker image inspect smarton-owner-local-075-proxy --format '{{.Id}}')"
@@ -48,9 +72,23 @@ case "${1:-}" in
     [ "${SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED:-}" = yes ] || exit 2
     compose --profile operator run --rm --no-deps operator fresh
     ;;
+  identity-network)
+    [ "$private_idp" = 1 ] || exit 2
+    # Dedicated stopped customer creation establishes the exact private edge.
+    # No issuer container is built or started; owner must supply reviewed source.
+    compose --profile operator run --rm --no-deps operator verify
+    [ -z "$(compose ps -a -q customer)" ] && [ -z "$(compose --profile release ps -a -q proxy)" ] || exit 2
+    compose up --no-start --no-deps --no-build customer
+    verify_identity_network
+    printf '%s\n' 'Private edge exists. Owner issuer/browser route must be independently approved before start.'
+    ;;
   start)
     # Distinct independent operator must verify the exact current DB first.
     compose --profile operator run --rm --no-deps operator verify
+    if [ "$private_idp" = 1 ]; then
+        [ "${SMARTON_LOCAL_077_BROWSER_ROUTE_REVIEWED:-}" = yes ] || { printf '%s\n' 'Approved private issuer browser authorization route required; HOLD.' >&2; exit 2; }
+        verify_private_issuer
+    fi
     compose up -d --wait --no-deps customer
     proxy_image >/dev/null
     compose --profile release up -d --no-deps --no-build proxy
@@ -82,5 +120,5 @@ case "${1:-}" in
     [ "$(request /v1/customer/connections/status)" = 401 ]
     printf '%s\n' 'HTTPS shell, private endpoints and anonymous denial passed; actual owner login NOT verified.'
     ;;
-  *) printf '%s\n' 'Use db, cluster-id, bootstrap, fresh, start, relay, or check explicitly.' >&2; exit 2;;
+  *) printf '%s\n' 'Use db, cluster-id, bootstrap, fresh, identity-network, start, relay, or check explicitly.' >&2; exit 2;;
 esac
