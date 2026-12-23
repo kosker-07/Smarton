@@ -1,7 +1,7 @@
 name: SMARTon proposed 020 isolated operator and actual customer boot
 on:
   push:
-    branches: ['ops/roky-ga4-operator*','ops/roky-ga4-integrated*']
+    branches: ['ops/roky-ga4-operator*','ops/roky-ga4-integrated*','ops/roky-strategy-integrated']
 permissions: {}
 jobs:
   operator:

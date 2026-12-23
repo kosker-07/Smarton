@@ -1,7 +1,7 @@
 name: SMARTon proposed 020 GA4 customer observation actual PostgreSQL HTTPS
 on:
   push:
-    branches: ['ops/roky-ga4-customer*','ops/roky-ga4-integrated']
+    branches: ['ops/roky-ga4-customer*','ops/roky-ga4-integrated','ops/roky-strategy-integrated']
 permissions: {}
 jobs:
   observation:

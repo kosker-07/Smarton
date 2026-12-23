@@ -1,7 +1,7 @@
 name: SMARTon strategy admission actual Chromium HTTPS PostgreSQL
 on:
   push:
-    branches: ['ops/roky-strategy-admission*']
+    branches: ['ops/roky-strategy-admission*','ops/roky-strategy-integrated']
 permissions: {}
 jobs:
   browser:

@@ -1,7 +1,7 @@
 name: SMARTon proposed 020 GA4 customer actual two-cluster restore and quarantine
 on:
   push:
-    branches: ['ops/roky-ga4-*']
+    branches: ['ops/roky-ga4-*','ops/roky-strategy-integrated']
 permissions: {}
 jobs:
   restore:

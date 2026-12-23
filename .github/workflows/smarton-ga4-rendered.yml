@@ -1,7 +1,7 @@
 name: SMARTon GA4 observation actual Chromium HTTPS PostgreSQL
 on:
   push:
-    branches: ['ops/roky-ga4-rendered*','ops/roky-ga4-integrated']
+    branches: ['ops/roky-ga4-rendered*','ops/roky-ga4-integrated','ops/roky-strategy-integrated']
 permissions: {}
 jobs:
   browser:

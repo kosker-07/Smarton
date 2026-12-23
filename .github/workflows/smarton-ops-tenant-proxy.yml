@@ -1,7 +1,7 @@
 name: SMARTon Ops tenant isolation through proxy
 on:
   push:
-    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer','ops/roky-ga4-integrated']
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer','ops/roky-ga4-integrated','ops/roky-strategy-integrated']
 permissions: {}
 jobs:
   proxy:
@@ -27,20 +27,22 @@ jobs:
           python3 - <<'PY'
           import os, subprocess
           expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\t.github/workflows/smarton-profile-019.yml","M\tdeploy/smarton/Dockerfile.migrate","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/compose.profile-operator.yaml","A\tdeploy/smarton/compose.profile.yaml","M\tdeploy/smarton/entry.py","A\tdeploy/smarton/local-closed.sh","M\tdeploy/smarton/preflight.py","A\tdeploy/smarton/profile-prepare.py","A\tdocs/PROFILE_019_OPERATOR.md","A\tinternal/db/019_profile_up.sql","A\tinternal/db/profile_migration.py","M\tinternal/runtime/customer.py","M\tinternal/runtime/launch.py","A\tinternal/runtime/profile_repository.py","M\tinternal/runtime/public_oidc.py","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py","A\ttests/postgres/profile_019_harness.py","A\ttests/postgres/profile_operator_preflight_harness.py"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["A\t.github/workflows/smarton-profile-browser.yml","A\ttests/postgres/profile-browser-requirements.txt","A\ttests/postgres/profile_browser_harness.py"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["M\tweb/customer/api.mjs","A\ttests/customer/profile-client.test.mjs"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["M\tDockerfile.worker","A\tinternal/contracts/provider_response.py","M\tinternal/connectors/ga4_live.py","M\tinternal/skills/openai_transport.py","M\ttests/skills/test_openai_transport.py","A\ttests/session_http/test_provider_framing.py"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["A\t.github/workflows/smarton-profile-restore.yml","A\ttests/postgres/profile_restore_harness.py"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["A\tweb/customer/profile.mjs","M\tweb/customer/panel.mjs","M\tweb/customer/locale.mjs","M\tweb/customer/panel.css","A\ttests/browser/profile-projection.mjs"]
-          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-customer","ops/roky-ga4-integrated"):
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["A\t.github/workflows/smarton-ga4-customer-proposal.yml","A\tinternal/db/020_ga4_customer_up.sql","A\tinternal/db/ga4_customer_migration.py","A\tinternal/runtime/ga4_customer_repository.py","A\ttests/postgres/ga4_customer_observation_harness.py"]
-          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-ga4-integrated":
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
               expected += ["A\t.github/workflows/smarton-ga4-customer-restore.yml","A\t.github/workflows/smarton-ga4-rendered.yml","A\t.github/workflows/smarton-ga4-customer-operator.yml","A\ttests/postgres/ga4_customer_restore_harness.py","A\ttests/postgres/ga4_rendered_browser_harness.py","A\ttests/browser/ga4-projection.mjs","A\tweb/customer/ga4.mjs","A\tdeploy/smarton/compose.ga4-customer-operator.yaml","A\tdeploy/smarton/compose.ga4-customer.yaml","A\tdeploy/smarton/ga4-customer-prepare.py","A\tdocs/GA4_CUSTOMER_020_OPERATOR.md","A\ttests/deploy/test_ga4_customer_operator.py","A\ttests/launch/test_ga4_customer_launch.py"]
+          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-strategy-integrated":
+              expected += ["A\t.github/workflows/smarton-strategy-admission.yml","A\tweb/customer/strategy.mjs","A\ttests/browser/strategy-admission.mjs","A\ttests/postgres/strategy_admission_browser_harness.py","M\ttests/customer/cookie.test.mjs"]
           actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
           if sorted(actual) != sorted(expected):
               raise SystemExit("unexpected exact integration diff: " + repr(actual))
