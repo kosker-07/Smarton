@@ -1,5 +1,8 @@
 # SMARTon — mandatory agent entrypoint
 
+## Engineering handoff — 23 December 2026, 12:34 TRT (candidate only)
+Read [checkpoint](docs/CHECKPOINT.md). 024 exact combined CI 4/4, A14/GM combined PG112/112, A01 source intake61/61, GM 029 partial hardening72/72. Full six-source actual acceptance, request/lease atomic dispatch, A01 role-specific actual worker, A02/A14, customer data and authorized GPT still open. $100 combined editable cap, SIWC HOLD, no ad publication/spend, ≥5 independent cards each, no false completion or self-merge.
+
 ## Engineering handoff — 23 December 2026, 12:25 TRT (candidate only)
 Read [latest checkpoint](docs/CHECKPOINT.md). Owner decisions control: $100 combined editable ceiling, SIWC HOLD, five-task minimum, no publication/spend. Separate 020 full11/11, A13 proposed82/82, populated canonical024 restore180/180, GM readiness152/152, derived aggregate77/77 and partial-no-input68/68; each exact candidate is not a production release. Resolve combined 026/028 source helper ACL and complete consented six-source GM evidence/actual provider acceptance. No false claims, no self-merge, no unapproved deployment.
 
