@@ -14,8 +14,8 @@ jobs:
           git init -q
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-          test "$(git hash-object ops-probe/draft.sql)" = e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
-          test "$(git hash-object ops-probe/profile_store.py)" = e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+          test "$(git hash-object ops-probe/draft.sql)" = 14dc1ec3d6a04e401a1904979b102bb339485944
+          test "$(git hash-object ops-probe/profile_store.py)" = 41ca89c6cac16abba952146d9cddcc8fa8a44b94
           docker build -q -t pg -f deploy/smarton/Dockerfile.postgres deploy/smarton
           docker build -q -t app -f Dockerfile.customer .
           docker run -d --name pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=x pg >/dev/null
