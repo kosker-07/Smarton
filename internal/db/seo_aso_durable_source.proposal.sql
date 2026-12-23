@@ -61,6 +61,8 @@ CREATE POLICY seo_aso_member_read ON snapshot_v1.membership FOR SELECT TO snapsh
  USING(session_user IN ('seo_aso_source_approver','seo_aso_source_importer','seo_aso_review_reader') AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.seo_aso_subject',true),''));
 CREATE POLICY seo_aso_member_lock ON snapshot_v1.membership FOR UPDATE TO snapshot_owner
  USING(session_user IN ('seo_aso_source_approver','seo_aso_source_importer','seo_aso_review_reader') AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.seo_aso_subject',true),'')) WITH CHECK(false);
+-- Exact service roles may resolve schema-qualified approved functions; no CREATE or table access.
+GRANT USAGE ON SCHEMA snapshot_v1 TO seo_aso_source_approver,seo_aso_source_importer,seo_aso_review_reader;
 -- Role credentials are dedicated trusted service boundaries. GUC alone is NOT auth.
 -- One stable lock for source approval, import, revoke, pin/read. Caller may not
 -- switch to an arbitrary tenant via an external request: trusted adapter required.

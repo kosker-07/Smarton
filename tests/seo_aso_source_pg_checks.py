@@ -31,6 +31,8 @@ def run_checks(admin,tls,expect,*,ca):
         c.execute('INSERT INTO snapshot_v1.tenant VALUES(%s)',(tenant,))
         c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'viewer',true)",(tenant,subject))
         ledger=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
+        for actor in ROLES:
+            expect('schema_usage_only_'+actor,c.execute("SELECT has_schema_privilege(%s,'snapshot_v1','USAGE'),has_schema_privilege(%s,'snapshot_v1','CREATE')",(actor,actor)).fetchone(),(True,False))
         for table in TABLES:
             q='snapshot_v1.'+table
             expect('force_'+table,c.execute('SELECT relrowsecurity,relforcerowsecurity,pg_get_userbyid(relowner) FROM pg_class WHERE oid=%s::regclass',(q,)).fetchone(),(True,True,'snapshot_owner'))
