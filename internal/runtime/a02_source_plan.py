@@ -16,7 +16,7 @@ _RECEIPT=re.compile(r'a02-[a-f0-9]{32}',re.ASCII)
 _SIG_READY='snapshot_v1.a02_plan_ready(text,text,text,text,bigint,text,bigint,text)'
 _SIG_READ='snapshot_v1.a02_read_planned(text,text,text,text,bigint,text,bigint,text)'
 _SIG_PROOF='snapshot_v1.a02_sources_current(text,text,text,text,bigint,text,bigint,text)'
-_PINS={_SIG_READY:'f4e471d56e038bcda843ad3354c27086c6d881e1e39f6adf797673226ec25858',_SIG_READ:'4f25fdad70217de295559d61f414eea2b875685b81e196fce5b4fc95aa376750',_SIG_PROOF:'2ae2a7af18a1b5f7c393052d69384b16a5241102cc34d1d2edd06cafcce2d765'}
+_PINS={_SIG_READY:'f4e471d56e038bcda843ad3354c27086c6d881e1e39f6adf797673226ec25858',_SIG_READ:'4f25fdad70217de295559d61f414eea2b875685b81e196fce5b4fc95aa376750',_SIG_PROOF:'821a3c9e2b5db2a0ec977fb79d7fe83a24b1c45bfd241b974d8038d200865a52'}
 def _unique(pairs):
     result=dict(pairs)
     if len(result)!=len(pairs):raise ValueError('duplicate')
