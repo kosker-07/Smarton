@@ -8,7 +8,7 @@ import json,re,os
 from dataclasses import dataclass
 
 HEX=re.compile(r'[a-f0-9]{64}',re.ASCII)
-SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql|054_gm_final_customer_status\.proposal\.sql|059_gm_review_source_role\.proposal\.sql|061_play_country_receipt\.proposal\.sql|063_play_customer_status\.proposal\.sql|064_apple_live_receipt\.proposal\.sql|067_gm_customer_draft\.proposal\.sql)',re.ASCII)
+SOURCE=re.compile(r'(?:0(?:2[5-9]|3[0-9]|4[0-9])_[a-z0-9_]+\.proposal\.sql|044_gm_shared_union\.integration\.sql|051_gm_final_review\.proposal\.sql|054_gm_final_customer_status\.proposal\.sql|059_gm_review_source_role\.proposal\.sql|061_play_country_receipt\.proposal\.sql|063_play_customer_status\.proposal\.sql|064_apple_live_receipt\.proposal\.sql|067_gm_customer_draft\.proposal\.sql|069_gm_projector_producer\.proposal\.sql)',re.ASCII)
 ROLE=re.compile(r'[a-z][a-z0-9_]{1,62}',re.ASCII)
 SIG=re.compile(r'(?:snapshot_v1|profile_v1)\.[a-z0-9_]+\((?:[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?(?:, ?[a-z0-9_]+(?: [a-z0-9_]+)*(?:\[\])?)*)?\)',re.ASCII)
 class ReleaseBlocked(ValueError):pass

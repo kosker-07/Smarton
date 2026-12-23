@@ -1,0 +1,84 @@
+name: SMARTon 069 producer-bound GM projector review
+on:
+  push:
+    branches: ['ops/roky-smarton-069*']
+permissions: {}
+jobs:
+  full-chain:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        dispatch: ['1']
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned fixture dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          python -m venv "$RUNNER_TEMP/chain"
+          "$RUNNER_TEMP/chain/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/chain/bin/python" -m playwright install --with-deps chromium
+      - name: Rigid read-only status projection
+        run: node --test tests/customer/gm-customer-draft-067.test.mjs tests/customer/gm-final-status-client.test.mjs
+      - name: Actual strict four roles, GM final independent review and revocation
+        env:
+          FULL_CHAIN_GM_DISPATCH: ${{ matrix.dispatch }}
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t chain067-pg16 deploy/smarton
+          docker run -d --name chain067-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres chain067-pg16 >/dev/null
+          for i in $(seq 1 35); do docker exec chain067-db pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec chain067-db pg_isready -h 127.0.0.1 -U smarton_ci
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export SMARTON_GM_DRAFT_SCREENSHOTS="$RUNNER_TEMP/smarton-gm-draft" PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
+          "$RUNNER_TEMP/chain/bin/python" -B tests/postgres/full_chain_069_harness.py
+      - name: Save synthetic final-status screenshots
+        uses: actions/upload-artifact@v4
+        if: success() && matrix.dispatch == '1'
+        with:
+          name: smarton-gm-draft-069
+          path: ${{ runner.temp }}/smarton-gm-draft/gm-draft-*.png
+          if-no-files-found: error
+      - name: Cleanup disposable database
+        if: always()
+        run: docker rm -f chain067-db || true
+  dedicated-image:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Source plan, source expiry and fail-closed unit tests
+        run: python -m unittest discover -s tests/unit -p test_gm_projector_launch_069.py -v
+      - name: Dedicated nonroot projector package with no provider surface
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.gm-projector -t smarton069-projector .
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/python3 smarton069-projector -B -c 'import os,pathlib; from internal.runtime.gm_projector_launch import FINAL_RELEASE_SHA256,ROLE; from internal.runtime.gm_approved_draft_projector import GMApprovedDraftProjector; assert os.geteuid()==65534 and FINAL_RELEASE_SHA256 is None and ROLE=="gm_customer_draft_writer"; assert set(x.name for x in pathlib.Path("/app/internal/runtime").glob("*.py"))=={"gm_approved_draft_projector.py","gm_projector_launch.py"}; assert not pathlib.Path("/app/internal/connectors").exists() and not pathlib.Path("/app/internal/vault").exists()'
+          set +e
+          result="$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges smarton069-projector 2>&1)"
+          rc=$?
+          set -e
+          test "$rc" = 78
+          test "$result" = 'GM draft projection: HOLD'
