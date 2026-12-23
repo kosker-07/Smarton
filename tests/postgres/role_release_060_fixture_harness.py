@@ -4,7 +4,6 @@ from pathlib import Path
 from dataclasses import replace
 from threading import Thread
 from contextlib import closing
-from internal.runtime.role_process_preflight import PROCESS_ROLES,verify_connection
 from urllib.request import urlopen
 from urllib.error import HTTPError
 from wsgiref.simple_server import make_server
@@ -13,6 +12,7 @@ from psycopg import sql
 import psycopg
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
+from internal.runtime.role_process_preflight import PROCESS_ROLES,verify_connection
 from internal.db.migration_authority import migrate,MigrationBlocked
 from internal.db.profile_migration import migrate_profile,_provision_profile_roles,_scram
 from internal.db.ga4_customer_migration import migrate_ga4_customer
