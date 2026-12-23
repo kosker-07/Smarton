@@ -45,12 +45,95 @@ def checkjwt(token,jwks,issuer,client,nonce):
     now=int(time.time());require(type(c.get("auth_time")) is int and 0<=now-c["auth_time"]<=300 and 0<c["exp"]-c["iat"]<=600)
     require(c.get("acr")=="2" and "mfa" in c.get("amr",[]) and "pwd" in c.get("amr",[]) and c.get("sub"))
     return c
+def protocol(descriptor):
+    global STAGE
+    STAGE="wait for private Keycloak discovery"
+    p=pathlib.Path("/fixture")
+    d=json.loads(pathlib.Path(descriptor).read_text())
+    require(set(d)==set(('origin', 'issuer', 'endpoint', 'callback', 'client_id', 'csecret', 'pw', 'totp', 'totp2', 'totp3', 'totp4')))
+    origin,issuer,endpoint,callback,client_id,csecret,pw,totp,totp2,totp3,totp4=(d[k] for k in ('origin', 'issuer', 'endpoint', 'callback', 'client_id', 'csecret', 'pw', 'totp', 'totp2', 'totp3', 'totp4'))
+    ctx=ssl.create_default_context(cafile=str(p/"ca.pem"))
+    def opener(): return urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ctx),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),NoRedirect())
+    def req(o,u,data=None,headers=None):
+        require(u.startswith(origin+"/"))
+        try: response=o.open(urllib.request.Request(u,data=None if data is None else urllib.parse.urlencode(data).encode(),headers=headers or {}),timeout=12)
+        except urllib.error.HTTPError as e: response=e
+        with response: return response.status,response.headers,response.read()
+    end=time.monotonic()+240; last='not started'
+    while time.monotonic()<end:
+        try:
+            status,_,raw=req(opener(),issuer+"/.well-known/openid-configuration")
+            if status==200: break
+            last='http status '+str(status)
+        except urllib.error.URLError as exc:
+            reason=exc.reason
+            if isinstance(reason,ssl.SSLCertVerificationError):last='tls certificate verification'
+            elif isinstance(reason,ConnectionRefusedError):last='connection refused'
+            elif isinstance(reason,TimeoutError):last='transport timeout'
+            else:last='other transport error'
+        except Exception:last='other protocol error'
+        time.sleep(1)
+    else:
+        print('discovery diagnostic: '+last); require(False)
+    disc=json.loads(raw); require(disc["issuer"]==issuer and disc["token_endpoint"]==endpoint+"/token")
+    status,_,raw=req(opener(),disc["jwks_uri"]); require(status==200); jwks=json.loads(raw)
+    def form(response,required):
+        status,h,b=response; require(status==200)
+        fs=Forms(); fs.feed(b.decode()); matches=[f for f in fs.forms if required in f["fields"]]; require(len(matches)==1)
+        f=matches[0]; require(f["action"]); return f
+    def nav(o,r):
+        for _ in range(8):
+            status,h,_=r
+            if status not in (301,302,303,307,308): return r
+            url=h.get("Location",""); require(url)
+            if url.startswith(callback+"?"): return r
+            require(url.startswith(origin+"/")); r=req(o,url)
+        require(False)
+    def start(name,acr=None,challenge=True):
+        o=opener(); v=secrets.token_urlsafe(64); nonce=secrets.token_urlsafe(24); state=secrets.token_urlsafe(24)
+        q={"client_id":client_id,"redirect_uri":callback,"response_type":"code","scope":"openid","nonce":nonce,"state":state,"prompt":"login","max_age":"300"}
+        if challenge: q.update(code_challenge=b64(hashlib.sha256(v.encode()).digest()),code_challenge_method="S256")
+        if acr is not None: q["acr_values"]=acr
+        r=nav(o,req(o,endpoint+"/auth?"+urllib.parse.urlencode(q)))
+        return o,v,nonce,state,r
+    def postform(o,f,values):
+        q=f["fields"]; q.update(values); return nav(o,req(o,f["action"],q))
+    def password(o,r,name):
+        f=form(r,"username"); return postform(o,f,{"username":name,"password":pw})
+    def code(r,state):
+        require(r[0] in (302,303)); u=r[1].get("Location",""); require(u.startswith(callback+"?")); q=urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
+        require(q.get("state")==[state] and len(q.get("code",[]))==1); return q["code"][0]
+    def redeem(o,c,v,secret=csecret):
+        return req(o,endpoint+"/token",{"grant_type":"authorization_code","client_id":client_id,"client_secret":secret,"redirect_uri":callback,"code":c,"code_verifier":v})
+    STAGE="missing PKCE is refused"
+    o,v,n,s,r=start("owner-test",challenge=False); require(r[0]>=400 or "error" in urllib.parse.parse_qs(urllib.parse.urlparse(r[1].get("Location","")).query))
+    STAGE="password-only and wrong OTP cannot issue code"
+    o,v,n,s,r=start("owner-test",acr="1"); r=password(o,r,"owner-test"); f=form(r,"otp")
+    current={otp(totp,i) for i in range(-2,3)}; wrong=next(f"{i:06}" for i in range(1000000) if f"{i:06}" not in current)
+    r=postform(o,f,{"otp":wrong}); f=form(r,"otp")
+    STAGE="real OTP derives MFA/ACR and signed identity"
+    r=postform(o,f,{"otp":otp(totp)}); c=code(r,s); status,_,raw=redeem(o,c,v); require(status==200)
+    tok=json.loads(raw); require(tok.get("id_token")); claims=checkjwt(tok["id_token"],jwks,issuer,client_id,n)
+    require(claims.get("preferred_username") in ("owner-test",None))
+    STAGE="authorization code replay denied"
+    status,_,raw=redeem(o,c,v); require(status==400 and json.loads(raw).get("error")=="invalid_grant")
+    STAGE="no OTP enrolled cannot issue code"
+    o,v,n,s,r=start("no-otp-test",acr="0"); r=password(o,r,"no-otp-test"); require(not (r[0] in (302,303) and "code" in urllib.parse.parse_qs(urllib.parse.urlparse(r[1].get("Location","")).query)))
+    STAGE="wrong verifier denied"
+    o,v,n,s,r=start("owner-test-pkce"); r=password(o,r,"owner-test-pkce"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp2)}); c=code(r,s); status,_,raw=redeem(o,c,secrets.token_urlsafe(64)); require(status==400 and json.loads(raw).get("error")=="invalid_grant")
+    STAGE="wrong confidential secret denied"
+    o,v,n,s,r=start("owner-test-secret"); r=password(o,r,"owner-test-secret"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp3)}); c=code(r,s); status,_,raw=redeem(o,c,v,secrets.token_urlsafe(32)); require(status in (400,401) and json.loads(raw).get("error")=="invalid_client")
+    STAGE="client_secret_basic forbidden"
+    o,v,n,s,r=start("owner-test-basic"); r=password(o,r,"owner-test-basic"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp4)}); c=code(r,s)
+    basic=base64.b64encode((client_id+":"+csecret).encode()).decode();status,_,raw=req(o,endpoint+"/token",{"grant_type":"authorization_code","redirect_uri":callback,"code":c,"code_verifier":v},headers={"Authorization":"Basic "+basic});require(status in (400,401) and json.loads(raw).get("error")=="invalid_client")
+    print("PASS protocol")
+
 def main(template):
     global STAGE
     suffix=secrets.token_hex(6); net="smarton-kc-"+suffix; pg=net+"-pg"; kc=net+"-kc"; scrub=[]
     # Caller must pre-pull; no pulls occur during execution.
     STAGE="verify pinned local images"
-    for image in (PG,KEYCLOAK): call("docker","image","inspect",image)
+    for image in (PG,KEYCLOAK,"python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e"): call("docker","image","inspect",image)
     try:
       with tempfile.TemporaryDirectory(prefix="smarton-kc-proof-") as t:
         p=pathlib.Path(t); os.chmod(p,0o700)
@@ -65,7 +148,7 @@ def main(template):
             call("openssl","x509","-req","-in",str(p/(name+".csr")),"-CA",str(p/"ca.pem"),"-CAkey",str(p/"ca.key"),"-CAcreateserial","-days","1","-extfile",ext,"-out",str(p/(name+".pem")))
         os.chmod(p/"id.key",0o444); os.chmod(p/"id.pem",0o444); os.chmod(p/"ca.pem",0o444)
         dbpass=secrets.token_urlsafe(32); pgadmin=secrets.token_urlsafe(32); csecret=secrets.token_urlsafe(32); pw=secrets.token_urlsafe(24); totp=secrets.token_hex(10); totp2=secrets.token_hex(10); totp3=secrets.token_hex(10); totp4=secrets.token_hex(10);scrub=[dbpass,pgadmin,csecret,pw,totp,totp2,totp3,totp4]
-        realm=json.loads(pathlib.Path(template).read_text()); client=realm["clients"][0]; client_id=client["clientId"]; callback="https://localhost:18444/oidc/callback"; origin="https://localhost:18443"; issuer=origin+"/realms/"+realm["realm"]; endpoint=issuer+"/protocol/openid-connect"
+        realm=json.loads(pathlib.Path(template).read_text()); client=realm["clients"][0]; client_id=client["clientId"]; callback="https://localhost:18444/oidc/callback"; origin="https://localhost:8443"; issuer=origin+"/realms/"+realm["realm"]; endpoint=issuer+"/protocol/openid-connect"
         client["redirectUris"]=[callback]; client["webOrigins"]=["https://localhost:18444"]; client["secret"]=csecret
         def user(name,seed):
             creds=[{"type":"password","value":pw,"temporary":False}]
@@ -109,75 +192,17 @@ exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tm
             require((b"pg_hba.conf" in r.stderr and b"encryption" in r.stderr) if "disable" in conn else (b"does not match host name" in r.stderr or b"does not match" in r.stderr))
         STAGE="start pinned production-mode Keycloak"
         write("kc.env","KC_DB=postgres\nKC_DB_URL=jdbc:postgresql://smarton-test-pg:5432/keycloak?sslmode=verify-full&sslrootcert=/tls/ca.pem\nKC_DB_USERNAME=keycloak\nKC_DB_PASSWORD="+dbpass+"\nKC_HOSTNAME="+origin+"\nKC_HOSTNAME_STRICT=true\nKC_HTTP_ENABLED=false\nKC_HTTPS_CERTIFICATE_FILE=/tls/id.pem\nKC_HTTPS_CERTIFICATE_KEY_FILE=/tls/id.key\nKC_HTTPS_PORT=8443\nKC_HEALTH_ENABLED=true\n")
-        run=["docker","run","--pull=never","-d","--name",kc,"--network",net,"-p","127.0.0.1:18443:8443","--env-file",str(p/"kc.env")]
+        run=["docker","run","--pull=never","-d","--name",kc,"--network",net,"--env-file",str(p/"kc.env")]
         for f,target in (("ca.pem","/tls/ca.pem"),("id.key","/tls/id.key"),("id.pem","/tls/id.pem"),("realm.json","/opt/keycloak/data/import/realm.json")): run+=["-v",str(p/f)+":"+target+":ro"]
         call(*run,KEYCLOAK,"start","--import-realm")
-        ctx=ssl.create_default_context(cafile=str(p/"ca.pem"))
-        def opener(): return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),NoRedirect())
-        def req(o,u,data=None,headers=None):
-            require(u.startswith(origin+"/"))
-            try: response=o.open(urllib.request.Request(u,data=None if data is None else urllib.parse.urlencode(data).encode(),headers=headers or {}),timeout=12)
-            except urllib.error.HTTPError as e: response=e
-            with response: return response.status,response.headers,response.read()
-        end=time.monotonic()+180
-        while time.monotonic()<end:
-            try:
-                status,_,raw=req(opener(),issuer+"/.well-known/openid-configuration")
-                if status==200: break
-            except Exception: pass
-            time.sleep(1)
-        else: require(False)
-        disc=json.loads(raw); require(disc["issuer"]==issuer and disc["token_endpoint"]==endpoint+"/token")
-        status,_,raw=req(opener(),disc["jwks_uri"]); require(status==200); jwks=json.loads(raw)
-        def form(response,required):
-            status,h,b=response; require(status==200)
-            fs=Forms(); fs.feed(b.decode()); matches=[f for f in fs.forms if required in f["fields"]]; require(len(matches)==1)
-            f=matches[0]; require(f["action"]); return f
-        def nav(o,r):
-            for _ in range(8):
-                status,h,_=r
-                if status not in (301,302,303,307,308): return r
-                url=h.get("Location",""); require(url)
-                if url.startswith(callback+"?"): return r
-                require(url.startswith(origin+"/")); r=req(o,url)
-            require(False)
-        def start(name,acr=None,challenge=True):
-            o=opener(); v=secrets.token_urlsafe(64); nonce=secrets.token_urlsafe(24); state=secrets.token_urlsafe(24)
-            q={"client_id":client_id,"redirect_uri":callback,"response_type":"code","scope":"openid","nonce":nonce,"state":state,"prompt":"login","max_age":"300"}
-            if challenge: q.update(code_challenge=b64(hashlib.sha256(v.encode()).digest()),code_challenge_method="S256")
-            if acr is not None: q["acr_values"]=acr
-            r=nav(o,req(o,endpoint+"/auth?"+urllib.parse.urlencode(q)))
-            return o,v,nonce,state,r
-        def postform(o,f,values):
-            q=f["fields"]; q.update(values); return nav(o,req(o,f["action"],q))
-        def password(o,r,name):
-            f=form(r,"username"); return postform(o,f,{"username":name,"password":pw})
-        def code(r,state):
-            require(r[0] in (302,303)); u=r[1].get("Location",""); require(u.startswith(callback+"?")); q=urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
-            require(q.get("state")==[state] and len(q.get("code",[]))==1); return q["code"][0]
-        def redeem(o,c,v,secret=csecret):
-            return req(o,endpoint+"/token",{"grant_type":"authorization_code","client_id":client_id,"client_secret":secret,"redirect_uri":callback,"code":c,"code_verifier":v})
-        STAGE="missing PKCE is refused"
-        o,v,n,s,r=start("owner-test",challenge=False); require(r[0]>=400 or "error" in urllib.parse.parse_qs(urllib.parse.urlparse(r[1].get("Location","")).query))
-        STAGE="password-only and wrong OTP cannot issue code"
-        o,v,n,s,r=start("owner-test",acr="1"); r=password(o,r,"owner-test"); f=form(r,"otp")
-        current={otp(totp,i) for i in range(-2,3)}; wrong=next(f"{i:06}" for i in range(1000000) if f"{i:06}" not in current)
-        r=postform(o,f,{"otp":wrong}); f=form(r,"otp")
-        STAGE="real OTP derives MFA/ACR and signed identity"
-        r=postform(o,f,{"otp":otp(totp)}); c=code(r,s); status,_,raw=redeem(o,c,v); require(status==200)
-        tok=json.loads(raw); require(tok.get("id_token")); claims=checkjwt(tok["id_token"],jwks,issuer,client_id,n)
-        require(claims.get("preferred_username") in ("owner-test",None))
-        STAGE="authorization code replay denied"
-        status,_,raw=redeem(o,c,v); require(status==400 and json.loads(raw).get("error")=="invalid_grant")
-        STAGE="no OTP enrolled cannot issue code"
-        o,v,n,s,r=start("no-otp-test",acr="0"); r=password(o,r,"no-otp-test"); require(not (r[0] in (302,303) and "code" in urllib.parse.parse_qs(urllib.parse.urlparse(r[1].get("Location","")).query)))
-        STAGE="wrong verifier denied"
-        o,v,n,s,r=start("owner-test-pkce"); r=password(o,r,"owner-test-pkce"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp2)}); c=code(r,s); status,_,raw=redeem(o,c,secrets.token_urlsafe(64)); require(status==400 and json.loads(raw).get("error")=="invalid_grant")
-        STAGE="wrong confidential secret denied"
-        o,v,n,s,r=start("owner-test-secret"); r=password(o,r,"owner-test-secret"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp3)}); c=code(r,s); status,_,raw=redeem(o,c,v,secrets.token_urlsafe(32)); require(status in (400,401) and json.loads(raw).get("error")=="invalid_client")
-        STAGE="client_secret_basic forbidden"
-        o,v,n,s,r=start("owner-test-basic"); r=password(o,r,"owner-test-basic"); f=form(r,"otp"); r=postform(o,f,{"otp":otp(totp4)}); c=code(r,s)
-        basic=base64.b64encode((client_id+":"+csecret).encode()).decode();status,_,raw=req(o,endpoint+"/token",{"grant_type":"authorization_code","redirect_uri":callback,"code":c,"code_verifier":v},headers={"Authorization":"Basic "+basic});require(status in (400,401) and json.loads(raw).get("error")=="invalid_client")
+        STAGE="isolated protocol sidecar"
+        descriptor=write("parameters.json",json.dumps({k:v for k,v in zip(('origin','issuer','endpoint','callback','client_id','csecret','pw','totp','totp2','totp3','totp4'),(origin,issuer,endpoint,callback,client_id,csecret,pw,totp,totp2,totp3,totp4))}),0o600)
+        require(call("docker","inspect","--format","{{json .HostConfig.PortBindings}}",kc).strip() in (b"{}",b"null"))
+        kc_id=call("docker","inspect","--format","{{.Id}}",kc).decode().strip();require(re.fullmatch(r"[a-f0-9]{64}",kc_id))
+        result=subprocess.run(["docker","run","--rm","--name",net+"-protocol","--pull=never","--network","container:"+kc_id,"--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user",str(os.getuid())+":"+str(os.getgid()),"-e","PYTHONDONTWRITEBYTECODE=1","-v",str(pathlib.Path(__file__).resolve())+":/fixture/protocol.py:ro","-v",descriptor+":/fixture/parameters.json:ro","-v",str(p/"ca.pem")+":/fixture/ca.pem:ro","python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e","python","/fixture/protocol.py","--protocol","/fixture/parameters.json"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=420)
+        for line in (result.stdout+result.stderr).decode(errors="replace").splitlines():
+            if line=="PASS protocol" or re.fullmatch(r"FAIL stage: [A-Za-z0-9 /_-]{1,96}",line) or re.fullmatch(r"discovery diagnostic: [a-z0-9 /_-]{1,96}",line): print(line)
+        require(result.returncode==0 and b"PASS protocol" in result.stdout)
         STAGE="actual Keycloak JDBC sessions are PostgreSQL TLS"
         result=call("docker","exec",pg,"psql","-XAt","-U","postgres","-d","keycloak","-c","SELECT count(*) FILTER(WHERE ssl),count(*) FILTER(WHERE NOT ssl) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE a.datname='keycloak' AND a.client_addr IS NOT NULL;").decode().strip()
         good,bad=map(int,result.split("|")); require(good>0 and bad==0)
@@ -198,8 +223,10 @@ exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tm
                     print("startup diagnostic:",line[:400])
         raise
     finally:
-        for container in (kc,pg): subprocess.run(["docker","rm","-f","-v",container],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+        for container in (net+"-protocol",kc,pg): subprocess.run(["docker","rm","-f","-v",container],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
         subprocess.run(["docker","network","rm",net],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 if __name__=="__main__":
-    try: main(sys.argv[1])
+    try:
+        if len(sys.argv)==3 and sys.argv[1]=="--protocol": protocol(sys.argv[2])
+        else: main(sys.argv[1])
     except Exception: print("FAIL stage: "+STAGE,file=sys.stderr); sys.exit(1)

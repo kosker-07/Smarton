@@ -21,5 +21,6 @@ jobs:
         run: |
           docker pull quay.io/keycloak/keycloak@sha256:0e7db0ed311b10b5e379c6a6315a6c107b05e58e4b2eeb3ee551a9d2c8400f4f
           docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker pull python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
       - name: Actual internal Keycloak PostgreSQL TLS and OTP protocol
         run: python3 tests/deploy/railway_keycloak_protocol_ci.py deploy/smarton/keycloak/owner-realm-template.json
