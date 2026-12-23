@@ -5,7 +5,10 @@ from internal.runtime.gm_final_review import GMFinalReview,verify_gm_content,pas
 from hashlib import sha256
 def h(b):return sha256(b).hexdigest()
 def run_final_review(shared,key,parent_sha,raw,private_read):
-    from role_container_gm_supervisor_059 import isolated_gm_review
+    if shared.get('release072'):
+        from gm_final_review_launch_071_fixture import isolated_gm_review
+    else:
+        from role_container_gm_supervisor_059 import isolated_gm_review
     db,factory,admin,expect,tenant,subject,queue=(shared[k] for k in ('db','factory','admin','expect','tenant','subject','queue'))
     # Separate final-review identity, fixture-only setup. This role is dedicated
     # to metadata proof/final acceptance; evidence & A15 actors remain distinct.
@@ -26,6 +29,12 @@ def run_final_review(shared,key,parent_sha,raw,private_read):
             c.execute((pg.ROOT/'internal/db/054_gm_final_customer_status.proposal.sql').read_text(),prepare=False)
             c.execute((pg.ROOT/'internal/db/059_gm_review_source_role.proposal.sql').read_text(),prepare=False)
             expect('051_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
+    elif shared.get('release072'):
+        from full_chain_072_fixture import check_exact_fixture_072
+        check_exact_fixture_072(admin,expect,shared['ledger'],'before_independent_GM')
+    elif shared.get("release068"):
+        from full_chain_068_fixture import check_exact_fixture_068
+        check_exact_fixture_068(admin,expect,shared["ledger"],"before_independent_GM")
     else:
         from full_chain_065_ledger import check_exact_fixture_065
         check_exact_fixture_065(admin,expect,shared["ledger"],"before_independent_GM")
@@ -79,9 +88,17 @@ def run_final_review(shared,key,parent_sha,raw,private_read):
             k=ExecutionKey(tenant,subject,job,producer,generation)
             source_items.append((k,digest,private_read(k,digest)))
     expect('059_four_exact_private_inputs',len(source_items),4)
+    def handoff_sink(descriptor):
+        import json
+        expected={'process':'GM_CUSTOMER_DRAFT_PROJECTOR','tenant':key.tenant,'subject':key.subject,'producer':key.worker_actor,'reviewer':reviewer,'database':pg.DB,'job':key.job_id,'generation':key.lease_generation,'draftSHA256':parent_sha,'sourceManifestSHA256':'5073541eed9b3365e799e1545aa2a59eaac36f94f1fa183dc747feaa804ea270','expiresAt':descriptor['expiresAt']}
+        expect('072_actual_handoff_exact_key',descriptor,expected)
+        if '071_projection_handoff' in shared:raise AssertionError('duplicate fixture handoff')
+        shared['071_projection_handoff']=dict(descriptor)
+        shared['071_projection_handoff_sha256']=sha256(json.dumps(descriptor,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii')).hexdigest()
     def isolated(phase,target=None,current=None):
+        extra={'handoff_sink':handoff_sink} if shared.get('release072') and phase=='accept' else {}
         return isolated_gm_review(phase,key=key,parent=parent_sha,evidence=evidence_actor,reviewer=reviewer,
-            proof=check.proof_sha,verdict=pass_digest(check,reviewer),raw=raw,source_items=source_items,expect=expect,target=target,current=current)
+            proof=check.proof_sha,verdict=pass_digest(check,reviewer),raw=raw,source_items=source_items,expect=expect,target=target,current=current,**extra)
     with db('gm_final_source_reader') as c:
         expect('059_source_reader_accept_denied',c.execute("SELECT has_function_privilege(current_user,'snapshot_v1.accept_gm_final(text,text,text,bigint,text,text)','EXECUTE')").fetchone(),(False,))
     proof_id='gm-final-proof-'+parent_sha[:24]

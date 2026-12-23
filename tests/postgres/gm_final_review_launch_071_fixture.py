@@ -13,11 +13,17 @@ from pathlib import Path
 from internal.runtime.gm_final_review_launch import run_once,persist_handoff
 assert os.getenv('SMARTON_071_DISPOSABLE_ONLY')=='yes'
 m=Path('/app/deploy/smarton/role-release-069.review.json').read_bytes()
-result=run_once(root=Path('/run/secrets'),artifact_dir=Path('/run/review-input'),manifest_raw=m,manifest_pin=%r)
-if result.handoff is not None:persist_handoff(Path('/run/review-result'),result.handoff)
-print(json.dumps({'status':result.status,'handoff':result.handoff is not None}),flush=True)
+try:
+    result=run_once(root=Path('/run/secrets'),artifact_dir=Path('/run/review-input'),manifest_raw=m,manifest_pin=%r)
+    if result.handoff is not None:persist_handoff(Path('/run/review-result'),result.handoff)
+    print(json.dumps({'status':result.status,'handoff':result.handoff is not None}),flush=True)
+except Exception as exc:
+    # Sterile diagnostics, no plan/DSN or artifact contents.
+    from internal.runtime.gm_review_role_boundary import StartupBlocked
+    print(json.dumps({'status':'HOLD','handoff':False,'diagnostic':type(exc).__name__,'fixedReason':str(exc) if type(exc)is StartupBlocked else 'review_denied'}),flush=True)
 """ % PIN
-def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,source_items,expect,target=None,current=None):
+def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,source_items,expect,target=None,current=None,handoff_sink=None):
+    if os.getenv('SMARTON_072_DISPOSABLE_ONLY')!='yes' or (phase=='accept' and not callable(handoff_sink)):raise AssertionError('072 fixture only')
     if (pg.HOST,pg.PORT,pg.ADMIN_USER,pg.ADMIN_PASSWORD,os.getenv('SMARTON_071_DISPOSABLE_ONLY'))!=('127.0.0.1','55432','smarton_ci','shared_role_union_disposable_test_only','yes'):raise AssertionError('071 fixture only')
     runner=Path(os.environ['RUNNER_TEMP']).resolve();mounts=Path(os.environ['ROLE057_MOUNTS']).resolve()
     if mounts.parent!=runner or mounts.name!='role057-mounts' or phase not in PHASE:raise AssertionError('fixture boundary')
@@ -45,7 +51,7 @@ def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,so
             secure_write(folder/(d+'.json'),b,runner)
     mounts_expected=[('/run/secrets',False,str(secret)),('/run/review-input',False,str(inp))]
     if phase=='accept':mounts_expected.append(('/run/review-result',True,str(out)))
-    def once(suffix):
+    def once(suffix,*,negative=False):
         cmd=['docker','create','--network','role057-internal','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--pids-limit','64','--memory','256m','--user','65534:65534','--env','SMARTON_071_DISPOSABLE_ONLY=yes']
         for dest,rw,path in mounts_expected:cmd+=['--mount',f'type=bind,source={path},target={dest}'+('' if rw else ',readonly')]
         cmd+=['--entrypoint','/usr/local/bin/python3','smarton071-review','-B','-c',ENTRY]
@@ -61,7 +67,12 @@ def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,so
                 raise AssertionError(label+'_failed')
             result=json.loads(started.stdout.decode().strip())
             status={'evidence':'EVIDENCE','review':'PASS','accept':'ACCEPTED_CURRENT','current':'CURRENT' if current else 'HOLD'}[phase]
+            if negative:
+                expect(label+suffix+'_actual_denied',(result.get('status'),result.get('handoff')),('HOLD',False))
+                return None
+            if result!={'status':status,'handoff':phase=='accept'}:print(json.dumps({'fixture072_phase':label,'status':result.get('status'),'diagnostic':result.get('diagnostic'),'fixedReason':result.get('fixedReason')}),flush=True)
             expect(label+suffix+'_actual_review_phase',result,{'status':status,'handoff':phase=='accept'})
+            descriptor=None
             if phase=='accept':
                 descriptor=json.loads(command(['sudo','cat',str(out/'handoff.json')]).stdout)
                 expected={k:plan[k] for k in ('tenant','subject','producer','reviewer','database','job','generation','draftSHA256','sourceManifestSHA256','expiresAt')}
@@ -71,12 +82,29 @@ def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,so
                 from internal.runtime.gm_projector_launch import read_plan
                 p=read_plan(json.dumps(descriptor).encode(),PIN)
                 expect(label+suffix+'_producer_digest_bound',(p.key,p.digest,p.reviewer),(key,parent,reviewer))
-            return result
+            return descriptor
         finally:command(['docker','rm','-f',cid],check=False)
-    once('')
+    if phase=='evidence':
+        # Actual launcher negatives before any receipt can be recorded.
+        secure_write(secret/AUTH,json.dumps({**plan,'expiresAt':int(time.time())-1},separators=(',',':')).encode(),runner)
+        once('_expired_authorization',negative=True)
+        secure_write(secret/AUTH,json.dumps(plan,separators=(',',':')).encode(),runner)
+        secure_write(secret/'unexpected-dsn',b'fixture-denied',runner)
+        once('_extra_secret',negative=True)
+        command(['sudo','rm','-f',str(secret/'unexpected-dsn')])
+        secure_write(inp/'artifact.json',raw+b' ',runner)
+        once('_tampered_parent',negative=True)
+        secure_write(inp/'artifact.json',raw,runner)
+    if phase=='accept':
+        secure_write(secret/AUTH,json.dumps({**plan,'producer':'wrong-producer'},separators=(',',':')).encode(),runner)
+        once('_wrong_producer',negative=True)
+        secure_write(secret/AUTH,json.dumps(plan,separators=(',',':')).encode(),runner)
+    first=once('')
     # Separate process crash-recovery replay; existing DB receipt uniqueness
     # and exact sealed handoff spool are checked rather than writing twice.
-    if phase in ('evidence','review','accept'):once('_replay')
+    if phase in ('evidence','review','accept'):
+        second=once('_replay')
+        if phase=='accept':expect(label+'_actual_identical_handoff_replay',second,first)
     # Independently read real proof/verdict metadata from canonical reviewer
     # role in disposable host; review container never got extra credentials.
     if phase!='current':
@@ -86,4 +114,7 @@ def isolated_gm_review(phase,*,key,parent,evidence,reviewer,proof,verdict,raw,so
         p=art.read(actor,j,'gm-final-proof-'+parent[:24]);expect(label+'_actual_proof_digest',p.digest if p else None,proof)
         if phase!='evidence':
             v=art.read(actor,j,'gm-final-verdict-'+parent[:24]);expect(label+'_actual_verdict_digest',v.digest if v else None,verdict)
+    if phase=='accept':
+        expect(label+'_handoff_after_actual_proof_verdict',type(first)is dict,True)
+        handoff_sink(first)
     return {'evidence':'registered','review':'registered','accept':True,'current':current}[phase]
