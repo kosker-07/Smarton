@@ -4,7 +4,7 @@ Proposal SQL intentionally applied only to fixture; no canonical migration
 ledger change, no production provider, real customer data or credentials.
 """
 from pathlib import Path
-from datetime import date
+from datetime import date,datetime,timezone,timedelta
 from hashlib import sha256
 from tempfile import TemporaryDirectory
 import sys,os,json,time,secrets
@@ -27,12 +27,15 @@ from internal.skills.openai_transport import OpenAIResponsesTransport,_payload
 from internal.skills.production_receipt import ProductionUsageReviewer
 from internal.vault.customer_keys import VaultCipher,VaultAdminRepository,VaultSessionBinding,ProviderMode,TenantKeyResolver
 from internal.artifacts.postgres import ArtifactAuthority,ArtifactActor,ArtifactJob
-from internal.runtime.worker_authority import _reviewed,PrivateDraftStore
+from internal.runtime.worker_authority import _reviewed,PrivateDraftStore,_json
 SKILL="marketing-attribution"
 SKILL_SHA="e03faf68887e6758a2affd8d1ddf7562a0f93053f5abbb40cb9dc86436d15e80"
 ENVELOPE_SHA="3005fec3f095017f181c6c244e1e560ecd14ffb12d923114478706600a9709da"
 from internal.recovery.quarantine import RecoveryQuarantine
 from internal.runtime.a13_promotion import A13Promotion
+from internal.connectors.ga4_live import Binding,Observation,PostgresObservationWriter,GA4StrategyReader,_request
+from internal.connectors.marketing_reports import MarketingBinding,GOOGLE
+from internal.connectors.postgres import PostgresReadBroker
 
 def h(value):return sha256(value if isinstance(value,bytes) else value.encode()).hexdigest()
 
@@ -102,16 +105,48 @@ def main():
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap) VALUES('Lale','operating',%s,'USD',100)",(period,))
     queue=PostgresQueue(factory('queue_runtime'),factory('queue_reviewer'))
     budget=BudgetAuthority(factory('budget_runtime'),factory('budget_receipt_issuer'),factory('budget_reconciler'),expected_database=pg.DB)
+    # Actual 015 GA4 source approval and immutable receipt, from a disposable
+    # synthetic observation. The evidence consumed by A13 is these exact bytes.
+    def bind_ga4(c):
+        pg.bind(c,tenant);c.execute("SELECT set_config('smarton.connector_subject',%s,true)",(subject,))
+    account='acct-a13-fixture'
+    with db('connector_seed') as c:
+        bind_ga4(c);c.execute("""INSERT INTO snapshot_v1.connector_grant
+         (tenant_id,subject,source,account,scope,generation,expires_at)
+         VALUES(%s,%s,'ga4_firebase',%s,'property:read:sessions',1,floor(extract(epoch FROM clock_timestamp()))+3600)""",
+         (tenant,subject,account))
+    ga4_binding=Binding(MarketingBinding(tenant,GOOGLE,account,"111","com.fixture.app",None,"222","333","Android","1:111:android:af1200","UTC","EUR",1,1),subject,"fixture")
+    with db('ga4_binding_approver') as c:
+        bind_ga4(c);c.execute("""INSERT INTO snapshot_v1.ga4_live_binding
+         (tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,platform,time_zone,binding_sha256,expires_at)
+         VALUES(%s,%s,%s,1,1,'222','333','Android','UTC',%s,clock_timestamp()+interval '1 hour')""",
+         (tenant,subject,account,ga4_binding.inventory.fingerprint))
+    broker=PostgresReadBroker(factory('connector_reader'),factory('connector_audit'),expected_database=pg.DB)
+    ga4_grant=broker._grant(ctx,tenant,subject,GOOGLE,account)
+    ga4_writer=PostgresObservationWriter(factory('ga4_observation_writer'),expected_database=pg.DB)
+    ga4_now=int(time.time());ga4_day=(datetime.fromtimestamp(ga4_now,timezone.utc).date()-timedelta(days=1)).isoformat()
+    obs=Observation(ga4_binding.inventory.fingerprint,1,sha256(_request(ga4_binding,ga4_day)).digest(),sha256(b'fixture-a13-observation').digest(),ga4_day,ga4_now,7)
+    expect('actual_ga4_approved_source',ga4_writer.authorize(ctx,ga4_binding,ga4_grant),True)
+    ga4_receipt=ga4_writer(ctx,ga4_binding,ga4_grant,obs)
+    expect('actual_ga4_receipt_committed',type(ga4_receipt) is bytes and len(ga4_receipt)==32,True)
+    ga4_sha=ga4_receipt.hex()
+    ga4_expected={'day':ga4_day,'asOf':datetime.fromtimestamp(ga4_now,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'sessions':7,'quality':'observed_not_final','provider':'GA4 Data API','receiptSha':ga4_sha}
+    ga4_reader=GA4StrategyReader(factory('ga4_strategy_reader'),expected_database=pg.DB)
+    def ga4_current(k,receipt=ga4_sha):
+        value=ga4_reader.read(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,account,receipt)
+        return type(value) is dict and _json(value)==_json(ga4_expected)
     expect('queue_admission',queue.submit(ctx,jobid),Submission.COMMITTED)
     lease=queue.claim(tenant,subject,jobid,worker,seconds=60);assert lease is not None
     key=ExecutionKey(tenant,subject,jobid,worker,lease.generation)
+    expect('actual_ga4_lease_projection',ga4_current(key),True)
     expect('synthetic_operating_hold',budget.reserve(ctx,Request('fixture-hold','operating',period,'USD',1),enabled=True).reason,'reserved')
     with admin() as c:
         deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone()
     evidence={}
     refs=[]
     for i,(kind,prov) in enumerate((('authorized_aggregate_marketing_results','AUTHORIZED_AGGREGATE'),('metric_definitions','VERIFIED_JOB_INPUT'),('matching_currency_period','VERIFIED_JOB_INPUT')),1):
-        ident='fixture-a13-input-'+str(i);content=kind.encode();evidence[ident]=content
+        ident='fixture-a13-input-'+str(i);content=_json(ga4_expected) if kind=='authorized_aggregate_marketing_results' else kind.encode();evidence[ident]=content
         refs.append(ArtifactInput(ident,tenant,kind,h(content),prov,None,True))
     job=RoleJob(tenant,tuple(refs),(),worker)
     now=int(time.time())
@@ -132,7 +167,7 @@ def main():
     def ev(_k,i):
         ref=next(x for x in refs if x.id==i);return ApprovedEvidence(tenant,i,ref.digest,evidence[i],True,'openai',a.scope_grant_id)
     def coordinator(**kwargs):
-        opts=dict(expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repo.current,evidence=ev,
+        opts=dict(expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda k:repo.current(k) if ga4_current(k) else None,evidence=ev,
                   claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit)
         opts.update(kwargs);return RoleExecutionCoordinator(manifest,content,**opts)
     _,request=coordinator(audit=lambda _:True)._prepare(key,a)
@@ -184,8 +219,8 @@ def main():
                      WHERE tenant_id=%s AND job_digest=sha256(convert_to(%s,'UTF8')) GROUP BY operation,decision ORDER BY operation,decision""",
                      (tenant,jobid)).fetchall()
                     return row,events,receipts,audit
-            sql_promote="SELECT snapshot_v1.promote_a13_draft(%s,%s,%s,%s,%s,%s)"
-            valid=(tenant,subject,jobid,worker,key.lease_generation,result.output_sha256)
+            sql_promote="SELECT snapshot_v1.promote_a13_draft(%s,%s,%s,%s,%s,%s,%s,%s)"
+            valid=(tenant,subject,jobid,worker,key.lease_generation,result.output_sha256,account,ga4_sha)
             def bind(c,t=tenant,w=worker):
                 pg.bind(c,t)
                 c.execute("SELECT set_config('smarton.attempt_worker',%s,true)",(w,))
@@ -199,12 +234,14 @@ def main():
             expect('queue_initial_running',baseline[0][0],'RUNNING')
             expect('no_artifact_initial',baseline[2],[])
             for name,args,options in (
-                ('wrong_digest',valid[:-1]+(h('wrong draft digest'),),{}),
-                ('unknown_generation',valid[:4]+(0,valid[-1]),{}),
+                ('wrong_digest',valid[:5]+(h('wrong draft digest'),)+valid[6:],{}),
+                ('unknown_generation',valid[:4]+(0,)+valid[5:],{}),
                 ('foreign_subject',(tenant,'Other',*valid[2:]),{}),
                 ('foreign_tenant',('Çam',*valid[1:]),{'binding_t':'Çam'}),
                 ('wrong_worker',(*valid[:3],'unknown-worker',*valid[4:]),{'binding_w':'unknown-worker'}),
                 ('wrong_bound_worker',valid,{'binding_w':'different-worker'}),
+                ('wrong_ga4_receipt',valid[:7]+(h('wrong source receipt'),),{}),
+                ('wrong_ga4_account',valid[:6]+('foreign-account',valid[7]),{}),
                 ('unbound',valid,{'bound':False}),
             ):
                 expect(name,promotion(args,**options),(False,))
@@ -223,6 +260,20 @@ def main():
             with admin() as c:
                 c.execute("""UPDATE snapshot_v1.production_provider_approval SET active=true
                  WHERE tenant_id=%s AND subject=%s AND job_id=%s AND lease_generation=%s""",valid[:3]+(valid[4],))
+            # Real scoped GA4 revocation must deny both the production callback
+            # and direct SQL; disposable admin reset solely for the succeeding
+            # positive fixture with the same exact immutable observation.
+            with db('connector_revoker') as c:
+                bind_ga4(c)
+                expect('actual_ga4_grant_revoked',c.execute("""UPDATE snapshot_v1.connector_grant SET active=false
+                  WHERE tenant_id=%s AND subject=%s AND account=%s AND generation=1""",(tenant,subject,account)).rowcount,1)
+            expect('revoked_ga4_callback_denied',ga4_current(key),False)
+            expect('revoked_ga4_sql_denied',promotion(),(False,))
+            expect('revoked_ga4_no_partial_mutation',snapshot()[:3],baseline[:3])
+            with admin() as c:
+                c.execute("""UPDATE snapshot_v1.connector_grant SET active=true
+                 WHERE tenant_id=%s AND subject=%s AND account=%s AND generation=1""",(tenant,subject,account))
+            expect('ga4_fixture_grant_restored',ga4_current(key),True)
             # Administrator-only injection of a conflicting one-draft receipt.
             # This deliberately invalid intermediate fixture is never possible
             # through public/normal artifact roles. The conflict must not leave
@@ -264,7 +315,9 @@ def main():
                     except Exception as exc:expect('direct_acl_'+str(len(checks)),exc.sqlstate,'42501');c.rollback()
                     else:raise AssertionError('unexpected privilege')
             adapter=A13Promotion(factory('a13_promotion_writer'),expected_database=pg.DB,
-                private_store=store,authority_current=lambda k:repo.current(k)==a)
+                private_store=store,authority_current=ga4_current,ga4_account=account,ga4_receipt_sha=ga4_sha)
+            expect('completed_attempt_no_more_dispatch',repo.current(key),None)
+            expect('post_attempt_ga4_still_current',ga4_current(key),True)
             expect('actual_restricted_adapter_ready',adapter.ready(),True)
             expect('wrong_digest_private_file_fence',adapter.promote(key,h('unknown private file')),False)
             expect('actual_atomic_commit_via_adapter',adapter.promote(key,result.output_sha256),True)

@@ -16,7 +16,7 @@ class AtomicPromotionTests(unittest.TestCase):
         class Store:
             def contains(self,*_):return True
         def fail():raise RuntimeError("no authority")
-        p=A13Promotion(fail,expected_database="db",private_store=Store(),authority_current=lambda _:True)
+        p=A13Promotion(fail,expected_database="db",private_store=Store(),authority_current=lambda _:True,ga4_account="ga4",ga4_receipt_sha="b"*64)
         self.assertFalse(p.ready())
         from internal.skills.role_execution import ExecutionKey
         self.assertFalse(p.promote(ExecutionKey("tenant","subject","job","worker",1),"a"*64))
@@ -24,7 +24,7 @@ class AtomicPromotionTests(unittest.TestCase):
         class Store:
             def contains(self,*_):return False
         seen=[]
-        p=A13Promotion(lambda:seen.append(1),expected_database="db",private_store=Store(),authority_current=lambda _:True)
+        p=A13Promotion(lambda:seen.append(1),expected_database="db",private_store=Store(),authority_current=lambda _:True,ga4_account="ga4",ga4_receipt_sha="b"*64)
         from internal.skills.role_execution import ExecutionKey
         self.assertFalse(p.promote(ExecutionKey("tenant","subject","job","worker",1),"a"*64))
         self.assertEqual(seen,[])

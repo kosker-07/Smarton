@@ -169,7 +169,7 @@ def create_authorized_worker(scope,paths):
         if not ready():return False
         result=ga4.read(key.tenant,key.subject,key.job_id,key.worker_actor,key.lease_generation,d["ga4_account"],d["ga4_receipt_sha"])
         return type(result) is dict and _json(result)==_json(expected_ga4)
-    promotion=A13Promotion(factory("a13_promotion_writer"),expected_database=d["database"],private_store=store,authority_current=ga4_current)
+    promotion=A13Promotion(factory("a13_promotion_writer"),expected_database=d["database"],private_store=store,authority_current=ga4_current,ga4_account=d["ga4_account"],ga4_receipt_sha=d["ga4_receipt_sha"])
     def coordinator_for(key):
         repo=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=d["database"],production_mode=True)
         resolver=TenantKeyResolver(repo,cipher,key,mode=vc.mode,delivery_authorized=vc.delivery_authorized)

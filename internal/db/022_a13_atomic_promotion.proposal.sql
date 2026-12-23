@@ -20,6 +20,18 @@ DO $pol$ DECLARE tab text; col text; BEGIN
   END IF;
  END LOOP;
 END $pol$;
+DO $ga4pol$ DECLARE tab text; BEGIN
+ FOREACH tab IN ARRAY ARRAY['ga4_live_binding','ga4_live_observation','ga4_live_ok','connector_grant'] LOOP
+  EXECUTE format($q$CREATE POLICY a13_promotion_ga4_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner
+   USING(session_user='a13_promotion_writer' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
+    AND subject=nullif(current_setting('smarton.promotion_subject',true),''))$q$,tab);
+  IF tab IN ('ga4_live_binding','connector_grant') THEN
+   EXECUTE format($q$CREATE POLICY a13_promotion_ga4_lock ON snapshot_v1.%I FOR UPDATE TO snapshot_owner
+    USING(session_user='a13_promotion_writer' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
+    AND subject=nullif(current_setting('smarton.promotion_subject',true),'')) WITH CHECK(false)$q$,tab);
+  END IF;
+ END LOOP;
+END $ga4pol$;
 CREATE POLICY a13_promotion_job_update ON snapshot_v1.queue_job FOR UPDATE TO snapshot_owner
  USING(session_user='a13_promotion_writer' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
  AND subject=nullif(current_setting('smarton.promotion_subject',true),'') AND state='RUNNING'
@@ -37,19 +49,22 @@ CREATE POLICY a13_promotion_receipt_insert ON snapshot_v1.artifact_receipt FOR I
 CREATE POLICY a13_promotion_receipt_read ON snapshot_v1.artifact_receipt FOR SELECT TO snapshot_owner
  USING(session_user='a13_promotion_writer' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
  AND job_subject=nullif(current_setting('smarton.promotion_subject',true),''));
-CREATE FUNCTION snapshot_v1.promote_a13_draft(t text,sub text,jk text,worker text,gen bigint,digest_value text)
+CREATE FUNCTION snapshot_v1.promote_a13_draft(t text,sub text,jk text,worker text,gen bigint,digest_value text,account_value text,receipt_hex text)
  RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  DECLARE j snapshot_v1.queue_job%ROWTYPE; g snapshot_v1.role_attempt_grant%ROWTYPE;
  a snapshot_v1.role_attempt%ROWTYPE; q snapshot_v1.queue_grant%ROWTYPE;
  m snapshot_v1.membership%ROWTYPE; p snapshot_v1.production_provider_approval%ROWTYPE;
  h snapshot_v1.reservation%ROWTYPE; b snapshot_v1.budget%ROWTYPE; o snapshot_v1.outbox%ROWTYPE;
+ ga snapshot_v1.ga4_live_observation%ROWTYPE; gb snapshot_v1.ga4_live_binding%ROWTYPE; gg snapshot_v1.connector_grant%ROWTYPE;
  instant timestamptz; next_revision bigint; receipt_id_value text;
  BEGIN
  IF session_user<>'a13_promotion_writer' OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
  OR worker IS NULL OR worker IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),'')
  OR sub IS NULL OR sub !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR worker !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'
  OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR gen IS NULL OR gen NOT BETWEEN 1 AND 2
- OR digest_value IS NULL OR digest_value !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ OR digest_value IS NULL OR digest_value !~ '^[a-f0-9]{64}$'
+ OR account_value IS NULL OR account_value !~ '^[A-Za-z0-9_-]{1,96}$'
+ OR receipt_hex IS NULL OR receipt_hex !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
  PERFORM set_config('smarton.promotion_subject',sub,true);
  -- Same attempt advisory lock, then lock mutable authority and queue. No external call.
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||sub||':'||jk,721204));
@@ -61,6 +76,18 @@ CREATE FUNCTION snapshot_v1.promote_a13_draft(t text,sub text,jk text,worker tex
  OR g.manifest_sha256<>'a63320d824449adb0dd7541e9dc50cf41d77a4304c7397ee51c480371587d590' THEN RETURN false; END IF;
  SELECT * INTO p FROM snapshot_v1.production_provider_approval WHERE tenant_id=t AND subject=sub AND job_id=jk AND lease_generation=gen FOR SHARE;
  IF NOT FOUND OR NOT p.active OR p.authority_sha256<>g.authority_sha256 OR p.model<>g.model THEN RETURN false; END IF;
+ -- Lock GA4 scope BEFORE membership/queue, matching 015's lock order.
+ PERFORM snapshot_v1.ga4_scope_lock(t,sub,account_value);
+ SELECT * INTO ga FROM snapshot_v1.ga4_live_observation WHERE tenant_id=t AND subject=sub AND account=account_value AND receipt_sha256=decode(receipt_hex,'hex');
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM snapshot_v1.ga4_live_ok k WHERE k.tenant_id=t AND k.subject=sub AND k.receipt_sha256=ga.receipt_sha256 AND k.decision='OK') THEN RETURN false; END IF;
+ SELECT * INTO gb FROM snapshot_v1.ga4_live_binding WHERE tenant_id=t AND subject=sub AND account=account_value AND grant_generation=ga.grant_generation
+  AND binding_generation=ga.binding_generation AND binding_sha256=ga.binding_sha256 FOR SHARE;
+ IF NOT FOUND OR NOT gb.active THEN RETURN false; END IF;
+ SELECT * INTO gg FROM snapshot_v1.connector_grant WHERE tenant_id=t AND subject=sub AND source='ga4_firebase' AND account=account_value AND generation=ga.grant_generation FOR SHARE;
+ IF NOT FOUND OR NOT gg.active OR gg.scope<>'property:read:sessions'
+ OR gg.generation IS DISTINCT FROM (SELECT max(x.generation) FROM snapshot_v1.connector_grant x WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase' AND x.account=account_value)
+ OR gb.binding_generation IS DISTINCT FROM (SELECT max(x.binding_generation) FROM snapshot_v1.ga4_live_binding x WHERE x.tenant_id=t AND x.subject=sub AND x.account=account_value AND x.grant_generation=gg.generation)
+ THEN RETURN false; END IF;
  SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=t AND subject=sub FOR SHARE;
  IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN false; END IF;
  SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=t AND subject=worker FOR SHARE;
@@ -100,7 +127,7 @@ CREATE FUNCTION snapshot_v1.promote_a13_draft(t text,sub text,jk text,worker tex
  AND e.lease_generation=gen AND e.worker_actor=worker AND e.stage='FINISH' AND e.state='REVIEW_PENDING'
  AND e.request_sha256=a.request_sha256 AND e.output_sha256=digest_value) THEN RETURN false; END IF;
  instant:=clock_timestamp();
- IF instant>=least(j.deadline,j.lease_until,q.expires_at,p.expires_at,to_timestamp(g.grant_expires_at),to_timestamp(g.reservation_expires_at)) THEN RETURN false; END IF;
+ IF ga.as_of>extract(epoch FROM instant) OR instant>=least(j.deadline,j.lease_until,q.expires_at,p.expires_at,to_timestamp(g.grant_expires_at),to_timestamp(g.reservation_expires_at),gb.expires_at,to_timestamp(gg.expires_at),to_timestamp(ga.as_of+172800)) THEN RETURN false; END IF;
  receipt_id_value:='draft-'||digest_value;
  -- All mutations in one subtransaction. A conflict or expired fence rolls back the queue, event and receipt.
  BEGIN
@@ -113,13 +140,13 @@ CREATE FUNCTION snapshot_v1.promote_a13_draft(t text,sub text,jk text,worker tex
   INSERT INTO snapshot_v1.artifact_receipt(tenant_id,receipt_id,job_subject,job_key,generation,kind,digest,provenance,actor_id,actor_role)
    VALUES(t,receipt_id_value,sub,jk,gen,'A13_attribution_evidence',digest_value,'AGENT_ARTIFACT',worker,'A13');
   PERFORM snapshot_v1.artifact_log(t,worker,jk,receipt_id_value,'draft','registered');
-  IF NOT snapshot_v1.recovery_is_open() OR clock_timestamp()>=least(j.deadline,j.lease_until,q.expires_at,p.expires_at,to_timestamp(g.grant_expires_at),to_timestamp(g.reservation_expires_at))
+  IF NOT snapshot_v1.recovery_is_open() OR clock_timestamp()>=least(j.deadline,j.lease_until,q.expires_at,p.expires_at,to_timestamp(g.grant_expires_at),to_timestamp(g.reservation_expires_at),gb.expires_at,to_timestamp(gg.expires_at),to_timestamp(ga.as_of+172800))
   THEN RAISE EXCEPTION 'promotion unavailable' USING ERRCODE='P0002'; END IF;
  EXCEPTION WHEN unique_violation OR no_data_found THEN RETURN false;
  END;
  RETURN true;
  END; $fn$;
-REVOKE ALL ON FUNCTION snapshot_v1.promote_a13_draft(text,text,text,text,bigint,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION snapshot_v1.promote_a13_draft(text,text,text,text,bigint,text,text,text) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_promotion_writer;
-GRANT EXECUTE ON FUNCTION snapshot_v1.promote_a13_draft(text,text,text,text,bigint,text) TO a13_promotion_writer;
+GRANT EXECUTE ON FUNCTION snapshot_v1.promote_a13_draft(text,text,text,text,bigint,text,text,text) TO a13_promotion_writer;
 COMMIT;
