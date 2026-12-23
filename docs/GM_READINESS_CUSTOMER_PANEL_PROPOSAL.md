@@ -1,0 +1,13 @@
+# GM evidence checklist customer panel candidate (read-only)
+
+This UI does not generate a strategy, reserve a budget, dispatch a provider, publish, or create a new request. Existing explicit queue admission and the A13 analysis view remain separate. The actual six evidence inputs are displayed only from the restricted 025 readiness reader. They distinguish READY, MISSING, and EXPIRED (including revoked authority); a failed or denied read stays unavailable, not six invented MISSING statuses.
+
+The fixed GET /v1/observations/gm/readiness accepts no tenant, job, evidence, source or account selectors. Server derives the exact authenticated MFA customer digest through the current browser cookie generation/view tag, verifies before and after the DB read, rejects forged headers and non-GET requests, returns no-store. Browser validates exact closed body and allEvidenceReady consistency and requires generationAuthorized=false even for a complete checklist. Session changes, navigation and logout invalidate any rendered/in-flight result. All operations are manual read only, no automatic provider/spend. Turkish and English labels and accessible status are native, with no new animation or fabricated content.
+
+Runtime optional flags: SMARTON_GM_READINESS_ENABLE=1 and SMARTON_GM_READINESS_READ_AUTHORIZED=1; existing verified A13 and OIDC configuration required, exact gm_readiness_reader TLS DSN only, separate worker/approver/admin credentials denied. Otherwise disabled/fail-closed. This candidate does not add canonical migration or Compose mount/activation; production configuration and operator acceptance remain separate. Pure customer repository has no worker/model/private-draft dependencies.
+
+Actual fixture candidate uses the real 025 partial evidence setup, no fake A01/A02/A14 content. Real HTTPS + Chromium reads exactly three READY and three MISSING, foreign missing and same-tenant no-grant 403, actual source/brand/bundle revocation -> EXPIRED, stale held actual 200 no longer visible after same-cookie session rotation, logout, desktop/mobile screenshots. Browser performs no provider or spend, original fixture still verifies only initial synthetic A13 model callback and no GM attempt/reservation.
+
+Mandatory design skills were re-read: taste eb02bf1f1b24813f44bcf548d7036327dd0860379e2fc8699a2b1bbfb8c71e78; motion 599f42dbf011df38f3fcaf1497533af447d91cf97443b92439455af103c25b2e; UIUX da9076af213b8cf93043cd80501dc45845713e9ba83dec2c1b4bdf797188e6df. Existing styles reused for a simple checklist, text states not color-only, no layout/branding changes.
+
+Local JavaScript contracts 84/84 and Python launch tests 26/26 passed; actual PG/HTTPS/Chromium hosted fixture not yet run. No live/provider/canonical action performed.

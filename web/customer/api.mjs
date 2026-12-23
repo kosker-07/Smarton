@@ -42,6 +42,14 @@ export function projectGA4Observation(value,now=Math.floor(Date.now()/1000)){
   // reporting day. Never infer a viewer-local day from the observation time.
   return Object.freeze({source:value.source,metric:value.metric,day:value.day,asOf:value.asOf,sessions:value.sessions});
 }
+export const GM_EVIDENCE_KEYS=Object.freeze(["versioned_brand_facts","approved_goals_caps","A01_competitor_profile","A02_market_matrix","A13_attribution_evidence","A14_performance_report"]);
+export function projectGMReadiness(value){
+ if(!exact(value,["kind","inputs","allEvidenceReady","generationAuthorized"])||value.kind!=="GM_EVIDENCE_READINESS"||
+    !exact(value.inputs,GM_EVIDENCE_KEYS)||!GM_EVIDENCE_KEYS.every(k=>["READY","MISSING","EXPIRED"].includes(value.inputs[k]))||
+    typeof value.allEvidenceReady!=="boolean"||value.allEvidenceReady!==GM_EVIDENCE_KEYS.every(k=>value.inputs[k]==="READY")||
+    value.generationAuthorized!==false)return null;
+ return Object.freeze({...value,inputs:Object.freeze(Object.fromEntries(GM_EVIDENCE_KEYS.map(k=>[k,value.inputs[k]])))});
+}
 export const A13_ACTIONS=Object.freeze(["draft_attribution_evidence","read_authorized_aggregate"]);
 export function projectA13Analysis(value){
  if(!exact(value,["kind","source","actionCodes","modelConfidence","evidenceCount","reviewState","finalStrategy"])||
@@ -316,6 +324,14 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    gmReadiness:(expectedBinding)=>{
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/observations/gm/readiness",{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const readiness=status===200?projectGMReadiness(value):null;
+        return readiness?{state:"AVAILABLE",readiness}:null;
+      }});
+    },
     a13Latest:(expectedBinding)=>{
       if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
         return Promise.resolve(result("AUTH_REQUIRED"));
