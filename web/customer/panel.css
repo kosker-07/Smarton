@@ -109,3 +109,8 @@ footer{padding:.7rem .3rem;color:var(--muted);font-size:.875rem;}
 
 .a13-block .queue-heading{flex-wrap:wrap;}
 .a13-actions{margin:.25rem 0 0;padding-inline-start:1.25rem;}
+
+.gm-readiness .queue-heading{flex-wrap:wrap;}
+.gm-readiness .gm-checklist div{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:.5rem;}
+.gm-readiness .gm-checklist dd{margin:0;overflow-wrap:anywhere;}
+@media(max-width:28rem){.gm-readiness .gm-checklist div{grid-template-columns:minmax(0,1fr);gap:.25rem;}}
