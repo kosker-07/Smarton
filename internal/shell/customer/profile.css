@@ -1,0 +1,46 @@
+#language { display: flex; flex-wrap: wrap; gap: .75rem; }
+#language button {
+  font: inherit;
+  font-weight: 650;
+  color: var(--accent);
+  background: #ffffffa8;
+  border: 2px solid transparent;
+  border-radius: 15px;
+  padding: .55rem 1rem;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+#language [aria-pressed="true"] {
+  background: linear-gradient(145deg, var(--cool), var(--warm));
+  border-color: currentColor;
+  box-shadow: inset 0 -3px 4px white;
+}
+#language button:disabled { color: var(--ink); cursor: not-allowed; border-style: dashed; }
+#language button:enabled:active { background: var(--accent); color: white; box-shadow: none; }
+@media (hover: hover) {
+  #language button:enabled:hover { text-decoration: underline; text-underline-offset: .2em; }
+}
+#auth-status { margin-top: .5rem; font-size: clamp(1rem, 1.5vw, 1.25rem); font-weight: 600; }
+#auth-status:empty { margin: 0; }
+.lead { grid-column: 1 / -1; padding-block: 2.5rem; }
+.profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; margin-top: 1rem; }
+.profile-card { display: flex; flex-direction: column; gap: .5rem; }
+.profile-card h3 { font-size: .875rem; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); margin: 0; }
+.profile-card p { font-size: 1rem; margin: 0; }
+ul { list-style: none; padding: 0; margin: 0; }
+ul li { padding: .5rem 0; border-bottom: 1px solid #ffffff80; }
+ul li:last-child { border-bottom: none; }
+@media (min-width: 52rem) {
+  .lead { padding-block: 3rem; }
+  main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  section { grid-column: 1 / -1; }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .profile-card { transition: transform 150ms ease-out, box-shadow 150ms ease-out; }
+  .profile-card:hover { transform: translateY(-2px); box-shadow: inset 0 1px 1px white, inset 0 -4px 5px #fffffff0, 0 16px 32px #35405a19; }
+  .profile-card:active { transform: scale(.985); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; animation-iteration-count: 1 !important; }
+}

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>SMARTon | Customer profile</title>
+  <link rel="stylesheet" href="../shell.css">
+  <link rel="stylesheet" href="profile.css">
+  <script type="module" src="profile.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#profile">Skip to profile</a>
+  <header class="glass">
+    <strong>SMART<span>on</span></strong>
+    <div id="language" role="group" aria-label="Language">
+      <button type="button" data-lang="en" lang="en" aria-pressed="true">English</button>
+      <button type="button" data-lang="tr" lang="tr" aria-pressed="false">Türkçe</button>
+    </div>
+    <p id="auth-status"></p>
+  </header>
+  <main id="profile" tabindex="-1">
+    <div class="glass lead">
+      <h1 id="profile-title"></h1>
+      <p id="profile-subtitle"></p>
+    </div>
+    <section class="glass" id="brand" tabindex="-1">
+      <h2 id="brand-heading"></h2>
+      <div class="profile-grid">
+        <div class="profile-card">
+          <h3 id="brand-name-heading"></h3>
+          <p id="brand-name"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="brand-tier-heading"></h3>
+          <p id="brand-tier"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="brand-assets-heading"></h3>
+          <p id="brand-assets"></p>
+        </div>
+      </div>
+    </section>
+    <section class="glass" id="product" tabindex="-1">
+      <h2 id="product-heading"></h2>
+      <div class="profile-grid">
+        <div class="profile-card">
+          <h3 id="product-name-heading"></h3>
+          <p id="product-name"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="product-plan-heading"></h3>
+          <p id="product-plan"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="product-status-heading"></h3>
+          <p id="product-status"></p>
+        </div>
+      </div>
+    </section>
+    <section class="glass" id="subscription" tabindex="-1">
+      <h2 id="subscription-heading"></h2>
+      <div class="profile-grid">
+        <div class="profile-card">
+          <h3 id="subscription-level-heading"></h3>
+          <p id="subscription-level"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="subscription-renewal-heading"></h3>
+          <p id="subscription-renewal"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="subscription-payment-heading"></h3>
+          <p id="subscription-payment"></p>
+        </div>
+      </div>
+    </section>
+    <section class="glass" id="objectives" tabindex="-1">
+      <h2 id="objectives-heading"></h2>
+      <ul id="objectives-list"></ul>
+    </section>
+    <section class="glass" id="connector" tabindex="-1">
+      <h2 id="connector-heading"></h2>
+      <div class="profile-grid">
+        <div class="profile-card">
+          <h3 id="connector-state-heading"></h3>
+          <p id="connector-state"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="connector-channel-heading"></h3>
+          <p id="connector-channel"></p>
+        </div>
+        <div class="profile-card">
+          <h3 id="connector-sync-heading"></h3>
+          <p id="connector-sync"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
