@@ -1,0 +1,72 @@
+name: SMARTon 059 isolated final GM independent review
+on:
+  push:
+    branches: ['ops/roky-smarton-059*']
+permissions: {}
+jobs:
+  process-isolation:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and exact role preflight image
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/role057"
+          "$RUNNER_TEMP/role057/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker build -q -f Dockerfile.role059-fixture -t role057-worker-fixture .
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t role057-pg16 deploy/smarton
+      - name: Separate disposable TLS DB and internal-only network
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role057.key" -out "$RUNNER_TEMP/role057.pem" -subj /CN=role057-pg16 -addext subjectAltName=IP:127.0.0.1,DNS:role057-pg16 >/dev/null 2>&1
+          docker network create --internal role057-internal >/dev/null
+          docker run -d --name role057-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role057-pg16 >/dev/null
+          docker network connect role057-internal role057-pg16
+          for i in $(seq 1 30); do docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/role057.key" role057-pg16:/tmp/role057.key
+          docker cp "$RUNNER_TEMP/role057.pem" role057-pg16:/tmp/role057.pem
+          docker exec -u root role057-pg16 sh -ec 'chown postgres:postgres /tmp/role057.key /tmp/role057.pem; chmod 600 /tmp/role057.key; chmod 644 /tmp/role057.pem'
+          docker exec -u postgres role057-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role057.pem'"
+          docker exec -u postgres role057-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role057.key'"
+          docker exec -u postgres role057-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart role057-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+      - name: Actual isolated process mount and TLS startup
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 "$RUNNER_TEMP/role057-mounts"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_045_DISPOSABLE_ONLY=yes SMARTON_057_DISPOSABLE_ONLY=yes SMARTON_059_DISPOSABLE_ONLY=yes SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE057_CA="$RUNNER_TEMP/role057.pem" ROLE052_TEST_CA="$RUNNER_TEMP/role057.pem" ROLE057_MOUNTS="$RUNNER_TEMP/role057-mounts"
+          "$RUNNER_TEMP/role057/bin/python" -B tests/postgres/full_chain_059_harness.py | tee "$RUNNER_TEMP/role057.jsonl"
+          python - "$RUNNER_TEMP/role057.jsonl" <<'PY'
+          import json,sys
+          result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
+          assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
+          assert result['gm_final_independent_isolated']
+          checks=set(result['checks'])
+          assert all('059_GM_'+phase+'_container_exact_no_writable_mounts' in checks and '059_GM_'+phase+'_container_actual_source_proof' in checks for phase in ('evidence','review','accept'))
+          assert '059_GM_current_stale_container_actual_tls_roles' in checks
+          assert all('057_'+r+'_exact_private_return' in checks and '057_'+r+'_exactly_one_callback' in checks for r in ('A01','A02','A14','GM'))
+          assert all('057_'+r+'_'+phase+'_container_actual_source_proof' in checks and '057_'+r+'_'+phase+'_container_exact_no_writable_mounts' in checks for r in ('A01','A02','A14') for phase in ('evidence','review','accept'))
+          PY
+      - name: Remove only disposable fixture
+        if: always()
+        run: |
+          docker rm -f role057-pg16 || true
+          docker network rm role057-internal || true
+          sudo rm -rf -- "$RUNNER_TEMP/role057-mounts"
+          rm -f "$RUNNER_TEMP/role057.key" "$RUNNER_TEMP/role057.pem" "$RUNNER_TEMP/role057-wrong.key" "$RUNNER_TEMP/role057-wrong.pem"
