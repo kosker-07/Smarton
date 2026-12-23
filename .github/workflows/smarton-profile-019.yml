@@ -16,6 +16,12 @@ jobs:
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual operator preflight and separated Compose credentials
+        run: |
+          set -euo pipefail
+          sudo python3 -B tests/postgres/profile_operator_preflight_harness.py
+          docker build -q -f deploy/smarton/Dockerfile.migrate -t profile-migrate-image .
+          docker run --rm --network none --entrypoint /usr/bin/python3 profile-migrate-image -B -c 'from internal.db.profile_migration import verify_profile,migrate_profile; import sys; sys.path.insert(0,"/deployment"); from entry import profile_migrate; assert callable(profile_migrate)'
       - name: Actual isolated patched PostgreSQL and customer image
         run: |
           set -euo pipefail

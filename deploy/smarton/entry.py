@@ -21,6 +21,20 @@ def secret(path):
     return raw
 
 
+def profile_secret(path,allowed):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        st=os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode)) not in allowed or not 32<=st.st_size<=1025:
+            raise ValueError('profile protected secret')
+        with os.fdopen(fd,'rb',closefd=False) as f:raw=f.read(1026)
+        if len(raw)!=st.st_size:raise ValueError('profile secret changed')
+        value=raw.decode('ascii').removesuffix('\n')
+        if not 32<=len(value)<=1024 or any(ord(c)<33 or ord(c)>126 for c in value):raise ValueError('profile secret')
+        return value
+    finally:os.close(fd)
+
+
 def conn(role, password):
     return dict(host=HOST, port=5432, dbname=DB, user=role, password=password,
                 sslmode="verify-full", sslrootcert=CA, connect_timeout=5)
@@ -72,6 +86,8 @@ def customer():
         if len(set(passwords.values()))!=len(passwords):raise ValueError("credential reuse")
     elif mode!="local_chatgpt" or authorized!="0":
         raise ValueError("delivery authorization unavailable")
+    if env.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0' or Path('/run/secrets/db-admin-password').exists() or Path('/run/secrets/db-admin-password').is_symlink():
+        raise ValueError('unexpected profile operator credential')
     profile_enabled=env.get("SMARTON_PROFILE_ENABLE","0")
     private_profile=Path("/run/secrets/smarton-profile-reader-password")
     if profile_enabled not in ("0","1") or (profile_enabled=="1" and env["SMARTON_OIDC_ENABLE"]!="1"):
@@ -110,9 +126,31 @@ def customer():
 def migrate():
     import psycopg
     from internal.db.migration_authority import migrate as canonical
-    with psycopg.connect(**conn(OWNER, secret(SECRET_ROOT/OWNER)), autocommit=False) as db:
-        result = canonical(db, expected_database=DB)
-        print("Canonical schema ready: " + result["current"][-1])
+    from internal.db.profile_migration import verify_profile
+    enabled=os.environ.get('SMARTON_PROFILE_ENABLE','0')
+    if enabled not in ('0','1') or os.environ.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0':raise ValueError('profile migration verification flag')
+    with psycopg.connect(**conn(OWNER,secret(SECRET_ROOT/OWNER)),autocommit=False) as db:
+        if enabled=='1':
+            result=verify_profile(db,expected_database=DB)
+            print('Canonical verified profile schema ready: '+result['current'])
+        else:
+            result=canonical(db,expected_database=DB)
+            print('Canonical schema ready: '+result['current'][-1])
+
+def profile_migrate():
+    """One-shot isolated admin operator. Never a customer startup path."""
+    import psycopg
+    from internal.db.profile_migration import migrate_profile
+    if os.environ.get('SMARTON_PROFILE_OPERATOR_ENABLE')!='1' or os.environ.get('SMARTON_PROFILE_ENABLE','0')!='0' or any(k.startswith(('PG','SMARTON_DB_')) for k in os.environ):
+        raise ValueError('explicit isolated profile operator mode required')
+    root=Path('/run/secrets')
+    admin=profile_secret(root/'db-admin-password',{(65534,65534,0o400),(0,65534,0o440)})
+    passwords={role:profile_secret(root/('smarton-'+role.replace('_','-')+'-password'),{(0,65534,0o440)})
+               for role in ('profile_reader','profile_writer','profile_approver')}
+    if admin in passwords.values() or len(set(passwords.values()))!=3:raise ValueError('credential reuse')
+    with psycopg.connect(**conn(ADMIN,admin),autocommit=False) as db:
+        result=migrate_profile(db,expected_database=DB,expected_admin=ADMIN,passwords=passwords)
+    print('Profile operator verified schema '+result['current'])
 
 
 def bootstrap():
@@ -142,7 +180,7 @@ def bootstrap():
 
 if __name__ == "__main__":
     try:
-        commands = {"customer": customer, "migrate": migrate, "bootstrap": bootstrap}
+        commands = {"customer": customer, "migrate": migrate, "bootstrap": bootstrap, "profile_migrate": profile_migrate}
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
             raise ValueError("invalid mode")
         commands[sys.argv[1]]()

@@ -43,6 +43,8 @@ class RuntimeConfiguration:
 
 def load_configuration(environ, parse_conninfo):
     try:
+        if environ.get('SMARTON_PROFILE_OPERATOR_ENABLE','0')!='0' or any(k in environ for k in ('SMARTON_DB_PROFILE_WRITER','SMARTON_DB_PROFILE_APPROVER','SMARTON_DB_PROFILE_OWNER','SMARTON_DB_ADMIN')):
+            raise ValueError('profile operator credential unavailable to customer')
         # libpq has numerous implicit PG* overrides. Refuse rather than use a
         # hidden second configuration source (including service files/options).
         if any(type(k) is str and k.startswith("PG") for k in environ):

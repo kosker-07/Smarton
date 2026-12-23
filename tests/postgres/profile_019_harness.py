@@ -10,8 +10,8 @@ from psycopg import Error
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
 from session_http_harness import TLSQuiet,pem_files
-from internal.db.migration_authority import migrate,_PLAN
-from internal.db.profile_migration import migrate_profile
+from internal.db.migration_authority import migrate,_PLAN,MigrationBlocked
+from internal.db.profile_migration import migrate_profile,verify_profile
 from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest
 from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
@@ -24,11 +24,10 @@ def main():
     sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
     from roles import CANONICAL
     pg.ROLES.update({r:'fixture_profile_'+r for r in CANONICAL})
-    pg.ROLES.update({r:'fixture_'+secrets.token_hex(20) for r in ('profile_reader','profile_writer','profile_approver')})
+    profile_passwords={r:'fixture_'+secrets.token_hex(24) for r in ('profile_reader','profile_writer','profile_approver')}
     pg.ensure_roles_and_database()
     with pg.admin_connect(pg.DB) as admin:
         assert admin.execute("SELECT current_setting('server_version_num')::int").fetchone()[0]//10000==16
-        admin.execute('CREATE ROLE profile_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS')
     def db(role):return pg.connect(role,pg.ROLES[role],db=pg.DB)
     def factory(role):return lambda:db(role)
     def admin():return pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB)
@@ -46,10 +45,41 @@ def main():
     l,cam,other=map(_digest,(ltok,ctok,otok));assert all(type(x) is bytes and len(x)==32 for x in (l,cam,other))
     with admin() as c:
         before=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
+    def blocked(name,call,reason):
+        try:call()
+        except MigrationBlocked as e:expect(name,str(e),reason)
+        else:raise AssertionError(name)
+    with db('snapshot_owner') as c:
+        blocked('restricted_verify_before_019',lambda:verify_profile(c,expected_database=pg.DB),'profile_verify_history')
     with admin() as c:
-        expect('upgrade_019',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['applied'],['019_profile'])
+        blocked('missing_provision_passwords_denied',lambda:migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER),'profile_provision_secrets')
+    with admin() as c:
+        blocked('duplicate_provision_passwords_denied',lambda:migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords={r:'x'*32 for r in profile_passwords}),'profile_provision_secrets')
+    with admin() as c:
+        expect('rejected_no_roles',c.execute("SELECT count(*) FROM pg_roles WHERE rolname IN ('profile_owner','profile_reader','profile_writer','profile_approver')").fetchone(),(0,))
+        c.execute('CREATE ROLE profile_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS')
+    with admin() as c:
+        blocked('existing_role_adoption_denied',lambda:migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=profile_passwords),'profile_existing_roles')
+    with admin() as c:
+        c.execute('DROP ROLE profile_reader')
+        c.execute("CREATE FUNCTION public.profile_fixture_abort() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic rollback injection'; END; $$")
+        c.execute("CREATE EVENT TRIGGER profile_fixture_abort ON ddl_command_start WHEN TAG IN ('CREATE SCHEMA') EXECUTE FUNCTION public.profile_fixture_abort()")
+    with admin() as c:
+        blocked('atomic_provision_forced_failure',lambda:migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=profile_passwords),'profile_migration_transaction')
+    with admin() as c:
+        expect('atomic_rollback_roles',c.execute("SELECT count(*) FROM pg_roles WHERE rolname IN ('profile_owner','profile_reader','profile_writer','profile_approver')").fetchone(),(0,))
+        expect('atomic_rollback_schema',c.execute("SELECT to_regnamespace('profile_v1') IS NULL").fetchone(),(True,))
+        expect('atomic_rollback_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),before)
+        c.execute('DROP EVENT TRIGGER profile_fixture_abort');c.execute('DROP FUNCTION public.profile_fixture_abort()')
+    with admin() as c:
+        expect('upgrade_019',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=profile_passwords)['applied'],['019_profile'])
+    pg.ROLES.update(profile_passwords)
     with admin() as c:
         expect('history_preserved',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()[:-1],before)
+    with db('snapshot_owner') as c:expect('restricted_019_verify',verify_profile(c,expected_database=pg.DB)['current'],'019_profile')
+    with admin() as c:blocked('admin_cannot_use_restricted_verify',lambda:verify_profile(c,expected_database=pg.DB),'profile_verify_role')
+    with db('profile_reader') as c:blocked('profile_reader_cannot_verify_migrations',lambda:verify_profile(c,expected_database=pg.DB),'profile_verify_role')
+    with db('snapshot_owner') as c:blocked('old_canonical_cannot_adopt_019',lambda:migrate(c,expected_database=pg.DB),'migration_history')
     expect('prior_session_preserved',authority.verify(ltok) is not None,True)
     repo=ProfileRepository(factory('profile_reader'),writer=factory('profile_writer'),approver=factory('profile_approver'),expected_database=pg.DB)
     reader=ProfileRepository(factory('profile_reader'),expected_database=pg.DB)
@@ -143,6 +173,7 @@ def main():
                 expect('https_write_denied',req(path,browser,tag,method='POST')[0],405)
             finally:server.shutdown();thread.join(timeout=5)
     with admin() as c:expect('migration_idempotent',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['applied'],[])
+    with db('snapshot_owner') as c:expect('restricted_019_verify_after_real_data',verify_profile(c,expected_database=pg.DB)['current'],'019_profile')
     expect('session_revoke',authority.revoke_digest(l),True);expect('revoked_session_denied',reader.read(l,'brand',2).status,401)
     with db('recovery_operator') as c:expect('actual_recovery_quarantine',c.execute('SELECT snapshot_v1.quarantine_restored_database()').fetchone(),(True,))
     expect('quarantine_denied',reader.read(cam,'brand',1).status,401)

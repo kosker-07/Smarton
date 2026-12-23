@@ -1,8 +1,11 @@
 services:
+  migrate:
+    environment:
+      SMARTON_PROFILE_ENABLE: '${SMARTON_PROFILE_ENABLE:?explicit 1 for accepted profile}'
   customer:
     environment:
-      SMARTON_PROFILE_ENABLE: '1'
+      SMARTON_PROFILE_ENABLE: '${SMARTON_PROFILE_ENABLE:?explicit 1 for accepted profile}'
     secrets: [smarton-profile-reader-password]
 secrets:
   smarton-profile-reader-password:
-    file: '${SMARTON_PROFILE_READER_SECRET:?absolute separately prepared secret file}'
+    file: '${SMARTON_SECRET_DIR:?}/profile/customer/smarton-profile-reader-password'
