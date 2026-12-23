@@ -265,7 +265,18 @@ def main():
             keys=('versioned_brand_facts','approved_goals_caps','A01_competitor_profile','A02_market_matrix','A13_attribution_evidence','A14_performance_report')
             missing={k:'MISSING' for k in keys}
             def expected(vals):return Response(200,{'kind':'GM_EVIDENCE_READINESS','inputs':vals,'allEvidenceReady':False,'generationAuthorized':False})
-            expect('actual_missing_bundle',repo.latest(d),expected(missing))
+            with db('gm_readiness_reader') as c:
+                direct=c.execute("SELECT * FROM snapshot_v1.read_gm_evidence_readiness(%s)",(d,)).fetchone()
+                expect('actual_direct_missing_bundle',direct,(200,expected(missing).body))
+                acl=c.execute("""SELECT has_schema_privilege(current_user,'snapshot_v1','USAGE'),NOT has_schema_privilege(current_user,'snapshot_v1','CREATE'),
+                  NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1')
+                    AND p.oid<>to_regprocedure('snapshot_v1.read_gm_evidence_readiness(bytea)')::oid AND has_function_privilege(current_user,p.oid,'EXECUTE')),
+                  NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f')
+                    AND (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""").fetchone()
+                expect('actual_readiness_exact_acl',acl,(True,True,True,True))
+            actual_missing=repo.latest(d)
+            if actual_missing!=expected(missing):print(json.dumps({'fixture_readiness_status':actual_missing.status,'body':actual_missing.body}))
+            expect('actual_missing_bundle',actual_missing,expected(missing))
             profile=ProfileRepository(factory('profile_reader'),writer=factory('profile_writer'),approver=factory('profile_approver'),expected_database=pg.DB)
             until=int(time.time())+3600
             values={}
