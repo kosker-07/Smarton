@@ -93,6 +93,23 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
             expect('chromium_latest_expired',query(pa,'/v1/profiles/market/latest',ta)['body'],{'status':'UNKNOWN'})
             expect('chromium_latest_cam',query(pb,'/v1/profiles/brand/latest',tb)['body'].get('payload'),{'name':'Cam Brand'})
             expect('chromium_latest_foreign_missing',query(pb,'/v1/profiles/price/latest',tb)['status'],404)
+            # Exercise the real customer transport, not just browser fetch.
+            def profile_client(page,kind,tag,version=None):
+                return page.evaluate('''async ({kind,tag,version})=>{
+                    const {createCookieSession,createCustomerClient}=await import('/customer/api.mjs');
+                    const session=createCookieSession({origin:location.origin});
+                    await session.getAccount();
+                    const client=createCustomerClient({origin:location.origin,cookieSession:session});
+                    return version===null?await client.profileLatest(kind,tag):await client.profileVersion(kind,version,tag);
+                }''',dict(kind=kind,tag=tag,version=version))
+            actual=profile_client(pa,'brand',ta)
+            expect('chromium_actual_client_latest',(actual['state'],actual['profile']['version']),('AVAILABLE',3))
+            expect('chromium_actual_client_cam',profile_client(pb,'brand',tb)['profile']['payload'],{'name':'Cam Brand'})
+            expect('chromium_actual_client_revoked',profile_client(pa,'price',ta),{'state':'NOT_FOUND'})
+            expect('chromium_actual_client_expired',profile_client(pa,'market',ta),{'state':'SOURCE_UNAVAILABLE'})
+            expect('chromium_actual_client_foreign',profile_client(pb,'price',tb),{'state':'NOT_FOUND'})
+            expect('chromium_actual_client_explicit_history',profile_client(pa,'price',ta,1)['profile']['version'],1)
+            expect('chromium_actual_client_forged_tag',profile_client(pb,'brand',ta),{'state':'AUTH_REQUIRED'})
             cam=query(pb,_BRAND+'1',tb)
             expect('chromium_actual_profile_payload_b',(cam['status'],cam['body'].get('payload')),(200,{'name':'Cam Brand'}))
             expect('chromium_actual_response_fence_b',(cam['view'],cam['cache']),(tb,'no-store'))
@@ -133,6 +150,8 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 current=status(pc)
                 expect('chromium_rotated_view_distinct',current!=old,True)
                 expect('chromium_stale_view_rejected_same_browser',query(pc,_BRAND+'1',old)['status'],409)
+                expect('chromium_actual_client_stale_generation',profile_client(pc,'brand',old),{'state':'AUTH_REQUIRED'})
+                expect('chromium_actual_client_current_generation',profile_client(pc,'brand',current)['profile']['payload'],{'name':'Cam Brand'})
                 expect('chromium_new_tenant_current',query(pc,_BRAND+'1',current)['body'].get('payload'),{'name':'Cam Brand'})
                 expect('chromium_old_tenant_hidden_after_rotation',query(pc,_BRAND+'2',current)['status'],404)
                 expect('chromium_other_context_unchanged',query(pa,_BRAND+'2',ta),own)

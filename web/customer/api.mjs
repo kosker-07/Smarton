@@ -29,6 +29,47 @@ export function projectBudgetReport(scope,value){
   return Object.freeze({...value});
 }
 
+// The profile service accepts only an approved, typed public-marketing projection.
+export const PROFILE_KINDS=Object.freeze(["product","brand","market","price","goal"]);
+const PROFILE_FIELDS=Object.freeze({
+  product:["title","description","price_cents","currency","age_min","age_max"],
+  brand:["name","slogan","logo_ref","primary_color"],
+  market:["region","language","segment","size"],
+  price:["price_cents","currency","denominator","interval"],
+  goal:["registrations","completions","subscribers","retention"]
+});
+const PROFILE_INTEGERS=new Set(["price_cents","size","registrations","completions","subscribers","age_min","age_max"]);
+const PROFILE_WORDS=Object.freeze({language:["TR","EN","AR","RU","UK"],segment:["parents","families","educators","schools","general"],denominator:["account","subscription","family","unit"],interval:["once","monthly","annual","weekly"]});
+function validProfileValue(field,value){
+  if(PROFILE_INTEGERS.has(field))return Number.isSafeInteger(value)&&value>=0&&!Object.is(value,-0)&&
+    (!["age_min","age_max"].includes(field)||value<=18);
+  if(field==="retention")return typeof value==="number"&&Number.isFinite(value)&&value>=0&&value<=100&&!Object.is(value,-0);
+  if(typeof value!=="string"||!value.trim()||/[\x00-\x1f\x7f-\x9f]/u.test(value))return false;
+  if(Object.hasOwn(PROFILE_WORDS,field))return PROFILE_WORDS[field].includes(value);
+  if(field==="currency")return /^[A-Z]{3}$/.test(value);
+  if(field==="region")return /^(?:[A-Z]{2}|GLOBAL)$/.test(value);
+  if(field==="logo_ref")return /^ref-[a-f0-9]{32}$/.test(value);
+  if(field==="primary_color")return /^#[a-fA-F0-9]{6}$/.test(value);
+  if(["title","description","name","slogan"].includes(field))return Array.from(value).length<=(field==="description"?500:120)&&
+    !/(password|credential|api[ _-]?key|access[ _-]?token|secret|date[ _-]?of[ _-]?birth|born[ ]|birthdate|passport|kimlik|doğum tarihi|[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+|https?:\/\/|[0-9][0-9 ()+.-]{8,}[0-9])/iu.test(value);
+  return false;
+}
+export function projectCustomerProfile(kind,value,version=null){
+  if(!PROFILE_KINDS.includes(kind)||!exact(value,["kind","version","source_key","payload","payload_sha256","valid_until"])||
+    value.kind!==kind||!Number.isSafeInteger(value.version)||value.version<1||
+    (version!==null&&value.version!==version)||!Number.isSafeInteger(value.valid_until)||value.valid_until<1||
+    typeof value.source_key!=="string"||!/^([A-Za-z0-9][A-Za-z0-9_-]{0,95})$/.test(value.source_key)||
+    /(?:secret|password|credential|token|api[_-]?key)/i.test(value.source_key)||
+    typeof value.payload_sha256!=="string"||!VIEW_TAG.test(value.payload_sha256)||
+    value.payload===null||typeof value.payload!=="object"||Array.isArray(value.payload))return null;
+  const keys=Object.keys(value.payload);
+  if(!keys.length||keys.length>PROFILE_FIELDS[kind].length||keys.some(k=>!PROFILE_FIELDS[kind].includes(k)||!validProfileValue(k,value.payload[k]))||
+    (Object.hasOwn(value.payload,"age_min")&&Object.hasOwn(value.payload,"age_max")&&value.payload.age_min>value.payload.age_max))return null;
+  // Never infer plan/subscription/connectivity status or render unapproved fields.
+  return Object.freeze({kind,version:value.version,sourceKey:value.source_key,payloadSha256:value.payload_sha256,
+    validUntil:value.valid_until,payload:Object.freeze(Object.fromEntries(keys.map(k=>[k,value.payload[k]])))});
+}
+
 export const validProviderKeyStatus=value=>exact(value,["state","deliveryAuthorized","configured","monthlyCapMinor"])&&
   value.state==="AVAILABLE"&&value.deliveryAuthorized===true&&typeof value.configured==="boolean"&&
   (value.monthlyCapMinor===null||(Number.isSafeInteger(value.monthlyCapMinor)&&value.monthlyCapMinor>0));
@@ -200,7 +241,7 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
   const getBinding=cookie?()=>cookieSession.getViewTag():getSessionToken;
   const bindingCurrent=async binding=>cookie?cookieSession.verifyViewTag(binding):(await getSessionToken())===binding;
 
-  async function request(path,{method="GET",auth=true,body=null,project,expectedBinding}={}){
+  async function request(path,{method="GET",auth=true,body=null,project,expectedBinding,requireNoStore=false}={}){
     const write=method==="POST";
     let token;
     let sent=false;
@@ -221,6 +262,10 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
       const response=await bounded(fetchImpl(origin+path,{method,headers,body,
         cache:"no-store",mode:"same-origin",credentials:cookie?"same-origin":"omit",redirect:"error",
         signal:controller.signal}),controller.signal);
+      if(requireNoStore&&response.headers.get("cache-control")!=="no-store"){
+        if(response.body)void response.body.cancel().catch(()=>{});
+        return result("UNVERIFIED");
+      }
       if(!response.ok){
         // Late auth/duplicate failures also belong to the old session.
         if(response.body)void response.body.cancel().catch(()=>{});
@@ -248,6 +293,24 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     queueStatus:(expectedBinding)=>request("/v1/jobs/status",{expectedBinding,
       project:(v,status)=>status===200&&exact(v,["counts"])&&validQueueCounts(v.counts)
         ?{state:"AVAILABLE",counts:Object.freeze(Object.fromEntries(QUEUE_KEYS.map(k=>[k,v.counts[k]])))}:null}),
+    profileLatest:(kind,expectedBinding)=>{
+      if(!PROFILE_KINDS.includes(kind))return Promise.resolve(result("INVALID_REQUEST"));
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/profiles/"+kind+"/latest",{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const profile=status===200?projectCustomerProfile(kind,value):null;
+        return profile?{state:"AVAILABLE",profile}:null;
+      }});
+    },
+    profileVersion:(kind,version,expectedBinding)=>{
+      if(!PROFILE_KINDS.includes(kind)||!Number.isSafeInteger(version)||version<1)return Promise.resolve(result("INVALID_REQUEST"));
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))
+        return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/profiles/"+kind+"/versions/"+version,{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const profile=status===200?projectCustomerProfile(kind,value,version):null;
+        return profile?{state:"AVAILABLE",profile}:null;
+      }});
+    },
     // Key management is cookie/verified view-tag only, never bearer and
     // never returns or stores the submitted credential. Callers must clear
     // password inputs before invoking this method.

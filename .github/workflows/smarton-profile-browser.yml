@@ -1,7 +1,7 @@
 name: SMARTon profile actual Chromium HTTPS PostgreSQL
 on:
   push:
-    branches: ['ops/roky-profile-browser','ops/roky-profile-latest']
+    branches: ['ops/roky-profile-browser','ops/roky-profile-latest','ops/roky-profile-client']
 permissions: {}
 jobs:
   browser:
@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Customer transport contracts including profile
+        run: node --test tests/customer/*.test.mjs
       - name: Install pinned browser fixture dependencies
         run: |
           set -euo pipefail
