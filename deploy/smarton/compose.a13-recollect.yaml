@@ -1,0 +1,32 @@
+# Separate explicit one-shot database-only re-collection; no new provider.
+services:
+  a13-recollect:
+    profiles: [a13-recollect]
+    build:
+      context: ../..
+      dockerfile: Dockerfile.worker
+    command: ["/usr/bin/python3","-B","-m","internal.runtime.a13_collect_launch"]
+    environment:
+      SMARTON_A13_RECOLLECT_ENABLE: "${SMARTON_A13_RECOLLECT_ENABLE:?explicit authorized required}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - private-drafts:/var/lib/smarton/private-drafts:ro
+    secrets:
+      - smarton-db-ca.pem
+      - smarton-a13-projection-writer-dsn
+      - source: smarton-a13-collection-plan
+        target: smarton-a13-collection-plan.json
+    networks: [database]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+volumes:
+  private-drafts:
+secrets:
+  smarton-a13-projection-writer-dsn:
+    file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-a13-projection-writer-dsn"
+  smarton-a13-collection-plan:
+    file: "${SMARTON_SECRET_DIR:?}/a13/recollect/smarton-a13-collection-plan.json"

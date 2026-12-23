@@ -163,12 +163,27 @@ def validate(environ):
         folder=Path(operator)
         if folder==checkout or checkout in folder.parents:raise ValueError("operator files within checkout")
         exact_protected_folder(folder,OPERATOR)
+    recollect=environ.get("SMARTON_A13_RECOLLECT_ENABLE","0")
+    collect=environ.get("SMARTON_A13_PROJECTION_COLLECT_ENABLE","0")
+    if recollect not in ("0","authorized") or collect not in ("0","authorized"):
+        raise ValueError("explicit A13 collection mode required")
+    if recollect=="authorized":
+        if (collect!="0" or environ.get("SMARTON_WORKER_ENABLE")=="authorized" or
+            environ.get("SMARTON_A13_CUSTOMER_ENABLE")!="1" or environ.get("SMARTON_A13_CUSTOMER_READ_AUTHORIZED")!="1"):
+            raise ValueError("A13 re-collection requires isolated accepted schema")
+        exact_protected_folder(p/"a13"/"recollect",("smarton-a13-collection-plan.json",))
+        dsn=p/"delivery"/"worker"/"smarton-a13-projection-writer-dsn"
+        st=dsn.lstat()
+        if dsn.resolve(strict=True)!=dsn or not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o440 or not 0<st.st_size<=4096:
+            raise ValueError("A13 projection DSN unavailable")
+    if collect=="authorized" and environ.get("SMARTON_WORKER_ENABLE")!="authorized":
+        raise ValueError("A13 worker collection scope")
     if environ.get("SMARTON_WORKER_ENABLE")=="authorized":
-        if mode!="customer_api_key" or delivery!="1" or environ.get("SMARTON_A13_CUSTOMER_ENABLE")!="1" or environ.get("SMARTON_A13_CUSTOMER_READ_AUTHORIZED")!="1":raise ValueError("worker delivery or A13 schema not approved")
+        if collect!="authorized" or mode!="customer_api_key" or delivery!="1" or environ.get("SMARTON_A13_CUSTOMER_ENABLE")!="1" or environ.get("SMARTON_A13_CUSTOMER_READ_AUTHORIZED")!="1":raise ValueError("worker delivery or A13 schema not approved")
         ids=[environ.get("SMARTON_WORKER_EVIDENCE_"+n,"") for n in ("ONE","TWO","THREE")]
         if len(set(ids))!=3 or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",v) for v in ids):raise ValueError("worker evidence IDs")
         names=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn",
-               "smarton-production-usage-reviewer-dsn","smarton-a13-promotion-writer-dsn","smarton-ga4-strategy-reader-dsn",
+               "smarton-production-usage-reviewer-dsn","smarton-a13-promotion-writer-dsn","smarton-a13-projection-writer-dsn","smarton-ga4-strategy-reader-dsn",
                "smarton-provider-authorization",*("smarton-evidence-"+v for v in ids))
         exact_protected_folder(p/"delivery"/"worker",names)
         plan=json.loads((p/"delivery"/"worker"/"smarton-provider-authorization").read_bytes())

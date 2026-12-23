@@ -1,6 +1,7 @@
 """Review-only candidate 021 adapters, intentionally not wired to runtime/HTTP."""
 from contextlib import closing,contextmanager
 from pathlib import Path
+import os,stat
 from internal.contracts.service import Response
 from internal.skills.role_execution import _key_ok
 from internal.skills.model_output import Usage
@@ -54,6 +55,19 @@ class PrivateA13ProjectionCollector:
     """Dedicated worker-side process only; never mounted into customer runtime."""
     def __init__(self,connections,*,expected_database,private_directory):
         self._connections=connections;self._db=expected_database;self._directory=Path(private_directory)
+    def _logging_guard(self,db):
+        _need(db.execute("""SELECT current_setting('log_parameter_max_length',true),
+            current_setting('log_parameter_max_length_on_error',true)""").fetchone()==('0','0'))
+    def ready(self):
+        try:
+            with _transaction(self._connections,WRITER,self._db) as db:
+                _acl(db,WRITER);self._logging_guard(db)
+            fd=os.open(self._directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                st=os.fstat(fd)
+                return st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700
+            finally:os.close(fd)
+        except Exception:return False
     def collect(self,key):
         try:
             _need(_key_ok(key))
@@ -62,8 +76,7 @@ class PrivateA13ProjectionCollector:
                 # Fail closed before reading bytes; no raw parameter logging.
                 # Operator must prove these settings independently, not relax
                 # logging in the collector or interpolate bytes into SQL.
-                _need(db.execute("""SELECT current_setting('log_parameter_max_length',true),
-                    current_setting('log_parameter_max_length_on_error',true)""").fetchone()==('0','0'))
+                self._logging_guard(db)
                 args=(key.tenant,key.subject,key.job_id,key.worker_actor,key.lease_generation)
                 rows=db.execute('SELECT * FROM snapshot_v1.a13_projection_binding(%s,%s,%s,%s,%s)',args).fetchall()
                 _need(len(rows)==1 and len(rows[0])==4)

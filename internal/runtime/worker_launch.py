@@ -5,7 +5,7 @@ from pathlib import Path
 from internal.runtime.worker import QueueWorker, WorkerScope, Tick
 
 _SECRET_ROOT=Path("/run/secrets")
-_REQUIRED_FILES=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn","smarton-provider-authorization","smarton-a13-promotion-writer-dsn")
+_REQUIRED_FILES=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn","smarton-provider-authorization","smarton-a13-promotion-writer-dsn","smarton-a13-projection-writer-dsn")
 class WorkerUnavailable(RuntimeError):pass
 
 def create_worker():
@@ -13,7 +13,7 @@ def create_worker():
     # independently accepted authority and actual artifact content store exist.
     # No environment-controlled module imports, fixture flags or fake ready.
     try:
-        if os.environ.get("SMARTON_WORKER_ENABLE")!="authorized":raise ValueError("disabled")
+        if os.environ.get("SMARTON_WORKER_ENABLE")!="authorized" or os.environ.get("SMARTON_A13_PROJECTION_COLLECT_ENABLE")!="authorized":raise ValueError("disabled")
         scope=WorkerScope(os.environ["SMARTON_WORKER_TENANT"],os.environ["SMARTON_WORKER_SUBJECT"],os.environ["SMARTON_WORKER_ACTOR"])
         if any(k.startswith("PG") for k in os.environ):raise ValueError("overrides")
         paths={name:_SECRET_ROOT/name for name in _REQUIRED_FILES}

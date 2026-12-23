@@ -1,0 +1,17 @@
+# Proposed A13 collector lifecycle (no live activation)
+
+One exact preapproved production worker plan now requires the dedicated projection writer role and explicit collection approval before any provider execution. Its ready gate verifies the 021 writer identity, exact execute-only ACL, both zero bind-parameter logging settings and the secure private directory. On atomic 022 promotion success, precisely one collection of the same ExecutionKey is attempted. A failed or uncertain collection returns HOLD, preserving committed queue state REVIEW_PENDING and exact immutable artifact receipt; no provider retry or queue rollback. On success this one-job worker exits cleanly rather than polling a completed job.
+
+Explicit re-collection is separately authorized using a protected, short-lived, exact scope plan: database, tenant, subject, job, worker, generation and expiresAt only. It cannot supply or select output digest, call model/GA4/provider, claim a queue job, accept a draft, or publish/spend. The authoritative database collector derives exact output SHA and usage, verifies current committed lineage, and reads only the existing same-UID private artifact. The re-collection process uses only the restricted writer DSN, database CA, approved plan and read-only private volume on the database network; no OpenAI/worker/admin credentials. It never logs IDs, raw output, secret or exception detail. An ambiguous explicit retry remains HOLD and can be re-issued by an authorized operator because insertion is idempotent.
+
+Offline preparation:
+- a13-projection-prepare.py uses the protected 021 operator writer password to create the worker-only TLS DSN, refuses overwrite/unsafe path, does not connect.
+- a13-recollect-prepare.py copies a separately operator-approved exact plan into the protected external folder without overwriting, does not connect.
+- compose.a13-recollect.yaml is a separate one-shot profile, requires accepted 023 verifier and explicit isolated re-collection authority. Customer receives no writer DSN/private mount.
+- Existing worker image import whitelist is corrected (A13 files and provider response guard) and candidate CI verifies actual Docker imports with networking disabled.
+
+Actual disposable PG/HTTPS/Chromium fixture matrix: success; actual writer logging denial after atomic promotion (before raw file/bind); actual committed successful collection with a synthetic lost acknowledgement at callback boundary. In each, explicit no-provider re-collection is tested twice, foreign key denied, and exact one synthetic model callback/queue job/attempt/usage/projection survives. Old production provider call is not attempted. The loss-of-ack fixture is deliberately not claimed as a real network or database commit failure.
+
+Scope caution: 021 current draft lineage checks queue/membership/provider authority. 022 atomically validates current GA4 source at promotion, but 021 does not yet durably bind the resulting analysis to the exact source receipt for subsequent source revocation. A separate proposed 024 security follow-up is necessary before canonical acceptance; deny derived display/re-collection after GA4 revoke or replacement. Do not activate the canonical operator or live provider until that follow-up is independently verified.
+
+Local launch unit 4/4, existing worker 9/9, package 2/2 passed. Actual hosted fixture matrix and image build are pending.

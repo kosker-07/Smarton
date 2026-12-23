@@ -35,12 +35,14 @@ class QueueWorker:
     Atomic production promotion replaces the two legacy calls with one verified transaction.
     A15 is separate: this worker never calls queue.accept.
     """
-    def __init__(self,queue,scope,*,ready,coordinator_for,receipt_confirmed=None,atomic_promote=None,job_key=None,authorized_claim=None):
+    def __init__(self,queue,scope,*,ready,coordinator_for,receipt_confirmed=None,atomic_promote=None,job_key=None,authorized_claim=None,projection_collect=None):
         if type(queue) is not PostgresQueue or type(scope) is not WorkerScope or not all(
             callable(x) for x in (ready,coordinator_for)) or (callable(receipt_confirmed)==callable(atomic_promote)) or (receipt_confirmed is not None and not callable(receipt_confirmed)) or (atomic_promote is not None and not callable(atomic_promote)):
             raise ValueError("worker_configuration")
         if job_key is not None and (type(job_key) is not str or not _ID.fullmatch(job_key)):raise ValueError("worker_job")
         if authorized_claim is not None and (not callable(authorized_claim) or job_key is None or atomic_promote is None):raise ValueError("worker claim")
+        if projection_collect is not None and (not callable(projection_collect) or atomic_promote is None or authorized_claim is None):raise ValueError("worker projection")
+        self._projection_collect=projection_collect
         self._authorized_claim=authorized_claim
         self._job_key=job_key
         self._queue=queue;self._scope=scope;self._ready=ready
@@ -72,7 +74,13 @@ class QueueWorker:
             digest=result.output_sha256
             if type(digest) is not str or not re.fullmatch("[a-f0-9]{64}",digest):return Tick.HOLD
             if self._promote is not None:
-                return Tick.REVIEW_PENDING if self._promote(key,digest) is True else Tick.NOT_PROMOTED
+                if self._promote(key,digest) is not True:return Tick.NOT_PROMOTED
+                # The review-pending queue+receipt is already durable. A
+                # collection failure cannot undo it or retry a model call.
+                # Supervisor may explicitly re-collect that exact private
+                # key via the separate no-provider command.
+                if self._projection_collect is not None and self._projection_collect(key) is not True:return Tick.HOLD
+                return Tick.REVIEW_PENDING
             if self._receipt(key,digest) is not True:return Tick.NOT_PROMOTED
             if not self._queue.finish(s.tenant,s.subject,key.job_id,s.actor,key.lease_generation,digest):return Tick.HOLD
             return Tick.REVIEW_PENDING
@@ -88,5 +96,9 @@ class QueueWorker:
             # Hold rather than continually claiming more jobs after uncertain
             # execution or missing artifact evidence. Supervisor must diagnose.
             if result in (Tick.HOLD,Tick.NOT_PROMOTED):return result
+            # The authorized production plan owns one exact job. Once its
+            # collection succeeds, finish this process cleanly instead of
+            # turning a completed review into a false HOLD on the next poll.
+            if result is Tick.REVIEW_PENDING and self._projection_collect is not None:return result
             stop.wait(poll_seconds)
         return Tick.IDLE

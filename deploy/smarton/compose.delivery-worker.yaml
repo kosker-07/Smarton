@@ -9,6 +9,7 @@ services:
       SMARTON_PROVIDER_MODE: customer_api_key
       SMARTON_DELIVERY_AUTHORIZED: "${SMARTON_DELIVERY_AUTHORIZED:?}"
       SMARTON_VAULT_KEY_VERSION: "${SMARTON_VAULT_KEY_VERSION:?}"
+      SMARTON_A13_PROJECTION_COLLECT_ENABLE: "${SMARTON_A13_PROJECTION_COLLECT_ENABLE:?explicit authorized required}"
       SMARTON_WORKER_ENABLE: "${SMARTON_WORKER_ENABLE:?explicit authorized required}"
       SMARTON_WORKER_TENANT: "${SMARTON_WORKER_TENANT:?exact approved tenant}"
       SMARTON_WORKER_SUBJECT: "${SMARTON_WORKER_SUBJECT:?exact approved subject}"
@@ -26,6 +27,7 @@ services:
       - smarton-role-attempt-dsn
       - smarton-production-usage-reviewer-dsn
       - smarton-a13-promotion-writer-dsn
+      - smarton-a13-projection-writer-dsn
       - smarton-ga4-strategy-reader-dsn
       - smarton-provider-authorization
       - source: smarton-worker-evidence-one
@@ -56,6 +58,8 @@ secrets:
     file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-production-usage-reviewer-dsn"
   smarton-a13-promotion-writer-dsn:
     file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-a13-promotion-writer-dsn"
+  smarton-a13-projection-writer-dsn:
+    file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-a13-projection-writer-dsn"
   smarton-ga4-strategy-reader-dsn:
     file: "${SMARTON_SECRET_DIR:?}/delivery/worker/smarton-ga4-strategy-reader-dsn"
   smarton-provider-authorization:
