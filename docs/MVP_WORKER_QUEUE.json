@@ -1,11 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "owner_decision_trt": "2026-12-23T02:57:10+03:00",
   "scope": "restricted real SMARTon MVP only",
   "minimum_open_per_worker": 5,
   "round_minutes": 30,
   "worker_count": 12,
-  "open_task_count": 60,
+  "open_task_count": 70,
   "rule": "At each round check each worker's ACK, active exact branch/SHA and evidence. Close only independently verified completion, add distinct actionable in-scope tasks until each has at least 5 open; at least one executable while waiting for access. Do not mark ACK or running from assignment. If a worker is unavailable, PM reassigns to available replacement and records actual ownership. No duplicate file ownership. No dev model fallback; actual customer key delivery only, cap USD100 combined, no publishing/ad spend.",
   "workers": [
     {
@@ -594,6 +594,96 @@
       "owner": "D12",
       "role": "Test automation",
       "task": "Prepare and execute final true GA4→GPT draft and customer login E2E once permitted, no simulation acceptance",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D01-06",
+      "owner": "D01",
+      "role": "Project manager",
+      "task": "Inventory private customer intake with source dates, coverage checklist and unresolved access; no raw values in public repo.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D02-06",
+      "owner": "D02",
+      "role": "Deputy technical lead",
+      "task": "Review tenant-scoped versioned customer profile design, import authority and asset storage boundaries; coordinate exact #56 dependency.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D03-06",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Independently review profile import/read role isolation, private field redaction, evidence provenance and deny cross-tenant access.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D04-06",
+      "owner": "D04",
+      "role": "Backend data/auth",
+      "task": "Implement tenant-scoped versioned product/brand/market/price/goal profile store and scoped import/read; no credential fields or child PII.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D05-06",
+      "owner": "D05",
+      "role": "Backend connectors",
+      "task": "Map verified customer channel invitation/grant/actual-read status, reconcile existing private GA4 intake; no fake connections or duplicate requests.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D07-06",
+      "owner": "D07",
+      "role": "Frontend design",
+      "task": "Design TR/EN authenticated customer profile page with brand/assets, product, subscription, objectives and clear connector state; required design skills.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D08-06",
+      "owner": "D08",
+      "role": "Frontend workflows",
+      "task": "Wire tenant-scoped profile and approved asset views into actual customer panel; no secret values, stale session leak or public data.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D09-06",
+      "owner": "D09",
+      "role": "AI orchestration",
+      "task": "Bind approved profile version and source digest into future strategy context only under verified allowed model mode; no external call yet.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D10-06",
+      "owner": "D10",
+      "role": "AI skills/connectors",
+      "task": "Validate profile-informed draft prompt scope, parental audience and source evidence; no child profiling, ads or publication.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D12-06",
+      "owner": "D12",
+      "role": "Test automation",
+      "task": "Run independent PG profile import/restore/role-negative and TR/EN browser tests with noncustomer fixture; exact SHA, no skips.",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
