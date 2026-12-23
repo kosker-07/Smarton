@@ -304,6 +304,8 @@ def main():
     from cr18_media_vault_pg_checks import run_vault_overlay_checks
     run_vault_overlay_checks(pg,admin,tls,expect,ca,ledger)
     if len(checks)!=429:raise AssertionError("reviewed_vault_count")
+    from cr18_media_vault_runtime_pg_checks import run_vault_runtime_checks
+    run_vault_runtime_checks(pg,admin,tls,expect,ca,ledger)
     from cr18_media_vault_race_checks import run_vault_race_checks
     run_vault_race_checks(pg,admin,tls,expect,ca,ledger)
     print(json.dumps({"actualPg16":True,"actualVerifiedTls":True,"passed":len(checks),"failed":0,"checks":checks,"externalProviderCalls":0,"canonicalAdopted":False}))

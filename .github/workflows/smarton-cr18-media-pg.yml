@@ -1,7 +1,7 @@
-name: SMARTon CR18 private media PostgreSQL review only
+name: SMARTon CR18 committed media callback review only
 on:
   push:
-    branches: ['ops/roky-smarton-cr18-transport-fence*']
+    branches: ['ops/roky-smarton-cr18-transport-fence-089']
 permissions: {}
 jobs:
   media-pg:
@@ -23,6 +23,7 @@ jobs:
           "$RUNNER_TEMP/cr18venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
           "$RUNNER_TEMP/cr18venv/bin/python" -B -m unittest discover -s tests/media -p 'test_higgsfield*py' -v
           "$RUNNER_TEMP/cr18venv/bin/python" -B -m unittest discover -s tests/media -p test_media_credentials_proposal.py -v
+          "$RUNNER_TEMP/cr18venv/bin/python" -B -m unittest discover -s tests/media -p test_media_vault_runtime_fixture.py -v
       - name: Isolated PG16 verified TLS and real canonical source plus review proposal
         run: |
           set -euo pipefail
@@ -41,16 +42,17 @@ jobs:
           docker restart cr18-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
-          export PYTHONDONTWRITEBYTECODE=1 SMARTON_CR18_DISPOSABLE_ONLY=yes SMARTON_CR18_VAULT_FIXTURE_ONLY=yes SMARTON_CR18_VAULT_RACE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" CR18_TEST_CA="$RUNNER_TEMP/cr18.pem"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_CR18_DISPOSABLE_ONLY=yes SMARTON_CR18_VAULT_FIXTURE_ONLY=yes SMARTON_CR18_VAULT_RACE_ONLY=yes SMARTON_CR18_RUNTIME_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" CR18_TEST_CA="$RUNNER_TEMP/cr18.pem"
           PYTHONPATH=. "$RUNNER_TEMP/cr18venv/bin/python" -B tests/media/cr18_media_pg_harness.py | tee "$RUNNER_TEMP/cr18.jsonl"
           python3 - "$RUNNER_TEMP/cr18.jsonl" <<'PY'
           import json, sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
           assert result["actualPg16"] and result["actualVerifiedTls"] and result["failed"]==0 and result["passed"]>=172
           assert result["externalProviderCalls"]==0 and not result["canonicalAdopted"]
-          assert result["passed"]>2031 and {"vault_race_key_rotation_observed_intended_holder_lock_wait","vault_race_key_stale_presend_denied","vault_race_account_no_cipher_after_wait","vault_race_expiry_denied_resolve","vault_race_expiry_denied_presend","vault_race_quarantine_no_cipher","vault_race_final_quarantined","vault_race_canonical_ledger_unchanged","vault_race_no_gpt_spend"} <= set(result["checks"])
+          assert result["passed"]>2411 and {"vault_race_key_rotation_observed_intended_holder_lock_wait","vault_race_key_stale_presend_denied","vault_race_account_no_cipher_after_wait","vault_race_expiry_denied_resolve","vault_race_expiry_denied_presend","vault_race_quarantine_no_cipher","vault_race_final_quarantined","vault_race_canonical_ledger_unchanged","vault_race_no_gpt_spend"} <= set(result["checks"])
           assert result["passed"]>230 and {"vault_actual_pg16","vault_rotate_exact","vault_rotate_replay_denied","vault_legacy_presend_denied","vault_stale_gen_presend_denied","vault_exact_presend_binding","vault_previous_token_sql_denied","vault_revoke","vault_revocation_clears_ciphertext","vault_held_liability_retained","vault_canonical_ledger_unchanged","vault_no_gpt_spend"} <= set(result["checks"])
           assert {"record_without_presend_denied","stop_between_claim_and_presend_denied","presend_once","presend_replay_denied","expired_presend_denied","approved_replay_window_expiry_denies_submit","future_locator_quarantine_terminal","future_locator_no_ciphertext","quarantine_cost_settles","canonical_ledger_unchanged"} <= set(result["checks"])
+          assert {"runtime_no_http_before_aes","runtime_image_response_fixture_only","runtime_image_key_once","runtime_image_record","runtime_rotation_actual_sql","runtime_rotation_no_decrypt","runtime_rotation_not_consumed","runtime_ambiguous_actual_commit","runtime_ambiguous_no_decrypt","runtime_ambiguous_consumed_once","runtime_cap_held","runtime_prepaid_held","runtime_ledger_unchanged","runtime_no_gpt_dispatch"} <= set(result["checks"])
           PY
       - name: Remove only this disposable cluster
         if: always()
