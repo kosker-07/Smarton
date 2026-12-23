@@ -24,15 +24,24 @@ CREATE POLICY seo_aso_bind_read ON snapshot_v1.seo_aso_review_grant_binding FOR 
 CREATE POLICY seo_aso_bind_insert ON snapshot_v1.seo_aso_review_grant_binding FOR INSERT TO snapshot_owner WITH CHECK(
  session_user='seo_aso_review_reader' AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.seo_aso_subject',true),''));
 -- Existing scoped RLS permits only this subject. Temporarily bind the exact
--- second actor in this private helper; SET configuration restores on return.
+-- second actor in this private helper. Use the existing transaction-local
+-- GUC mechanism, not a CREATE FUNCTION SET declaration (which requires a
+-- separate parameter privilege). Explicitly restore caller scope on every
+-- normal return; an uncaught exception aborts/rolls back this transaction
+-- or the catching caller's subtransaction. Never suppress such errors.
 CREATE FUNCTION snapshot_v1.seo_aso_review_member_lock(t text,s text,required_role text)
-RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET smarton.seo_aso_subject='' AS $$
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE caller_subject text; locked_epoch bigint;
 BEGIN
- IF session_user<>'seo_aso_review_reader' OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'') THEN RETURN NULL; END IF;
+ caller_subject:=nullif(current_setting('smarton.seo_aso_subject',true),'');
+ IF session_user<>'seo_aso_review_reader' OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'') OR caller_subject IS NULL
+ OR s IS NULL OR s !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'
+ OR required_role IS NULL OR required_role NOT IN ('viewer','artifact_producer_A07','artifact_producer_A08') THEN RETURN NULL; END IF;
  PERFORM set_config('smarton.seo_aso_subject',s,true);
  PERFORM 1 FROM snapshot_v1.membership m WHERE m.tenant_id=t AND m.subject=s AND m.active AND m.member_role=required_role FOR SHARE;
- IF NOT FOUND THEN RETURN NULL; END IF;
- RETURN snapshot_v1.seo_aso_member_epoch(t,s);
+ IF FOUND THEN locked_epoch:=snapshot_v1.seo_aso_member_epoch(t,s); END IF;
+ PERFORM set_config('smarton.seo_aso_subject',caller_subject,true);
+ RETURN locked_epoch;
 END $$;
 REVOKE ALL ON FUNCTION snapshot_v1.seo_aso_review_member_lock(text,text,text) FROM PUBLIC;
 -- Derived exact binding, never caller-provided authority metadata.

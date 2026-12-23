@@ -64,7 +64,7 @@ def run_race_checks(admin,tls,expect,*,ca,ledger):
         expect('epoch_exact_membership_trigger',c.execute("SELECT tgtype::int,tgenabled,tgisinternal,tgfoid='snapshot_v1.seo_aso_member_epoch_trigger()'::regprocedure FROM pg_trigger WHERE tgrelid='snapshot_v1.membership'::regclass AND tgname='seo_aso_member_epoch'").fetchall(),[(29,'O',False,True)])
         for sig,allowed in FUNCTIONS.items():
             q=P+sig;name=sig.split('(')[0]
-            expect('race_fn_identity_'+name,c.execute("SELECT pg_get_userbyid(proowner),prosecdef,provolatile,cardinality(proconfig),replace(proconfig[1],' ','') FROM pg_proc WHERE oid=%s::regprocedure",(q,)).fetchone(),('snapshot_owner',True,'v',2 if name=='review_member_lock' else 1,'search_path=pg_catalog,pg_temp'))
+            expect('race_fn_identity_'+name,c.execute("SELECT pg_get_userbyid(proowner),prosecdef,provolatile,cardinality(proconfig),replace(proconfig[1],' ','') FROM pg_proc WHERE oid=%s::regprocedure",(q,)).fetchone(),('snapshot_owner',True,'v',1,'search_path=pg_catalog,pg_temp'))
             expect('race_fn_exact_acl_'+name,c.execute("SELECT DISTINCT CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END FROM pg_proc x CROSS JOIN LATERAL aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE x.oid=%s::regprocedure AND a.privilege_type='EXECUTE' ORDER BY 1",(q,)).fetchall(),[(r,) for r in sorted({'snapshot_owner',*allowed})])
             for role in ordinary:expect('race_effective_fn_'+role+'_'+name,c.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",(role,q)).fetchone(),(role in allowed,))
     for role in ROLES:
