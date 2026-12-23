@@ -1,7 +1,7 @@
 name: SMARTon Ops patched images
 on:
   push:
-    branches: ['ops/integration-56']
+    branches: ['ops/roky-integration-56-gates']
 permissions: {}
 jobs:
   proxy:
@@ -23,11 +23,28 @@ jobs:
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+          python3 - <<'PY'
+          import subprocess
+          expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/local-closed.sh","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py"]
+          actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
+          if sorted(actual) != sorted(expected):
+              raise SystemExit("unexpected exact integration diff: " + repr(actual))
+          print("Exact authorized integration diff verified")
+          PY
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
           git diff --name-status "$BASE" HEAD
           # Pinned P05 blobs read by tests/skills, fetched as in smarton-customer-runtime.yml.
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
-          python3 -B -m unittest discover -s tests/deploy -v
+          python3 -B -m unittest discover -s tests/deploy -v > /tmp/deploy-tests.txt 2>&1
+          cat /tmp/deploy-tests.txt
+          python3 - <<'PY'
+          import re
+          text=open("/tmp/deploy-tests.txt").read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", text)
+          if len(rows)!=1 or int(rows[0])<12 or [x.strip() for x in text.splitlines() if x.startswith(("OK","FAILED"))]!=["OK"]:
+              raise SystemExit("deployment test receipt incomplete")
+          PY
       - name: Disposable CI identity and certificate (never used outside this job)
         run: |
           set -euo pipefail
@@ -108,18 +125,36 @@ jobs:
           found=[str(p) for p in pathlib.Path("/").glob("usr/**/jwt/__init__.py")]
           print("RUNTIME python",sys.version.split()[0],ssl.OPENSSL_VERSION,"jwt",jwt.__version__,jwt.__file__,"cryptography",cryptography.__version__,"psycopg",psycopg.__version__,"gunicorn",gunicorn.__version__)
           assert jwt.__version__=="2.15.1" and found==[jwt.__file__]'
+          check_unit() {
+            python3 - "$1" "$2" <<'PY'
+          import re, sys
+          data=open(sys.argv[1]).read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", data)
+          terminal=[x.strip() for x in data.splitlines() if x.startswith(("OK","FAILED"))]
+          if len(rows)!=1 or int(rows[0])<int(sys.argv[2]) or terminal!=["OK"]:
+              raise SystemExit("missing, reduced, skipped, or non-passing unit suite")
+          print("STRICT-UNIT",rows[0])
+          PY
+          }
+          fail=0
           for s in identity session_http runtime vault onboarding migrations budget connectors queue session http launch; do
-            [ -d "tests/$s" ] || continue
-            echo "SUITE $s"; run -B -m unittest discover -s "tests/$s" 2>&1 | tee /tmp/s.txt | grep -E '^(Ran|OK|FAILED|ERROR|FAIL)' || true
-            grep -qE '^OK' /tmp/s.txt || { tail -30 /tmp/s.txt; fail=1; }
+            case "$s" in identity) n=28;; session_http) n=17;; runtime|vault) n=5;; onboarding|migrations) n=7;; budget) n=10;; connectors) n=82;; queue) n=8;; session) n=3;; http) n=33;; launch) n=9;; esac
+            test -d "tests/$s" || { echo "missing tests/$s"; exit 1; }
+            echo "SUITE $s"
+            if run -B -m unittest discover -s "tests/$s" >/tmp/s.txt 2>&1; then
+              check_unit /tmp/s.txt "$n" || { cat /tmp/s.txt; fail=1; }
+            else cat /tmp/s.txt; fail=1; fi
           done
           docker build -q -f Dockerfile.worker -t smarton-ci-worker .
           # One skills test reads pinned blobs with git. Test-only layer; the scanned image is unchanged.
           printf 'FROM smarton-ci-worker\nUSER 0\nRUN apk add --no-cache git\nUSER 65534:65534\n' | docker build -q -t smarton-ci-worker-test -
           for s in worker artifacts skills; do
-            [ -d "tests/$s" ] || continue
-            echo "SUITE worker-image/$s"; docker run --rm --network none -v "$PWD:/src:ro" -w /src --tmpfs /tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src --entrypoint /usr/bin/python3 smarton-ci-worker-test -B -m unittest discover -s "tests/$s" 2>&1 | tee /tmp/s.txt | grep -E '^(Ran|OK|FAILED|ERROR|FAIL)' || true
-            grep -qE '^OK' /tmp/s.txt || { tail -30 /tmp/s.txt; fail=1; }
+            case "$s" in worker) n=6;; artifacts) n=4;; skills) n=90;; esac
+            test -d "tests/$s" || { echo "missing tests/$s"; exit 1; }
+            echo "SUITE worker-image/$s"
+            if docker run --rm --network none -v "$PWD:/src:ro" -w /src --tmpfs /tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src --entrypoint /usr/bin/python3 smarton-ci-worker-test -B -m unittest discover -s "tests/$s" >/tmp/s.txt 2>&1; then
+              check_unit /tmp/s.txt "$n" || { cat /tmp/s.txt; fail=1; }
+            else cat /tmp/s.txt; fail=1; fi
           done
           docker run --rm --network none --entrypoint /bin/sh smarton-ci-worker -c 'echo "WORKER uid=$(id -u) drafts=$(stat -c %u:%a /var/lib/smarton/private-drafts)"'
           for h in session_http_harness customer_runtime_harness customer_api_vault_harness tenant_onboarding_harness; do
@@ -127,9 +162,14 @@ jobs:
             docker run -d --name pgtest -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=smarton_disposable_test_only -e POSTGRES_DB=smarton_ci smarton-ci-smarton-db >/dev/null
             for i in $(seq 1 30); do docker exec pgtest pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
             if run -B "tests/postgres/$h.py" > /tmp/h.txt 2>&1; then
-              echo "HARNESS $h $(python3 -c 'import json,re;t=open("/tmp/h.txt").read().strip().splitlines()[-1]
-          try: d=json.loads(t);print("passed",d.get("passed"),"failed",d.get("failed"),"tenant",sum("tenant" in str(c).lower() for c in d.get("checks",[])))
-          except Exception: print(t[:200])')"
+              case "$h" in session_http_harness) n=227;; customer_runtime_harness) n=72;; customer_api_vault_harness) n=43;; tenant_onboarding_harness) n=37;; esac
+              python3 - "$h" "$n" <<'PY' || fail=1
+          import json, sys
+          d=json.loads(open("/tmp/h.txt").read().strip().splitlines()[-1])
+          if type(d.get("passed")) is not int or d["passed"]<int(sys.argv[2]) or d.get("failed")!=[] or d.get("skipped",[]) not in (0,[]):
+              raise SystemExit("incomplete harness receipt: "+sys.argv[1])
+          print("HARNESS",sys.argv[1],"passed",d["passed"],"failed",d["failed"])
+          PY
             else echo "HARNESS $h FAILED"; tail -25 /tmp/h.txt; fail=1; fi
           done
           docker rm -f pgtest >/dev/null
@@ -152,9 +192,9 @@ jobs:
           for x in m:
               v, a = x["vulnerability"], x["artifact"]
               k = (v["id"], a["name"])
-              if v["severity"] in ("Critical", "High") and k not in seen:
+              if k not in seen:
                   seen.add(k); print("SCAN-ITEM", sys.argv[1], v["severity"], *k, a["version"], "fix=" + v["fix"]["state"], *v["fix"]["versions"])
-          sys.exit(bool(seen))
+          sys.exit(bool(c["Critical"] or c["High"]))
           PY
             [ $? = 0 ] || bad=1
             echo "IMAGE $1 $(docker image inspect -f '{{.Id}} {{.Size}}' "$2")"

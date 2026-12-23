@@ -1,7 +1,7 @@
 name: SMARTon Ops tenant isolation through proxy
 on:
   push:
-    branches: ['ops/integration-56']
+    branches: ['ops/roky-integration-56-gates']
 permissions: {}
 jobs:
   proxy:
@@ -23,11 +23,28 @@ jobs:
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+          python3 - <<'PY'
+          import subprocess
+          expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/local-closed.sh","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py"]
+          actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
+          if sorted(actual) != sorted(expected):
+              raise SystemExit("unexpected exact integration diff: " + repr(actual))
+          print("Exact authorized integration diff verified")
+          PY
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
           git diff --name-status "$BASE" HEAD
           # Pinned P05 blobs read by tests/skills, fetched as in smarton-customer-runtime.yml.
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
-          python3 -B -m unittest discover -s tests/deploy -v
+          python3 -B -m unittest discover -s tests/deploy -v > /tmp/deploy-tests.txt 2>&1
+          cat /tmp/deploy-tests.txt
+          python3 - <<'PY'
+          import re
+          text=open("/tmp/deploy-tests.txt").read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", text)
+          if len(rows)!=1 or int(rows[0])<12 or [x.strip() for x in text.splitlines() if x.startswith(("OK","FAILED"))]!=["OK"]:
+              raise SystemExit("deployment test receipt incomplete")
+          PY
       - name: Disposable CI identity and certificate (never used outside this job)
         run: |
           set -euo pipefail
@@ -73,7 +90,7 @@ jobs:
           echo 'AFTER restart shell=200'
           CAND=d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
           git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CAND"
-          test -z "$(git diff --name-only "$CAND" HEAD -- "$(git rev-parse --show-toplevel)" | grep -vE '^(ops-probe/|\.github/workflows/|deploy/smarton/(closed_preflight\.py|compose\.closed\.yaml|local-closed\.sh)$|tests/deploy/test_closed_profile\.py$)')"
+          echo 'Exact integration path approval checked at candidate checkout'
           echo "CANDIDATE files outside the listed additions identical to $CAND"
           cd ../..
           docker exec -i smarton-ci-smarton-db-1 psql -q -U smarton_admin -d smarton < ops-probe/seed.sql
