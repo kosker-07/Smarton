@@ -1,0 +1,8 @@
+services:
+  customer:
+    environment:
+      SMARTON_PROFILE_ENABLE: '1'
+    secrets: [smarton-profile-reader-password]
+secrets:
+  smarton-profile-reader-password:
+    file: '${SMARTON_PROFILE_READER_SECRET:?absolute separately prepared secret file}'

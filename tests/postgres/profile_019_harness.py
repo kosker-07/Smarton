@@ -1,0 +1,151 @@
+"""Strict real disposable PostgreSQL 16 + HTTPS profile acceptance (synthetic only)."""
+from pathlib import Path
+import sys,json,time,secrets,ssl,http.client
+from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
+from threading import Thread
+from wsgiref.simple_server import make_server
+from cryptography.hazmat.primitives.asymmetric import rsa
+from psycopg import Error
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import w07_service_harness as pg
+from session_http_harness import TLSQuiet,pem_files
+from internal.db.migration_authority import migrate,_PLAN
+from internal.db.profile_migration import migrate_profile
+from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest
+from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
+from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
+from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
+from internal.runtime.customer import CustomerRuntime,ConnectionFactories
+from internal.runtime.public_oidc import GenerationOIDC,ProviderPolicy
+from internal.runtime.profile_repository import ProfileRepository
+
+def main():
+    sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
+    from roles import CANONICAL
+    pg.ROLES.update({r:'fixture_profile_'+r for r in CANONICAL})
+    pg.ROLES.update({r:'fixture_'+secrets.token_hex(20) for r in ('profile_reader','profile_writer','profile_approver')})
+    pg.ensure_roles_and_database()
+    with pg.admin_connect(pg.DB) as admin:
+        assert admin.execute("SELECT current_setting('server_version_num')::int").fetchone()[0]//10000==16
+        admin.execute('CREATE ROLE profile_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS')
+    def db(role):return pg.connect(role,pg.ROLES[role],db=pg.DB)
+    def factory(role):return lambda:db(role)
+    def admin():return pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB)
+    checks=[]
+    def expect(name,actual,expected):
+        if actual!=expected:raise AssertionError(name)
+        checks.append(name)
+    with db('snapshot_owner') as c:
+        expect('canonical_018_applied',migrate(c,expected_database=pg.DB)['applied'][-1],'018_tenant_onboarding')
+    pg.seed()
+    with db('snapshot_seed') as c:
+        pg.bind(c,'Lale');c.execute("INSERT INTO snapshot_v1.membership VALUES ('Lale','Other','viewer',true)")
+    authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
+    ltok=authority.issue(VerifiedIdentity('Lale','Okur',True));ctok=authority.issue(VerifiedIdentity('Çam','Okur',True));otok=authority.issue(VerifiedIdentity('Lale','Other',True))
+    l,cam,other=map(_digest,(ltok,ctok,otok));assert all(type(x) is bytes and len(x)==32 for x in (l,cam,other))
+    with admin() as c:
+        before=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
+    with admin() as c:
+        expect('upgrade_019',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['applied'],['019_profile'])
+    with admin() as c:
+        expect('history_preserved',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()[:-1],before)
+    expect('prior_session_preserved',authority.verify(ltok) is not None,True)
+    repo=ProfileRepository(factory('profile_reader'),writer=factory('profile_writer'),approver=factory('profile_approver'),expected_database=pg.DB)
+    reader=ProfileRepository(factory('profile_reader'),expected_database=pg.DB)
+    expect('actual_read_role_ready',reader.ready(),True)
+    until=int(time.time())+3600
+    def approval():return secrets.token_bytes(32)
+    def approve(d,k,s,p):
+        a=approval();expect('exact_approval_'+s,repo.approve_import(d,a,k,s,p,until,300),True);return a
+    la=approve(l,'brand','first',{'name':'Lale Brand'})
+    ca=approve(cam,'brand','first',{'name':'Cam Brand'})
+    expect('ordinary_viewer_has_no_writer_connection',reader.import_profile(l,la,'brand','first',{'name':'Lale Brand'},until).status,503)
+    expect('no_approval_denied',repo.import_profile(l,approval(),'brand','first',{'name':'Lale Brand'},until).status,403)
+    expect('foreign_approval_denied',repo.import_profile(l,ca,'brand','first',{'name':'Cam Brand'},until).status,403)
+    expect('foreign_subject_approval_denied',repo.import_profile(other,la,'brand','first',{'name':'Lale Brand'},until).status,403)
+    expect('approval_payload_change_denied',repo.import_profile(l,la,'brand','first',{'name':'changed'},until).status,403)
+    p={'name':'Lale Brand'};res=repo.import_profile(l,la,'brand','first',p,until);expect('real_insert_version1',(res.status,res.body.get('version')),(200,1));p['name']='mutated'
+    res=repo.import_profile(cam,ca,'brand','first',{'name':'Cam Brand'},until);expect('second_tenant_version1',(res.status,res.body.get('version')),(200,1))
+    expect('idempotent_import',repo.import_profile(l,la,'brand','first',{'name':'Lale Brand'},until).body.get('deduplicated'),True)
+    r=reader.read(l,'brand',1);expect('immutable_input',(r.status,r.body.get('payload')),(200,{'name':'Lale Brand'}));r.body['payload']['name']='changed'
+    expect('immutable_read',reader.read(l,'brand',1).body.get('payload'),{'name':'Lale Brand'})
+    expect('own_tenant_cam',reader.read(cam,'brand',1).body.get('payload'),{'name':'Cam Brand'})
+    with db('profile_reader') as c:
+        c.execute("SELECT set_config('smarton.tenant','Çam',true),set_config('smarton.profile_tenant','Çam',true),set_config('smarton.profile_session_digest',%s,true)",(cam.hex(),))
+        row=c.execute('SELECT * FROM profile_v1.read_profile(%s,%s,%s)',(l,'brand',1)).fetchone()
+        expect('caller_guc_cannot_switch',(row[0],row[1]['payload']),(200,{'name':'Lale Brand'}))
+    for role,query,args in (
+      ('profile_reader','SELECT * FROM profile_v1.profile',()),
+      ('profile_writer','SELECT * FROM profile_v1.profile',()),
+      ('profile_approver','SELECT * FROM profile_v1.approval',()),
+      ('profile_reader','SELECT * FROM snapshot_v1.resolve_profile_session(%s)',(l,)),
+      ('profile_reader','SELECT profile_v1.approve_import(%s,%s,%s,%s,%s::jsonb,%s,%s)',(l,approval(),'brand','x','{"name":"x"}',until,300)),
+      ('profile_writer','SELECT profile_v1.approve_revoke(%s,%s,%s,%s,%s)',(l,approval(),'brand',1,300)),
+      ('profile_reader','SELECT * FROM profile_v1.read_profile(%s,%s,%s,%s)',(l,'Çam','brand',1))):
+        with db(role) as c:
+            try:c.execute(query,args)
+            except Error as e:expect('acl_denied_'+str(len(checks)),e.sqlstate in ('42501','42883'),True);c.rollback()
+            else:raise AssertionError('unexpected_privilege')
+    for n,payload in enumerate(({'name':{'password':'x'}},{'Password':'x'},{'name':[{'child_name':'x'}]}, {'name':'child Ada, born 2019'}, {'name':'x@example.invalid'},{'name':123},{'primary_color':'not-a-color'},{'logo_ref':'https://x.invalid'})):
+        expect('bad_payload_'+str(n),repo.approve_import(l,approval(),'brand','bad'+str(n),payload,until,300),False)
+    expect('invalid_age_bounds',repo.approve_import(l,approval(),'product','bad-age',{'age_min':12,'age_max':3},until,300),False)
+    a2=approve(l,'brand','second',{'name':'Second Brand'});a3=approve(l,'brand','third',{'name':'Third Brand'})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures=[pool.submit(repo.import_profile,l,a,'brand',s,{'name':n},until) for a,s,n in ((a2,'second','Second Brand'),(a3,'third','Third Brand'))]
+        receipts=[f.result() for f in futures]
+    expect('concurrent_contiguous',sorted((r.status,r.body.get('version')) for r in receipts),[(200,2),(200,3)])
+    expect('foreign_version_same_missing',(reader.read(cam,'brand',2).status,reader.read(cam,'brand',2).body),(404,{}))
+    expect('nonexistent_version_same',(reader.read(cam,'brand',99).status,reader.read(cam,'brand',99).body),(404,{}))
+    dup=approve(l,'brand','first',{'name':'Different'});expect('source_reuse_reject',repo.import_profile(l,dup,'brand','first',{'name':'Different'},until).status,409)
+    with admin() as c: old=c.execute("SELECT payload,payload_sha256,version,valid_until FROM profile_v1.profile WHERE tenant_id='Lale' AND kind='brand' AND version=1").fetchone()
+    revoke=approval();expect('revoke_unapproved',repo.revoke_profile(l,revoke,'brand',1).status,403)
+    expect('revoke_approval',repo.approve_revoke(l,revoke,'brand',1,300),True)
+    expect('revoke_other_tenant_denied',repo.revoke_profile(cam,revoke,'brand',1).status,403)
+    expect('revoke_accepted',repo.revoke_profile(l,revoke,'brand',1).status,200)
+    expect('revoked_indistinguishable_missing',(reader.read(l,'brand',1).status,reader.read(l,'brand',1).body),(404,{}))
+    with admin() as c:
+        expect('revocation_does_not_mutate_profile',c.execute("SELECT payload,payload_sha256,version,valid_until FROM profile_v1.profile WHERE tenant_id='Lale' AND kind='brand' AND version=1").fetchone(),old)
+        expect('separate_revocation_audit',c.execute('SELECT count(*) FROM profile_v1.revocation').fetchone(),(1,))
+    gen=BrowserGenerations(factory('browser_session_runtime'),expected_database=pg.DB)
+    browser=gen.bootstrap();pointer=gen.begin(browser,0);assert gen.commit(browser,pointer.generation,l)==BrowserPointer(pointer.generation,l)
+    browser2=gen.bootstrap();pointer2=gen.begin(browser2,0);assert gen.commit(browser2,pointer2.generation,cam)==BrowserPointer(pointer2.generation,cam)
+    with TemporaryDirectory() as directory:
+        cert,key=pem_files(directory);tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,key)
+        app=[]
+        def serve(env,start):return app[0](env,start)
+        with make_server('127.0.0.1',0,serve,handler_class=TLSQuiet) as server:
+            server.socket=tls.wrap_socket(server.socket,server_side=True);origin='https://127.0.0.1:'+str(server.server_port)
+            signing=rsa.generate_private_key(public_exponent=65537,key_size=2048);issuer='https://fixture-idp.example.invalid'
+            bindings={'fixture':SubjectBinding('Lale','Okur')};keys={'fixture':signing.public_key()};mfa=frozenset({'fixture:mfa'})
+            verifier=OIDCIdentityVerifier(issuer=issuer,audience='fixture-profile',keys=keys,bindings=bindings,mfa_acr=mfa,redeem_nonce=lambda _:False)
+            runtime=CustomerRuntime(ConnectionFactories(**{r:factory(r) for r in ConnectionFactories.__dataclass_fields__}),expected_database=pg.DB,allowed_origin=origin,identity_provider_ready=lambda:True,oidc_verifier=verifier,profile_repository=reader)
+            def no_exchange(_):raise AssertionError('unexpected external exchange')
+            oidc=GenerationOIDC(runtime,generations=gen,policy=ProviderPolicy(issuer,issuer+'/authorize',issuer+'/token',issuer+'/jwks','fixture-profile','fixture',keys,bindings,mfa),challenges=PostgresAuthorizationChallenges(factory('oidc_challenge_runtime'),expected_database=pg.DB),cookie_key=secrets.token_bytes(32),view_key=secrets.token_bytes(32),exchange=no_exchange,enabled=lambda:True)
+            app.append(oidc);thread=Thread(target=server.serve_forever,daemon=True);thread.start();client_tls=ssl.create_default_context(cafile=cert)
+            def req(path,binding=None,tag=None,extra=None,method='GET'):
+                h=dict(extra or {})
+                if binding:h['Cookie']='__Host-smarton-browser-session='+binding
+                if tag:h['X-SMARTON-Session-View']=tag
+                c=http.client.HTTPSConnection('127.0.0.1',server.server_port,timeout=10,context=client_tls)
+                try:
+                    c.request(method,path,headers=h);r=c.getresponse();assert r.getheader('Cache-Control')=='no-store';return r.status,json.loads(r.read())
+                finally:c.close()
+            try:
+                tag=req('/v1/session/status',browser)[1]['viewTag'];tag2=req('/v1/session/status',browser2)[1]['viewTag']
+                path='/v1/profiles/brand/versions/2'
+                expect('https_actual_profile',req(path,browser,tag)[0],200)
+                expect('https_foreign_version_same_missing',req(path,browser2,tag2),(404,{}))
+                expect('https_tag_mismatch',req(path,browser,tag2)[0],409)
+                expect('https_spoof',req(path,browser,tag,{'X-Tenant':'Cam'})[0],400)
+                expect('https_query_injection',req(path+'?tenant=Cam',browser,tag)[0],400)
+                expect('https_bearer_denied',req(path,extra={'Authorization':'Bearer '+ltok})[0],400)
+                expect('https_write_denied',req(path,browser,tag,method='POST')[0],405)
+            finally:server.shutdown();thread.join(timeout=5)
+    with admin() as c:expect('migration_idempotent',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['applied'],[])
+    expect('session_revoke',authority.revoke_digest(l),True);expect('revoked_session_denied',reader.read(l,'brand',2).status,401)
+    with db('recovery_operator') as c:expect('actual_recovery_quarantine',c.execute('SELECT snapshot_v1.quarantine_restored_database()').fetchone(),(True,))
+    expect('quarantine_denied',reader.read(cam,'brand',1).status,401)
+    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'postgres':16,'actual_https':True,'synthetic_identity':True}))
+
+if __name__=='__main__':main()

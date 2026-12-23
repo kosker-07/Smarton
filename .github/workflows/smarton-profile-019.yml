@@ -1,0 +1,30 @@
+name: SMARTon profile 019 actual PostgreSQL and HTTPS
+on:
+  push:
+    branches: ['roky/smarton-profile-takeover']
+permissions: {}
+jobs:
+  profile:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual isolated patched PostgreSQL and customer image
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t profile-pg16 deploy/smarton
+          docker build -q -f Dockerfile.customer -t profile-customer .
+          docker run -d --name profile-pg-test -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=profile_disposable_test_only -e POSTGRES_DB=postgres profile-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec profile-pg-test pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec profile-pg-test pg_isready -h 127.0.0.1 -U smarton_ci
+          docker run --rm --network host -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 -e PGHOST=127.0.0.1 -e PGPORT=55432 -e PGDATABASE=postgres -e PGUSER=smarton_ci -e PGPASSWORD=profile_disposable_test_only --tmpfs /tmp --entrypoint /usr/bin/python3 profile-customer -B tests/postgres/profile_019_harness.py
+      - name: Cleanup disposable database
+        if: always()
+        run: docker rm -f profile-pg-test || true

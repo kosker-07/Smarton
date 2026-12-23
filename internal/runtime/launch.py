@@ -11,6 +11,7 @@ import os
 import re
 
 from .customer import ConnectionFactories, CustomerRuntime, _SECURITY
+from .profile_repository import ProfileRepository
 from .public_oidc import GenerationOIDC,load_provider_files
 from internal.auth.browser_generation import BrowserGenerations
 from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
@@ -37,6 +38,7 @@ class RuntimeConfiguration:
     connections: object
     identity_enabled: bool=False
     vault_configuration: object=None
+    profile_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -60,6 +62,11 @@ def load_configuration(environ, parse_conninfo):
         if vault_config.customer_key_enabled and enabled!="1":raise ValueError("vault requires identity")
         roles=(*_ROLES,"oidc_challenge_runtime","browser_session_runtime") if enabled=="1" else _ROLES
         if vault_config.customer_key_enabled:roles=(*roles,"vault_writer")
+        profile=environ.get("SMARTON_PROFILE_ENABLE","0")
+        if profile not in ("0","1") or (profile=="1" and enabled!="1"):raise ValueError("profile configuration")
+        if profile=="1":roles=(*roles,"profile_reader")
+        elif _PREFIX+"PROFILE_READER" in environ:raise ValueError("unexpected profile connection")
+        if any(_PREFIX+role in environ for role in ("PROFILE_OWNER","PROFILE_WRITER","PROFILE_APPROVER")):raise ValueError("unexpected profile credential")
         configs = {}
         for role in roles:
             dsn = environ[_PREFIX + role.upper()]
@@ -83,7 +90,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config)
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -99,7 +106,7 @@ class UnconfiguredIdentityRuntime:
             path = _path(environ)
         except BadInput:
             return self._runtime(environ,start_response)
-        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/")):
+        if path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/","/v1/admin/provider-key/","/v1/profiles/")):
             start_response("503 Service Unavailable", [("Content-Type","application/json"),
                            ("Cache-Control","no-store"), ("X-Content-Type-Options","nosniff"),
                            ("Content-Length","2"), *_SECURITY])
@@ -135,8 +142,9 @@ def create_application():
             load_master_key(vc.encryption_key_version)
             vault_admin=VaultAdminRepository(factory("vault_writer"),VaultCipher(load_master_key,vc.encryption_key_version),
                 expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
+        profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
         runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin)
+                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository)
         return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
             cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 

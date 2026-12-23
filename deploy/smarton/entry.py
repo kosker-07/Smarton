@@ -72,6 +72,28 @@ def customer():
         if len(set(passwords.values()))!=len(passwords):raise ValueError("credential reuse")
     elif mode!="local_chatgpt" or authorized!="0":
         raise ValueError("delivery authorization unavailable")
+    profile_enabled=env.get("SMARTON_PROFILE_ENABLE","0")
+    private_profile=Path("/run/secrets/smarton-profile-reader-password")
+    if profile_enabled not in ("0","1") or (profile_enabled=="1" and env["SMARTON_OIDC_ENABLE"]!="1"):
+        raise ValueError("profile configuration")
+    if profile_enabled=="1":
+        fd=os.open(private_profile,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        try:
+            st=os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o440 or not 0<st.st_size<=1025:
+                raise ValueError("profile private mount unavailable")
+            with os.fdopen(fd,"rb",closefd=False) as handle:
+                raw=handle.read(1026)
+            if len(raw)!=st.st_size:raise ValueError("profile private mount changed")
+            value=raw.decode("ascii").removesuffix("\n")
+            if not 32<=len(value)<=1024 or any(ord(c)<33 or ord(c)>126 for c in value):raise ValueError("invalid profile secret")
+            passwords["profile_reader"]=value
+            if len(set(passwords.values()))!=len(passwords):raise ValueError("credential reuse")
+        finally:os.close(fd)
+    elif private_profile.exists() or private_profile.is_symlink():
+        raise ValueError("unexpected profile secret mount")
+    if any(Path("/run/secrets").glob("smarton-profile-writer*")) or any(Path("/run/secrets").glob("smarton-profile-approver*")):
+        raise ValueError("unexpected write credential")
     for role, password in passwords.items():
         env["SMARTON_DB_" + role.upper()] = make_conninfo(**conn(role, password))
     load_configuration(env, conninfo_to_dict)
