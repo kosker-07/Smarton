@@ -4,7 +4,8 @@ Trusted persistence/authority/transport implementations are required to enable
 anything. This module does not change the existing GPT operating/ads budget.
 """
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
+import time
 from hashlib import sha256
 import json
 import re
@@ -61,6 +62,24 @@ class Record:
     request_id: str | None
     state: str
     revision: int
+    output_error: bool = False
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class DispatchPermit:
+    record: Record
+    operation: str
+    expiry_ms: int
+    retention_seconds: int
+    replay_until_ms: int
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ObservationSummary:
+    request_id: str
+    state: str
+    output_error: bool
+    output_count: int
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -85,7 +104,7 @@ class Result:
     request_id: str | None = None
     state: str | None = None
     status_code: int | None = None
-    observation: Observation | None = None
+    observation: ObservationSummary | None = None
     cost_settled: bool = False
 
 
@@ -114,6 +133,8 @@ class MediaRepository(Protocol):
     def prepare(self, binding: Binding) -> Record | None: ...
     def load(self, scope: MediaScope) -> Record | None: ...
     def authorize_io(self, record: Record, operation: str) -> bool: ...
+    def dispatch_permit(self, record: Record, operation: str) -> DispatchPermit | None: ...
+    def presend(self, permit: DispatchPermit) -> bool: ...
     def record(self, record: Record, observation: Observation) -> Record: ...
     def record_reason(self, record: Record, reason: str) -> None: ...
     def settle_verified(self, record: Record) -> bool: ...
@@ -128,7 +149,7 @@ class WireTransport(Protocol):
     No real implementation is supplied in this packet.
     """
     def __call__(self, scope: MediaScope, method: str, url: str,
-                 headers: dict[str, str], body: bytes | None) -> WireReply: ...
+                 headers: dict[str, str], body: bytes | None, permit: DispatchPermit, presend) -> WireReply: ...
 
 
 def _json(value):
@@ -193,7 +214,7 @@ def _record_ok(record, scope):
     return (type(record) is Record and record.scope == scope
             and type(record.fingerprint) is str and HASH.fullmatch(record.fingerprint)
             and _uuid(record.idempotency_key) and type(record.state) is str
-            and record.state in VALID_LOCAL and type(record.revision) is int and record.revision >= 1
+            and record.state in VALID_LOCAL and type(record.output_error) is bool and (not record.output_error or record.state=='completed') and type(record.revision) is int and record.revision >= 1
             and ((record.request_id is None and record.state in ("prepared","unknown"))
                  or (_uuid(record.request_id) and record.state not in ("prepared","unknown"))))
 
@@ -209,7 +230,7 @@ def _parse(raw):
     return out
 
 
-def _observe(raw,scope,output_hosts,expected_id=None,submission=False):
+def _observe(raw,scope,output_hosts,expected_id=None,submission=False,retention_seconds=None,clock=time.time):
     o=_parse(raw); rid=o.get("request_id"); state=o.get("status")
     if not _uuid(rid) or type(state) is not str or state not in REMOTE or (expected_id is not None and expected_id!=rid):
         raise ValueError("receipt")
@@ -237,7 +258,9 @@ def _observe(raw,scope,output_hosts,expected_id=None,submission=False):
                 raise ValueError("output_host")
             if type(expiry) is not str or len(expiry)>40:raise ValueError("expiry")
             dt=datetime.fromisoformat(expiry.replace("Z","+00:00"))
-            if dt.tzinfo is None:raise ValueError("expiry")
+            if dt.tzinfo is None or type(retention_seconds) is not int or not 3600<=retention_seconds<=604800:raise ValueError("expiry")
+            now=clock()
+            if not now<dt.timestamp()<=now+retention_seconds:raise ValueError("expiry")
         except (ValueError, TypeError, OverflowError):
             # Independent cost reconciliation remains necessary even when an
             # otherwise identified completion contains an unusable locator.
@@ -252,8 +275,9 @@ class HiggsfieldAdapter:
     def __init__(self, *, repository: MediaRepository, send: WireTransport,
                  allowed_models: frozenset, output_hosts: frozenset,
                  webhook: str | None=None, retention_seconds: int | None=None,
-                 enabled: bool=False):
-        if (type(enabled) is not bool or not callable(send)
+                 enabled: bool=False,clock=time.time):
+        from .higgsfield_bounded_transport import BoundedMediaTransport
+        if (type(enabled) is not bool or type(send) is not BoundedMediaTransport or not callable(clock)
             or type(allowed_models) is not frozenset or not allowed_models<=frozenset({MODEL_IMAGE,MODEL_VIDEO})
             or type(output_hosts) is not frozenset or not all(type(h) is str and _https_url("https://"+h+"/") and urlsplit("https://"+h+"/").hostname==h for h in output_hosts)
             or (webhook is not None and (not _https_url(webhook) or urlsplit(webhook).query))
@@ -261,7 +285,7 @@ class HiggsfieldAdapter:
             raise ValueError("adapter_configuration")
         self._repo=repository; self._send=send; self._allowed=allowed_models
         self._hosts=output_hosts; self._webhook=webhook; self._retention=retention_seconds
-        self._enabled=enabled
+        self._enabled=enabled; self._clock=clock
 
     def _unknown(self,r,reason):
         try:self._repo.record_reason(r,reason)
@@ -277,7 +301,17 @@ class HiggsfieldAdapter:
         if n.state in TERMINAL:
             try:settled=self._repo.settle_verified(n) is True
             except Exception:pass
-        return Result("OBSERVED",n.request_id,n.state,observation=obs,cost_settled=settled)
+        bad=n.output_error or obs.output_error
+        summary=ObservationSummary(n.request_id,n.state,bad,0 if bad else len(obs.output_urls))
+        return Result("OBSERVED",n.request_id,n.state,observation=summary,cost_settled=settled)
+
+    def _wire(self,r,op,method,url,headers,body):
+        permit=self._repo.dispatch_permit(r,op)
+        if type(permit) is not DispatchPermit or permit.record!=r or permit.operation!=op or type(permit.expiry_ms) is not int or permit.expiry_ms<=self._clock()*1000:
+            raise ValueError("dispatch_permit")
+        reply=self._send(r.scope,method,url,headers,body,permit,self._repo.presend)
+        if self._clock()*1000>=permit.expiry_ms:raise TimeoutError("claim_expired")
+        return reply,permit
 
     def submit(self,scope,brief):
         if not self._enabled:return Result("NOT_SENT")
@@ -299,7 +333,7 @@ class HiggsfieldAdapter:
         headers={"Content-Type":"application/json","Idempotency-Key":r.idempotency_key}
         if b.retention is not None:headers["Hf-Expires-After"]=str(b.retention)
         try:
-            reply=self._send(scope,"POST",url,headers,b.body)
+            reply,permit=self._wire(r,"submit","POST",url,headers,b.body)
             if type(reply) is not WireReply:return self._unknown(r,"invalid_transport")
             if reply.status==422:
                 self._repo.record_reason(r,"provider_422")
@@ -324,9 +358,9 @@ class HiggsfieldAdapter:
             if self._repo.authorize_io(r,"poll") is not True:return Result("NOT_SENT")
         except Exception:return Result("NOT_SENT")
         try:
-            reply=self._send(scope,"GET",f"{HOST}/requests/{r.request_id}/status",{},None)
+            reply,permit=self._wire(r,"poll","GET",f"{HOST}/requests/{r.request_id}/status",{},None)
             if type(reply) is not WireReply or reply.status!=200:return self._unknown(r,"poll_unconfirmed")
-            obs=_observe(reply.body,scope,self._hosts,expected_id=r.request_id)
+            obs=_observe(reply.body,scope,self._hosts,expected_id=r.request_id,retention_seconds=permit.retention_seconds,clock=self._clock)
             if r.state=="in_progress" and obs.state=="queued":return self._unknown(r,"status_regression")
             return self._persist(r,obs)
         except Exception:return self._unknown(r,"poll_unconfirmed")
@@ -340,7 +374,7 @@ class HiggsfieldAdapter:
                 or self._repo.authorize_io(r,"cancel") is not True):return Result("NOT_SENT")
         except Exception:return Result("NOT_SENT")
         try:
-            reply=self._send(scope,"POST",f"{HOST}/requests/{r.request_id}/cancel",{},None)
+            reply,permit=self._wire(r,"cancel","POST",f"{HOST}/requests/{r.request_id}/cancel",{},None)
             # 202 empty body is provider acknowledgment, not proof of refund.
             # 400 can be a race with start. Reconcile by current exact status.
             if type(reply) is not WireReply or not ((reply.status==202 and reply.body==b"") or reply.status==400):

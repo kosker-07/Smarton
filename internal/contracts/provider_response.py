@@ -6,10 +6,8 @@ No provider network access, credentials, or response body logging here.
 """
 import re
 
-def json_body_length(response,max_bytes):
-    """Return declared Content-Length or None for a valid alternative framing."""
-    if type(max_bytes) is not int or not 1<=max_bytes<=16*1024*1024:
-        raise ValueError("provider framing")
+def validated_headers(response):
+    """Validate parser defects and bounded, syntactically safe raw headers."""
     try:
         if getattr(response.headers,"defects",None)!=[]:raise ValueError()
         headers=response.getheaders()
@@ -19,6 +17,16 @@ def json_body_length(response,max_bytes):
             if type(k) is not str or type(v) is not str or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+",k) or any((ord(c)<32 and c!="\t") or ord(c)==127 for c in v):
                 raise ValueError()
             grouped.setdefault(k.lower(),[]).append(v.strip(" \t"))
+        return grouped
+    except Exception:
+        raise ValueError("provider framing") from None
+
+def json_body_length(response,max_bytes):
+    """Return declared Content-Length or None for a valid alternative framing."""
+    if type(max_bytes) is not int or not 1<=max_bytes<=16*1024*1024:
+        raise ValueError("provider framing")
+    try:
+        grouped=validated_headers(response)
         content=grouped.get("content-type",[])
         encoding=grouped.get("content-encoding",[])
         length=grouped.get("content-length",[])
