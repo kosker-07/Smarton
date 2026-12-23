@@ -1,4 +1,8 @@
 # SMARTon AI Growth Engine — V1.6
+
+## CR — customer marketing account access handoff, 23 December 2026
+Customer support replied to the existing authorized access request on 23 December at 10:31 TRT and supplied login credentials for the previously dedicated marketing account. Credentials are private and must not enter this repository, source, test logs, CI, or customer-visible reports. Receipt of credentials is NOT evidence that sign-in, analytics API, or a customer data grant works. Verify the intended customer identity using an authorized secure flow and least-privilege read-only scope; if identity or scope cannot be established, stop that connection. Existing customer-declared GA4/Firebase Viewer, Play read-only, Apple Ads read-only and App Store Marketing assignments remain unverified until actual access succeeds. Meta Business Suite remains unconnected unless separately verified. Restricted MVP allows read-only GA4 aggregate data and actual GPT strategy draft only with authorized customer API key at delivery, editable combined USD100 monthly ceiling; no advertising spend, publish, write actions or SIWC development workaround. Do not use a customer account for unrelated activities.
+
 ## Investor demo
 Static HTML/CSS/JS, no API keys, database or paid services. Interactive simulated agent operations, campaign planning, advertising, finance, investment scenarios and roadmap. All simulated results must be labeled. No real campaign execution.
 ## Production scope (conditional on funding and access)
