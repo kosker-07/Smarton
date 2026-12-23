@@ -42,6 +42,22 @@ export function projectGA4Observation(value,now=Math.floor(Date.now()/1000)){
   // reporting day. Never infer a viewer-local day from the observation time.
   return Object.freeze({source:value.source,metric:value.metric,day:value.day,asOf:value.asOf,sessions:value.sessions});
 }
+export const GA4_REPORT_KINDS=Object.freeze(["overview","channels","daily"]);
+export const GA4_CHANNELS=Object.freeze(["Direct","Organic Search","Paid Search","Organic Social","Paid Social","Referral","Email","Display","Organic Video","Paid Video","Affiliates","Audio","SMS","Mobile Push Notifications","Organic Shopping","Paid Shopping","Cross-network","Paid Other","Unassigned"]);
+export const GA4_REPORT_METRICS=Object.freeze(["sessions","engagedSessions","activeUsers","keyEventsMicros"]);
+export function projectGA4Report(kind,value,now=Math.floor(Date.now()/1000)){
+ if(!GA4_REPORT_KINDS.includes(kind)||!exact(value,["schemaVersion","report","current","previous","quality","asOf","currentStart","currentEnd","previousStart","previousEnd","receiptSha"])||value.schemaVersion!==1||value.report!==kind||value.quality!=="observed_not_final"||typeof value.receiptSha!=="string"||!VIEW_TAG.test(value.receiptSha)||!Number.isSafeInteger(value.asOf)||value.asOf<1||value.asOf>253402300799||!Number.isSafeInteger(now)||value.asOf>now||value.asOf<now-172800)return null;
+ function day(s){if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s))return NaN;const d=new Date(s+"T00:00:00.000Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s?d.getTime():NaN;}
+ const ds=Object.fromEntries(["currentStart","currentEnd","previousStart","previousEnd"].map(k=>[k,day(value[k])]));const D=86400000;
+ if(ds.currentEnd-ds.currentStart!==6*D||ds.previousEnd-ds.previousStart!==6*D||ds.currentStart-ds.previousEnd!==D)return null;
+ const projected={};for(const period of ["current","previous"]){const rows=value[period],seen=new Set();
+  if(!Array.isArray(rows)||rows.length<1||rows.length>32||(kind==="overview"&&rows.length!==1)||(kind==="daily"&&rows.length!==7))return null;
+  const copy=[];for(const row of rows){if(!exact(row,["group",...GA4_REPORT_METRICS])||typeof row.group!=="string"||seen.has(row.group)||!GA4_REPORT_METRICS.every(k=>Number.isSafeInteger(row[k])&&row[k]>=0&&!Object.is(row[k],-0))||row.engagedSessions>row.sessions||(row.sessions>0&&row.sessions<20)||(row.activeUsers>0&&row.activeUsers<20)||(row.sessions===0&&GA4_REPORT_METRICS.some(k=>row[k]!==0)))return null;
+   if(kind==="overview"&&row.group!=="all"||kind==="channels"&&!GA4_CHANNELS.includes(row.group)||kind==="daily"&&!(day(row.group)>=ds[period+"Start"]&&day(row.group)<=ds[period+"End"]))return null;
+   seen.add(row.group);copy.push(Object.freeze({...row}));}
+  projected[period]=Object.freeze(copy);}
+ return Object.freeze({...value,...projected});
+}
 export const GM_EVIDENCE_KEYS=Object.freeze(["versioned_brand_facts","approved_goals_caps","A01_competitor_profile","A02_market_matrix","A13_attribution_evidence","A14_performance_report"]);
 export function projectGMReadiness(value){
  if(!exact(value,["kind","inputs","allEvidenceReady","generationAuthorized"])||value.kind!=="GM_EVIDENCE_READINESS"||
@@ -338,6 +354,14 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
       return request("/v1/observations/a13/latest",{expectedBinding,requireNoStore:true,project:(value,status)=>{
         const analysis=status===200?projectA13Analysis(value):null;
         return analysis?{state:"AVAILABLE",analysis}:null;
+      }});
+    },
+    ga4Report:(kind,expectedBinding)=>{
+      if(!GA4_REPORT_KINDS.includes(kind))return Promise.resolve(result("INVALID_REQUEST"));
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/observations/ga4/reports/"+kind,{expectedBinding,requireNoStore:true,project:(value,status)=>{
+        const report=status===200?projectGA4Report(kind,value):null;
+        return report?{state:"AVAILABLE",report}:null;
       }});
     },
     ga4Latest:(expectedBinding)=>{
