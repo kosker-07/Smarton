@@ -11,8 +11,14 @@ if [[ "$private" == yes ]]; then
   export SMARTON_078_CI_DISPOSABLE=yes
   [[ ! -e "$RUNNER_TEMP/oidc078-host-driver" && ! -L "$RUNNER_TEMP/oidc078-host-driver" ]]
 fi
+# Read-only, exact-port preflight before preparing/binding a mutable fixture.
+# Recheck at relay time because this snapshot has no reservation semantics.
+python3 -I tests/deploy/owner_local_079_ports.py
 compose() { docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release "$@"; }
-[ -z "$(compose ps -q customer)" ] && [ -z "$(compose ps -q proxy)" ]
+customer_state="$(compose ps -a -q customer)"
+proxy_state="$(compose ps -a -q proxy)"
+[ -z "$customer_state" ]
+[ -z "$proxy_state" ]
 python tests/deploy/oidc_076_prepare.py
 if [[ "$private" == yes ]]; then
   docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
@@ -63,12 +69,9 @@ compose076 up -d --no-deps --no-build proxy
 # and absence of Docker port publication before binding only 127.0.0.1:443.
 echo '076 phase: check host loopback port availability'
 port_inventory() { if [[ "$private" == yes ]]; then ss -H -ltn '( sport = :443 or sport = :8444 )'; else ss -H -ltn 'sport = :443'; fi; }
-listeners="$(port_inventory)" || { echo '076 HOLD: host listener inventory failed'; exit 1; }
-if [ -n "$listeners" ]; then
-  printf '%s\n' "$listeners" | python -c 'import sys; rows=[x.split() for x in sys.stdin if x.strip()]; print("076 HOLD: host 443 occupied; row count="+str(len(rows))+"; loopback-only row count="+str(sum(r[3] in ("127.0.0.1:443","[::1]:443") for r in rows)))'
-  exit 1
-fi
-echo '076 passed: host 443 free before relay'
+# The old message hardcoded 443 even in private mode which also checks 8444.
+# Report each fixed port separately; keep any occupied port a hard failure.
+python3 -I tests/deploy/owner_local_079_ports.py
 echo '076 phase: validate exact proxy and internal edge identity'
 proxy="$(compose076 ps -q proxy)"
 edge="$(docker network inspect smarton-owner-local-075_edge | python -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075"; print(d["Id"])')"
@@ -121,7 +124,7 @@ relay_rc=0
 wait "$relay_pid" || relay_rc=$?
 relay_pid=
 test "$relay_rc" = 124
-test -z "$(port_inventory)"
+python3 -I tests/deploy/owner_local_079_ports.py
 if [[ "$private" == yes ]]; then
   grep -Fx 'fixed private TLS relays 127.0.0.1:443 and :8444 active (no public listener)' "$relay_log"
 else

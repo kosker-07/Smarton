@@ -6,6 +6,14 @@ permissions: {}
 jobs:
   oidc-lifecycle:
     if: github.repository == 'kosker-07/Smarton'
+    # Each GitHub-hosted matrix job receives an independent disposable VM and DB.
+    # An occupied host port must not mask database-only readback evidence, nor
+    # let the end-to-end lifecycle claim a pass. Both jobs are required.
+    name: owner-local-079 / ${{ matrix.scope }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [db-readback, fixed-lifecycle]
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -25,6 +33,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Exact port-gate offline regression
+        run: python3 -I tests/deploy/test_owner_local_079_ports.py
+      - name: Read-only required fixed port inventory before fixture
+        if: matrix.scope == 'fixed-lifecycle'
+        env:
+          SMARTON_076_CI_DISPOSABLE: "yes"
+          SMARTON_078_CI_DISPOSABLE: "yes"
+        run: python3 -I tests/deploy/owner_local_079_ports.py
       - name: Confirm exact official proxy index and existing package pins
         run: |
           set -euo pipefail
@@ -80,7 +96,32 @@ jobs:
           chmod 600 "$RUNNER_TEMP/owner079-inspect.json"
           python3 -I tests/deploy/owner_local_079_verify.py "$RUNNER_TEMP/owner079-inspect.json" "$SMARTON_LOCAL_075_ROOT" "$(pwd -P)" "$full" "$image" "$network"
           rm -f "$RUNNER_TEMP/owner079-inspect.json"
+      - name: Actual separate local approval, apply and DB-only readback
+        if: matrix.scope == 'db-readback'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          unset SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED
+          export SMARTON_076_CI_DISPOSABLE=yes SMARTON_078_CI_DISPOSABLE=yes
+          compose() { docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release "$@"; }
+          customer_state="$(compose ps -a -q customer)"
+          proxy_state="$(compose ps -a -q proxy)"
+          test -z "$customer_state"
+          test -z "$proxy_state"
+          python tests/deploy/oidc_076_prepare.py
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
+            -v "$SMARTON_LOCAL_075_ROOT/customer/secrets/smarton-oidc-policy.json:/run/oidc078-policy.json:ro" \
+            -v "$PWD/tests/deploy/oidc_078_policy.py:/app/oidc_078_policy.py:ro" \
+            --entrypoint /usr/bin/python3 smarton-owner-local-075-customer /app/oidc_078_policy.py
+          bash tests/deploy/oidc_077_onboard.sh
+          compose run --rm --no-deps operator verify
+          customer_state="$(compose ps -a -q customer)"
+          proxy_state="$(compose ps -a -q proxy)"
+          test -z "$customer_state"
+          test -z "$proxy_state"
+          echo '079 DB-only scoped approval/apply/readback verified; no browser, owner login, or relay verdict'
       - name: Actual separate local approval and apply with private OIDC lifecycle
+        if: matrix.scope == 'fixed-lifecycle'
         timeout-minutes: 10
         run: |
           set -euo pipefail
