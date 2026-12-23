@@ -8,7 +8,7 @@ from internal.skills.role_envelope import ArtifactInput,RoleJob
 from internal.skills.loader import ReviewedSkillLoader,checked_json
 from internal.skills.model_output import OutputPolicy,Usage
 from internal.skills.gm_strategy_output import normalize_gm_reply
-from internal.runtime.worker_authority import _reviewed
+from internal.runtime.gm_review_skill_loader import _reviewed
 _SHA=re.compile(r'[a-f0-9]{64}',re.ASCII);_ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}',re.ASCII)
 _KIND={'versioned_brand_facts':('VERSIONED_FACTS',None),'approved_goals_caps':('OWNER_POLICY',None),
        'A01_competitor_profile':('AGENT_ARTIFACT','A01'),'A02_market_matrix':('AGENT_ARTIFACT','A02'),
