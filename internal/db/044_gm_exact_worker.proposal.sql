@@ -319,7 +319,7 @@ CREATE FUNCTION snapshot_v1.customer_vault_gm_ready(t text,sub text,jk text,work
  $fn$;
 REVOKE ALL ON FUNCTION snapshot_v1.customer_vault_gm_ready(text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snapshot_v1.customer_vault_gm_ready(text,text,text,text,text,text) TO role_attempt_runtime;
-CREATE FUNCTION snapshot_v1.claim_preapproved_a14(t text,sub text,jk text,worker text,scope_id text,ref_value text,config_hash text)
+CREATE FUNCTION snapshot_v1.claim_preapproved_gm(t text,sub text,jk text,worker text,scope_id text,ref_value text,config_hash text)
  RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  DECLARE j snapshot_v1.queue_job%ROWTYPE; g snapshot_v1.role_attempt_grant%ROWTYPE; p snapshot_v1.production_provider_approval%ROWTYPE;
  m snapshot_v1.membership%ROWTYPE; q snapshot_v1.queue_grant%ROWTYPE;
