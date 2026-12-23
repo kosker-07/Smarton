@@ -21,12 +21,12 @@ the approval, policy and external-binding digests, tenant/subject,
 expiration and outcome. Approval record and audit remain private.
 
 Use only the canonical forward migration following accepted 017, on the
-independently validated actual release. 018 is included only in this candidate canonical stack; hosted CI and independent acceptance are pending. Use the operator-only Compose profile on the existing validated stack. Set SMARTON_ONBOARDING_DIR to the absolute protected folder specific to the one selected step, then run docker compose --profile operator run --rm onboard approve (or apply/revoke). The trusted operator container invokes deploy/smarton/onboard_customer.py with three
+independently validated actual release. 018 is included only in this candidate canonical stack; hosted CI and independent acceptance are pending. Use the operator-only Compose profile on the existing validated stack. Set SMARTON_ONBOARDING_DIR to the absolute external root-owned 0550 folder, group 65534, containing exactly the three 0440 files root:65534, no symlink in path. Set SMARTON_ONBOARDING_ACTION=approve (or apply/revoke) explicitly for the one role. Run the owner deployment preflight preserving these env names using sudo and only if it passes use docker compose --profile operator run --rm onboard approve (or same explicit action). No host-path directory is created on missing folder. The trusted operator container invokes deploy/smarton/onboard_customer.py with three
 root-owned read-only files mounted at /run/onboarding:
 smarton-oidc-policy.json (the exact production policy),
 owner-approved-binding.json (private exact authorization),
 smarton-onboarding-dsn (separately scoped role for the selected step).
-DSN must have exact DB smarton, intended login role, verified-full TLS,
+DSN must have exact private smarton-db:5432, DB smarton, intended login role, bounded connect_timeout 2–5 seconds, verified-full TLS,
 mounted CA, no implicit environment overrides. Alternate revoke step uses
 revoker role and same exact request/policy. Do not pass any credential
 through argv or environment, do not store private records in the repo.

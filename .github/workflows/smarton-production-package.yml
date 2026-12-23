@@ -85,6 +85,24 @@ jobs:
           assert int(ports[0]["target"])==8443 and int(ports[0]["published"])==443
           assert not c["services"]["smarton-db"].get("ports")
           PY
+      - name: Verify GA4 and worker secret composition without starting provider
+        run: |
+          set -euo pipefail
+          export SMARTON_GA4_ENABLE=1 SMARTON_GA4_READONLY_AUTHORIZED=1
+          export SMARTON_DELIVERY_AUTHORIZED=1 SMARTON_VAULT_KEY_VERSION=ci-only
+          export SMARTON_WORKER_ENABLE=authorized SMARTON_WORKER_TENANT=fixture SMARTON_WORKER_SUBJECT=fixture SMARTON_WORKER_ACTOR=fixture
+          export SMARTON_WORKER_EVIDENCE_ONE=one SMARTON_WORKER_EVIDENCE_TWO=two SMARTON_WORKER_EVIDENCE_THREE=three
+          docker compose -f compose.yaml -f compose.delivery.yaml -f compose.delivery-worker.yaml -f compose.ga4-readonly.yaml --profile delivery-worker config --format json > /tmp/smarton-approved-overlays-ci.json
+          python - <<'PY2'
+          import json
+          c=json.load(open("/tmp/smarton-approved-overlays-ci.json"))
+          web={s["source"] for s in c["services"]["customer"]["secrets"]}
+          worker={s["source"] for s in c["services"]["worker"]["secrets"]}
+          assert {"smarton-ga4-binding.json","smarton-ga4-observation-dsn","smarton-ga4-service-account.json"} <= web
+          assert not {"smarton-ga4-binding.json","smarton-ga4-observation-dsn","smarton-ga4-service-account.json"} & worker
+          assert "smarton-ga4-strategy-reader-dsn" in worker and "smarton-ga4-strategy-reader-dsn" not in web
+          assert not c["services"]["worker"].get("ports")
+          PY2
       - name: Build actual images and start private PostgreSQL
         run: |
           docker compose -f compose.yaml build migrate customer

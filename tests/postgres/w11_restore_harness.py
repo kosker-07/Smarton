@@ -281,7 +281,13 @@ def main():
       (("015_ga4_observation","015_ga4_observation_up.sql",
         "c9757ac79a2df36dd349facd783b858a16ffddb37281909fe42ee104962ba215"),("ga4_live_observation","ga4_live_ok")),
       (("016_browser_session_generation","016_browser_session_generation_up.sql",
-        "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),("browser_session_binding",)))
+        "8abe3877031fc493cde9811c112b641eebd90dc6b60bfaf99daa8012828d8eee"),("browser_session_binding",)),
+      # Exact #56 c37516ec run 51207878342 job 158166859563 observed
+      # only these two extra 017 owner-default -> NULL relation ACLs.
+      # 018 adds no additional representation allowance.
+      (("017_customer_api_vault","017_customer_api_vault_up.sql",
+        "6b5566bc3b06b6f4744d10c67c072c3b01931c17c58211a31d01f45de799c436"),
+       ("customer_api_vault","tenant_model_allocation")))
     extra_tables=set()
     for pin,tables in known_extensions:
         if pin in _PLAN:extra_tables.update(tables)

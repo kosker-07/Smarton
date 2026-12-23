@@ -56,6 +56,8 @@ services:
       context: ../..
       dockerfile: deploy/smarton/Dockerfile.migrate
     entrypoint: ["/usr/bin/python3", "/deployment/onboard_customer.py"]
+    environment:
+      SMARTON_ONBOARDING_ACTION: "${SMARTON_ONBOARDING_ACTION:-}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -65,7 +67,12 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./onboard_customer.py:/deployment/onboard_customer.py:ro
-      - "${SMARTON_ONBOARDING_DIR:-/nonexistent-smarton-operator-hold}:/run/onboarding:ro"
+      - type: bind
+        source: "${SMARTON_ONBOARDING_DIR:-/nonexistent-smarton-operator-hold}"
+        target: /run/onboarding
+        read_only: true
+        bind:
+          create_host_path: false
     secrets: [smarton-db-ca.pem]
     restart: "no"
   customer:
@@ -77,6 +84,7 @@ services:
       PYTHONPATH: /app
       SMARTON_RUNTIME_PROFILE: production
       SMARTON_PROVIDER_MODE: local_chatgpt
+      SMARTON_GA4_ENABLE: "0"
       SMARTON_DELIVERY_AUTHORIZED: "0"
       SMARTON_OIDC_ENABLE: "${SMARTON_OIDC_ENABLE:?explicit 1 for real OIDC or 0 for closed validation}"
     read_only: true

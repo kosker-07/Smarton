@@ -145,7 +145,7 @@ No delivery profile is started by the local installer. In production only,
 owner separately enables the actual customer-vault mode after acceptance:
 SMARTON_PROVIDER_MODE=customer_api_key, SMARTON_DELIVERY_AUTHORIZED=1,
 SMARTON_VAULT_KEY_VERSION (exact approved key version), actual OIDC enabled.
-Use compose.yaml plus compose.delivery.yaml, never the local override.
+Use compose.yaml plus compose.delivery.yaml, never the local override. Only a separately approved actual worker uses the additional compose.delivery-worker.yaml overlay.
 The web receives only its separate vault-writer password (same role password
 as bootstrap, different from all other roles) and root-owned read-only
 32-byte vault-master-<version> file (0440, group 65534). The same exact
@@ -162,7 +162,24 @@ is a maximum, not authorization or proof of usage. Empty model allocation,
 missing confirmed infrastructure charge/receipt, or unknown usage blocks
 dispatch. No fallback to development ChatGPT, no automatic paid call,
 ad spend or publishing. Worker does not start merely because web is live.
-Prepare delivery/worker directory root-owned 0550; exact DSN, plan and
-evidence files root-owned 0440 and group-readable by 65534. No API secret
+Prepare delivery/worker directory root-owned 0550 group 65534; exact DSN, plan and
+evidence files root-owned 0440 and group-readable by 65534. Set the three distinct SMARTON_WORKER_EVIDENCE_ONE/TWO/THREE IDs to the exact approved plan IDs; only individually named secrets are mounted, never the entire directory. No API secret
 or plaintext key in that directory. Customer and worker mount the master
 only from the same external versioned file; no local profile mounts it.
+
+## Explicit GA4 read-only consent overlay
+The base and local installer set SMARTON_GA4_ENABLE=0 and mount no GA4 keys.
+Separately authorize the exact read-only GA4 account and property, enable
+SMARTON_GA4_ENABLE=1 and SMARTON_GA4_READONLY_AUTHORIZED=1, and provide
+ga4/ as an external root-owned 0550 directory group 65534 with precisely
+smarton-ga4-binding.json, smarton-ga4-observation-dsn,
+smarton-ga4-service-account.json (root-owned 0440 group 65534).
+The observation writer DSN must use the same private database and exact
+restricted role with distinct password and TLS verify-full. No provider
+credential or GA4 service account may appear in the worker; it receives
+only smarton-ga4-strategy-reader-dsn to read the committed scoped receipt.
+Run the preflight with the explicit GA4 authorization variables preserved,
+then use the separate compose.ga4-readonly.yaml overlay after the base or
+approved local override. This optional profile reads only approved GA4
+aggregate metrics, no write, ads publication or spend. An unconfigured
+or unapproved account remains unavailable; no fixture fallback.

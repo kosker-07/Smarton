@@ -4,6 +4,23 @@ import re
 from pathlib import Path
 from roles import OWNER, CANONICAL, RUNTIME
 import json
+import stat
+
+GA4 = ("smarton-ga4-binding.json","smarton-ga4-observation-dsn","smarton-ga4-service-account.json")
+OPERATOR = ("smarton-oidc-policy.json","owner-approved-binding.json","smarton-onboarding-dsn")
+
+def exact_protected_folder(folder,names):
+    if not folder.is_absolute() or folder.resolve(strict=True)!=folder or folder.is_symlink():
+        raise ValueError("absolute unsymlinked protected directory required")
+    st=folder.stat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o550 or set(x.name for x in folder.iterdir())!=set(names):
+        raise ValueError("protected directory or file inventory")
+    for name in names:
+        f=folder/name
+        st=f.lstat()
+        limit=(131072 if name=="smarton-oidc-policy.json" else 65536 if name=="smarton-provider-authorization" else 4096 if name.endswith("-dsn") or name=="owner-approved-binding.json" else 16384)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o440 or not 0<st.st_size<=limit:
+            raise ValueError("protected file permissions")
 
 IDENTITY = ("smarton-oidc-policy.json","smarton-oidc-client-secret","smarton-oidc-cookie-key","smarton-session-view-key")
 
@@ -61,6 +78,30 @@ def validate(environ):
             raise ValueError("bad delivery private mounts")
     elif mode!="local_chatgpt" or delivery!="0" or environ.get("SMARTON_VAULT_KEY_VERSION") is not None:
         raise ValueError("delivery is disabled")
+    ga4=environ.get("SMARTON_GA4_ENABLE","0")
+    flag=environ.get("SMARTON_GA4_READONLY_AUTHORIZED","0")
+    if ga4=="1":
+        if flag!="1" or enable!="1":raise ValueError("GA4 read-only approval absent")
+        exact_protected_folder(p/"ga4",GA4)
+    elif ga4!="0" or flag!="0":
+        raise ValueError("GA4 must remain disabled")
+    action=environ.get("SMARTON_ONBOARDING_ACTION","")
+    operator=environ.get("SMARTON_ONBOARDING_DIR","")
+    if action or operator:
+        if action not in ("approve","apply","revoke") or not operator:raise ValueError("explicit onboarding mode required")
+        folder=Path(operator)
+        if folder==checkout or checkout in folder.parents:raise ValueError("operator files within checkout")
+        exact_protected_folder(folder,OPERATOR)
+    if environ.get("SMARTON_WORKER_ENABLE")=="authorized":
+        if mode!="customer_api_key" or delivery!="1":raise ValueError("worker delivery not approved")
+        ids=[environ.get("SMARTON_WORKER_EVIDENCE_"+n,"") for n in ("ONE","TWO","THREE")]
+        if len(set(ids))!=3 or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",v) for v in ids):raise ValueError("worker evidence IDs")
+        names=("smarton-queue-runtime-dsn","smarton-queue-reviewer-dsn","smarton-role-attempt-dsn",
+               "smarton-production-usage-reviewer-dsn","smarton-artifact-writer-dsn","smarton-ga4-strategy-reader-dsn",
+               "smarton-provider-authorization",*("smarton-evidence-"+v for v in ids))
+        exact_protected_folder(p/"delivery"/"worker",names)
+        plan=json.loads((p/"delivery"/"worker"/"smarton-provider-authorization").read_bytes())
+        if {v["id"] for v in plan["inputs"]}!=set(ids):raise ValueError("worker evidence mismatch")
     return True
 
 if __name__ == "__main__":

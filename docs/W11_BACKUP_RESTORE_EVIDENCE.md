@@ -160,3 +160,18 @@ ACL checks, original negative grants and rollback stay unchanged;
 each new object also must reject a deliberately injected unauthorized
 SELECT grant without changing catalog and roll it back. This is isolated
 fixture restoration only, not a production permission repair.
+
+### Canonical 018 initial exact #56 diagnostic
+Actual c37516ecefe772537d925a082d8f91793cfc3d87 run 51207878342/job
+158166859563 rejected relation ACL serialization difference. Full catalog
+diagnostic showed exactly 14 owner-only explicit -> NULL representations:
+the prior 12 plus 017 customer_api_vault and tenant_model_allocation only.
+Source fingerprint bb21a9787d81ab49a9e84e4895241ed291832571faf949acac478d5175645df7;
+target f6dfc1d6ad70e4c9b4e4f161200e9d473afc077b3a84a10afa67b643067e57a5;
+copied ledger identical, every non-ACL field identical; every category
+except relation had zero differences, effective ACL differences zero.
+Only those two exact 017 relations were added to the existing pin-gated
+owner-default normalization, unchanged exact-table-set and full catalog
+fingerprint checks. No 018 allowance. Negative extra-grant rollback runs
+against both added relations. Actual fresh rerun required; no production
+restore, customer data, or spend was performed.

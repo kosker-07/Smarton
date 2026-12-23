@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import stat
 
 from roles import CANONICAL, OWNER, RUNTIME
 
@@ -49,6 +50,19 @@ def customer():
             any(k.startswith("SMARTON_VAULT") for k in env) or
             any(Path("/run/secrets").glob("smarton-vault-*"))):
         raise ValueError("local mode cannot activate delivery credentials")
+    ga4=env.get("SMARTON_GA4_ENABLE","0")
+    if ga4 not in ("0","1") or (ga4=="1" and env.get("SMARTON_GA4_READONLY_AUTHORIZED")!="1"):
+        raise ValueError("GA4 read-only authorization unavailable")
+    if ga4=="1":
+        for name in ("smarton-ga4-binding.json","smarton-ga4-observation-dsn","smarton-ga4-service-account.json"):
+            fd=os.open(Path("/run/secrets")/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                st=os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o440 or not 0<st.st_size<=16384:
+                    raise ValueError("GA4 private mount unavailable")
+            finally:os.close(fd)
+    if ga4=="0" and any(Path("/run/secrets").glob("smarton-ga4-*")):
+        raise ValueError("unexpected GA4 secret mount")
     env.update(SMARTON_ORIGIN=ORIGINS[profile], SMARTON_DATABASE=DB)
     mode=env.get("SMARTON_PROVIDER_MODE","local_chatgpt")
     authorized=env.get("SMARTON_DELIVERY_AUTHORIZED","0")

@@ -27,7 +27,10 @@ def main():
     capture=Capture();_runtime_roles(capture,_PLAN[-1][0])
     pg.ROLES.update({r:"synthetic_"+r for r in (*capture.names,*ROLES) if r not in pg.ROLES})
     pg.ensure_roles_and_database()
-    def db(role):return pg.connect(role,pg.ROLES[role])
+    def db(role):return pg.connect(role,pg.ROLES[role],db=pg.DB)
+    # pg.connect default DB was bound at import; explicit target avoids inherited historical fixture DB.
+    with db("snapshot_owner") as conn:
+        if conn.execute("SELECT current_database()").fetchone()!=(pg.DB,):raise AssertionError("fixture_database_identity")
     checks=[]
     def expect(name,a,b):
         if a!=b:raise AssertionError(name)

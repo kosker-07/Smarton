@@ -11,39 +11,6 @@ services:
       - smarton-vault-writer-password
       - source: smarton-vault-master
         target: "smarton-vault-master-${SMARTON_VAULT_KEY_VERSION:?}"
-  worker:
-    profiles: [delivery-worker]
-    build:
-      context: ../..
-      dockerfile: Dockerfile.worker
-    environment:
-      SMARTON_PROVIDER_MODE: customer_api_key
-      SMARTON_DELIVERY_AUTHORIZED: "${SMARTON_DELIVERY_AUTHORIZED:?}"
-      SMARTON_VAULT_KEY_VERSION: "${SMARTON_VAULT_KEY_VERSION:?}"
-      SMARTON_WORKER_ENABLE: "${SMARTON_WORKER_ENABLE:?explicit authorized required}"
-      SMARTON_WORKER_TENANT: "${SMARTON_WORKER_TENANT:?exact approved tenant}"
-      SMARTON_WORKER_SUBJECT: "${SMARTON_WORKER_SUBJECT:?exact approved subject}"
-      SMARTON_WORKER_ACTOR: "${SMARTON_WORKER_ACTOR:?exact approved actor}"
-    read_only: true
-    tmpfs: ["/tmp:mode=1777"]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    volumes:
-      - "${SMARTON_SECRET_DIR:?}/delivery/worker:/run/secrets:ro"
-      - private-drafts:/var/lib/smarton/private-drafts
-    secrets:
-      - smarton-db-ca.pem
-      - source: smarton-vault-master
-        target: "smarton-vault-master-${SMARTON_VAULT_KEY_VERSION:?}"
-    networks: [edge, database]
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      customer:
-        condition: service_healthy
-    restart: "no"
-volumes:
-  private-drafts:
 secrets:
   smarton-vault-writer-password:
     file: "${SMARTON_SECRET_DIR:?}/delivery/vault-writer-password"

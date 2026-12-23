@@ -11,18 +11,39 @@ ROLE = {"approve":"tenant_onboarding_issuer","apply":"tenant_onboarding_runtime"
         "revoke":"tenant_onboarding_revoker"}
 ROOT = Path("/run/onboarding")
 CA = "/run/secrets/smarton-db-ca.pem"
+FILES = ("smarton-oidc-policy.json","owner-approved-binding.json","smarton-onboarding-dsn")
 
-def protected_read(path, limit):
-    # Open without following replacement symlinks and verify actual opened inode.
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+def protected_directory(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        st=os.fstat(fd)
+        if st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o550:
+            raise ValueError("operator directory permissions")
+        if set(os.listdir(fd))!=set(FILES):
+            raise ValueError("unexpected operator files")
+        for name in FILES:
+            check=os.stat(name,dir_fd=fd,follow_symlinks=False)
+            if not stat.S_ISREG(check.st_mode) or check.st_uid!=0 or check.st_gid!=65534 or stat.S_IMODE(check.st_mode)!=0o440:
+                raise ValueError("operator file permissions")
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+def protected_read(dirfd, name, limit):
+    if name not in FILES:raise ValueError("unknown operator reference")
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd)
     with os.fdopen(fd,"rb") as f:
         st=os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode) not in (0o400,0o440):
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=65534 or stat.S_IMODE(st.st_mode)!=0o440:
             raise ValueError("operator reference permissions")
         data=f.read(limit+1)
-        if not data or len(data)>limit:
+        if not raw_len_ok(data,limit) or st.st_size!=len(data):
             raise ValueError("operator reference")
         return data
+
+def raw_len_ok(data,limit):
+    return 0<len(data)<=limit
 
 def unique(pairs):
     out=dict(pairs)
@@ -63,14 +84,18 @@ def request_digests(raw_policy,raw_request):
                         bytes.fromhex(req["owner_evidence_sha256"])+policy_sha+binding_sha).digest()
     return approval_sha,policy_sha,binding_sha,req["tenant"],req["subject"]
 
-def connect_config(raw,role):
-    from psycopg.conninfo import conninfo_to_dict
-    c=conninfo_to_dict(raw.decode("utf-8").strip())
+def connect_config(raw,role,parse_conninfo=None):
+    if parse_conninfo is None:
+        from psycopg.conninfo import conninfo_to_dict
+        parse_conninfo=conninfo_to_dict
+    c=parse_conninfo(raw.decode("utf-8").strip())
     if set(c)-{"host","port","dbname","user","password","sslmode","sslrootcert","connect_timeout"}:
         raise ValueError("connection options")
-    if c.get("user")!=role or c.get("dbname")!="smarton" or c.get("sslmode")!="verify-full" or c.get("sslrootcert")!=CA or not c.get("password") or not re.fullmatch(r"[A-Za-z0-9.-]{1,253}",c.get("host","")) or any(k.startswith("PG") for k in os.environ):
+    if (c.get("user")!=role or c.get("dbname")!="smarton" or c.get("sslmode")!="verify-full" or c.get("sslrootcert")!=CA or type(c.get("password")) is not str or not 32<=len(c["password"])<=1024 or "\0" in c["password"]
+       or c.get("host")!="smarton-db" or c.get("port","5432")!="5432"
+       or c.get("connect_timeout","5") not in ("2","3","4","5") or any(k.startswith("PG") for k in os.environ)):
         raise ValueError("connection")
-    return c
+    return {**c,"port":"5432","connect_timeout":c.get("connect_timeout","5")}
 
 def operation(conn,mode,values):
     expected=ROLE[mode]
@@ -108,10 +133,13 @@ if __name__=="__main__":
     try:
         if len(sys.argv)!=2 or sys.argv[1] not in ROLE:raise ValueError("mode")
         mode=sys.argv[1]
-        values=request_digests(protected_read(ROOT/"smarton-oidc-policy.json",131072),
-                               protected_read(ROOT/"owner-approved-binding.json",4096))
+        if os.environ.get("SMARTON_ONBOARDING_ACTION")!=mode:raise ValueError("explicit operator mode required")
+        dirfd=protected_directory(ROOT)
+        try:
+            values=request_digests(protected_read(dirfd,FILES[0],131072),protected_read(dirfd,FILES[1],4096))
+            config=connect_config(protected_read(dirfd,FILES[2],4096),ROLE[mode])
+        finally:os.close(dirfd)
         import psycopg
-        config=connect_config(protected_read(ROOT/"smarton-onboarding-dsn",4096),ROLE[mode])
         with psycopg.connect(**config,autocommit=False) as conn:
             operation(conn,mode,values)
         print("Operator action committed; no identity or credential printed")

@@ -3,7 +3,8 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"deploy/smarton"))
-from onboard_customer import request_digests
+from onboard_customer import request_digests,connect_config,CA
+from unittest.mock import patch
 
 def encode(obj):return json.dumps(obj).encode()
 def fixture():
@@ -38,6 +39,16 @@ class OnboardingRequestTests(unittest.TestCase):
         p,r=fixture()
         with self.assertRaises(ValueError): request_digests(encode(p),encode(r)[:-1]+b',"tenant":"T"}')
         with self.assertRaises(ValueError): request_digests(encode(p),encode(dict(r,member_role="owner")))
+    def test_dsn_exact_private_endpoint_and_timeout(self):
+        role="tenant_onboarding_runtime"
+        base={"host":"smarton-db","dbname":"smarton","user":role,"password":"x"*32,"sslmode":"verify-full","sslrootcert":CA}
+        with patch.dict("os.environ",{},clear=True):
+            config=connect_config(b"fixture",role,lambda _:dict(base))
+            self.assertEqual((config["port"],config["connect_timeout"]),("5432","5"))
+            for key,value in (("host","elsewhere.invalid"),("port","5433"),("connect_timeout","0"),("connect_timeout","60"),("password","x"),("user","snapshot_owner"),("sslmode","require"),("options","foo")):
+                with self.assertRaises(ValueError):connect_config(b"fixture",role,lambda _:dict(base,**{key:value}))
+        with patch.dict("os.environ",{"PGHOST":"evil"},clear=True):
+            with self.assertRaises(ValueError):connect_config(b"fixture",role,lambda _:dict(base))
     def test_reject_non_https_issuer(self):
         p,r=fixture()
         p["issuer"]="http://issuer.invalid"

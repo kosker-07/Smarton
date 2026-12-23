@@ -5,6 +5,7 @@ services:
     environment:
       SMARTON_RUNTIME_PROFILE: local
       SMARTON_PROVIDER_MODE: local_chatgpt
+      SMARTON_GA4_ENABLE: "0"
       SMARTON_DELIVERY_AUTHORIZED: "0"
   proxy:
     ports: !override

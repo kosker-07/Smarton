@@ -9,9 +9,11 @@ cd "$(dirname "$0")"
 export SMARTON_OIDC_ENABLE=1
 export SMARTON_BIND_ADDRESS=127.0.0.1
 export SMARTON_RUNTIME_PROFILE=local
+export SMARTON_GA4_ENABLE=0
+export SMARTON_GA4_READONLY_AUTHORIZED=0
 # All secrets must be prepared locally and remain under the operator's ownership.
 # Never read/display their values, create a dummy identity or use a cloud token.
-sudo --preserve-env=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_BIND_ADDRESS,SMARTON_OIDC_ENABLE,SMARTON_RUNTIME_PROFILE python3 preflight.py
+sudo --preserve-env=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_BIND_ADDRESS,SMARTON_OIDC_ENABLE,SMARTON_RUNTIME_PROFILE,SMARTON_GA4_ENABLE,SMARTON_GA4_READONLY_AUTHORIZED python3 preflight.py
 compose() { docker compose -p smarton-local -f compose.yaml -f compose.local.yaml "$@"; }
 compose config --quiet
 # Explicit fresh one-time bootstrap; never silently rerun on existing data.

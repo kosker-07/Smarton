@@ -36,9 +36,14 @@ def main():
         expect("canonical_014",len(migrate(conn,expected_database=pg.DB)["applied"]),13)
         prior_ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
     pg.seed()
+    for version in ("015_ga4_observation","016_browser_session_generation","017_customer_api_vault","018_tenant_onboarding"):
+        with patch("internal.db.migration_authority._PLAN",tuple(item for item in _PLAN if item[0]<=version)), db("snapshot_owner") as conn:
+            expect("upgrade_only_"+version[:3],migrate(conn,expected_database=pg.DB)["applied"],[version])
+            ledger=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+            expect("previous_ledger_preserved_"+version[:3],ledger[:-1],prior_ledger)
+            prior_ledger=ledger
     with db("snapshot_owner") as conn:
-        expect("canonical_additive_015_016",migrate(conn,expected_database=pg.DB)["applied"],["015_ga4_observation","016_browser_session_generation","017_customer_api_vault","018_tenant_onboarding"])
-        expect("canonical_014_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-2],prior_ledger)
+        expect("canonical_018_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     def bind(c,t="Lale"):
         pg.bind(c,t);c.execute("SELECT set_config('smarton.connector_subject','Okur',true)")
     def grant(t,generation=1,ttl=3600):
