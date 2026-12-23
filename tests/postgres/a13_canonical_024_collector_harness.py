@@ -73,6 +73,11 @@ def main():
     secret020='fixture_'+secrets.token_hex(24)
     with admin() as c:expect('canonical020',migrate_ga4_customer(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,password=secret020)['current'],'020_ga4_customer')
     pg.ROLES['ga4_customer_reader']=secret020
+    # Match actual production bootstrap, which revokes database PUBLIC
+    # TEMP/CREATE. Keep all new role ACL checks unchanged.
+    from psycopg import sql
+    with admin() as c:
+        c.execute(sql.SQL('REVOKE CREATE,TEMPORARY ON DATABASE {} FROM PUBLIC').format(sql.Identifier(pg.DB)))
     passwords={r:'fixture_'+secrets.token_hex(24) for r in ROLES}
     with admin() as c:expect('canonical023_adopted',migrate_a13(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=passwords)['current'],OLD)
     pg.ROLES.update(passwords)
