@@ -2,7 +2,7 @@ import json,os,tempfile,time,unittest
 from pathlib import Path
 from internal.runtime.gm_final_review_launch import (
     Hold,PHASES,read_plan,projection_descriptor,persist_handoff,manifest_doc,final_doc,canonical,main,h,
-    SOURCE,WRITER,STRICT,spec,PROJECT_SIG,
+    SOURCE,WRITER,STRICT,spec,PROJECT_SIG,read_accept_intent,persist_accept_intent,
 )
 class ReviewLaunchTests(unittest.TestCase):
     def plan(self,process='GM_FINAL_ACCEPT',**changes):
@@ -45,4 +45,28 @@ class ReviewLaunchTests(unittest.TestCase):
             persist_handoff(p,d);self.assertEqual((p/'handoff.json').read_bytes(),canonical(d))
             (p/'handoff.json').unlink();(p/'handoff.json').symlink_to('/dev/null')
             with self.assertRaises(Hold):persist_handoff(p,d)
+    def test_durable_intent_exact_and_conflict(self):
+        d=projection_descriptor(self.read(self.plan()))
+        intent={'descriptor':d,'proofSHA256':'c'*64,'verdictSHA256':'d'*64}
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);os.chmod(p,0o700)
+            with self.assertRaises(Hold):read_accept_intent(p)
+            persist_accept_intent(p,intent)
+            self.assertEqual(read_accept_intent(p),intent)
+            self.assertFalse((p/'handoff.json').exists())
+            persist_accept_intent(p,intent)
+            with self.assertRaises(Hold):persist_accept_intent(p,{**intent,'proofSHA256':'e'*64})
+            persist_handoff(p,d)
+            self.assertEqual(read_accept_intent(p),intent)
+            (p/'accept.intent').write_bytes(canonical(intent)+b' ')
+            with self.assertRaises(Hold):read_accept_intent(p)
+    def test_intent_partial_crash_before_commit_recovery(self):
+        d=projection_descriptor(self.read(self.plan()))
+        intent={'descriptor':d,'proofSHA256':'c'*64,'verdictSHA256':'d'*64}
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);os.chmod(p,0o700)
+            f=p/'.intent.pending';f.write_bytes(b'partial');os.chmod(f,0o600)
+            persist_accept_intent(p,intent)
+            self.assertEqual(read_accept_intent(p),intent)
+            self.assertFalse((p/'handoff.json').exists())
 if __name__=='__main__':unittest.main()

@@ -78,7 +78,7 @@ def projection_descriptor(p):
     need(p.process=='GM_FINAL_ACCEPT' and current(p))
     k=p.key
     return {'process':'GM_CUSTOMER_DRAFT_PROJECTOR','tenant':k.tenant,'subject':k.subject,'producer':k.worker_actor,'reviewer':p.reviewer,'database':p.database,'job':k.job_id,'generation':k.lease_generation,'draftSHA256':p.digest,'sourceManifestSHA256':p.manifest_sha,'expiresAt':p.expires}
-def run_once(*,root,artifact_dir,manifest_raw,manifest_pin):
+def run_once(*,root,artifact_dir,manifest_raw,manifest_pin,result_dir=None):
     no_ambient();manifest_doc(manifest_raw,manifest_pin);rootdir(root);rootdir(artifact_dir)
     raw_plan=read_fixed(root/AUTH,16384);p=read_plan(raw_plan,manifest_pin);roles=PHASES[p.process]
     need({x.name for x in root.iterdir()}=={AUTH,CA,*map(dsn_name,roles)})
@@ -137,6 +137,19 @@ def run_once(*,root,artifact_dir,manifest_raw,manifest_pin):
     if p.process=='GM_FINAL_EVIDENCE':
         need(p.expires-time.time()>10);result=arts.record_verified_test(ev,j,proof_id,check.proof_sha,target,verified_test=True)
         guard();return Result('EVIDENCE' if result in ('registered','replay') else 'HOLD')
+    if p.process=='GM_FINAL_ACCEPT':
+        need(result_dir is not None)
+        handoff=projection_descriptor(p)
+        intent={'descriptor':handoff,'proofSHA256':check.proof_sha,'verdictSHA256':verdict_sha}
+        guard()
+        # Canonical A15 reads intentionally deny ACCEPTED. A replay may
+        # therefore use only an exact durable intent previously written
+        # after producer-bound target/proof/verdict verification, never
+        # current status alone. Keep current-source/receipt proof above.
+        if api.accepted_current(key,digest,p.reviewer):
+            need(read_accept_intent(result_dir)==intent)
+            guard();need(api.accepted_current(key,digest,p.reviewer))
+            return Result('ACCEPTED_CURRENT',handoff)
     actual=arts.read(rv,j,target.id,review_target=True);proof=arts.read(rv,j,proof_id)
     need(actual==target and proof is not None and (proof.digest,proof.target_sha256,proof.kind,proof.provenance)==(check.proof_sha,digest,'exact_test_evidence','VERIFIED_TEST_EVIDENCE'))
     if p.process=='GM_FINAL_PASS':
@@ -144,35 +157,47 @@ def run_once(*,root,artifact_dir,manifest_raw,manifest_pin):
         guard();return Result('PASS' if result in ('registered','replay') else 'HOLD')
     verdict=arts.read(rv,j,verdict_id)
     need(verdict is not None and (verdict.digest,verdict.target_sha256,verdict.reviewer_id,verdict.verdict)==(verdict_sha,digest,p.reviewer,'PASS'))
-    # On crash/ambiguous accept, read current same exact accepted receipt; never
-    # blindly retry acceptance or emit another provider/queue action.
-    guard()
-    if not api.accepted_current(key,digest,p.reviewer):
-        guard();need(p.expires-time.time()>12);api.accept(key,digest,p.reviewer)
+    # Persist producer-bound authorization BEFORE the one DB state change.
+    # The private intent alone is not acceptance: the DB must confirm the
+    # same independently accepted current receipt. A crash between commit
+    # and handoff can recover exactly, without reopening A15 read privileges.
+    guard();need(p.expires-time.time()>12);persist_accept_intent(result_dir,intent)
+    guard();need(p.expires-time.time()>12);api.accept(key,digest,p.reviewer)
     guard();need(api.accepted_current(key,digest,p.reviewer))
-    return Result('ACCEPTED_CURRENT',projection_descriptor(p))
-def persist_handoff(out,descriptor):
-    # Process-owned private spool only. Never write to projector secret mount.
+    return Result('ACCEPTED_CURRENT',handoff)
+def _private_spool(out):
     s=out.lstat();need(stat.S_ISDIR(s.st_mode) and s.st_uid==os.geteuid() and not (s.st_mode&0o077))
-    need({x.name for x in out.iterdir()}<={'handoff.json','handoff.lock','.handoff.pending'})
-    raw=canonical(descriptor);need(len(raw)<=16384)
+    need({x.name for x in out.iterdir()}<={'handoff.json','handoff.lock','.handoff.pending','accept.intent','.intent.pending'})
+def _owned(path):
+    q=path.lstat();need(stat.S_ISREG(q.st_mode) and q.st_uid==os.geteuid() and not q.st_mode&0o077);return q
+def _exists(path):
+    try:path.lstat();return True
+    except FileNotFoundError:return False
+def _read_private(path):
+    _owned(path);fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        q=os.fstat(fd);need(stat.S_ISREG(q.st_mode) and q.st_uid==os.geteuid() and not q.st_mode&0o077 and 0<q.st_size<=16384)
+        with os.fdopen(os.dup(fd),'rb') as f:raw=f.read(16385)
+        need(len(raw)==q.st_size);return raw
+    finally:os.close(fd)
+def read_accept_intent(out):
+    _private_spool(out);need(_exists(out/'accept.intent'))
+    raw=_read_private(out/'accept.intent');intent=parse(raw);need(raw==canonical(intent));return intent
+def _persist(out,name,tmpname,value):
+    # Process-owned private spool only. Never write to projector secret mount.
+    _private_spool(out)
+    need((name,tmpname) in (('handoff.json','.handoff.pending'),('accept.intent','.intent.pending')))
+    raw=canonical(value);need(len(raw)<=16384)
     lock=os.open(out/'handoff.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     try:
         ls=os.fstat(lock);need(stat.S_ISREG(ls.st_mode) and ls.st_uid==os.geteuid() and not ls.st_mode&0o077)
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        target=out/'handoff.json';tmp=out/'.handoff.pending'
-        def owned(path):
-            q=path.lstat();need(stat.S_ISREG(q.st_mode) and q.st_uid==os.geteuid() and not q.st_mode&0o077);return q
-        def exists(path):
-            try:path.lstat();return True
-            except FileNotFoundError:return False
-        if exists(target):
-            owned(target);fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-            try:need(os.read(fd,16385)==raw)
-            finally:os.close(fd)
-            if exists(tmp):owned(tmp);tmp.unlink()
+        target=out/name;tmp=out/tmpname
+        if _exists(target):
+            need(_read_private(target)==raw)
+            if _exists(tmp):_owned(tmp);tmp.unlink()
             return
-        if exists(tmp):owned(tmp);tmp.unlink()
+        if _exists(tmp):_owned(tmp);tmp.unlink()
         fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
         os.replace(tmp,target)
@@ -180,10 +205,15 @@ def persist_handoff(out,descriptor):
         try:os.fsync(d)
         finally:os.close(d)
     finally:os.close(lock)
+def persist_accept_intent(out,intent):
+    need(type(intent)is dict and set(intent)=={'descriptor','proofSHA256','verdictSHA256'} and all(type(intent[k])is str and HEX.fullmatch(intent[k]) for k in ('proofSHA256','verdictSHA256')))
+    _persist(out,'accept.intent','.intent.pending',intent)
+def persist_handoff(out,descriptor):
+    _persist(out,'handoff.json','.handoff.pending',descriptor)
 def main():
     try:
         pin=FINAL_RELEASE_SHA256;need(type(pin)is str and HEX.fullmatch(pin));raw=MANIFEST.read_bytes();final_doc(manifest_doc(raw,pin))
-        result=run_once(root=ROOT,artifact_dir=INPUT,manifest_raw=raw,manifest_pin=pin)
+        result=run_once(root=ROOT,artifact_dir=INPUT,manifest_raw=raw,manifest_pin=pin,result_dir=OUT)
         need(result.status!='HOLD')
         if result.handoff is not None:persist_handoff(OUT,result.handoff)
         print('GM independent review: '+result.status,flush=True);return 0
