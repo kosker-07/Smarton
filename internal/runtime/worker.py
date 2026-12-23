@@ -35,11 +35,13 @@ class QueueWorker:
     Atomic production promotion replaces the two legacy calls with one verified transaction.
     A15 is separate: this worker never calls queue.accept.
     """
-    def __init__(self,queue,scope,*,ready,coordinator_for,receipt_confirmed=None,atomic_promote=None,job_key=None):
+    def __init__(self,queue,scope,*,ready,coordinator_for,receipt_confirmed=None,atomic_promote=None,job_key=None,authorized_claim=None):
         if type(queue) is not PostgresQueue or type(scope) is not WorkerScope or not all(
             callable(x) for x in (ready,coordinator_for)) or (callable(receipt_confirmed)==callable(atomic_promote)) or (receipt_confirmed is not None and not callable(receipt_confirmed)) or (atomic_promote is not None and not callable(atomic_promote)):
             raise ValueError("worker_configuration")
         if job_key is not None and (type(job_key) is not str or not _ID.fullmatch(job_key)):raise ValueError("worker_job")
+        if authorized_claim is not None and (not callable(authorized_claim) or job_key is None or atomic_promote is None):raise ValueError("worker claim")
+        self._authorized_claim=authorized_claim
         self._job_key=job_key
         self._queue=queue;self._scope=scope;self._ready=ready
         self._coordinator=coordinator_for;self._receipt=receipt_confirmed;self._promote=atomic_promote
@@ -54,7 +56,7 @@ class QueueWorker:
             if self._job_key is None:
                 claims=self._queue.dispatch(s.tenant,s.subject,s.actor,limit=1,seconds=60)
             else:
-                lease=self._queue.claim(s.tenant,s.subject,self._job_key,s.actor,seconds=60)
+                lease=self._authorized_claim() if self._authorized_claim is not None else self._queue.claim(s.tenant,s.subject,self._job_key,s.actor,seconds=60)
                 claims=() if lease is None else (ClaimedJob(self._job_key,lease),)
             if claims==():return Tick.IDLE
             if type(claims) is not tuple or len(claims)!=1 or type(claims[0]) is not ClaimedJob:return Tick.HOLD
