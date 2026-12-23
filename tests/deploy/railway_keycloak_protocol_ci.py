@@ -53,6 +53,7 @@ def protocol(descriptor):
     require(set(d)==set(('origin', 'issuer', 'endpoint', 'callback', 'client_id', 'csecret', 'pw', 'totp', 'totp2', 'totp3', 'totp4')))
     origin,issuer,endpoint,callback,client_id,csecret,pw,totp,totp2,totp3,totp4=(d[k] for k in ('origin', 'issuer', 'endpoint', 'callback', 'client_id', 'csecret', 'pw', 'totp', 'totp2', 'totp3', 'totp4'))
     ctx=ssl.create_default_context(cafile=str(p/"ca.pem"))
+    ctx.verify_flags |= ssl.VERIFY_X509_STRICT
     def opener(): return urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ctx),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),NoRedirect())
     def req(o,u,data=None,headers=None):
         require(u.startswith(origin+"/"))
@@ -67,7 +68,7 @@ def protocol(descriptor):
             last='http status '+str(status)
         except urllib.error.URLError as exc:
             reason=exc.reason
-            if isinstance(reason,ssl.SSLCertVerificationError):last='tls certificate verification'
+            if isinstance(reason,ssl.SSLCertVerificationError):last='tls certificate verification code '+str(reason.verify_code)
             elif isinstance(reason,ConnectionRefusedError):last='connection refused'
             elif isinstance(reason,TimeoutError):last='transport timeout'
             else:last='other transport error'
@@ -141,11 +142,12 @@ def main(template):
             f=p/name; f.write_text(text); os.chmod(f,mode); return str(f)
         STAGE="generate ephemeral TLS and fixture secrets"
         # Private test CA never enters either container.
-        call("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=SMARTon isolated CI CA","-keyout",str(p/"ca.key"),"-out",str(p/"ca.pem"))
+        call("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=SMARTon isolated CI CA","-addext","basicConstraints=critical,CA:TRUE,pathlen:0","-addext","keyUsage=critical,keyCertSign,cRLSign","-addext","subjectKeyIdentifier=hash","-keyout",str(p/"ca.key"),"-out",str(p/"ca.pem"))
         for name,host in (("db","smarton-test-pg"),("id","localhost")):
             call("openssl","req","-newkey","rsa:2048","-nodes","-subj","/CN="+host,"-keyout",str(p/(name+".key")),"-out",str(p/(name+".csr")))
-            ext=write(name+".ext","subjectAltName=DNS:"+host+"\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
+            ext=write(name+".ext","subjectAltName=DNS:"+host+"\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer\n")
             call("openssl","x509","-req","-in",str(p/(name+".csr")),"-CA",str(p/"ca.pem"),"-CAkey",str(p/"ca.key"),"-CAcreateserial","-days","1","-extfile",ext,"-out",str(p/(name+".pem")))
+            call("openssl","verify","-x509_strict","-purpose","sslserver","-verify_hostname",host,"-CAfile",str(p/"ca.pem"),str(p/(name+".pem")))
         os.chmod(p/"id.key",0o444); os.chmod(p/"id.pem",0o444); os.chmod(p/"ca.pem",0o444)
         dbpass=secrets.token_urlsafe(32); pgadmin=secrets.token_urlsafe(32); csecret=secrets.token_urlsafe(32); pw=secrets.token_urlsafe(24); totp=secrets.token_hex(10); totp2=secrets.token_hex(10); totp3=secrets.token_hex(10); totp4=secrets.token_hex(10);scrub=[dbpass,pgadmin,csecret,pw,totp,totp2,totp3,totp4]
         realm=json.loads(pathlib.Path(template).read_text()); client=realm["clients"][0]; client_id=client["clientId"]; callback="https://localhost:18444/oidc/callback"; origin="https://localhost:8443"; issuer=origin+"/realms/"+realm["realm"]; endpoint=issuer+"/protocol/openid-connect"
