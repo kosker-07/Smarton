@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/smarton-railway-private-pg-review.yml'
       - 'tests/deploy/railway_private_container_ci.py'
+      - 'deploy/smarton/railway-pg-entry.sh'
   pull_request:
     paths:
       - 'deploy/smarton/railway-*'

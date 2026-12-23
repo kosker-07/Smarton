@@ -10,16 +10,26 @@ fail() { printf '%s\n' 'SMARTon private PostgreSQL configuration rejected' >&2; 
 # Only image-default PGDATA and PG_VERSION are accepted; every other PG*,
 # POSTGRES_*, DATABASE_*, provider or unrelated SMARTON_* name is rejected,
 # including an empty variable. List names only; never dump environment values.
-names=$(awk 'BEGIN{RS="\0"} {p=index($0,"="); if(p<2)exit 1; name=substr($0,1,p-1); if(name!~/^[A-Za-z_][A-Za-z0-9_]*$/)exit 1; print name}' /proc/$$/environ) || fail
-[ -n "$names" ] || fail
-for name in $names; do
+# Direct NUL-delimited ash built-in read; no external process parses or inherits
+# credentials during the name scan. BusyBox awk interprets RS=\0 inconsistently.
+# A partial/empty scan cannot pass: all seven explicit startup names are required.
+seen="|"; required_names=0
+while IFS= read -r -d '' item; do
+    case "$item" in *=*) name=${item%%=*} ;; *) fail ;; esac
+    case "$name" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) fail ;; esac
+    case "$seen" in *"|$name|"*) fail ;; esac
+    seen="$seen$name|"
     case "$name" in
         PGDATA|PG_VERSION|PG_MAJOR|PG_SHA256) ;;
         PG*|POSTGRES_*|DATABASE_*|OPENAI_*|HIGGSFIELD_*) fail ;;
-        SMARTON_RAILWAY_PG_ENABLE|SMARTON_RAILWAY_PG_FRESH_OR_REVIEWED|SMARTON_RAILWAY_DB_ADMIN_PASSWORD|SMARTON_RAILWAY_DB_SERVER_CERT_B64|SMARTON_RAILWAY_DB_SERVER_KEY_B64|SMARTON_RAILWAY_PG_HBA_B64|SMARTON_RAILWAY_PG_HBA_SHA256) ;;
+        SMARTON_RAILWAY_PG_ENABLE|SMARTON_RAILWAY_PG_FRESH_OR_REVIEWED|SMARTON_RAILWAY_DB_ADMIN_PASSWORD|SMARTON_RAILWAY_DB_SERVER_CERT_B64|SMARTON_RAILWAY_DB_SERVER_KEY_B64|SMARTON_RAILWAY_PG_HBA_B64|SMARTON_RAILWAY_PG_HBA_SHA256) required_names=$((required_names+1)) ;;
         SMARTON_*) fail ;;
     esac
-done
+done < /proc/$$/environ
+unset item name seen
+[ "$required_names" -eq 7 ] || fail
+# Defense in depth for security-relevant names even in unusual shell environments.
+[ "${POSTGRES_PASSWORD+x}" != x ] && [ "${POSTGRES_PASSWORD_FILE+x}" != x ] && [ "${POSTGRES_HOST_AUTH_METHOD+x}" != x ] && [ "${POSTGRES_INITDB_WALDIR+x}" != x ] && [ "${PGPORT+x}" != x ] && [ "${PGOPTIONS+x}" != x ] || fail
 [ "${PGDATA:-/var/lib/postgresql/data}" = '/var/lib/postgresql/data' ] || fail
 [ "${PG_MAJOR:-16}" = 16 ] || fail
 [ "${PG_VERSION:-16.16}" = 16.16 ] || fail
