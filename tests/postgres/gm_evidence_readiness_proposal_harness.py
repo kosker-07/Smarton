@@ -267,6 +267,7 @@ def main():
             def expected(vals):return Response(200,{'kind':'GM_EVIDENCE_READINESS','inputs':vals,'allEvidenceReady':False,'generationAuthorized':False})
             with db('gm_readiness_reader') as c:
                 direct=c.execute("SELECT * FROM snapshot_v1.read_gm_evidence_readiness(%s)",(d,)).fetchone()
+                print(json.dumps({'fixture_direct_readiness':direct,'fixture_expected':(200,expected(missing).body)}))
                 expect('actual_direct_missing_bundle',direct,(200,expected(missing).body))
                 acl=c.execute("""SELECT has_schema_privilege(current_user,'snapshot_v1','USAGE'),NOT has_schema_privilege(current_user,'snapshot_v1','CREATE'),
                   NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1')
