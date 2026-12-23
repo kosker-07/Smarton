@@ -64,6 +64,11 @@ case "${1:-}" in
     edge="$(docker network inspect smarton-owner-local-075_edge | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["Internal"] is True and d["Name"]=="smarton-owner-local-075_edge" and d["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075"; print(d["Id"])')"
     docker inspect "$proxy" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["State"]["Running"] is True and d["Config"]["Labels"]["com.docker.compose.project"]=="smarton-owner-local-075" and d["Config"]["Labels"]["com.docker.compose.service"]=="proxy"; networks=d["NetworkSettings"]["Networks"]; assert set(networks)=={"smarton-owner-local-075_edge"} and networks["smarton-owner-local-075_edge"]["IPAddress"]=="172.29.241.2" and networks["smarton-owner-local-075_edge"]["NetworkID"]==sys.argv[1]; assert d["Image"]==sys.argv[2] and not d["HostConfig"]["PortBindings"] and not any((d["NetworkSettings"].get("Ports") or {}).values())' "$edge" "$image"
     # Root only for fixed privileged port bind; foreground, never auto-service.
+    # Disposable hosted relay cannot outlive its explicit bounded test.
+    # Owner foreground mode has no automatic lifetime or daemon service.
+    if [ "${SMARTON_075_CI_DISPOSABLE:-}" = yes ]; then
+        exec sudo -n timeout --signal=TERM --kill-after=5s 75s python3 -I "$(pwd)/local-loopback-075.py"
+    fi
     exec sudo python3 -I "$(pwd)/local-loopback-075.py"
     ;;
   check)

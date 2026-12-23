@@ -66,6 +66,7 @@ jobs:
           python tests/deploy/owner_local_075_fixture.py verify-marker "$(cat "$RUNNER_TEMP/local075-cluster")" "$RUNNER_TEMP/local075-receipt.json"
           python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["productionApproved"] is False; print("actual 069 local operator verified without production approval")' "$RUNNER_TEMP/local075-receipt.json"
       - name: Actual customer and original nginx local HTTPS proxy
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           unset SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED
@@ -89,9 +90,12 @@ jobs:
           # Fixed, explicit disposable host-only relay. No firewall changes,
           # no Docker published ports, no routes outside the internal proxy.
           test -z "$(ss -H -ltn 'sport = :443')"
-          sh deploy/smarton/local-owner-075.sh relay &
+          # Keep background relay descriptors out of the workflow log pipe;
+          # root-supervised timeout kills even the privilege-dropped child.
+          relay_log="$RUNNER_TEMP/local075-relay.log"
+          sh deploy/smarton/local-owner-075.sh relay >"$relay_log" 2>&1 &
           relay_pid=$!
-          trap 'sudo -n kill -TERM -- "$relay_pid" 2>/dev/null || true; wait "$relay_pid" 2>/dev/null || true' EXIT
+          trap 'wait "$relay_pid" 2>/dev/null || true; if [ -f "$relay_log" ]; then grep -F "fixed local TLS relay" "$relay_log" || true; rm -f -- "$relay_log"; fi' EXIT
           for i in $(seq 1 30); do
             if curl -q --noproxy '*' --silent --max-time 4 --cacert "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem" --resolve smarton.localhost:443:127.0.0.1 -o /dev/null "https://smarton.localhost/customer/"; then break; fi
             sleep 1
@@ -104,7 +108,15 @@ jobs:
           proxy="$(compose ps -q proxy)"
           docker inspect "$db" "$customer" "$proxy" | python -c 'import json,sys; d,c,p=json.load(sys.stdin); assert not d["HostConfig"]["PortBindings"] and not c["HostConfig"]["PortBindings"]; assert not p["HostConfig"]["PortBindings"]; assert p["NetworkSettings"]["Networks"]["smarton-owner-local-075_edge"]["IPAddress"]=="172.29.241.2"; assert not any("operator" in x["Destination"] or "admin" in x["Destination"] for x in c["Mounts"]); assert c["HostConfig"]["ReadonlyRootfs"]; print("real private network/mount and no-published-port checks passed")'
           docker network inspect smarton-owner-local-075_edge smarton-owner-local-075_database | python -c 'import json,sys; assert all(i["Internal"] for i in json.load(sys.stdin)); print("both actual networks internal")'
-          echo '{"actualComposeHTTPS":true,"ownerLogin":false,"externalProviderCalls":0,"productionApproved":false}'
+          # Let the exact root timeout supervisor end its own process group.
+          relay_rc=0
+          wait "$relay_pid" || relay_rc=$?
+          test "$relay_rc" = 124
+          test -z "$(ss -H -ltn 'sport = :443')"
+          grep -Fx 'fixed local TLS relay 127.0.0.1:443 active (no public listener)' "$relay_log"
+          rm -f -- "$relay_log"
+          trap - EXIT
+          echo '{"actualComposeHTTPS":true,"relayCleanedUp":true,"ownerLogin":false,"externalProviderCalls":0,"productionApproved":false}'
       - name: Destroy only disposable hosted runner project
         if: always()
         run: |
