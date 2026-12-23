@@ -109,6 +109,7 @@ def run_vault_race_checks(pg,admin,tls,expect,ca,ledger):
             expect(label+'_cap_hold',c.execute('SELECT held,settled FROM snapshot_v1.media_cap WHERE (tenant_id,period_start)=(%s,%s)',(s.tenant,f['period'])).fetchone(),(20,0))
             expect(label+'_prepaid_hold',c.execute('SELECT held,settled FROM snapshot_v1.media_prepaid WHERE (tenant_id,account_ref)=(%s,%s)',(s.tenant,s.account_ref)).fetchone(),(20,0))
             expect(label+'_no_consumed_presend',c.execute('SELECT presend_at FROM snapshot_v1.media_intent WHERE (tenant_id,subject,job_id,intent)=(%s,%s,%s,%s)',(s.tenant,s.subject,s.job,s.intent)).fetchone(),(None,))
+            expect(label+'_immutable_consumed_history_zero',c.execute('SELECT count(*) FROM snapshot_v1.media_vault_claim_binding WHERE (tenant_id,subject,job_id,intent)=(%s,%s,%s,%s) AND consumed_at IS NOT NULL',(s.tenant,s.subject,s.job,s.intent)).fetchone(),(0,))
     def deny_release(f,resolved,row,label):
         count=len(f['key_loads'])
         try:f['cipher'].release_fixture_after_presend(f['account'],resolved,row,now_ms=now())
@@ -133,6 +134,7 @@ def run_vault_race_checks(pg,admin,tls,expect,ca,ledger):
             finally:ready.set();done.set()
         try:
             with holder_factory() as holder:
+                holder_pid=holder.execute('SELECT pg_backend_pid()').fetchone()[0]
                 hold_action(holder)
                 thread=threading.Thread(target=worker,daemon=True);thread.start()
                 if not ready.wait(2) or not pid:raise AssertionError(label+'_waiter_connection')
@@ -140,14 +142,16 @@ def run_vault_race_checks(pg,admin,tls,expect,ca,ledger):
                 with admin() as monitor:
                     while time.monotonic()<wait_deadline and not done.is_set():
                         monitor.execute('SELECT pg_stat_clear_snapshot()')
-                        state=monitor.execute('SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s',(pid[0],)).fetchone()
-                        if state==('Lock',):observed=True;break
+                        state=monitor.execute('SELECT wait_event_type,pg_blocking_pids(pid) FROM pg_stat_activity WHERE pid=%s',(pid[0],)).fetchone()
+                        if state is not None and state[0]=='Lock' and set(state[1])=={holder_pid}:observed=True;break
                         time.sleep(.02)
-                expect(label+'_observed_real_lock_wait',observed,True)
+                expect(label+'_observed_intended_holder_lock_wait',observed,True)
                 if wait_until_ms is not None:
-                    delay=(wait_until_ms-now())/1000
-                    if delay>0:time.sleep(delay)
-                    expect(label+'_expired_before_holder_commit',now()>=wait_until_ms,True)
+                    # Absolute DATABASE-clock expiry, no host-clock offset
+                    # assumption; waiter must still return a row, not timeout.
+                    holder.execute("SELECT pg_sleep(GREATEST(0,(%s::numeric-extract(epoch FROM clock_timestamp())*1000)/1000)::double precision)",(wait_until_ms,))
+                    db_now=holder.execute("SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint").fetchone()[0]
+                    expect(label+'_expired_db_clock_before_holder_commit',db_now>=wait_until_ms,True)
                 expect(label+'_blocked_until_commit',done.is_set(),False)
             # Holder committed: query must return rather than hit lock timeout.
             if not done.wait(6):raise AssertionError(label+'_waiter_timeout')
@@ -156,11 +160,30 @@ def run_vault_race_checks(pg,admin,tls,expect,ca,ledger):
         finally:
             if thread is not None:thread.join(6)
 
-    # Exact owner / force-RLS / PUBLIC and all known nonowner role inventories.
-    # `pg.ROLES` is fixture role inventory, not real cluster role discovery.
-    roles=sorted(set(pg.ROLES)|set(ROLES)|{'media_runtime','media_reconciler','role_attempt_runtime'}-{'snapshot_owner','smarton_ci'})
-    roles=[r for r in roles if r not in ('snapshot_owner','smarton_ci')]
+    # Actual cluster role inventory, including roles independently provisioned
+    # by A13 migrations and non-login application group roles. Trusted schema
+    # owner, disposable superuser/admin and built-in PostgreSQL roles are not
+    # claimed to be unprivileged; test no application membership in broad roles.
     with admin() as c:
+        roles=[r[0] for r in c.execute("SELECT rolname FROM pg_roles WHERE NOT rolsuper AND rolname NOT IN ('snapshot_owner','smarton_ci') AND rolname !~ '^pg_' ORDER BY rolname").fetchall()]
+        expect('vault_race_actual_role_inventory_contains_fixture',set(pg.ROLES)-{'snapshot_owner','smarton_ci'}<=set(roles),True)
+        expect('vault_race_schema_owner',c.execute("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='snapshot_v1'").fetchone(),('snapshot_owner',))
+        expect('vault_race_schema_no_public_acl',c.execute("SELECT count(*) FROM pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a WHERE n.nspname='snapshot_v1' AND a.grantee=0").fetchone(),(0,))
+        for role in roles:
+            expect('vault_race_schema_no_nonowner_create_'+role,c.execute("SELECT has_schema_privilege(%s,'snapshot_v1','CREATE')",(role,)).fetchone(),(False,))
+            expect('vault_race_no_broad_role_membership_'+role,c.execute("SELECT pg_has_role(%s,'snapshot_owner','MEMBER'),pg_has_role(%s,'pg_read_all_data','MEMBER'),pg_has_role(%s,'pg_write_all_data','MEMBER')",(role,role,role)).fetchone(),(False,False,False))
+        for role in (*ROLES,'media_runtime','media_reconciler'):
+            expect('vault_race_overlay_role_usage_only_'+role,c.execute("SELECT has_schema_privilege(%s,'snapshot_v1','USAGE'),has_schema_privilege(%s,'snapshot_v1','CREATE')",(role,role)).fetchone(),(True,False))
+            expect('vault_race_overlay_role_no_memberships_'+role,c.execute('SELECT NOT EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=%s)',(role,)).fetchone(),(True,))
+        # Detect additional overloads/functions instead of only validating the
+        # known signatures. OIDs avoid aliases in type display/search_path.
+        expected_oids=set()
+        for signature in FUNCTIONS:
+            oid=c.execute('SELECT to_regprocedure(%s)::oid',('snapshot_v1.'+signature,)).fetchone()[0]
+            if oid is None:raise AssertionError('vault_race_missing_function_'+signature.split('(')[0])
+            expected_oids.add(oid)
+        actual_oids={r[0] for r in c.execute("SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND (p.proname LIKE 'media_vault_%' OR p.proname LIKE 'media_wire_policy_%' OR p.proname IN ('resolve_media_cipher','media_apply','media_apply_vault_internal'))").fetchall()}
+        expect('vault_race_exact_function_inventory',actual_oids,expected_oids)
         for table in TABLES:
             qname='snapshot_v1.'+table
             row=c.execute("SELECT pg_get_userbyid(relowner),relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=%s::regclass",(qname,)).fetchone()
@@ -168,20 +191,27 @@ def run_vault_race_checks(pg,admin,tls,expect,ca,ledger):
             grants=c.execute("SELECT DISTINCT CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END FROM pg_class x CROSS JOIN LATERAL aclexplode(coalesce(x.relacl,acldefault('r',x.relowner))) a WHERE x.oid=%s::regclass ORDER BY 1",(qname,)).fetchall()
             expect('vault_race_table_owner_only_'+table,grants,[('snapshot_owner',)])
             for role in roles:
-                expect('vault_race_no_nonowner_table_'+role+'_'+table,c.execute("SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')",(role,qname)).fetchone(),(False,))
+                expect('vault_race_no_nonowner_table_'+role+'_'+table,c.execute("SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),has_any_column_privilege(%s,%s,'SELECT,INSERT,UPDATE,REFERENCES')",(role,qname,role,qname)).fetchone(),(False,False))
         for signature,allowed in FUNCTIONS.items():
             qname='snapshot_v1.'+signature;name=signature.split('(')[0]
-            expect('vault_race_function_owner_definer_'+name,c.execute("SELECT pg_get_userbyid(proowner),prosecdef FROM pg_proc WHERE oid=%s::regprocedure",(qname,)).fetchone(),('snapshot_owner',True))
+            owner,definer,volatile,config=c.execute("SELECT pg_get_userbyid(proowner),prosecdef,provolatile,proconfig FROM pg_proc WHERE oid=%s::regprocedure",(qname,)).fetchone()
+            expect('vault_race_function_owner_definer_volatile_'+name,(owner,definer,volatile),('snapshot_owner',True,'v'))
+            expect('vault_race_function_fixed_search_path_'+name,[x.replace(' ','') for x in (config or [])],['search_path=pg_catalog,pg_temp'])
             grants=c.execute("SELECT DISTINCT CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid=%s::regprocedure AND a.privilege_type='EXECUTE' ORDER BY 1",(qname,)).fetchall()
             expect('vault_race_function_exact_acl_'+name,grants,[(r,) for r in sorted(set(allowed)|{'snapshot_owner'})])
             for role in roles:
                 expect('vault_race_nonowner_function_'+role+'_'+name,c.execute('SELECT has_function_privilege(%s,%s,\'EXECUTE\')',(role,qname)).fetchone(),(role in allowed,))
     # Actual direct-role attempts, not merely catalog ACL assertions.
+    direct=(('table','SELECT count(*) FROM snapshot_v1.media_vault_current'),
+            ('scope_helper','SELECT snapshot_v1.media_vault_scope_ok(NULL::text,NULL::text,NULL::text)'),
+            ('admin_helper','SELECT snapshot_v1.media_vault_admin_current(NULL::text,NULL::text,NULL::text)'),
+            ('claim_helper','SELECT snapshot_v1.media_vault_claim_check(NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::bigint,NULL::bigint,NULL::uuid,NULL::uuid,NULL::text,NULL::text)'),
+            ('private_original','SELECT snapshot_v1.media_apply_vault_internal(NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::bigint,NULL::text,NULL::text,NULL::bigint,NULL::uuid,NULL::uuid,NULL::uuid,NULL::text,NULL::text,NULL::bytea,NULL::boolean,NULL::text,NULL::integer,NULL::timestamptz)'))
     for role in (*ROLES,'media_runtime','media_reconciler'):
-        for query in ('SELECT count(*) FROM snapshot_v1.media_vault_current','SELECT snapshot_v1.media_vault_scope_ok(NULL,NULL,NULL)'):
+        for label,query in direct:
             try:
                 with tls(role) as c:c.execute(query)
-            except errors.InsufficientPrivilege:expect('vault_race_direct_denied_'+role+'_'+('table' if 'count' in query else 'helper'),True,True)
+            except errors.InsufficientPrivilege:expect('vault_race_direct_denied_'+role+'_'+label,True,True)
             else:raise AssertionError('vault_race_unexpected_direct_privilege')
 
     # Key rotation commits while exact prior resolved pre-send is blocked on current row.
