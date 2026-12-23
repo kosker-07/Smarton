@@ -1,0 +1,55 @@
+name: SMARTon SEO ASO durable source review only
+on:
+  push:
+    branches: ['ops/roky-smarton-seo-aso-source-086']
+permissions: {}
+jobs:
+  seo-source-pg:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact candidate no credentials
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Existing reviewed pinned Python dependencies
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/cr18venv"
+          "$RUNNER_TEMP/cr18venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Isolated PG16 verified TLS and real canonical source plus review proposal
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/cr18.key" -out "$RUNNER_TEMP/cr18.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t cr18-pg16 deploy/smarton
+          docker run -d --name cr18-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=cr18_disposable_test_only -e POSTGRES_DB=postgres cr18-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/cr18.key" cr18-pg16:/tmp/cr18.key
+          docker cp "$RUNNER_TEMP/cr18.pem" cr18-pg16:/tmp/cr18.pem
+          docker exec -u root cr18-pg16 sh -ec 'chown postgres:postgres /tmp/cr18.key /tmp/cr18.pem; chmod 600 /tmp/cr18.key; chmod 644 /tmp/cr18.pem'
+          docker exec -u postgres cr18-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/cr18.pem'"
+          docker exec -u postgres cr18-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/cr18.key'"
+          docker exec -u postgres cr18-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart cr18-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_SEO_ASO_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" SMARTON_SEO_ASO_TEST_CA="$RUNNER_TEMP/cr18.pem"
+          PYTHONPATH=. "$RUNNER_TEMP/cr18venv/bin/python" -B tests/media/seo_aso_disposable_review_086.py | tee "$RUNNER_TEMP/cr18.jsonl"
+          python3 - "$RUNNER_TEMP/cr18.jsonl" <<'PY'
+          import json, sys
+          result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert result["actualPg16"] and result["actualVerifiedTls"] and result["failed"]==0 and result["passed"]>0
+          assert result["externalProviderCalls"]==0 and not result["canonicalAdopted"] and not result["roleActivation"]
+          assert {"infinity_rejected","revoked_membership_denies_current","elapsed_revision_denied","a08_missing_kind_0","a08_missing_kind_1","a08_all_three_current","a08_pin_current","a08_cross_role_pin_denied","wrapper_canonical_ledger_unchanged","no_gpt_dispatch"} <= set(result["checks"])
+          PY
+      - name: Remove only this disposable cluster
+        if: always()
+        run: |
+          docker rm -f cr18-pg16 || true
+          rm -f "$RUNNER_TEMP/cr18.key" "$RUNNER_TEMP/cr18.pem"
