@@ -1,5 +1,5 @@
 """Actual TLS Chromium final-status checks against accepted/revoked real 051 PG fixture."""
-import secrets,ssl
+import os,secrets,ssl
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -83,6 +83,12 @@ def run_status_browser(shared,*,revoke):
                         expect('054_actual_DOM_'+status,page.locator('[data-gm-final-status]').inner_text(),dom)
                         return response.headers.get('x-smarton-session-view')
                     tag=read('Check final status','ACCEPTED_CURRENT','Independently accepted draft; source approvals current.')
+                    def shot(name):
+                        target=os.getenv('SMARTON_GM_STATUS_SCREENSHOTS')
+                        if target:
+                            path=Path(target);path.mkdir(parents=True,exist_ok=True)
+                            page.screenshot(path=str(path/('gm-status-'+name+'.png')),full_page=True)
+                    shot('en-accepted')
                     def direct(path=_PATH,method='GET',extra=None):
                         return page.evaluate('''({path,method,headers})=>fetch(path,{method,headers,credentials:"same-origin"}).then(async r=>({status:r.status,body:await r.json()}))''',{'path':path,'method':method,'headers':{'x-smarton-session-view':tag,**(extra or {})}})
                     expect('054_no_query_ID',direct(_PATH+'?job=wrong')['status'] in (400,403),True)
@@ -96,6 +102,7 @@ def run_status_browser(shared,*,revoke):
                     expect('054_actual_PG_revoked_stale',repo.latest(digest).body,body('ACCEPTED_STALE'))
                     read('Son durumu kontrol et','ACCEPTED_STALE','Daha önce kabul edildi; kaynak onayları değişti veya süresi doldu.')
                     expect('054_mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'),True)
+                    shot('tr-stale-mobile')
                     expect('054_revoke_browser_session',authority.revoke_digest(digest),True)
                     expect('054_revoked_HTTP_session',direct()['status'],401)
                     context.close();chrome.close()

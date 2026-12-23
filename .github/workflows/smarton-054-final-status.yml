@@ -6,7 +6,7 @@ permissions: {}
 jobs:
   full-chain:
     if: github.repository == 'kosker-07/Smarton'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -43,8 +43,15 @@ jobs:
           for i in $(seq 1 35); do docker exec chain054-db pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec chain054-db pg_isready -h 127.0.0.1 -U smarton_ci
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
-          export PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
+          export SMARTON_GM_STATUS_SCREENSHOTS="$RUNNER_TEMP/smarton-gm-status" PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
           "$RUNNER_TEMP/chain/bin/python" -B tests/postgres/full_chain_054_harness.py
+      - name: Save synthetic final-status screenshots
+        uses: actions/upload-artifact@v4
+        if: success() && matrix.dispatch == '1'
+        with:
+          name: smarton-gm-final-status-054
+          path: ${{ runner.temp }}/smarton-gm-status/gm-status-*.png
+          if-no-files-found: error
       - name: Cleanup disposable database
         if: always()
         run: docker rm -f chain054-db || true
