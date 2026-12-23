@@ -4,6 +4,7 @@ Synthetic identity only: no live IdP, data, provider or browser credentials.
 from base64 import b64encode
 from hashlib import sha256
 from pathlib import Path
+import os
 import sys
 from urllib.parse import urlsplit
 from cryptography import x509
@@ -110,6 +111,45 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
             expect('chromium_actual_client_foreign',profile_client(pb,'price',tb),{'state':'NOT_FOUND'})
             expect('chromium_actual_client_explicit_history',profile_client(pa,'price',ta,1)['profile']['version'],1)
             expect('chromium_actual_client_forged_tag',profile_client(pb,'brand',ta),{'state':'AUTH_REQUIRED'})
+            # Real main.mjs mounted customer DOM, actual PG source, no mock.
+            def show_profile(page,kind,version=''):
+                page.get_by_role('button',name='English',exact=True).click()
+                page.get_by_role('button',name='Marketing profiles',exact=True).click()
+                page.locator('select[name="profile-kind"]').select_option(kind)
+                page.locator('input[name="profile-version"]').fill(version)
+                button=page.get_by_role('button',name='View profile',exact=True)
+                button.wait_for()
+                button.click()
+            show_profile(pa,'brand')
+            label=latest['body']['payload']['name']
+            pa.locator('.profile-records').get_by_text(label,exact=True).wait_for()
+            expect('dom_actual_lale_brand',pa.locator('.profile-records').get_by_text(label,exact=True).count(),1)
+            show_profile(pb,'brand')
+            pb.locator('.profile-records').get_by_text('Cam Brand',exact=True).wait_for()
+            expect('dom_other_tenant_only',pb.locator('.profile-records').get_by_text(label,exact=True).count(),0)
+            show_profile(pa,'price','1')
+            pa.locator('.profile-records dd').first.wait_for()
+            expect('dom_explicit_history',pa.locator('.profile-records dd').first.inner_text(),'1')
+            with pa.expect_response(lambda r:'/v1/profiles/price/latest' in r.url):
+                show_profile(pa,'price')
+            pa.get_by_text('Profile unavailable or not selected',exact=True).wait_for()
+            expect('dom_revoked_latest_no_stale_fallback',pa.locator('.profile-records dd').count(),0)
+            with pa.expect_response(lambda r:'/v1/profiles/market/latest' in r.url):
+                show_profile(pa,'market')
+            pa.get_by_text('Profile unavailable or not selected',exact=True).wait_for()
+            expect('dom_expired_latest_no_previous',pa.locator('.profile-records dd').count(),0)
+            show_profile(pb,'brand')
+            pb.locator('.profile-records').get_by_text('Cam Brand',exact=True).wait_for()
+            output=Path(os.environ.get('SMARTON_PROFILE_SCREENSHOTS','/tmp/smarton-profile-screens'))
+            output.mkdir(parents=True,exist_ok=True)
+            for width,height in ((1440,900),(390,844)):
+                pb.set_viewport_size({'width':width,'height':height})
+                expect('dom_no_horizontal_overflow_'+str(width),pb.evaluate('document.documentElement.scrollWidth<=innerWidth'),True)
+                pb.screenshot(path=str(output/('profile-'+str(width)+'.png')),animations='disabled')
+            pb.get_by_role('button',name='Türkçe',exact=True).click()
+            pb.get_by_role('heading',name='Onaylı pazarlama profilleri',exact=True).wait_for()
+            expect('dom_turkish_actual_value',pb.locator('.profile-records').get_by_text('Cam Brand',exact=True).count(),1)
+
             cam=query(pb,_BRAND+'1',tb)
             expect('chromium_actual_profile_payload_b',(cam['status'],cam['body'].get('payload')),(200,{'name':'Cam Brand'}))
             expect('chromium_actual_response_fence_b',(cam['view'],cam['cache']),(tb,'no-store'))
@@ -137,6 +177,19 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
             try:
                 old=status(pc)
                 expect('chromium_rotation_old_tenant',query(pc,_BRAND+'2',old)['status'],200)
+                # Hold a genuine old-tenant HTTPS response before logout.
+                seen=[]
+                def hold_old(route):
+                    response=route.fetch()
+                    seen.append((route,response))
+                pc.route('**/v1/profiles/brand/latest',hold_old)
+                show_profile(pc,'brand')
+                for _ in range(100):
+                    if seen:break
+                    pc.wait_for_timeout(50)
+                expect('dom_delayed_actual_response_held',len(seen),1)
+                expect('dom_delayed_old_response_status',seen[0][1].status,200)
+
                 signout=query(pc,'/v1/session/logout',old,method='POST',extra={'X-SMARTON-CSRF':'1'})
                 expect('chromium_real_logout',(signout['status'],signout['body']),(200,{'authenticated':False}))
                 expect('chromium_logout_db_revoked',authority.verify(t),None)
@@ -154,6 +207,20 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 expect('chromium_actual_client_current_generation',profile_client(pc,'brand',current)['profile']['payload'],{'name':'Cam Brand'})
                 expect('chromium_new_tenant_current',query(pc,_BRAND+'1',current)['body'].get('payload'),{'name':'Cam Brand'})
                 expect('chromium_old_tenant_hidden_after_rotation',query(pc,_BRAND+'2',current)['status'],404)
+                pc.unroute('**/v1/profiles/brand/latest',hold_old)
+                pc.get_by_role('button',name='Refresh',exact=True).click()
+                # Refresh invalidates generation; wait new identity before selecting.
+                pc.locator('select[name="profile-kind"]').wait_for()
+                show_profile(pc,'brand')
+                pc.locator('.profile-records').get_by_text('Cam Brand',exact=True).wait_for()
+                seen[0][0].fulfill(response=seen[0][1])
+                pc.wait_for_timeout(200)
+                expect('dom_late_old_tenant_not_rendered',pc.locator('.profile-records').get_by_text(label,exact=True).count(),0)
+                expect('dom_current_tenant_preserved_after_late',pc.locator('.profile-records').get_by_text('Cam Brand',exact=True).count(),1)
+                pc.get_by_role('button',name='Sign out',exact=True).click()
+                pc.get_by_role('button',name='View profile',exact=True).wait_for()
+                expect('dom_logout_clears_profile',pc.locator('.profile-records dd').count(),0)
+
                 expect('chromium_other_context_unchanged',query(pa,_BRAND+'2',ta),own)
             finally:c.close()
         finally:

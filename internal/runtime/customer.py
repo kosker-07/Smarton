@@ -32,6 +32,7 @@ _ASSETS={
     "/customer/panel.css":("panel.css","text/css; charset=utf-8"),
     "/customer/main.mjs":("main.mjs","text/javascript; charset=utf-8"),
     "/customer/api.mjs":("api.mjs","text/javascript; charset=utf-8"),
+    "/customer/profile.mjs":("profile.mjs","text/javascript; charset=utf-8"),
     "/customer/panel.mjs":("panel.mjs","text/javascript; charset=utf-8"),
     "/customer/locale.mjs":("locale.mjs","text/javascript; charset=utf-8"),
 }
@@ -236,3 +237,4 @@ class CustomerRuntime:
         secure_start(f"{status} {HTTPStatus(status).phrase}",[("Content-Type",media),("Cache-Control","no-store"),
                      ("X-Content-Type-Options","nosniff"),("Content-Length",str(len(payload))),*extra])
         return [b"" if method=="HEAD" else payload]
+

@@ -1,7 +1,8 @@
+import {renderProfiles,profileProjection,validProfileBinding} from "./profile.mjs";
 import {QUEUE_KEYS,validQueueCounts,BUDGET_KINDS,BUDGET_CURRENCIES,validBudgetScope,projectBudgetReport,validProviderKeyStatus,parseUsdCap} from "./api.mjs";
 import {chooseLocale,text,apiLabel,jobLabel,budgetMinor} from "./locale.mjs";
 
-const VIEWS=["overview","strategy","agents","competitors","creative","connections","budget","reports","audit"];
+const VIEWS=["overview","strategy","agents","competitors","creative","connections","profiles","budget","reports","audit"];
 const ICONS={
  overview:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
  strategy:"M4 18l5-5 4 4 7-11M14 6h6v6",
@@ -9,6 +10,7 @@ const ICONS={
  competitors:"M3 20h18M5 17V9M10 17V4M15 17v-6M20 17V7",
  creative:"M4 5h16v14H4zM7 15l4-4 3 3 2-2 4 4",
  connections:"M9 15l6-6M8 17l-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M16 7l2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0",
+ profiles:"M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
  budget:"M3 6h18v12H3zM7 12h2m6 0h2M12 9v6",
  reports:"M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8",
  audit:"M12 3l8 3v6a9 9 0 0 1-8 9 9 9 0 0 1-8-9V6zM8 12l3 3 5-6"
@@ -41,6 +43,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  let locale=chooseLocale(saved||navigator.language);
  let view="overview",generation=0,account=null,snapshot=null,queue=unknown(),health=unknown(),ready=unknown(),loading=false;
  let budget=unknown(),budgetLoading=false,budgetRevision=0,budgetRender=null,activeBinding=null;
+ let profileKind="product",profileVersion="",profile=null,profileLoading=false,profileRevision=0,profileRender=null;
  let budgetSelection={kind:"",periodStart:"",currency:""};
  let vault=unknown(),vaultBusy=false,vaultRevision=0,vaultFeedback=null,vaultPassword=null,vaultConfirm=false;
  let disposed=false,unsubscribe=null,authBusy=false,logoutPending=false,logoutConfirmed=false;
@@ -56,7 +59,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    const method=account||logoutPending?"signOut":"signIn";
    if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function"||(method==="signIn"&&session?.mode==="cookie"&&session.canSignIn!==true))return;
    authBusy=true;generation++;loading=false;
-   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);clearVault();activeBinding=null;}
+   if(method==="signOut"){logoutPending=true;logoutConfirmed=false;account=null;snapshot=null;queue=unknown();clearBudget(true);clearVault();clearProfile(true);activeBinding=null;}
    render();
    // Login/logout is initiated only by the customer. A trusted provider must
    // confirm signout (or signal signedOut) before we read account state again.
@@ -68,7 +71,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  });
  controls.append(lang,refreshButton,authButton);header.append(brand,controls);
  const layout=el("div","layout"),sidebar=el("nav","glass sidebar"),nav=el("div","nav-list"),navButtons={};
- for(const name of VIEWS){const b=el("button","nav-button");b.type="button";const title=el("span");b.append(icon(name),title);b.addEventListener("click",()=>{view=name;renderContent()});navButtons[name]={b,title};nav.append(b)}
+ for(const name of VIEWS){const b=el("button","nav-button");b.type="button";const title=el("span");b.append(icon(name),title);b.addEventListener("click",()=>{if(view==="profiles"&&name!==view)clearProfile();view=name;renderContent()});navButtons[name]={b,title};nav.append(b)}
  sidebar.append(nav);
  const main=el("main");main.id="customer-main";main.tabIndex=-1;
  const strip=el("dl","glass status-strip"),status={};
@@ -99,6 +102,25 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    if(disposed||ticket!==generation||revision!==budgetRevision||logoutPending)return;
    const projected=after===binding&&activeBinding===binding&&reply?.state==="AVAILABLE"?projectBudgetReport(scope,reply.report):null;
    budget=projected?{state:"AVAILABLE",report:projected}:unknown();budgetLoading=false;budgetRender?.();
+ }
+ function profileEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.profileLatest==="function"&&typeof client?.profileVersion==="function";}
+ function clearProfile(reset=false){profileRevision++;profile=null;profileLoading=false;if(reset){profileKind="product";profileVersion="";}profileRender?.update({loading:false,profile:null,enabled:profileEnabled()});}
+ function setProfileScope(kind,version){profileKind=kind;profileVersion=version;clearProfile();}
+ async function readProfile(kind,rawVersion){
+   setProfileScope(kind,rawVersion);
+   if(!profileEnabled()||disposed)return;
+   const version=rawVersion===""?null:/^[1-9][0-9]{0,15}$/.test(rawVersion)?Number(rawVersion):NaN;
+   if(version!==null&&(!Number.isSafeInteger(version)||version<1))return;
+   const binding=activeBinding,ticket=generation,revision=++profileRevision;
+   const current=()=>!disposed&&view==="profiles"&&ticket===generation&&revision===profileRevision&&activeBinding===binding&&profileEnabled();
+   profileLoading=true;profileRender?.update({loading:true,profile:null,enabled:true});
+   const before=await bounded(()=>session.verifyViewTag(binding));
+   let reply=null;
+   if(current()&&before===true)reply=await bounded(()=>version===null?client.profileLatest(kind,binding):client.profileVersion(kind,version,binding));
+   const after=await bounded(()=>session.verifyViewTag(binding));
+   if(!current())return;
+   profile=before===true&&after===true?profileProjection(kind,reply,version):null;
+   profileLoading=false;profileRender?.update({loading:false,profile,enabled:profileEnabled()});
  }
  function renderBudget(){
    const section=el("section","queue-block budget-block");
@@ -219,12 +241,13 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  const refreshPanel=()=>refresh();
  function renderContent(){
    if(vaultPassword)vaultPassword.value="";vaultPassword=null;vaultConfirm=false;
-   budgetRender=null;
+   budgetRender=null;profileRender=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(view==="connections"){renderVault();return;}
    if(view==="budget"){renderBudget();return;}
+   if(view==="profiles"){profileRender=renderProfiles(content,{t,locale,enabled:profileEnabled(),kind:profileKind,version:profileVersion,loading:profileLoading,profile,onScope:setProfileScope,onRead:(k,v)=>void readProfile(k,v)});return;}
    if(view==="agents"){
      const section=el("section","queue-block");
      const head=el("div","queue-heading"),summary=el("div");
@@ -291,7 +314,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  async function refresh(){
    if(disposed||authBusy)return;
    if(logoutPending){await verifyLogout();return;}
-   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();activeBinding=null;render();
+   const ticket=++generation;loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();clearProfile(true);activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
    const a=identity?.value;
    if(disposed||ticket!==generation)return;
@@ -328,5 +351,6 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  render();void refresh();
- return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();try{unsubscribe?.()}finally{root.replaceChildren();}}});
+ return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();clearProfile(true);try{unsubscribe?.()}finally{root.replaceChildren();}}});
 }
+

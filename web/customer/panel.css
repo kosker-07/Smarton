@@ -91,3 +91,11 @@ footer{padding:.7rem .3rem;color:var(--muted);font-size:.875rem;}
 .vault-block>dl>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.5rem;padding:.4rem;}
 .vault-block>dl dd{font-weight:700;margin:0;}
 @media(max-width:38rem){.vault-form{grid-template-columns:minmax(0,1fr);}.vault-actions{display:grid;grid-template-columns:minmax(0,1fr);}}
+
+.profile-scope{grid-template-columns:repeat(2,minmax(0,1fr)) auto;}
+.profile-records{display:grid;gap:.75rem;margin:1rem 0;}
+.profile-records div{min-width:0;border-bottom:1px solid var(--line);padding:.5rem 0;}
+.profile-records dd{margin:.25rem 0 0;overflow-wrap:anywhere;}
+.profile-records dt{color:var(--muted);}
+@media(max-width:58rem){.profile-scope{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:28rem){.profile-scope{grid-template-columns:minmax(0,1fr);}}

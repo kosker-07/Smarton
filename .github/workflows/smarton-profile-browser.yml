@@ -1,7 +1,7 @@
 name: SMARTon profile actual Chromium HTTPS PostgreSQL
 on:
   push:
-    branches: ['ops/roky-profile-browser','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore']
+    branches: ['ops/roky-profile-browser','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile']
 permissions: {}
 jobs:
   browser:
@@ -20,7 +20,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Customer transport contracts including profile
-        run: node --test tests/customer/*.test.mjs
+        run: |
+          node --test tests/customer/*.test.mjs
+          node --test tests/browser/profile-projection.mjs
       - name: Install pinned browser fixture dependencies
         run: |
           set -euo pipefail
@@ -34,8 +36,15 @@ jobs:
           docker run -d --name profile-browser-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=profile_disposable_test_only -e POSTGRES_DB=postgres profile-browser-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec profile-browser-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec profile-browser-pg pg_isready -h 127.0.0.1 -U smarton_ci
-          export PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=profile_disposable_test_only
+          export SMARTON_PROFILE_SCREENSHOTS="$RUNNER_TEMP/smarton-profile-screens" PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=profile_disposable_test_only
           "$RUNNER_TEMP/profile-browser/bin/python" -B tests/postgres/profile_browser_harness.py
+      - name: Save synthetic rendered profile screenshots
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: smarton-profile-rendered
+          path: ${{ runner.temp }}/smarton-profile-screens/profile-*.png
+          if-no-files-found: error
       - name: Cleanup disposable database
         if: always()
         run: docker rm -f profile-browser-pg || true
