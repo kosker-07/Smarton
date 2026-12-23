@@ -1,0 +1,23 @@
+name: SMARTon exact role and GM draft content contracts
+on:
+  push:
+    branches: ['ops/roky-role-artifact-content*']
+permissions: {}
+jobs:
+  contract:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact reviewed role v2 and unchanged legacy contracts
+        run: PYTHONPATH=.:tests/skills python -m unittest test_role_artifact_output test_gm_strategy_output test_role_execution test_contracts test_role_envelope
