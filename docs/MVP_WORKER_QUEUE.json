@@ -5,7 +5,7 @@
   "minimum_open_per_worker": 5,
   "round_minutes": 30,
   "worker_count": 12,
-  "open_task_count": 70,
+  "open_task_count": 76,
   "rule": "At each round check each worker's ACK, active exact branch/SHA and evidence. Close only independently verified completion, add distinct actionable in-scope tasks until each has at least 5 open; at least one executable while waiting for access. Do not mark ACK or running from assignment. If a worker is unavailable, PM reassigns to available replacement and records actual ownership. No duplicate file ownership. No dev model fallback; actual customer key delivery only, cap USD100 combined, no publishing/ad spend.",
   "workers": [
     {
@@ -110,7 +110,7 @@
       "task": "Review #53 corrected source/CI and #54 package exact dependencies; no self-merge",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "IMMEDIATE"
+      "ready": "QUEUED"
     },
     {
       "id": "MVP-D02-02",
@@ -155,7 +155,7 @@
       "task": "Independently review 017 encrypted key, typed generation/lease fencing and owner-wide monthly cap",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "IMMEDIATE"
+      "ready": "QUEUED"
     },
     {
       "id": "MVP-D03-02",
@@ -290,7 +290,7 @@
       "task": "Finalize 017 customer vault exact scope AES-GCM, status and no plaintext; no raw secret retrieval",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "IMMEDIATE"
+      "ready": "QUEUED"
     },
     {
       "id": "MVP-D06-02",
@@ -335,7 +335,7 @@
       "task": "Verify TR/EN customer settings design on mobile/tablet/desktop using required three skills",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "IMMEDIATE"
+      "ready": "QUEUED"
     },
     {
       "id": "MVP-D07-02",
@@ -515,7 +515,7 @@
       "task": "Rebase #54 local-only Compose on final 016/017/018 exact, verify restricted role manifests and bootstrap",
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "IMMEDIATE"
+      "ready": "QUEUED"
     },
     {
       "id": "MVP-D11-02",
@@ -687,6 +687,60 @@
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D02-07",
+      "owner": "D02",
+      "role": "Deputy technical lead",
+      "task": "Review exact actual Railway customer runtime, trusted gateway and native OIDC profile; maintain separate local-owner route and strict MFA/tenant isolation.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE"
+    },
+    {
+      "id": "MVP-D03-07",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Accept actual isolated Railway PG16 TLS/migration/restart and public authenticated UI only on exact evidence; reject forged gateway and MFA.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE"
+    },
+    {
+      "id": "MVP-D06-06",
+      "owner": "D06",
+      "role": "Backend budget/evidence",
+      "task": "Verify separate SMARTon Railway server resource/billing caps, headroom within USD100 combined, no change to unrelated workspace.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE"
+    },
+    {
+      "id": "MVP-D11-06",
+      "owner": "D11",
+      "role": "DevOps/security",
+      "task": "Complete isolated actual PG16 on Railway private DNS/TLS, deny-only boot, proven current service identity, least roles and canonical migrations; never expose DB.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D11-07",
+      "owner": "D11",
+      "role": "DevOps/security",
+      "task": "Integrate verified official pinned Keycloak and trusted Railway gateway, real owner MFA onboarding and actual public HTTPS tests; no fake ready.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D07-07",
+      "owner": "D07",
+      "role": "Frontend design",
+      "task": "Validate owner onboarding and signed-in customer panel in actual public browser in TR/EN without exposing customer data.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE"
     }
   ]
 }
