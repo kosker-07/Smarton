@@ -397,7 +397,7 @@ def main():
             reply2={'result_schema_version':2,'status':'DRAFT','evidence_ids':[r.id for r in refs2],
                'proposed_actions':[{'action':'draft_market_opportunity','artifact_hash':None}],'artifact_hashes':[],'confidence':0.75,'blockers':[],'next_task_proposals':[],
                'artifact':{'kind':'A02_market_matrix','items':[
-                {'classification':'aggregate_adult_need','title':{'tr':'Eğitim ihtiyacı','en':'Learning support need'},'interpretation':{'tr':'Sadece yetişkin örnekleminde ölçülen ihtiyaç.','en':'Need measured within an adult-only sample.'},'evidence_ids':[typed[1].id]},
+                {'classification':'aggregate_adult_need','title':{'tr':'Eğitim ihtiyacı','en':'Learning support need'},'interpretation':{'tr':'Sadece yetişkin örnekleminde ölçülen ihtiyaç.','en':'Need measured within an adult-only sample.'},'evidence_ids':[typed[1].id]},
                 {'classification':'market_opportunity','title':{'tr':'Organik pazar araştırması','en':'Organic market research'},'interpretation':{'tr':'Onaylanmış pazar önceliği ile kamusal gözlemleri karşılaştır.','en':'Compare the approved market priority with public observations.'},'evidence_ids':[typed[0].id,derived_ref.id]}],
                 'limitations':[{'tr':'Sentetik örnek, yayın veya harcama izni değildir.','en':'Synthetic fixture, not publishing or spending consent.'}]}}
             def send2(body,credential,timeout):
@@ -433,6 +433,17 @@ def main():
                     expect('a02_no_usage_after_revocation',c.execute("SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s",(a02job,)).fetchone(),(0,))
                     expect('a02_permit_at_most_once',c.execute("SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s",(a02job,)).fetchone(),(0 if derived_scenario=='revoke_before_dispatch' else 1,))
                 report(calls,calls2);return
+            # On unexpected positive failure, diagnostic has only fixture state
+            # enums, counts and booleans; never raw output, request or key.
+            if result is not Tick.REVIEW_PENDING:
+                with admin() as c:
+                    queue_state=c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,a02job)).fetchone()
+                    attempts=c.execute("SELECT state,output_sha256 IS NOT NULL,raw_reply_sha256 IS NOT NULL FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,a02job)).fetchall()
+                    audit=c.execute("SELECT stage,state,count(*) FROM snapshot_v1.role_attempt_audit WHERE tenant_id=%s AND subject=%s AND job_id=%s GROUP BY stage,state ORDER BY stage,state",(tenant,subject,a02job)).fetchall()
+                    dispatch_count=c.execute("SELECT count(*) FROM snapshot_v1.production_dispatch WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,a02job)).fetchone()[0]
+                    usage_count=c.execute("SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,a02job)).fetchone()[0]
+                print(json.dumps({'a02_fixture_diagnostic':True,'tick':getattr(result,'name','UNKNOWN'),'callbacks':len(calls2),'queue_state':queue_state,
+                    'attempt_states':attempts,'audit_states':audit,'dispatch_count':dispatch_count,'usage_count':usage_count}),file=sys.stderr,flush=True)
             expect('a02_actual_worker_review_pending',result,Tick.REVIEW_PENDING)
             expect('a02_exact_single_fixture_callback',calls2,[payload2])
             with admin() as c:
