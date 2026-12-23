@@ -226,7 +226,12 @@ try{
      writeFileSync(`customer-shots/${w}-${lang.toLowerCase()}.png`,Buffer.from(img.data,"base64"));
    }
  }
- await evaluate("document.activeElement.blur();window.scrollTo(0,0)");
+ // A mobile explicit navigation intentionally moves focus to the selected heading.
+ // Start a fresh top-level document so browser sequential navigation starts at
+ // its first focusable element rather than after the previous section heading.
+ await navigateLoaded("about:blank");
+ await navigateLoaded(url,"document.querySelector('main')?.getAttribute('aria-busy')==='false'");
+ check(await evaluate("document.activeElement===document.body"),"fresh keyboard starting state");
  await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
  await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
  check(await evaluate("document.activeElement.matches('a,button')&&getComputedStyle(document.activeElement).outlineStyle!=='none'"),"visible keyboard focus");
