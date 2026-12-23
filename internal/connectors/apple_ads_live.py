@@ -63,6 +63,7 @@ class AppleObservation:
     day:str
     as_of:int
     taps:int
+    verified_transport:bool=False
 
 def _request(binding,day):
     return _json({'pagination':{'offset':0,'pageSize':1},
@@ -172,7 +173,7 @@ class AppleAdsReportClient:
             end=current()
         except Exception:raise ValueError('Apple Ads observation unavailable') from None
         if datetime.fromtimestamp(end,timezone.utc).date()!=datetime.fromtimestamp(begin,timezone.utc).date():_reject()
-        return AppleObservation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(acl).digest(),sha256(raw).digest(),day,end,count)
+        return AppleObservation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(acl).digest(),sha256(raw).digest(),day,end,count,self.actual_transport is True)
 
 class AppleAdsLiveBroker:
     """No customer-controlled selectors; actual transport only; committed receipt before disclosure."""
