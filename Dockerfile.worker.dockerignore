@@ -1,5 +1,8 @@
 **
 !Dockerfile.worker
+!deploy/
+!deploy/smarton/
+!deploy/smarton/requirements.worker.txt
 !internal/
 !internal/queue/
 !internal/queue/*.py

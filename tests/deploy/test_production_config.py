@@ -90,7 +90,7 @@ class ConfigTests(unittest.TestCase):
     def test_runtime_images_are_exactly_pinned(self):
         import re, yaml
         root=DEPLOY.parents[1]
-        for path in (root/"Dockerfile.customer",DEPLOY/"Dockerfile.migrate",DEPLOY/"Dockerfile.postgres",DEPLOY/"Dockerfile.proxy"):
+        for path in (root/"Dockerfile.customer",root/"Dockerfile.worker",DEPLOY/"Dockerfile.migrate",DEPLOY/"Dockerfile.postgres",DEPLOY/"Dockerfile.proxy"):
             text=path.read_text()
             self.assertNotIn("apt-get",text)
             self.assertNotIn("apk upgrade",text)
@@ -98,7 +98,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertRegex(source,r"^(\$\{SMARTON_PROXY_IMAGE\}|[a-z]+@sha256:[0-9a-f]{64})$")
             for package in re.search(r"apk add --no-cache (.+)",text).group(1).split():
                 self.assertRegex(package,r"^[a-z0-9_-]+=[0-9][0-9.]*-r[0-9]+$")
-        for name in ("requirements.customer.txt","requirements.migrate.txt"):
+        for name in ("requirements.customer.txt","requirements.migrate.txt","requirements.worker.txt"):
             for line in (DEPLOY/name).read_text().splitlines():
                 if not line.startswith("#"):self.assertRegex(line,r"^[a-z-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$")
         self.assertIn("pyjwt==2.15.1 ",(DEPLOY/"requirements.customer.txt").read_text())
