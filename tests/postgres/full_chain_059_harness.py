@@ -344,7 +344,14 @@ def gm_fixture(shared,second,accepted,store):
     gm_worker=start_container_worker('GM',scope=gm_scope,plan=planned,store=store,model=gm_authority.model,
         credential_ref=vref,configuration_sha256=gm_config,reply=reply_v2,response_id='resp_fixture_gm',expected_payload=gm_payload,calls=gm_calls,expect=expect,
         gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed,gm_source_items=gm_source_items)
-    expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
+    actual_tick=gm_worker.tick()
+    if actual_tick!=Tick.REVIEW_PENDING:
+        with admin() as c:
+            q=c.execute("SELECT state, generation, deadline>clock_timestamp(), lease_until>clock_timestamp() FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone()
+            a=c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchall()
+            p=c.execute("SELECT active,expires_at>clock_timestamp() FROM snapshot_v1.production_provider_approval WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchall()
+        print(json.dumps({'fixture_gm_tick':actual_tick.value,'queue_state_generation_deadline_lease':q,'attempt_states':a,'approval_active_and_current':p,'callbacks':len(gm_calls),'grant_clock_current':expires>time.time(),'preclaim_current':binding.proof(gm_key,'fixture-gm-grant','PLANNED') is not None,'running_current':binding.proof(gm_key,'fixture-gm-grant','RUNNING') is not None}),flush=True)
+    expect('GM_actual_worker_tick',actual_tick,Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
     with admin() as c:
         gm_digest=c.execute("SELECT output_sha256 FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone()[0]
