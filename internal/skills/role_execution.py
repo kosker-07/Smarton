@@ -19,6 +19,8 @@ from .gm_strategy_output import POLICY_VERSION as GM_STRATEGY_POLICY, gm_reply_s
 from .role_artifact_output import POLICY_VERSION as ROLE_ARTIFACT_POLICY, role_artifact_schema, normalize_role_artifact
 
 REVIEWED_MANIFEST="a63320d824449adb0dd7541e9dc50cf41d77a4304c7397ee51c480371587d590"
+LEGACY_PROPOSAL_POLICY="policy-1"
+_OUTPUT_POLICIES=frozenset((LEGACY_PROPOSAL_POLICY,GM_STRATEGY_POLICY,ROLE_ARTIFACT_POLICY))
 _ROUTES=frozenset({"gpt-primary","gpt-fallback","gpt-repair"})
 _MAX_BYTES=65536
 _MODEL=re.compile(r"gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}",re.ASCII)
@@ -233,6 +235,10 @@ class RoleExecutionCoordinator:
             or type(a.reservation_purpose) is not str or a.reservation_purpose!="model_inference"):
             raise ContractDenied("execution_authority")
     def _output_contract(self,a):
+        # An unknown authority label must never silently select legacy v1.
+        # The caller cannot enable new schema/policy through configuration.
+        if type(a.policy_version) is not str or a.policy_version not in _OUTPUT_POLICIES:
+            raise ContractDenied("role_output_authority")
         gm=a.policy_version==GM_STRATEGY_POLICY
         artifact=a.policy_version==ROLE_ARTIFACT_POLICY
         if gm != self._gm_strategy_v2 or artifact != self._role_artifact_v2 or (gm and a.role!="GM") or (artifact and a.role not in ("A01","A02","A14")):

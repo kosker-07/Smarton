@@ -1,0 +1,24 @@
+name: SMARTon 081 role policy and structured review only
+on:
+  push:
+    branches: ['ops/roky-smarton-role-policy-081']
+permissions: {}
+jobs:
+  role-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact review source, no credentials
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Existing coordinator policy and proposed draft schema, offline only
+        run: |
+          set -euo pipefail
+          PYTHONPATH=.:tests/skills python3 -B tests/skills/role_policy_version_matrix_081.py
+          PYTHONPATH=.:tests/skills python3 -B tests/skills/test_seo_aso_review_output.py
+          PYTHONPATH=.:tests/skills python3 -B -m unittest discover -s tests/skills -p test_role_execution.py -v
