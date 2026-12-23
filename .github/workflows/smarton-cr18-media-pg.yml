@@ -42,7 +42,7 @@ jobs:
           docker restart cr18-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec cr18-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
-          export PYTHONDONTWRITEBYTECODE=1 SMARTON_CR18_DISPOSABLE_ONLY=yes SMARTON_CR18_VAULT_FIXTURE_ONLY=yes SMARTON_CR18_VAULT_RACE_ONLY=yes SMARTON_CR18_RUNTIME_ONLY=yes SMARTON_CR18_RELEASE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" CR18_TEST_CA="$RUNNER_TEMP/cr18.pem"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_CR18_DISPOSABLE_ONLY=yes SMARTON_CR18_VAULT_FIXTURE_ONLY=yes SMARTON_CR18_VAULT_RACE_ONLY=yes SMARTON_CR18_RUNTIME_ONLY=yes SMARTON_CR18_RELEASE_ONLY=yes SMARTON_CR18_RELEASE_RACE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=cr18_disposable_test_only PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/cr18.pem" CR18_TEST_CA="$RUNNER_TEMP/cr18.pem"
           PYTHONPATH=. "$RUNNER_TEMP/cr18venv/bin/python" -B tests/media/cr18_media_pg_harness.py | tee "$RUNNER_TEMP/cr18.jsonl"
           python3 - "$RUNNER_TEMP/cr18.jsonl" <<'PY'
           import json, sys
@@ -54,6 +54,7 @@ jobs:
           assert {"record_without_presend_denied","stop_between_claim_and_presend_denied","presend_once","presend_replay_denied","expired_presend_denied","approved_replay_window_expiry_denies_submit","future_locator_quarantine_terminal","future_locator_no_ciphertext","quarantine_cost_settles","canonical_ledger_unchanged"} <= set(result["checks"])
           assert {"runtime_no_http_before_aes","runtime_image_response_fixture_only","runtime_image_key_once","runtime_image_record","runtime_rotation_actual_sql","runtime_rotation_no_decrypt","runtime_rotation_not_consumed","runtime_ambiguous_actual_commit","runtime_ambiguous_no_decrypt","runtime_ambiguous_consumed_once","runtime_cap_held","runtime_prepaid_held","runtime_ledger_unchanged","runtime_no_gpt_dispatch"} <= set(result["checks"])
           assert {"nosend_current_denied","nosend_wrong_revision_denied","nosend_never_claimed_released","nosend_exact_idempotent","nosend_prepare_no_new_hold","nosend_claimed_no_bytes_still_held","nosend_ambiguous_consumed_history","nosend_ambiguous_never_released","nosend_no_fake_terminal_receipt","nosend_single_release_audit","nosend_ledger_unchanged","nosend_no_gpt_dispatch"} <= set(result["checks"])
+          assert result["passed"]>2554 and {"nosend_race_revoke_intended_holder_lock_wait","nosend_race_claim_intended_holder_lock_wait","nosend_race_release_intended_holder_lock_wait","nosend_race_duplicate_intended_holder_lock_wait","nosend_race_revoke_no_query_failure","nosend_race_claim_no_query_failure","nosend_race_release_no_query_failure","nosend_race_duplicate_no_query_failure","nosend_race_scope_still_releasable","nosend_race_forced_owner_no_rows","nosend_race_final_release_count","nosend_race_no_receipt_for_released","nosend_race_ledger_unchanged","nosend_race_no_gpt_dispatch"} <= set(result["checks"])
           PY
       - name: Remove only this disposable cluster
         if: always()
