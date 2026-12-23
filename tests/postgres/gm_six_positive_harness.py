@@ -293,8 +293,18 @@ def main():
                     clone_history(c,'production_provider_approval',dict(job_id=sj,authority_sha256=authority_hash,request_sha256=req,payload_sha256=payload_hash,configuration_sha256=configuration))
                     clone_history(c,'role_attempt',dict(job_id=sj,worker_actor=sa,reservation_id=hold,idempotency_key=sj+'-idem',attempt_id=h(sj)[:32],request_sha256=req,authority_sha256=authority_hash,output_sha256=sd,raw_reply_sha256=reply_hash))
                     clone_history(c,'production_dispatch',dict(job_id=sj,request_sha256=req,payload_sha256=payload_hash,configuration_sha256=configuration))
-                    clone_history(c,'production_usage_receipt',dict(job_id=sj,request_sha256=req,payload_sha256=payload_hash,configuration_sha256=configuration,response_id_sha256=h(sj+':response-id'),response_sha256=h(sj+':response'),reply_sha256=reply_hash))
                     clone_history(c,'role_attempt_audit',dict(job_id=sj,worker_actor=sa,request_sha256=req,output_sha256=sd))
+                    # Actual usage trigger requires the dedicated reviewer session.
+                    amounts=c.execute("SELECT input_tokens,output_tokens,cost_microusd FROM snapshot_v1.production_usage_receipt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,jobid)).fetchone()
+                    ceilings=c.execute("SELECT approved_input_tokens,max_output_tokens,least(quoted_ceiling_microusd,owner_cap_microusd,reserved_microusd) FROM snapshot_v1.production_dispatch WHERE tenant_id=%s AND subject=%s AND job_id=%s AND request_sha256=%s AND payload_sha256=%s AND configuration_sha256=%s",(tenant,subject,sj,req,payload_hash,configuration)).fetchone()
+                    expect('exact_synthetic_usage_within_ceiling_'+role,amounts is not None and ceilings is not None and all(a<=b for a,b in zip(amounts,ceilings)),True)
+                # Commit prerequisites before independent reviewer transaction.
+                # SET ROLE would not change session_user.
+                with db('production_usage_reviewer') as c:
+                    pg.bind(c,tenant)
+                    expect('actual_scoped_usage_reviewer_insert_'+role,c.execute("""INSERT INTO snapshot_v1.production_usage_receipt
+                        (tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,response_id_sha256,response_sha256,reply_sha256,input_tokens,output_tokens,cost_microusd)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(tenant,subject,sj,req,payload_hash,configuration,h(sj+':response-id'),h(sj+':response'),reply_hash,*amounts)).rowcount,1)
                 source_key=ExecutionKey(tenant,subject,sj,sa,1)
                 expect('private_exact_bytes_'+role,store.put(source_key,sd,raw),True)
                 source_actor=ArtifactActor(tenant,sa,role,True);sref=ArtifactJob(subject,sj,1)
