@@ -1,5 +1,8 @@
 # SMARTon — mandatory agent entrypoint
 
+## Engineering handoff — 23 December 2026, 13:05 TRT (candidate only)
+Read [checkpoint](docs/CHECKPOINT.md). Actual TR/EN panel256/256, A01 full4/4, A02 atomic9/9, A14 actual6/6, GM atomic172/172. Synthetic provider/fixture data only, no actual customer access or real GPT. Next 042 independent A02/A14 review, 043 shared role union and 044 GM actual claim/permit; canonical adoption/restore and actual authorized customer sources/key still required. Owner $100 editable cap, SIWC HOLD, ≥5 work cards each, no publishing/ad spend.
+
 ## Engineering handoff — 23 December 2026, 12:48 TRT (candidate only)
 Read [checkpoint](docs/CHECKPOINT.md). Actual A01 five scenarios green, GM six-positive 132/132 (synthetic historical sources), scoped preclaim148/148, canonical integration154/154. Next 031/035 actual review/atomic hold, A02/A14 typed approved data and actual role execution, GM atomic claim/reserve/permit before model call. No real provider, customer/child data, live publication or ad spend. Owner $100 editable cap, SIWC HOLD, five-card minimum.
 
