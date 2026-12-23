@@ -34,7 +34,7 @@ jobs:
           if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-restore","ops/roky-rendered-profile"):
               expected += ["A\t.github/workflows/smarton-profile-restore.yml","A\ttests/postgres/profile_restore_harness.py"]
           if os.environ.get("GITHUB_REF_NAME") == "ops/roky-rendered-profile":
-              expected += ["M\t.github/workflows/smarton-profile-restore.yml","A\tweb/customer/profile.mjs","M\tweb/customer/panel.mjs","M\tweb/customer/locale.mjs","M\tweb/customer/panel.css","A\ttests/browser/profile-projection.mjs"]
+              expected += ["A\tweb/customer/profile.mjs","M\tweb/customer/panel.mjs","M\tweb/customer/locale.mjs","M\tweb/customer/panel.css","A\ttests/browser/profile-projection.mjs"]
           actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
           if sorted(actual) != sorted(expected):
               raise SystemExit("unexpected exact integration diff: " + repr(actual))

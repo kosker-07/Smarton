@@ -48,7 +48,7 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
     with sync_playwright() as p:
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin])
         expect('chromium_instantiated',bool(chrome.version),True)
-        def new_page(binding=None):
+        def new_page(binding=None, delay_profile=False):
             ctx=chrome.new_context(service_workers='block')
             ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(origin+'/') else route.abort())
             if binding is not None:
@@ -57,6 +57,22 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 cookies=[x for x in ctx.cookies(origin) if x['name']==_COOKIE]
                 expect('chromium_cookie_delivery_'+str(new_page.n),len(cookies)==1 and cookies[0]['secure'] and cookies[0]['httpOnly'] and cookies[0]['sameSite']=='Strict',True)
             page=ctx.new_page();page.set_default_timeout(15000)
+            if delay_profile:
+                # Test-only timing fence, actual Chromium fetch uses existing TLS pin.
+                page.add_init_script(script='''(() => {
+                  const original=globalThis.fetch.bind(globalThis);
+                  const state={arm:false,held:false,status:null,release:null};
+                  Object.defineProperty(globalThis,'profileDelayFixture',{value:state});
+                  globalThis.fetch=async (...args)=>{
+                    const url=new URL(typeof args[0]==='string'?args[0]:args[0].url,location.origin);
+                    const hold=state.arm&&url.origin===location.origin&&url.pathname==='/v1/profiles/brand/latest';
+                    if(hold)state.arm=false;
+                    const response=await original(...args);
+                    if(hold){state.status=response.status;state.held=true;await new Promise(resolve=>state.release=resolve);}
+                    return response;
+                  };
+                })();''')
+
             # Synthetic fixture only: bounded route/failure class, no query, cookies or bodies.
             def failed(req):
                 path=urlsplit(req.url).path
@@ -173,23 +189,16 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
             t=authority.issue(VerifiedIdentity('Lale','Okur',True));binding=generations.bootstrap()
             pointer=generations.begin(binding,0)
             assert generations.commit(binding,pointer.generation,_digest(t))==BrowserPointer(pointer.generation,_digest(t))
-            c,pc=new_page(binding)
+            c,pc=new_page(binding,delay_profile=True)
             try:
                 old=status(pc)
                 expect('chromium_rotation_old_tenant',query(pc,_BRAND+'2',old)['status'],200)
-                # Hold a genuine old-tenant HTTPS response before logout.
-                seen=[]
-                def hold_old(route):
-                    response=route.fetch()
-                    seen.append((route,response))
-                pc.route('**/v1/profiles/brand/latest',hold_old)
+                # Hold a genuine old-tenant response after the TLS-pinned browser fetched it.
+                pc.evaluate('profileDelayFixture.arm=true')
                 show_profile(pc,'brand')
-                for _ in range(100):
-                    if seen:break
-                    pc.wait_for_timeout(50)
-                expect('dom_delayed_actual_response_held',len(seen),1)
-                expect('dom_delayed_old_response_status',seen[0][1].status,200)
-
+                pc.wait_for_function('profileDelayFixture.held && typeof profileDelayFixture.release==="function"')
+                expect('dom_delayed_actual_response_held',pc.evaluate('profileDelayFixture.held'),True)
+                expect('dom_delayed_old_response_status',pc.evaluate('profileDelayFixture.status'),200)
                 signout=query(pc,'/v1/session/logout',old,method='POST',extra={'X-SMARTON-CSRF':'1'})
                 expect('chromium_real_logout',(signout['status'],signout['body']),(200,{'authenticated':False}))
                 expect('chromium_logout_db_revoked',authority.verify(t),None)
@@ -207,13 +216,12 @@ def verify_browser(*,origin,cert,browser,browser2,generations,authority,expect):
                 expect('chromium_actual_client_current_generation',profile_client(pc,'brand',current)['profile']['payload'],{'name':'Cam Brand'})
                 expect('chromium_new_tenant_current',query(pc,_BRAND+'1',current)['body'].get('payload'),{'name':'Cam Brand'})
                 expect('chromium_old_tenant_hidden_after_rotation',query(pc,_BRAND+'2',current)['status'],404)
-                pc.unroute('**/v1/profiles/brand/latest',hold_old)
                 pc.get_by_role('button',name='Refresh',exact=True).click()
                 # Refresh invalidates generation; wait new identity before selecting.
                 pc.locator('select[name="profile-kind"]').wait_for()
                 show_profile(pc,'brand')
                 pc.locator('.profile-records').get_by_text('Cam Brand',exact=True).wait_for()
-                seen[0][0].fulfill(response=seen[0][1])
+                pc.evaluate("profileDelayFixture.release()")
                 pc.wait_for_timeout(200)
                 expect('dom_late_old_tenant_not_rendered',pc.locator('.profile-records').get_by_text(label,exact=True).count(),0)
                 expect('dom_current_tenant_preserved_after_late',pc.locator('.profile-records').get_by_text('Cam Brand',exact=True).count(),1)
