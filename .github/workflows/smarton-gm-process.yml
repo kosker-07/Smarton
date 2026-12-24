@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery]
+        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -65,7 +65,7 @@ jobs:
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
           if 'case' in result:
-              states={'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
+              states={'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
               case='${{ matrix.case }}'
               assert result['case']==case and result['attempt_state']==states[case] and result['request_bodies']==int(case in ('slow','kill','overlap'))
               assert result['passed']=={'slow':436,'kill':436,'overlap':436,'idle':436}.get(case,434),result['passed']

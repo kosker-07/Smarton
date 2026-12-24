@@ -118,9 +118,12 @@ def create_gm_worker(stop):
         return permit if permit is not None and current() and (permit.model,permit.configuration_sha256,permit.credential_ref,permit.approved_input_tokens,permit.input_rate_microusd_per_million,
             permit.output_rate_microusd_per_million,permit.owner_cap_microusd)==(d['model'],d['configurationSHA256'],d['credentialRef'],d['approvedInputTokens'],d['inputRate'],d['outputRate'],d['capMicroUSD']) else None
     def tokens(body,model,configuration):
-        # The exact payload was counted when it was approved; nothing is estimated.
+        # The approved number is not believed: a token of a byte-level tokenizer
+        # covers at least one byte, so the exact body has no more tokens than bytes.
+        # The bytes of the JSON envelope also cover the message framing, whose size
+        # the provider does not promise; a higher reported usage stays UNKNOWN.
         _need((sha256(body).hexdigest(),model,configuration)==(d['payloadSHA256'],d['model'],d['configurationSHA256']),'payload')
-        return d['approvedInputTokens']
+        return len(body)
     def cost(e):
         if (e.configuration_sha256,e.payload_sha256,e.model)!=(d['configurationSHA256'],d['payloadSHA256'],d['model']):return None
         value=(e.input_tokens*d['inputRate']+e.output_tokens*d['outputRate']+999999)//1000000

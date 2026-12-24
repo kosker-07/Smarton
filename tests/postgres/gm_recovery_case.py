@@ -1,10 +1,11 @@
 """Full GM schema (019-048, both GM speed proposals, owner password, gates) with
 real fixture rows: dump, fenced restore into a second cluster, exact comparison.
 Disposable CI only."""
-import os,secrets,subprocess,tempfile
+import os,secrets,subprocess,tempfile,time
 import w07_service_harness as pg
 from internal.recovery.fenced_restore import fence_source,fenced_restore,gate_problems
 from internal.recovery.quarantine import RecoveryQuarantine
+from internal.recovery.backup_manifest import sign,verify,watermark,ManifestError
 
 _ACL="ARRAY(SELECT coalesce(g.rolname,'PUBLIC')||':'||x.privilege_type||':'||x.is_grantable::text||':'||b.rolname FROM aclexplode(coalesce({acl},acldefault('{kind}',{owner}))) x LEFT JOIN pg_roles g ON g.oid=x.grantee JOIN pg_roles b ON b.oid=x.grantor ORDER BY 1)::text"
 _USER="n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND NOT EXISTS(SELECT 1 FROM pg_depend e WHERE e.objid={oid} AND e.deptype='e')"
@@ -12,17 +13,32 @@ CATALOG={
  'schemas':"SELECT n.nspname,pg_get_userbyid(n.nspowner),"+_ACL.format(acl='n.nspacl',kind='n',owner='n.nspowner')+" FROM pg_namespace n WHERE "+_USER.format(oid='n.oid'),
  'functions':"SELECT p.oid::regprocedure::text,pg_get_userbyid(p.proowner),md5(pg_get_functiondef(p.oid)),"+_ACL.format(acl='p.proacl',kind='f',owner='p.proowner')+" FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE p.prokind='f' AND "+_USER.format(oid='p.oid'),
  'relations':"SELECT c.oid::regclass::text,c.relkind::text,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,"+_ACL.format(acl='c.relacl',kind='r',owner='c.relowner')+" FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND "+_USER.format(oid='c.oid'),
- 'columns':"SELECT c.oid::regclass::text,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,coalesce(pg_get_expr(d.adbin,d.adrelid),''),coalesce(a.attacl::text,'') FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_attrdef d ON (d.adrelid,d.adnum)=(a.attrelid,a.attnum) WHERE a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','v','m') AND "+_USER.format(oid='c.oid'),
+ 'columns':"SELECT c.oid::regclass::text,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,coalesce(pg_get_expr(d.adbin,d.adrelid),''),CASE WHEN a.attacl IS NULL THEN '' ELSE ARRAY(SELECT coalesce(g.rolname,'PUBLIC')||':'||x.privilege_type||':'||x.is_grantable::text||':'||b.rolname FROM aclexplode(a.attacl) x LEFT JOIN pg_roles g ON g.oid=x.grantee JOIN pg_roles b ON b.oid=x.grantor ORDER BY 1)::text END FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_attrdef d ON (d.adrelid,d.adnum)=(a.attrelid,a.attnum) WHERE a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','v','m') AND "+_USER.format(oid='c.oid'),
  'policies':"SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,coalesce(qual,''),coalesce(with_check,'') FROM pg_policies",
  'triggers':"SELECT pg_get_triggerdef(t.oid),t.tgenabled::text FROM pg_trigger t WHERE NOT t.tgisinternal",
  'indexes':"SELECT schemaname,indexname,indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog','information_schema') AND left(schemaname,3)<>'pg_'",
  'constraints':"SELECT k.conrelid::regclass::text,k.conname,k.contype::text,k.convalidated,CASE WHEN k.contype='c' THEN '' ELSE pg_get_constraintdef(k.oid) END FROM pg_constraint k JOIN pg_namespace n ON n.oid=k.connamespace WHERE "+_USER.format(oid='k.oid'),
 }
-# Not compared as text: CHECK expressions (PostgreSQL regroups ANDs when it reads them again).
+CHECKS="""SELECT k.conrelid::regclass::text,k.conname,pg_get_constraintdef(k.oid),false FROM pg_constraint k JOIN pg_namespace n ON n.oid=k.connamespace WHERE k.contype='c' AND k.conrelid<>0 AND n.nspname IN ('snapshot_v1','profile_v1','owner_password_v1')
+ UNION ALL SELECT k.contypid::regtype::text,k.conname,pg_get_constraintdef(k.oid),true FROM pg_constraint k JOIN pg_namespace n ON n.oid=k.connamespace WHERE k.contype='c' AND k.contypid<>0 AND n.nspname IN ('snapshot_v1','profile_v1','owner_password_v1')"""
+def checks(db):return {(r[0],r[1],r[3]):r[2] for r in db.execute(CHECKS).fetchall()}
+def check_problems(db,source):
+    """CHECK text may be regrouped when PostgreSQL reads it again. So the source
+    text is parsed once more on this server; the result must be exactly what the
+    restored constraint says. Everything happens in a transaction that is undone."""
+    target=checks(db);bad=sorted(set(source)^set(target))
+    with db.transaction(force_rollback=True):
+        for (owner,name,domain),text in source.items():
+            if (owner,name,domain) in bad:continue
+            db.execute(('ALTER DOMAIN ' if domain else 'ALTER TABLE ')+owner+' ADD CONSTRAINT zz_probe '+text+('' if text.endswith('NOT VALID') else ' NOT VALID'))
+            got=db.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='zz_probe' AND "+('contypid=%s::regtype' if domain else 'conrelid=%s::regclass'),(owner,)).fetchone()[0]
+            if got.removesuffix(' NOT VALID')!=target[(owner,name,domain)].removesuffix(' NOT VALID'):bad.append((owner,name,domain))
+            db.execute(('ALTER DOMAIN ' if domain else 'ALTER TABLE ')+owner+' DROP CONSTRAINT zz_probe')
+    return bad
 def inventory(db):
     out={k:sorted(map(repr,db.execute(q).fetchall())) for k,q in CATALOG.items()}
     tables=[r[0] for r in db.execute("SELECT c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='r' AND "+_USER.format(oid='c.oid')).fetchall()]
-    out['rows']=sorted(repr((t,db.execute("SELECT count(*),md5(coalesce(string_agg(x::text,E'\\n' ORDER BY x::text COLLATE \"C\"),'')) FROM "+t+" x").fetchone())) for t in tables)
+    out['rows']=sorted(repr((t,db.execute("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(x::text,E'\\n' ORDER BY x::text COLLATE \"C\"),''),'UTF8')),'hex') FROM "+t+" x").fetchone())) for t in tables)
     return out
 
 def run(expect,*,start):
@@ -46,18 +62,36 @@ def run(expect,*,start):
         c.execute((pg.ROOT/'internal/db/profile_recovery_gate_v1.proposal.sql').read_text(),prepare=False)
     with pg.admin_connect(pg.DB) as c:
         expect('recovery_full_schema_gated',gate_problems(c),[])
-        before=inventory(c)
+        before=inventory(c);source_checks=checks(c)
         expect('recovery_time_zones_in_archive',c.execute('SELECT count(*)>400 FROM snapshot_v1.known_time_zone').fetchone(),(True,))
     source,target=pg.PORT,os.environ['RESTORE_PGPORT'];roles=cli('pg_dumpall',source,'--roles-only',db=None)
     role_query="SELECT rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,coalesce(rolconfig::text,''),coalesce(rolvaliduntil::text,'') FROM pg_roles WHERE left(rolname,3)<>'pg_' ORDER BY 1"
-    member_query="SELECT r.rolname,m.rolname FROM pg_auth_members a JOIN pg_roles r ON r.oid=a.roleid JOIN pg_roles m ON m.oid=a.member WHERE left(m.rolname,3)<>'pg_' ORDER BY 1,2"
+    member_query="SELECT r.rolname,m.rolname,g.rolname,a.admin_option,a.inherit_option,a.set_option FROM pg_auth_members a JOIN pg_roles r ON r.oid=a.roleid JOIN pg_roles m ON m.oid=a.member JOIN pg_roles g ON g.oid=a.grantor ORDER BY 1,2,3"
     def role_state():
         with pg.admin_connect() as c:return c.execute(role_query).fetchall(),c.execute(member_query).fetchall(),c.execute('SELECT system_identifier FROM pg_control_system()').fetchone()
     source_roles=role_state()
     with tempfile.TemporaryDirectory(prefix='smarton-gm-restore-') as directory:
-        archive=directory+'/synthetic.dump';cli('pg_dump',source,'--format=custom','--file='+archive)
-        expect('recovery_source_fenced',fence_source(pg.admin_connect,pg.DB),True)
+        # Fence first: nothing may be allowed or spent after the archive is taken.
+        expect('recovery_source_fenced',fence_source(pg.admin_connect,pg.DB),True);fenced=int(time.time())
         expect('recovery_gm_process_refused_on_fenced_source',start()[0],78)
+        archive=directory+'/synthetic.dump';cli('pg_dump',source,'--format=custom','--file='+archive)
+        with pg.admin_connect(pg.DB) as c:mark=watermark(c);expect('recovery_nothing_changed_since_fence',inventory(c)['rows'],before['rows'])
+        saved=open(archive,'rb').read();key=secrets.token_bytes(32);names=dict(source_system=source_roles[2][0],database=pg.DB)
+        manifest=sign(saved,fenced_at=fenced,captured_at=int(time.time()),mark=mark,key=key,**names)
+        expect('recovery_watermark_real',mark['dispatches']>=5 and mark['receipts']>=5 and mark['heldCents']>=5 and mark['attempts'].get('REVIEW_PENDING',0)>=5,True)
+        expect('recovery_manifest_verified',verify(manifest,saved,key=key,**names)['watermark'],mark)
+        for name,args,code in (('archive_byte',(manifest,saved[:-1]+bytes([saved[-1]^1])),'archive changed'),('archive_shorter',(manifest,saved[:-1]),'archive changed'),
+            ('field',(manifest.replace(b'"heldCents":',b'"heldCents":1',1),saved),'manifest signature'),('signature',(manifest[:-1]+(b'0' if manifest[-1:]!=b'0' else b'1'),saved),'manifest signature'),('unsigned',(manifest.split(b'\n')[0],saved),'manifest shape')):
+            try:verify(*args,key=key,**names)
+            except ManifestError as exc:expect('recovery_manifest_'+name+'_refused',str(exc),code)
+            else:raise AssertionError(name)
+        for name,change,code in (('other_key',{'key':secrets.token_bytes(32)},'manifest signature'),('other_source',{'source_system':1},'manifest source'),('other_database',{'database':'other'},'manifest source')):
+            try:verify(manifest,saved,**{'key':key,**names,**change})
+            except ManifestError as exc:expect('recovery_manifest_'+name+'_refused',str(exc),code)
+            else:raise AssertionError(name)
+        try:sign(saved,fenced_at=fenced+10,captured_at=fenced,mark=mark,key=key,**names)
+        except ManifestError as exc:expect('recovery_archive_before_fence_refused',str(exc),'manifest order')
+        else:raise AssertionError('order')
         pg.PORT=target
         # The administrator already exists there; everything else must be new.
         cli('psql',target,'-X','-q',db='postgres',stdin=roles)
@@ -66,8 +100,16 @@ def run(expect,*,start):
         expect('recovery_roles_identical',target_roles[:2],source_roles[:2])
         seen={}
         def load():
+            verify(manifest,open(archive,'rb').read(),key=key,**names)
             cli('pg_restore',target,'--exit-on-error','--single-transaction',archive)
-            with pg.admin_connect(pg.DB) as c:seen.update(inventory(c))
+            with pg.admin_connect(pg.DB) as c:
+                seen.update(inventory(c));expect('recovery_watermark_identical',watermark(c),mark)
+                expect('recovery_checks_same_meaning_'+str(len(source_checks)),check_problems(c,source_checks),[])
+                # A weaker rule with the same name on the same table must be found.
+                with c.transaction(force_rollback=True):
+                    row=('snapshot_v1.budget',next(n for o,n,d in source_checks if o=='snapshot_v1.budget' and 'settled' in source_checks[(o,n,d)] and 'held' in source_checks[(o,n,d)]),False)
+                    c.execute('ALTER TABLE snapshot_v1.budget DROP CONSTRAINT "'+row[1]+'"');c.execute('ALTER TABLE snapshot_v1.budget ADD CONSTRAINT "'+row[1]+'" CHECK (held>=0 OR settled>=0)')
+                    expect('recovery_weaker_check_found',check_problems(c,source_checks),[row])
         operator=RecoveryQuarantine(lambda:pg.connect('recovery_operator',pg.ROLES['recovery_operator']),expected_database=pg.DB)
         with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
         expect('recovery_fenced_restore',fenced_restore(pg.admin_connect,pg.DB,'snapshot_owner',load,operator.quarantine),True)
