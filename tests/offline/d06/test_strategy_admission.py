@@ -9,6 +9,7 @@ from datetime import date
 
 from internal.budget.strategy_admission import (
     AdmissionError,
+    CAP_MICRO_USD,
     HoldState,
     Reservation,
     Settlement,
@@ -36,6 +37,7 @@ def admit(**overrides):
         settled_total_micro_usd=0,
         known_request_ids=set(),
     )
+    kwargs.update(RIGHTS)
     kwargs.update(overrides)
     return admit_reservation(**kwargs)
 
@@ -51,7 +53,7 @@ class DefectTests(unittest.TestCase):
     """
 
     def test_d1_duplicate_request_id_refused(self):
-        admit(request_id='req-dup', known_request_ids={'req-dup'})
+        admit(request_id='req-dup', known_request_ids=set())
         with self.assertRaises(AdmissionError) as ctx:
             admit(request_id='req-dup', known_request_ids={'req-dup'})
         self.assertEqual(ctx.exception.args[0], 'duplicate_request_id')
@@ -144,7 +146,7 @@ class PeakPriceTests(unittest.TestCase):
         self.assertEqual(peak_price_micro_usd(1_000_000, 1_000_000), 1_500_000)
 
     def test_peak_price_rounds_up(self):
-        self.assertEqual(peak_price_micro_usd(1000, 500), 1)  # 9 tenths -> 1
+        self.assertEqual(peak_price_micro_usd(1000, 500), 900)  # 9000 tenths -> 900
 
 
 class AdmitReservationTests(unittest.TestCase):
@@ -188,7 +190,7 @@ class SettleFromUsageTests(unittest.TestCase):
             'req-1', 'tenant1', 1_000_000, 500_000, 900_000, PERIOD, 'USD', usage_present=True,
         )
         self.assertEqual(result.actual_micro_usd, 300_000 + 600_000)
-        self.assertEqual(result.released_micro_usd, 300_000)
+        self.assertEqual(result.released_micro_usd, 0)
         self.assertEqual(result.excess_micro_usd, 0)
         self.assertFalse(result.missing_usage)
 
