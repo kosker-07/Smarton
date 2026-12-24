@@ -12,7 +12,12 @@ from .loader import _hex
 HOST='api.deepseek.com';PATH='/chat/completions';MODEL='deepseek-flash'
 INPUT_RATE=300_000;OUTPUT_RATE=1_200_000;RATE='deepseek-peak-2026-12-24'
 MAX_RESPONSE=262144
+# Schema and reservation bound: model_max_length of the pinned release
+# (tokenizer_config.json SHA256 6ac8c8dc065ed118161d02dd532749ae3f52c243deac27872134fae2f50d8547).
 CONTEXT_TOKENS=1_048_576
+# The provider documents only "1M". Until it guarantees more, nothing larger is
+# sent; the reservation stays at the full CONTEXT_TOKENS.
+SEND_CONTEXT_TOKENS=1_000_000
 
 @dataclass(frozen=True,slots=True,repr=False)
 class DeepSeekDispatchPermit:
@@ -109,6 +114,7 @@ class DeepSeekStrategyTransport:
             if type(permit) is not DeepSeekDispatchPermit or permit.provider!='deepseek' or permit.model!=MODEL or permit.request_sha256!=req.request_sha256 or permit.payload_sha256!=digest or permit.rate_version!=RATE or not _hex(permit.configuration_sha256) or type(permit.credential_ref) is not str or not re.fullmatch(r'deepseek-ref-[A-Za-z0-9_-]{1,78}',permit.credential_ref) or not _int(permit.deadline,int(self.clock())+1,req.deadline) or not _int(permit.approved_input_tokens,1,req.max_input_tokens) or not _int(permit.owner_cap_microusd,1,100_000_000) or not _hex(permit.tokenizer_sha256) or not _hex(permit.pricing_sha256) or permit.approved_evidence_sha256!=tuple(e.sha256 for e in req.evidence):return TransportReply('NOT_SENT')
             count=self.token_count(body,MODEL,permit.configuration_sha256)
             if type(count) is not TokenCountEvidence or (count.payload_sha256,count.configuration_sha256,count.tokenizer_sha256)!=(digest,permit.configuration_sha256,permit.tokenizer_sha256) or not _int(count.input_tokens,1,permit.approved_input_tokens):return TransportReply('NOT_SENT')
+            if count.input_tokens+req.max_output_tokens>SEND_CONTEXT_TOKENS:return TransportReply('NOT_SENT')
             maximum=(permit.approved_input_tokens*INPUT_RATE+req.max_output_tokens*OUTPUT_RATE+999999)//1000000
             if maximum>min(permit.owner_cap_microusd,req.max_cost_microusd):return TransportReply('NOT_SENT')
             key=self.resolve_credential(permit.credential_ref,permit.configuration_sha256)

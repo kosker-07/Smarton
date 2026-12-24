@@ -1,0 +1,316 @@
+"""Disposable PG16: full context proposal applied to a populated database, rollback, and revoke races. No provider calls."""
+from dataclasses import replace
+from datetime import date
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from hashlib import sha256
+import sys,time,os,json,subprocess
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import w07_service_harness as pg
+sys.path.insert(0,str(pg.ROOT/"tests/skills"))
+from test_role_execution import Spy
+from internal.skills.role_attempts import RoleAttemptRepository,_COLUMNS,_digest,AttemptUnavailable
+from internal.skills.role_execution import AttemptBinding,AuditEvent,Completion,ExecutionKey,State,Usage,TransportReply,ApprovedEvidence
+from internal.db.migration_authority import migrate
+from internal.queue.postgres import PostgresQueue
+from internal.budget.authority import BudgetAuthority
+from internal.budget.postgres import Request
+from internal.contracts.service import Context,Submission
+from internal.recovery.quarantine import RecoveryQuarantine
+from internal.runtime.worker import QueueWorker,WorkerScope,Tick
+from threading import Event
+
+def h(value):return sha256(value.encode()).hexdigest()
+def main(prior):
+    pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
+      "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review","budget_runtime",
+      "budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime","artifact_writer","artifact_evidence_writer",
+      "artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor",
+      "role_attempt_runtime","role_attempt_fixture_seed","role_attempt_revoker","role_attempt_audit_review","budget_report_reader","budget_read_fixture_seed","budget_read_revoker","production_grant_issuer","production_provider_approver","production_provider_revoker","production_usage_reviewer")})
+    pg.ROLES.update({r:"composite_fixture_"+r for r in ("ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader","browser_session_runtime","vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver","tenant_onboarding_issuer","tenant_onboarding_revoker","tenant_onboarding_runtime","tenant_onboarding_auditor","owner_password_runtime")})
+    pg.ensure_roles_and_database()
+    checks=[]
+    def expect(name,a,b):
+        if a!=b:raise AssertionError(name)
+        checks.append(name)
+    def db(role):return pg.connect(role,pg.ROLES[role])
+    def factory(role):return lambda:db(role)
+    with db("snapshot_owner") as conn:
+        expect("canonical_018",migrate(conn,expected_database=pg.DB)["applied"][-1],"018_tenant_onboarding")
+    pg.seed()
+    fixture=Spy();worker="fixture-worker"
+    for t in ("Lale","Çam"):
+        with db("snapshot_seed") as conn:
+            pg.bind(conn,t)
+            conn.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_producer_GM',true)",(t,worker))
+            conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES(%s,'Okur',true,statement_timestamp()+interval '1 hour')",(t,))
+    with db("snapshot_owner") as conn:
+        conn.execute((pg.ROOT/"internal/db/owner_password_v1.sql").read_text(),prepare=False)
+        conn.execute((pg.ROOT/"internal/db/deepseek_strategy_v1.proposal.sql").read_text(),prepare=False)
+    queue=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
+    budget=BudgetAuthority(factory("budget_runtime"),factory("budget_receipt_issuer"),factory("budget_reconciler"),expected_database=pg.DB)
+    period=date(2026,12,1)
+    with pg.admin_connect(pg.DB) as conn:
+        production_period=conn.execute("SELECT date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()[0]
+    if production_period!=period:
+        with db("snapshot_seed") as conn:
+            pg.bind(conn,"Lale");conn.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap) VALUES('Lale','operating',%s,'USD',100)",(production_period,))
+    def make(name,*,tenant="Lale",cents=1,microusd=None,ttl=50,production=False,claimed_key=None,deepseek=False,limits=None):
+        ctx=Context(tenant,"Okur",True,True)
+        if claimed_key is None:
+            expect(name+"_submit",queue.submit(ctx,name),Submission.COMMITTED)
+            lease=queue.claim(tenant,"Okur",name,worker,seconds=60)
+            if lease is None:raise AssertionError("lease")
+            key=ExecutionKey(tenant,"Okur",name,worker,lease.generation)
+        else:
+            key=claimed_key
+            expect(name+"_dispatched_scope",(key.tenant,key.subject,key.job_id,key.worker_actor),(tenant,"Okur",name,worker))
+        job=replace(fixture.auth.role_job,tenant=tenant,actor_id=worker,
+                    inputs=tuple(replace(x,tenant=tenant) for x in fixture.auth.role_job.inputs))
+        reserve="r-"+name
+        request=Request(reserve,"operating",production_period if production else period,"USD",cents)
+        expect(name+"_hold",budget.reserve(ctx,request,enabled=True).reason,"reserved")
+        with pg.admin_connect(pg.DB) as conn:
+            deadline,lease_until=conn.execute("""SELECT floor(extract(epoch FROM deadline))::bigint,
+                floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job
+                WHERE tenant_id=%s AND subject='Okur' AND request_key=%s""",(tenant,name)).fetchone()
+        now=int(time.time())
+        a=replace(fixture.auth,key=key,role_job=job,scope_grant_id="scope-"+name,reservation_id=reserve,
+            idempotency_key="idem-"+name,deadline=deadline,lease_until=lease_until,
+            grant_expires_at=now+ttl,reservation_expires_at=now+ttl,
+            model="deepseek-flash" if deepseek else "gpt-approved-test" if production else "gpt-fixture-only",provider="deepseek" if deepseek else "openai",policy_version="gm-strategy-v2" if deepseek else fixture.auth.policy_version,reserved_microusd=cents*10000 if microusd is None else microusd)
+        if limits:a=replace(a,max_input_tokens=limits[0],max_output_tokens=limits[1])
+        vals=dict(tenant_id=tenant,subject="Okur",job_id=name,worker_actor=worker,lease_generation=key.lease_generation,
+            role=a.role,skill=a.skill,version=a.version,skill_sha256=a.skill_sha256,envelope_sha256=a.envelope_sha256,
+            manifest_sha256=a.manifest_sha256,role_job_sha256=_digest(job),authority_sha256=_digest(a),policy_version=a.policy_version,
+            scope_grant_id=a.scope_grant_id,scope_generation=a.scope_generation,reservation_id=reserve,
+            reservation_generation=a.reservation_generation,reserved_microusd=a.reserved_microusd,model=a.model,route=a.route,
+            idempotency_key=a.idempotency_key,deadline=deadline,lease_until=lease_until,grant_expires_at=a.grant_expires_at,
+            reservation_expires_at=a.reservation_expires_at,max_input_tokens=a.max_input_tokens,max_output_tokens=a.max_output_tokens,
+            fixture_only=not production,active=True,kill_switch_clear=True,inputs_reviewed=True)
+        with db("production_grant_issuer" if production else "role_attempt_fixture_seed") as conn:
+            pg.bind(conn,tenant)
+            conn.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(["%s"]*len(_COLUMNS))+")",tuple(vals[c] for c in _COLUMNS))
+        repo=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=pg.DB,fixture_mode=not production,production_mode=production,provider_mode="deepseek" if deepseek else "openai")
+        return repo,a,request,vals
+    def audit_setup(repo,a,request_hash):
+        expect(a.key.job_id+"_skill_audit",repo.audit(AuditEvent("SKILL_LOAD","ALLOW",None,manifest_sha256=a.manifest_sha256,skill_sha256=a.skill_sha256)),True)
+        expect(a.key.job_id+"_preclaim",repo.audit(AuditEvent("PRECLAIM","AUTHORIZED",request_hash)),True)
+    def claim_send(repo,a,request_hash):
+        audit_setup(repo,a,request_hash)
+        bind=AttemptBinding(a,request_hash);c=repo.claim(bind)
+        if c is None:raise AssertionError("claim")
+        expect(a.key.job_id+"_presend",repo.audit(AuditEvent("PRESEND","AUTHORIZED",request_hash)),True)
+        return c,bind
+    def attempt_row(a):
+        with pg.admin_connect(pg.DB) as conn:
+            return conn.execute("""SELECT state,output_sha256,input_tokens,output_tokens,cost_microusd
+               FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s""",
+               (a.key.tenant,a.key.subject,a.key.job_id)).fetchone()
+    def hold_state(a):
+        with pg.admin_connect(pg.DB) as conn:
+            return conn.execute("SELECT state FROM snapshot_v1.outbox WHERE tenant_id=%s AND request_key=%s",
+                               (a.key.tenant,a.reservation_id)).fetchone()[0]
+    def revoke(a):
+        with db("role_attempt_revoker") as conn:
+            pg.bind(conn,a.key.tenant)
+            return conn.execute("""UPDATE snapshot_v1.role_attempt_grant SET active=false,kill_switch_clear=false
+                                    WHERE job_id=%s""",(a.key.job_id,)).rowcount
+
+    with db("owner_password_runtime") as conn:
+        expect("owner_password_enrollment_unchanged",conn.execute("SELECT owner_password_v1.enroll(%s,%s)",(b"s"*32,b"v"*32)).fetchone(),(True,))
+        expect("owner_password_session_issue_unchanged",conn.execute("SELECT owner_password_v1.issue_session(%s)",(b"d"*32,)).fetchone(),(True,))
+    from internal.vault.deepseek_keys import DeepSeekCipher,DeepSeekKeyResolver,DeepSeekVaultAdminRepository
+    from internal.vault.customer_keys import VaultCipher,VaultAdminRepository,VaultSessionBinding,ProviderMode,TenantKeyResolver
+    from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest as session_digest
+    from internal.contracts.service import Response
+    from internal.skills import deepseek_strategy_transport as ds
+    from internal.skills.production_receipt import ProductionUsageReviewer
+    from internal.skills.openai_transport import OpenAIResponsesTransport,_payload as openai_payload
+    from unittest.mock import patch
+    from test_gm_strategy_output import draft
+    secret="sk-fixture-deepseek-never-real"
+    cipher=DeepSeekCipher(lambda _:b"y"*32,"fixture-ds-v1")
+    session=PostgresSessionAuthority(factory("session_resolver"),factory("session_issuer"),factory("session_revoker"),expected_database=pg.DB)
+    token=session.issue(VerifiedIdentity("Lale","Okur",True));bd=sha256(b"deepseek-fixture-browser").digest();sd=session_digest(token)
+    with db("browser_session_runtime") as conn:
+        expect("browser_bootstrap",conn.execute("SELECT * FROM snapshot_v1.browser_session_apply('bootstrap',%s,NULL,NULL)",(bd,)).fetchone(),(0,None))
+        expect("browser_begin",conn.execute("SELECT * FROM snapshot_v1.browser_session_apply('begin',%s,0,NULL)",(bd,)).fetchone(),(1,None))
+        expect("browser_commit",conn.execute("SELECT * FROM snapshot_v1.browser_session_apply('commit',%s,1,%s)",(bd,sd)).fetchone(),(1,sd))
+    ctx=Context("Lale","Okur",True);binding=VaultSessionBinding(bd,1,sd)
+    writer=DeepSeekVaultAdminRepository(factory("vault_writer"),cipher,expected_database=pg.DB,enabled=True)
+    with db("owner_spend_approver") as conn:
+        conn.execute("INSERT INTO snapshot_v1.owner_monthly_spend_policy(period_start,server_charge_minor,server_receipt_sha256) VALUES(%s,1000,%s)",(production_period,h("server fixture")))
+    with db("vault_admin_issuer") as conn:
+        pg.bind(conn,"Lale");conn.execute("INSERT INTO snapshot_v1.vault_admin_grant VALUES('Lale','Okur',clock_timestamp()+interval '1 hour',true)")
+    expect("ordinary_vault_grant_insufficient",writer.handle(ctx,"rotate",{"apiKey":secret,"monthlyCapMinor":100},binding),Response(403))
+    open_cipher=VaultCipher(lambda _:b"z"*32,"fixture-openai")
+    open_writer=VaultAdminRepository(factory("vault_writer"),open_cipher,expected_database=pg.DB,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
+    expect("openai_explicit_cap",open_writer.handle(ctx,"rotate",{"apiKey":"sk-fixture-openai-never-real","monthlyCapMinor":100},binding),Response(200,{"configured":True}))
+    with db("vault_admin_issuer") as conn:
+        pg.bind(conn,"Lale");conn.execute("INSERT INTO snapshot_v1.deepseek_vault_admin_grant VALUES('Lale','Okur',clock_timestamp()+interval '1 hour',true)")
+    expect("password_only_owner_cannot_provision",writer.handle(Context("Lale","Okur",False),"rotate",{"apiKey":secret,"monthlyCapMinor":100},binding),Response(403))
+    expect("shared_cap_mismatch_denied",writer.handle(ctx,"rotate",{"apiKey":secret,"monthlyCapMinor":101},binding),Response(403))
+    expect("explicit_scoped_provision",writer.handle(ctx,"rotate",{"apiKey":secret,"monthlyCapMinor":100},binding),Response(200,{"configured":True}))
+    def allocation():
+        with pg.admin_connect(pg.DB) as conn:
+            return conn.execute("SELECT allocation_minor FROM snapshot_v1.tenant_model_allocation WHERE tenant_id='Lale' AND period_start=%s",(production_period,)).fetchone()[0]
+    # Reverse OpenAI writes: an active DeepSeek cap cannot be changed by the
+    # old OpenAI endpoint, while disabling/revoking OpenAI preserves its peer.
+    expect("openai_lower_conflicting_cap_denied",open_writer.handle(ctx,"cap",{"monthlyCapMinor":99},binding),Response(403))
+    expect("openai_higher_conflicting_cap_denied",open_writer.handle(ctx,"rotate",{"apiKey":"sk-fixture-openai-new-never-real","monthlyCapMinor":101},binding),Response(403))
+    expect("openai_blank_cap_preserves_deepseek",open_writer.handle(ctx,"cap",{"monthlyCapMinor":None},binding),Response(200,{"configured":True}))
+    expect("shared_allocation_after_openai_blank",allocation(),100)
+    expect("openai_revoke_preserves_deepseek",open_writer.handle(ctx,"revoke",{},binding),Response(200,{"configured":False}))
+    expect("shared_allocation_after_openai_revoke",allocation(),100)
+    expect("openai_blank_rotate_preserves_deepseek",open_writer.handle(ctx,"rotate",{"apiKey":"sk-fixture-openai-blank-never-real","monthlyCapMinor":None},binding),Response(200,{"configured":True}))
+    expect("shared_allocation_after_openai_blank_rotate",allocation(),100)
+    expect("openai_restore_equal_cap",open_writer.handle(ctx,"cap",{"monthlyCapMinor":100},binding),Response(200,{"configured":True}))
+    expect("deepseek_revoke_preserves_openai",writer.handle(ctx,"revoke",{},binding),Response(200,{"configured":False}))
+    expect("shared_allocation_after_deepseek_revoke",allocation(),100)
+    with pg.admin_connect(pg.DB) as conn:
+        expect("deepseek_revoked_cipher_wiped_generation_advanced",conn.execute("SELECT generation,active,key_ref,nonce,ciphertext,monthly_cap_minor FROM snapshot_v1.deepseek_vault WHERE tenant_id='Lale'").fetchone(),(2,False,None,None,None,None))
+    expect("deepseek_restore_equal_cap",writer.handle(ctx,"rotate",{"apiKey":secret,"monthlyCapMinor":100},binding),Response(200,{"configured":True}))
+    # Cross-provider concurrent mutation, distinct CAS and same serialized allocation.
+    admin_barrier=Barrier(2)
+    def open_blank():
+        admin_barrier.wait(timeout=5);return open_writer.handle(ctx,"cap",{"monthlyCapMinor":None},binding)
+    def ds_rotate():
+        admin_barrier.wait(timeout=5);return writer.handle(ctx,"rotate",{"apiKey":secret,"monthlyCapMinor":100},binding)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        w1,w2=ex.submit(open_blank),ex.submit(ds_rotate)
+        expect("concurrent_provider_writes_both_preserve_allocation",(w1.result(timeout=12),w2.result(timeout=12)),(Response(200,{"configured":True}),Response(200,{"configured":True})))
+    expect("shared_allocation_after_concurrent_admin",allocation(),100)
+    expect("restore_openai_equal_cap_after_concurrency",open_writer.handle(ctx,"cap",{"monthlyCapMinor":100},binding),Response(200,{"configured":True}))
+    from internal.vault.deepseek_keys import DeepSeekCiphertext
+    with pg.admin_connect(pg.DB) as conn:
+        row=conn.execute("SELECT key_ref,generation,encryption_key_version,nonce,ciphertext FROM snapshot_v1.deepseek_vault WHERE tenant_id='Lale'").fetchone()
+        open_ref=conn.execute("SELECT key_ref FROM snapshot_v1.customer_api_vault WHERE tenant_id='Lale'").fetchone()[0]
+        expect("one_shared_allocation",conn.execute("SELECT allocation_minor FROM snapshot_v1.tenant_model_allocation WHERE tenant_id='Lale' AND period_start=%s",(production_period,)).fetchone(),(100,))
+    enc=DeepSeekCiphertext(*row)
+    expect("cipher_no_plaintext",secret.encode() not in enc.ciphertext,True)
+    try:cipher.decrypt("Çam",enc)
+    except Exception:checks.append("cipher_cross_tenant_denied")
+    else:raise AssertionError("wrong tenant")
+    cfg=h("deepseek-reviewed-config");tok=h("synthetic-tokenizer-fixture");price=h("synthetic-price-review-fixture")
+    with db("production_provider_approver") as conn:
+        pg.bind(conn,"Lale");conn.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES('Lale',%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true)",(cfg,tok,price,ds.RATE))
+    def setup_job(name,*,cents=1,limits=None,approved=1000,owner_cap=10000,current=True):
+        repo,a,reserve,vals=make(name,production=True,deepseek=True,cents=cents,limits=limits)
+        expect(name+"_no_approval",repo.current(a.key),None)
+        def evidence(key,ident):
+            e=next(i for i in a.role_job.inputs if i.id==ident)
+            return ApprovedEvidence(key.tenant,e.id,e.digest,e.kind.encode(),True,"deepseek",a.scope_grant_id)
+        preview=fixture.build(current=repo.current,evidence=evidence,audit=lambda _:True,provider="deepseek",enable_gm_strategy_v2=True,model_routes={"gpt-primary":frozenset({ds.MODEL})})
+        _,request=preview._prepare(a.key,a);payload=ds._sha(ds._payload(request))
+        with db("production_provider_approver") as conn:
+            pg.bind(conn,a.key.tenant)
+            conn.execute("""INSERT INTO snapshot_v1.production_provider_approval
+                (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,300000,1200000,%s,clock_timestamp()+interval '40 seconds')""",
+                (a.key.tenant,a.key.subject,a.key.job_id,a.key.lease_generation,_digest(a),a.model,request.request_sha256,payload,cfg,enc.ref,approved,owner_cap))
+        expect(name+"_provider_alone_insufficient",repo.current(a.key),None)
+        with db("production_provider_approver") as conn:
+            pg.bind(conn,a.key.tenant)
+            conn.execute("INSERT INTO snapshot_v1.deepseek_approval VALUES(%s,%s,%s,%s,%s,%s,clock_timestamp()+interval '40 seconds',true)",(a.key.tenant,a.key.subject,a.key.job_id,a.key.lease_generation,enc.generation,[e.sha256 for e in request.evidence]))
+        expect(name+"_exact_current",repo.current(a.key),a if current else None)
+        return repo,a,request,payload,evidence
+    def upgrade():
+        with db("snapshot_owner") as conn:
+            conn.execute((pg.ROOT/"internal/db/deepseek_full_context_v1.proposal.sql").read_text(),prepare=False)
+    def state():
+        with pg.admin_connect(pg.DB) as conn:
+            q=lambda s:[tuple(map(str,r)) for r in conn.execute(s).fetchall()]
+            tables=[r[0] for r in q("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind='r' ORDER BY 1")]
+            return {
+              "rows":[(t,*q('SELECT count(*),md5(coalesce(string_agg((to_jsonb(x)-\'provider\')::text,\'|\' ORDER BY (to_jsonb(x)-\'provider\')::text),\'\')) FROM snapshot_v1."'+t+'" x')[0]) for t in tables],
+              "table_acl":q("SELECT c.relname,c.relkind,c.relacl,c.relrowsecurity,c.relforcerowsecurity,c.relowner::regrole FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','v','S') ORDER BY 1"),
+              "column_acl":q("SELECT a.attrelid::regclass,a.attname,a.attacl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND a.attacl IS NOT NULL ORDER BY 1,2"),
+              "policies":q("SELECT * FROM pg_policies WHERE schemaname='snapshot_v1' ORDER BY tablename,policyname"),
+              "functions":q("SELECT p.oid::regprocedure,p.proacl,p.prosecdef,p.proconfig,p.proowner::regrole,md5(p.prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' ORDER BY 1::text"),
+              "columns":q("SELECT table_name,column_name,data_type,column_default,is_nullable,generation_expression FROM information_schema.columns WHERE table_schema='snapshot_v1' ORDER BY 1,2"),
+              "constraints":q("SELECT conrelid::regclass,conname,convalidated,pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace ORDER BY 1::text,2"),
+              "triggers":q("SELECT tgrelid::regclass,tgname,tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1::text,2")}
+    def same(tag,a,b,keys):
+        for k in keys:expect(tag+"_"+k,a[k],b[k])
+    def receipt(key,rq,pay,config,tag,cost,provider=None):
+        with db("production_usage_reviewer") as conn:
+            pg.bind(conn,"Lale");extra=(",provider",",%s",(provider,)) if provider else ("","",())
+            conn.execute("INSERT INTO snapshot_v1.production_usage_receipt(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,response_id_sha256,response_sha256,reply_sha256,input_tokens,output_tokens,cost_microusd"+extra[0]+") VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,100,100,%s"+extra[1]+")",
+              (key.tenant,key.subject,key.job_id,rq,pay,config,h(tag),h(tag+"b"),h(tag+"r"),cost,*extra[2]))
+    def openai_job(name):
+        rp,a,_,_=make(name,production=True)
+        def ev(k,i):
+            e=next(x for x in a.role_job.inputs if x.id==i);return ApprovedEvidence(k.tenant,e.id,e.digest,e.kind.encode(),True,"openai",a.scope_grant_id)
+        _,rq=fixture.build(evidence=ev,audit=lambda _:True,model_routes={"gpt-primary":frozenset({a.model})})._prepare(a.key,a)
+        pay=ds._sha(openai_payload(rq))
+        with db("production_provider_approver") as conn:
+            pg.bind(conn,"Lale");conn.execute("""INSERT INTO snapshot_v1.production_provider_approval
+            (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '40 seconds')""",(a.key.tenant,a.key.subject,a.key.job_id,a.key.lease_generation,_digest(a),a.model,rq.request_sha256,pay,h("openai-reviewed"),open_ref))
+        claim_send(rp,a,rq.request_sha256)
+        expect(name+"_dispatched",rp.consume_dispatch(rq,pay) is not None,True)
+        receipt(a.key,rq.request_sha256,pay,h("openai-reviewed"),name,200);checks.append(name+"_receipt")
+        return a
+    openai_job("history-openai")
+    if prior:
+        hr,ha,hq,hp,_=setup_job("history-deepseek")
+        claim_send(hr,ha,hq.request_sha256)
+        expect("history_deepseek_dispatched",hr.consume_dispatch(hq,hp) is not None,True)
+        before=state()
+        try:upgrade()
+        except Exception as exc:expect("upgrade_with_prior_deepseek_refused",(exc.sqlstate,exc.diag.constraint_name),("23503","exact_provider_dispatch"))
+        else:raise AssertionError("prior deepseek relabelled")
+        same("rolled_back",before,state(),before)
+        expect("old_schema_presend_still_works",hr.reverify_dispatch(hq,hp) is not None,True)
+        receipt(ha.key,hq.request_sha256,hp,cfg,"history-deepseek",150);checks.append("old_schema_receipt_still_works")
+        openai_job("after-rollback-openai")
+    else:
+        before=state();upgrade();after=state()
+        same("upgraded",before,after,("rows","table_acl","column_acl","policies"))
+        old={r[0]:r for r in before["functions"]};new={r[0]:r for r in after["functions"]}
+        changed=sorted(k for k in old if old[k]!=new.get(k))
+        expect("only_dispatch_function_body_changed",[k.split("(")[0] for k in changed],["snapshot_v1.consume_deepseek_dispatch_base"])
+        expect("changed_function_keeps_acl_and_owner",old[changed[0]][:5],new[changed[0]][:5])
+        expect("only_guard_functions_added",sorted(set(new)-set(old)),["snapshot_v1.provider_dispatch_guard()","snapshot_v1.provider_marker_immutable()"])
+        with pg.admin_connect(pg.DB) as conn:
+            expect("history_marked_openai",conn.execute("SELECT d.provider,r.provider FROM snapshot_v1.production_dispatch d JOIN snapshot_v1.production_usage_receipt r USING(tenant_id,subject,job_id)").fetchall(),[("openai","openai")])
+        try:upgrade()
+        except Exception as exc:expect("second_upgrade_refused",exc.sqlstate,"42704")
+        else:raise AssertionError("second upgrade")
+        same("second_upgrade_no_change",after,state(),after)
+        openai_job("after-upgrade-openai")
+        # A wide approval cannot widen a normal grant.
+        setup_job("ds-wide-approval",approved=1048576,owner_cap=320000,current=False)
+        def full(name):
+            r,a,rq,pay,_=setup_job(name,cents=32,limits=(1048576,4096),approved=1048576,owner_cap=320000)
+            claim_send(r,a,rq.request_sha256);return r,a,rq,pay
+        def revoke_ds(name):
+            with db("production_provider_revoker") as conn:
+                pg.bind(conn,"Lale");return conn.execute("UPDATE snapshot_v1.deepseek_approval SET active=false WHERE job_id=%s",(name,)).rowcount
+        def race(name,action):
+            bar=Barrier(2)
+            def run(f):bar.wait(timeout=5);return f()
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                x,y=ex.submit(run,action),ex.submit(run,lambda:revoke_ds(name))
+                expect(name+"_revoked",y.result(timeout=15),1)
+                try:return x.result(timeout=15) is not None
+                except Exception as exc:raise AssertionError(name+" "+repr(exc))
+        def count(table,name):
+            with pg.admin_connect(pg.DB) as conn:return conn.execute("SELECT count(*) FROM snapshot_v1."+table+" WHERE job_id=%s",(name,)).fetchone()[0]
+        def closed(r,a,rq,pay):
+            n=a.key.job_id
+            expect(n+"_no_new_dispatch",r.consume_dispatch(rq,pay),None)
+            expect(n+"_no_presend",r.reverify_dispatch(rq,pay),None)
+            expect(n+"_no_key",DeepSeekKeyResolver(r,cipher,enabled=True)(enc.ref,cfg),None)
+            expect(n+"_hold_kept",hold_state(a),"HELD")
+        r,a,rq,pay=full("full-revoke-first");expect("full-revoke-first_revoked",revoke_ds("full-revoke-first"),1);closed(r,a,rq,pay)
+        expect("full-revoke-first_zero_dispatch",count("production_dispatch","full-revoke-first"),0)
+        r,a,rq,pay=full("full-race-dispatch");won=race("full-race-dispatch",lambda:r.consume_dispatch(rq,pay))
+        expect("full-race-dispatch_rows_match_winner",count("production_dispatch","full-race-dispatch"),int(won));closed(r,a,rq,pay)
+        r,a,rq,pay=full("full-race-presend");expect("full-race-presend_dispatched",r.consume_dispatch(rq,pay) is not None,True)
+        won=race("full-race-presend",lambda:r.reverify_dispatch(rq,pay))
+        expect("full-race-presend_rows_match_winner",count("deepseek_presend","full-race-presend"),int(won));closed(r,a,rq,pay)
+    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior}))
+if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"])

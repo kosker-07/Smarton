@@ -31,6 +31,14 @@ class FullContext(Base):
             return json.dumps({"id":"fixture-over","model":d.MODEL,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":json.dumps(self.finish)}}],"usage":{"prompt_tokens":1_048_000,"completion_tokens":4096,"total_tokens":1_052_096}}).encode()
         self.send=send
         self.assertEqual(self.execute().state,State.UNKNOWN_EXTERNAL);self.usage.assert_not_called()
+    def test_context_checked_before_key_and_wire(self):
+        for tokens,state in ((995_904,State.REVIEW_PENDING),(995_905,State.NOT_SENT),(1_048_576,State.NOT_SENT)):
+            with self.subTest(tokens=tokens):
+                self.setUp();self.full()
+                self.count.side_effect=lambda body,model,config,n=tokens:d.TokenCountEvidence(d._sha(body),config,"b"*64,n)
+                self.assertEqual(self.execute().state,state)
+                sent=state is State.REVIEW_PENDING
+                self.assertEqual((self.resolve.call_count,len(self.calls)),(1,1) if sent else (0,0))
     def test_openai_limit_unchanged(self):
         s=Spy();s.auth=replace(s.auth,max_input_tokens=100_001)
         self.assertEqual(s.build().execute(s.key).state,State.DENIED);self.assertEqual(s.transports,[])
