@@ -32,7 +32,7 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
         role='gm_display_approver';pg.ROLES[role]='fixture_'+secrets.token_hex(24)
         c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
         c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
-        for name,member,active in (('display-approver','gm_display_approver',True),('display-stopped','gm_display_approver',False),('display-wrong-role','artifact_evidence',True)):
+        for name,member,active in (('display-approver','gm_display_approver',True),('display-second-approver','gm_display_approver',True),('display-stopped','gm_display_approver',False),('display-wrong-role','artifact_evidence',True)):
             c.execute('INSERT INTO snapshot_v1.membership VALUES(%s,%s,%s,%s)',(tenant,name,member,active))
     # There and back with the finished jobs in place, then up again.
     before,functions=schema(),originals()
@@ -56,13 +56,45 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
     def approve(**change):
         v=right|change
         with db('gm_display_approver') as c:return c.execute('SELECT snapshot_v1.approve_gm_display(%(t)s,%(s)s,%(j)s,%(g)s,%(d)s,%(p)s,%(a)s,clock_timestamp()+%(u)s::interval)',v).fetchone()[0]
+    # No role-only approval: until offline one-person enrollment, even a valid
+    # membership label supplied by the login is insufficient.
+    expect('display_unbound_approval_refused',approve(),False)
+    with db('gm_display_approver') as c:
+        expect('display_unbound_revocation_refused',c.execute('SELECT snapshot_v1.revoke_gm_display(%s,%s,%s,%s,%s)',(tenant,subject,job,gen,'display-approver')).fetchone(),(False,))
+    with db('snapshot_owner') as c:
+        pg.bind(c,tenant)
+        try:
+            c.execute('INSERT INTO snapshot_v1.gm_display_principal(tenant_id,approver) VALUES(%s,%s)',(tenant,'display-wrong-role'))
+        except errors.InsufficientPrivilege:
+            expect('display_wrong_role_enrollment_refused',True,True);c.rollback()
+        else:raise AssertionError('wrong member enrolled')
+    with db('snapshot_owner') as c:
+        pg.bind(c,tenant)
+        expect('display_offline_principal_enrolled',c.execute('INSERT INTO snapshot_v1.gm_display_principal(tenant_id,approver) VALUES(%s,%s)',(tenant,'display-approver')).rowcount,1)
+    refused('down_with_principal',DOWN,'display principal is enrolled')
     for name,change in (('other_customer',{'t':'Çam'}),('other_person',{'s':'Other'}),('other_job',{'j':'no-such-job'}),('source_job',{'j':rows("SELECT source_job FROM snapshot_v1.gm_evidence_handoff WHERE tenant_id=%s AND subject=%s AND job_id=%s AND kind='A13_attribution_evidence'",(tenant,subject,job))[0][0]}),
         ('other_generation',{'g':3-gen}),('other_draft',{'d':'0'*64}),('other_projection',{'p':'0'*64}),('customer_self',{'a':subject}),('producer',{'a':key.worker_actor}),('reviewer',{'a':reviewer}),
-        ('tester',{'a':people['VERIFIED_TEST_EVIDENCE']}),('stopped_approver',{'a':'display-stopped'}),('wrong_role',{'a':'display-wrong-role'}),('over_a_day',{'u':'25 hours'}),('already_over',{'u':'-1 second'}),('beyond_queue_grant',{'u':'23 hours 50 minutes'})):
+        ('tester',{'a':people['VERIFIED_TEST_EVIDENCE']}),('other_active_approver',{'a':'display-second-approver'}),('stopped_approver',{'a':'display-stopped'}),('wrong_role',{'a':'display-wrong-role'}),('over_a_day',{'u':'25 hours'}),('already_over',{'u':'-1 second'}),('beyond_queue_grant',{'u':'23 hours 50 minutes'})):
         if name=='beyond_queue_grant' and rows("SELECT expires_at>clock_timestamp()+interval '23 hours 50 minutes' FROM snapshot_v1.queue_grant WHERE tenant_id=%s AND subject=%s",(tenant,subject))[0][0]:continue
         expect('display_approval_'+name+'_refused',approve(**change),False)
     expect('display_still_nothing',(shown(),rows('SELECT count(*) FROM snapshot_v1.gm_accepted_display')),((404,False),[(0,)]))
     expect('display_approved',approve(),True);expect('display_approved_once',approve(),False);expect('display_shown',shown(),(200,True))
+    # Even another active, otherwise legitimate approver label cannot revoke this
+    # decision using the one-person private DB login.
+    with db('gm_display_approver') as c:
+        expect('display_bound_login_cannot_revoke_as_other_approver',c.execute('SELECT snapshot_v1.revoke_gm_display(%s,%s,%s,%s,%s)',(tenant,subject,job,gen,'display-second-approver')).fetchone(),(False,))
+    # Operator can disable the identity; neither old approval nor new approval
+    # is then usable. The normal owner cannot re-enable a disabled enrollment.
+    with db('snapshot_owner') as c:
+        pg.bind(c,tenant);expect('display_offline_principal_disabled',c.execute('UPDATE snapshot_v1.gm_display_principal SET active=false').rowcount,1)
+    expect('display_disabled_principal_denies_read_and_approve',(shown(),approve()),((404,False),False))
+    with db('snapshot_owner') as c:
+        pg.bind(c,tenant);expect('display_principal_cannot_reenable',c.execute('UPDATE snapshot_v1.gm_display_principal SET active=true').rowcount,0)
+    # Disposable test admin only: restore the fixture to exercise existing
+    # expiry/revocation cases. No production role has this re-enable path.
+    with admin() as c:c.execute('UPDATE snapshot_v1.gm_display_principal SET active=true')
+    expect('display_exact_fixture_principal_restored',shown(),(200,True))
+
     for _ in range(50):
         if not rows("SELECT 1 FROM pg_stat_activity WHERE usename='gm_display_approver'"):break
         time.sleep(.1)
@@ -136,8 +168,8 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
         c.execute(text,prepare=False);c.commit();expect('display_open_after_original_rule_back',shown(),(200,True))
     # Neither login reaches a table or the other one's function.
     table='SELECT * FROM snapshot_v1.gm_accepted_display';call='SELECT * FROM snapshot_v1.'
-    for role,queries in (('gm_customer_draft_reader',(table,"UPDATE snapshot_v1.gm_accepted_display SET revoked_at=NULL",'SELECT * FROM snapshot_v1.gm_customer_draft_projection',call+"read_gm_customer_draft('x')",call+"gm_shown_current('a','b','c',1,'d','e')",call+"gm_shown_source_rows('a','b','c',1,'d')",call+"approve_gm_display('a','b','c',1,'d','e','f',now())",call+"revoke_gm_display('a','b','c',1,'d')")),
-        ('gm_display_approver',(table,"INSERT INTO snapshot_v1.gm_accepted_display DEFAULT VALUES",'SELECT * FROM snapshot_v1.gm_customer_draft_projection','SELECT * FROM snapshot_v1.artifact_receipt',call+"read_gm_accepted_draft_v1('x')",call+"gm_shown_admitted('a','b','c',1)"))):
+    for role,queries in (('gm_customer_draft_reader',(table,'SELECT * FROM snapshot_v1.gm_display_principal',"UPDATE snapshot_v1.gm_accepted_display SET revoked_at=NULL",'SELECT * FROM snapshot_v1.gm_customer_draft_projection',call+"read_gm_customer_draft('x')",call+"gm_shown_current('a','b','c',1,'d','e')",call+"gm_shown_source_rows('a','b','c',1,'d')",call+"approve_gm_display('a','b','c',1,'d','e','f',now())",call+"revoke_gm_display('a','b','c',1,'d')")),
+        ('gm_display_approver',(table,'SELECT * FROM snapshot_v1.gm_display_principal','UPDATE snapshot_v1.gm_display_principal SET active=false',"INSERT INTO snapshot_v1.gm_accepted_display DEFAULT VALUES",'SELECT * FROM snapshot_v1.gm_customer_draft_projection','SELECT * FROM snapshot_v1.artifact_receipt',call+"read_gm_accepted_draft_v1('x')",call+"gm_shown_admitted('a','b','c',1)"))):
         for i,q in enumerate(queries):
             with db(role) as c:
                 try:c.execute(q)
@@ -152,7 +184,7 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
         time.sleep(.1)
     # Back to the state before: the fixture gets back the time these checks took, nothing else.
     with admin() as c:
-        c.execute('DELETE FROM snapshot_v1.gm_accepted_display');c.execute(read(DOWN),prepare=False)
+        c.execute('DELETE FROM snapshot_v1.gm_accepted_display');c.execute('DELETE FROM snapshot_v1.gm_display_principal');c.execute(read(DOWN),prepare=False)
         c.execute("DELETE FROM snapshot_v1.membership WHERE tenant_id=%s AND subject LIKE 'display-%%'",(tenant,))
         for name,deadline in kept:c.execute('UPDATE snapshot_v1.queue_job SET deadline=%s::timestamptz+make_interval(secs=>%s) WHERE tenant_id=%s AND subject=%s AND request_key=%s',(deadline,time.monotonic()-started,tenant,subject,name))
     expect('display_end_same_schema',schema(),before);expect('display_end_old_reader_works',old_reader.latest(digest).status,200)
