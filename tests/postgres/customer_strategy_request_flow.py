@@ -386,7 +386,7 @@ def window(shared,expect,click,begin,mine,told,refused):
         try:c.execute("INSERT INTO snapshot_v1.production_dispatch(tenant_id,subject,job_id) VALUES(%s,%s,%s)",(ASKER,subject,name('A01')));raise AssertionError('sent')
         except psycopg.errors.RaiseException as exc:expect('window_unsent_request_refused',exc.diag.message_primary,'customer strategy run window is closed');c.rollback()
         try:c.execute("INSERT INTO snapshot_v1.production_dispatch(tenant_id,subject,job_id) VALUES(%s,%s,'operator-work')",(ASKER,subject));raise AssertionError('sent')
-        except psycopg.errors.NotNullViolation:expect('window_other_work_is_not_touched',True,True);c.rollback()
+        except psycopg.Error as exc:expect('window_other_work_reaches_the_existing_rules','provider_dispatch_guard' in (exc.diag.context or '') and 'run window' not in exc.diag.message_primary,True);c.rollback()
     expect('window_step_ends_it',(mine.round(),told(),[(x[0],x[3]) for x in jobs(k)],mine.round()),(('RIGHT_ENDED',k),(200,'RIGHT_ENDED'),[('A01','RUNNING'),('A02','FAILED'),('A13','FAILED'),('A14','FAILED'),('GM','FAILED')],('NONE',None)))
     alter("UPDATE snapshot_v1.queue_job SET lease_until=clock_timestamp()-interval '1 second' WHERE request_key=%s",(name('A01'),));queue.sweep(ASKER,subject);expect('window_running_stage_ends_unknown',jobs(k)[0][3],'UNKNOWN_EXTERNAL');gone()
     # A claim that already waits when the owner takes the window back, and the other way round.
