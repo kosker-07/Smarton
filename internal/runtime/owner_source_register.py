@@ -11,7 +11,7 @@ SOURCES=MappingProxyType({
  'pricing':('Fiyatlandırma kanıtı','Pricing evidence'),
  'firebase':('Firebase','Firebase'),'ga4':('Google Analytics 4','Google Analytics 4'),
  'google_play_console':('Google Play Console','Google Play Console'),'apple_developer':('Apple Developer','Apple Developer'),
- 'apple_ads':('Apple Ads','Apple Ads'),'openai':('OpenAI','OpenAI'),'higgsfield':('Higgsfield','Higgsfield'),
+ 'apple_ads':('Apple Ads','Apple Ads'),'google_ads':('Google Ads','Google Ads'),'openai':('OpenAI','OpenAI'),'higgsfield':('Higgsfield','Higgsfield'),
  'deepseek':('DeepSeek','DeepSeek'),'nvidia':('NVIDIA','NVIDIA'),
 })
 # Controlled facts keyed to actual evidence labels only; no data values can enter.
@@ -45,6 +45,7 @@ FACTS=MappingProxyType({
  'google_play_console':{'invite_valid_terms_pending':('Davet geçerli; şartların kabulü bekleniyor.','Invitation valid; terms acceptance pending.'),'interactive_access_no_api_grant':('Play Console ekranına giriş ve bir Android uygulaması doğrulandı; program erişimi için yetki yok.','Play Console sign-in and one Android app verified; no permission for programmatic access.')},
  'apple_developer':{'invite_expired':('Apple Developer davetinin süresi dolmuş.','Apple Developer invitation expired.'),'invite_renewed_sign_in_needed':('Yeni App Store Connect daveti geçerli; Apple hesabıyla giriş bekleniyor. Bağlı değil.','The new App Store Connect invitation is valid; Apple account sign-in is pending. Not connected.')},
  'apple_ads':{'sign_in_rejected':('Apple Ads oturum açma reddedildi.','Apple Ads sign-in rejected.'),'invite_opened_password_needed':('Apple Ads daveti açıldı; hesap parolasıyla giriş bekleniyor. Bağlı değil.','Apple Ads invitation opened; sign-in with the account password is pending. Not connected.')},
+ 'google_ads':{'no_accessible_account':('Erişilebilen bir Google Ads hesabı yok. Bağlı değil.','No accessible Google Ads account. Not connected.')},
  'openai':{'api_requested':('OpenAI API erişimi istendi; gerçek bağlantı doğrulanmadı.','OpenAI API access requested; real connectivity not verified.')},
  'higgsfield':{'api_requested':('Higgsfield API erişimi istendi; gerçek bağlantı doğrulanmadı.','Higgsfield API access requested; real connectivity not verified.')},
  'deepseek':{'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
@@ -109,7 +110,7 @@ def parse_register(raw):
         # Reject contradictions between controlled factual statement and label.
         for fact in facts:
             if fact in OPENED.values() and (r['interactive']!='verified' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
-            if fact=='api_not_verified' and r['api']!='not_verified':raise ValueError('source register contradictory fact')
+            if fact in ('api_not_verified','no_accessible_account') and r['api']!='not_verified':raise ValueError('source register contradictory fact')
             if (fact=='invite_valid_terms_pending' or fact in WAITING) and (r['interactive']!='pending' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='invite_expired' and (r['interactive']!='invite_expired' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='sign_in_rejected' and (r['interactive']!='sign_in_rejected' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')

@@ -17,7 +17,7 @@ async function readOwnerRegister(){
    const reply=await fetch("/owner/source-register",{method:"GET",credentials:"same-origin",cache:"no-store",redirect:"error"});
    if(!reply.ok||reply.headers.get("x-smarton-owner-generation")!==ownerGeneration)return null;
    const v=await reply.json();
-   if(!v||Object.keys(v).sort().join(",")!=="firebase_project_metadata,generation,provider_data_live,rows,version"||v.version!==1||v.generation!==ownerGeneration||v.provider_data_live!==false||!Array.isArray(v.rows)||v.rows.length>12)return null;
+   if(!v||Object.keys(v).sort().join(",")!=="firebase_project_metadata,generation,provider_data_live,rows,version"||v.version!==1||v.generation!==ownerGeneration||v.provider_data_live!==false||!Array.isArray(v.rows)||v.rows.length>13)return null;
    const text=x=>typeof x==="string"&&x.length>0&&x.length<=512;
    const seen=new Set();for(const r of v.rows){
      if(!r||Object.keys(r).sort().join(",")!=="api,as_of,evidence,facts,information,interactive,label_en,label_tr,links,markets,plans,source"||!text(r.source)||seen.has(r.source)||!text(r.label_tr)||!text(r.label_en)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(r.as_of)||!["received","requested","pending","not_received","not_applicable"].includes(r.information)||!["verified","pending","invite_expired","sign_in_rejected","not_verified","not_applicable"].includes(r.interactive)||!["requested","pending_smoke","not_verified","not_applicable"].includes(r.api)||!["source_verified","reported","not_verified"].includes(r.evidence)||!Array.isArray(r.facts)||r.facts.length>20)return null;

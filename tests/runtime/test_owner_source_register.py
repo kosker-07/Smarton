@@ -36,6 +36,12 @@ class Test(unittest.TestCase):
             row(source='google_play_console',facts=['interactive_access_no_api_grant'],interactive='pending'),row(source='apple_ads',facts=['invite_opened_password_needed'],interactive='sign_in_rejected'),one('apple_ads',['invite_opened_password_needed'],interactive='verified'),row(source='google_play_console',facts=['interactive_access_no_api_grant'],interactive='verified',information='received')):
             with self.subTest(bad=bad),self.assertRaises(ValueError):parse_register(raw([bad]))
         self.assertNotRegex(json.dumps(out),r'\d{6,}|com\.');self.assertTrue(all(f['tr'] and f['en'] for r in out for f in r['facts']))
+    def test_google_ads_has_its_own_row(self):
+        # No account to open is a fact of Google Ads itself, not of the Firebase link.
+        mine=dict(source='google_ads',facts=['no_accessible_account'])
+        out=response_rows(parse_register(raw([row(**mine)])))[0];self.assertEqual((out['source'],out['interactive'],out['api']),('google_ads','not_verified','not_verified'))
+        for bad in (row(**mine,interactive='verified'),row(**mine,api='requested'),row(source='firebase',facts=['no_accessible_account']),row(source='google_ads',facts=['no_google_ads_link'])):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):parse_register(raw([bad]))
     def test_owner_gates(self):
         self.assertEqual(self.request()[0],'401 Unauthorized');self.assertEqual(self.request(secrets.token_urlsafe(32))[0],'401 Unauthorized');self.assertEqual(self.request(self.auth.token,tls=False)[0],'403 Forbidden')
         status,h,b=self.request(self.auth.token);r=json.loads(b);self.assertEqual(status,'200 OK');self.assertEqual(r['generation'],h['X-SMARTon-Owner-Generation']);self.assertFalse(r['provider_data_live']);self.assertEqual(r['rows'][0]['api'],'not_verified');self.assertEqual(h['Cache-Control'],'no-store')
