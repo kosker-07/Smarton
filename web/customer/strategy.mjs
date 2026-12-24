@@ -43,8 +43,8 @@ export function renderStrategy(content,{t,state,enabled,onSubmit,narrow=false,re
  // Only the narrow address can say what became of the request; it is read on opening and by this button, never on its own.
  let last=null,again=null;
  if(narrow){
-   const row=el("p","queue-note");last=el("strong");last.dataset.strategyRequestState="";row.append(t("strategy.request_state")+" ",last);
-   again=el("button","action",t("strategy.request_state.read"));again.type="button";again.addEventListener("click",onRead);section.append(row,again);
+   const row=el("p","queue-note queue-row");last=el("strong");last.dataset.strategyRequestState="";row.append(t("strategy.request_state")+" ",last);
+   again=el("button","action",t("strategy.request_state.read"));again.type="button";again.addEventListener("click",onRead);row.append(again);section.append(row);
  }
  const status=el("p","queue-note");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
  section.append(status,el("p","queue-note",t(narrow?"strategy.narrow_rule":"strategy.no_retry")),el("p","queue-note",t("strategy.not_draft")));content.append(section);
