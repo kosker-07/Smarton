@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery]
+        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -29,6 +29,7 @@ jobs:
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/role052"
           "$RUNNER_TEMP/role052/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          python -I tools/build_gm_deepseek_union.py --check
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest discover -s tests/deploy -p 'test_role_queue_055.py'
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
       - name: Disposable real TLS PostgreSQL16
@@ -52,9 +53,9 @@ jobs:
           docker run -d --name restore055-pg16 -p 127.0.0.1:55433:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec restore055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           # The provider name resolves only to this runner; no request can leave it.
-          echo '127.0.0.1 api.openai.com' | sudo tee -a /etc/hosts >/dev/null
+          echo '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
           sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
-          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com,DNS:api.deepseek.com >/dev/null 2>&1
           sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts
@@ -65,7 +66,7 @@ jobs:
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
           if 'case' in result:
-              states={'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
+              states={**dict.fromkeys(('deepseek-approval','deepseek-config','deepseek-key','deepseek-source'),'NOT_SENT'),'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
               case='${{ matrix.case }}'
               assert result['case']==case and result['attempt_state']==states[case] and result['request_bodies']==int(case in ('slow','kill','overlap'))
               assert result['passed']=={'slow':441,'kill':441,'overlap':441,'idle':441}.get(case,439),result['passed']
@@ -75,7 +76,7 @@ jobs:
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
           assert all('055_'+r+'_actual_worker_ready' in checks and '055_'+r+'_queue_review_denied' in checks for r in ('A01','A02','A14'))
-          assert 'GM_process_deepseek_refused' in checks and 'GM_process_refusals_sent_nothing' in checks and 'GM_actual_worker_tick' in checks and 'GM_never_second_callback' in checks
+          assert ('GM_process_openai_refused' if '${{ matrix.case }}'=='deepseek' else 'GM_process_deepseek_refused') in checks and 'GM_process_refusals_sent_nothing' in checks and 'GM_actual_worker_tick' in checks and 'GM_never_second_callback' in checks
           assert all('055_'+r+'_review_claim_denied' in checks and '055_'+r+'_review_queue_ready' in checks for r in ('A01','A02','A14'))
           PY
       - name: Cleanup only disposable fixture

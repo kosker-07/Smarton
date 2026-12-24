@@ -576,5 +576,5 @@ def produce_a01_a02():
                 accepted={'A01_competitor_profile':(jobid,1,'draft-'+digest,digest),
                           'A02_market_matrix':(a02job,1,'draft-'+digest2,digest2)},
                 raw={'A01_competitor_profile':raw,'A02_market_matrix':raw2},
-                callbacks=len(calls)+len(calls2), revoke_a02=lambda:revoke_a02_source('derived'))
+                callbacks=len(calls)+len(calls2), vb=vb,vctx=vctx, revoke_a02=lambda:revoke_a02_source('derived'))
         finally:store.close()

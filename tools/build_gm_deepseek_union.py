@@ -1,0 +1,104 @@
+"""Builds internal/db/gm_deepseek_union_v1.proposal.sql from its reviewed sources.
+
+044 (GM) and deepseek_strategy_v1 replace the same three functions, so applying
+one after the other silently removes the gates of the first. This writes one
+transaction with both sets of gates. Every change to a source function is an
+exact replacement below that must match exactly once; --check compares the file.
+"""
+import re,sys
+from pathlib import Path
+DB=Path(__file__).resolve().parents[1]/'internal/db'
+OUT=DB/'gm_deepseek_union_v1.proposal.sql'
+def read(name):return (DB/name).read_text()
+def body(name):
+    text=read(name);start=text.index('\nBEGIN;\n')+8;end=text.rindex('\nCOMMIT;')+1
+    return text[start:end]
+def function(text,name):
+    starts=[m.start() for m in re.finditer(r'(?m)^CREATE (?:OR REPLACE )?FUNCTION snapshot_v1\.'+name+r'\(',text)]
+    if len(starts)!=1:raise SystemExit('function '+name+' found '+str(len(starts)))
+    end=text.index('$fn$;\n',starts[0])+6
+    if text.count('$fn$',starts[0],end)!=2:raise SystemExit('function body '+name)
+    return text[starts[0]:end]
+def change(text,*pairs):
+    for old,new in pairs:
+        if text.count(old)!=1:raise SystemExit('expected once, got '+str(text.count(old))+': '+old[:90])
+        text=text.replace(old,new)
+    return text
+def replaced(sql):return re.sub(r'\ACREATE (?:OR REPLACE )?FUNCTION','CREATE OR REPLACE FUNCTION',sql)
+
+strategy=body('deepseek_strategy_v1.proposal.sql');context=body('deepseek_full_context_v1.proposal.sql')
+shared=read('044_gm_shared_union.integration.sql');exact=read('044_gm_exact_worker.proposal.sql');hold=read('039_gm_atomic_hold.proposal.sql')
+colliding=('attempt_current_row','consume_production_dispatch','reverify_production_dispatch')
+ds_current=function(strategy,'attempt_current_row')
+for name in (*colliding,'consume_deepseek_dispatch_base','reverify_deepseek_dispatch_base'):strategy=change(strategy,(function(strategy,name),''))
+ds_consume=function(context,'consume_deepseek_dispatch_base');context=change(context,(ds_consume,''))
+context=change(context,('-- Same body as deepseek_strategy_v1; only the explicit provider value is added.\n',''))
+ds_reverify=function(body('deepseek_strategy_v1.proposal.sql'),'reverify_deepseek_dispatch_base')
+# Revokes for the two base functions sit in the strategy file before they exist here.
+revokes=[line for line in strategy.splitlines() if line.startswith('REVOKE') and '_deepseek_dispatch_base(' in line]
+if len(revokes)!=2:raise SystemExit('base revokes')
+for line in revokes:strategy=change(strategy,(line+'\n',''))
+
+vault_branch=ds_current[ds_current.index("   IF NOT r.fixture_only AND r.model='deepseek-flash' THEN"):ds_current.index('   ELSIF NOT r.fixture_only THEN')]
+vault_branch=change(vault_branch,("   IF NOT r.fixture_only AND r.model='deepseek-flash' THEN\n","   IF NOT r.fixture_only AND r.model='deepseek-flash' THEN\n      IF r.role<>'GM' THEN RETURN; END IF;\n"))
+current=change(function(shared,'attempt_current_row'),
+    ('   v snapshot_v1.customer_api_vault%ROWTYPE;\n','   v snapshot_v1.customer_api_vault%ROWTYPE;\n   dv snapshot_v1.deepseek_vault%ROWTYPE;\n   da snapshot_v1.deepseek_approval%ROWTYPE;\n   dc snapshot_v1.deepseek_execution_configuration%ROWTYPE;\n'),
+    ('   IF NOT r.fixture_only THEN\n      SELECT * INTO v FROM snapshot_v1.customer_api_vault',vault_branch+'   ELSIF NOT r.fixture_only THEN\n      SELECT * INTO v FROM snapshot_v1.customer_api_vault'),
+    ('   IF NOT r.fixture_only AND p.expires_at<=clock_timestamp() THEN RETURN; END IF;',"   IF NOT r.fixture_only AND (p.expires_at<=clock_timestamp() OR (r.model='deepseek-flash' AND (da.expires_at<=clock_timestamp() OR dc.expires_at<=clock_timestamp()))) THEN RETURN; END IF;"))
+refuse=("g.fixture_only OR g.model IS DISTINCT FROM model_value","g.fixture_only OR g.model='deepseek-flash' OR g.model IS DISTINCT FROM model_value")
+openai=[change(function(shared,n),refuse) for n in colliding[1:]]
+source="""IF g.role<>'GM' THEN RETURN; END IF;
+ source_deadline:=snapshot_v1.gm_bound_sources_current(t,sub,jk,worker,gen,g.scope_grant_id,g.scope_generation,g.role_job_sha256,g.authority_sha256,'RUNNING');
+ IF source_deadline IS NULL THEN RETURN; END IF;
+"""
+gate="IF NOT FOUND OR g.fixture_only OR g.model<>'deepseek-flash' OR g.model IS DISTINCT FROM model_value THEN RETURN; END IF;\n"
+deepseek=[change(sql,(' q snapshot_v1.queue_grant%ROWTYPE;\n',' q snapshot_v1.queue_grant%ROWTYPE; source_deadline bigint;\n'),(gate,gate+' '+source),
+    ('floor(extract(epoch FROM q.expires_at))::bigint)','floor(extract(epoch FROM q.expires_at))::bigint,source_deadline)')) for sql in (ds_consume,ds_reverify)]
+
+# Hold: the approved model picks the vault. There is no second try with the other one.
+reserve=change(function(hold,'reserve_gm_operating'),
+    ("v snapshot_v1.customer_api_vault%ROWTYPE;","v_active boolean; v_ref text; v_cap bigint;"),
+    (" SELECT * INTO v FROM snapshot_v1.customer_api_vault WHERE tenant_id=t FOR SHARE;\n"," IF a.model='deepseek-flash' THEN\n  SELECT v.active,v.key_ref,v.monthly_cap_minor INTO v_active,v_ref,v_cap FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t FOR SHARE;\n ELSE\n  SELECT v.active,v.key_ref,v.monthly_cap_minor INTO v_active,v_ref,v_cap FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t FOR SHARE;\n END IF;\n"),
+    ('NOT v.active OR v.key_ref IS DISTINCT FROM a.credential_ref OR v.monthly_cap_minor IS NULL OR allocated IS DISTINCT FROM v.monthly_cap_minor','v_active IS DISTINCT FROM true OR v_ref IS DISTINCT FROM a.credential_ref OR v_cap IS NULL OR allocated IS DISTINCT FROM v_cap'),
+    ('b.cap>v.monthly_cap_minor OR a.amount>v.monthly_cap_minor','b.cap>v_cap OR a.amount>v_cap'))
+ready=change(function(exact,'customer_vault_gm_ready'),
+    ('   SELECT 1 FROM snapshot_v1.customer_api_vault v\n',"""   SELECT 1 FROM (SELECT tenant_id,active,monthly_cap_minor,key_ref,'openai'::text AS provider FROM snapshot_v1.customer_api_vault
+     UNION ALL SELECT tenant_id,active,monthly_cap_minor,key_ref,'deepseek'::text FROM snapshot_v1.deepseek_vault) v
+"""),
+    ('p.credential_ref=v.key_ref\n','p.credential_ref=v.key_ref AND p.provider=v.provider\n'),
+    ('    AND p.subject=sub AND p.job_id=jk',"""    AND (p.provider='openai' OR EXISTS(SELECT 1 FROM snapshot_v1.deepseek_approval da
+       JOIN snapshot_v1.deepseek_execution_configuration dc ON dc.tenant_id=da.tenant_id AND dc.configuration_sha256=p.configuration_sha256
+       JOIN snapshot_v1.deepseek_vault dv ON dv.tenant_id=da.tenant_id AND dv.generation=da.credential_generation
+       WHERE (da.tenant_id,da.subject,da.job_id,da.lease_generation)=(p.tenant_id,p.subject,p.job_id,p.lease_generation)
+        AND da.active AND da.expires_at>clock_timestamp() AND dc.active AND dc.expires_at>clock_timestamp()))
+    AND p.subject=sub AND p.job_id=jk"""))
+
+def build():
+    return """-- GENERATED by tools/build_gm_deepseek_union.py; edit the sources or that file.
+-- Proposal only: no canonical ledger entry, no activation, no provider call.
+-- Apply after 044, 048 and before any DeepSeek dispatch. Do NOT apply
+-- deepseek_strategy_v1 or deepseek_full_context_v1 to a GM schema: they are in here.
+-- A DeepSeek GM job still needs the active OpenAI vault with the same cap, because
+-- its accepted A01/A02/A14 sources and the 032/044 source proof depend on it.
+BEGIN;
+SET LOCAL ROLE snapshot_owner;
+SET LOCAL search_path=pg_catalog,snapshot_v1;
+DO $check$
+ BEGIN
+ IF to_regclass('snapshot_v1.gm_hold_binding') IS NULL OR to_regprocedure('snapshot_v1.gm_bound_sources_current(text,text,text,text,bigint,text,bigint,text,text,text)') IS NULL
+  OR to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL THEN RAISE EXCEPTION 'GM schema without DeepSeek required'; END IF;
+ END;
+$check$;
+"""+strategy+'\n'+context+"""
+ALTER TABLE snapshot_v1.gm_hold_approval DROP CONSTRAINT gm_hold_approval_model_check;
+ALTER TABLE snapshot_v1.gm_hold_approval DROP CONSTRAINT gm_hold_approval_credential_ref_check;
+ALTER TABLE snapshot_v1.gm_hold_approval ADD CONSTRAINT exact_provider_model_ref CHECK(
+ (model ~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' AND model !~ '^gpt-fixture' AND credential_ref ~ '^ref-[A-Za-z0-9_-]{1,90}$')
+ OR (model='deepseek-flash' AND credential_ref ~ '^deepseek-ref-[a-f0-9]{32}$'));
+-- Both sets of gates: every role source and hold gate of 044, and the vault,
+-- configuration, price and approval gates of the model the grant names.
+"""+replaced(current)+''.join(map(replaced,openai))+''.join(map(replaced,deepseek))+'\n'.join(revokes)+'\n'+replaced(reserve)+replaced(ready)+'RESET ROLE;\nCOMMIT;\n'
+
+if __name__=='__main__':
+    if sys.argv[1:]==['--check']:sys.exit(0 if OUT.read_text()==build() else 'union SQL differs from its sources')
+    OUT.write_text(build())

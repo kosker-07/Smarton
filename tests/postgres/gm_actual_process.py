@@ -9,9 +9,10 @@ from internal.runtime.worker import Tick
 ROOT=Path('/run/secrets')
 
 class GMProcess:
-    def __init__(self,*,scope,planned,authorization,send,expect,calls,during_tls=None,after_body=None,slow=0):
+    def __init__(self,*,master,scope,planned,authorization,send,expect,calls,during_tls=None,after_body=None,slow=0):
         if os.getenv('GM_ACTUAL_PROCESS')!='yes' or os.getenv('GITHUB_ACTIONS')!='true' or pg.HOST!='127.0.0.1' or ROOT.exists():raise AssertionError('CI fixture only')
-        if socket.gethostbyname('api.openai.com')!='127.0.0.1':raise AssertionError('provider name must be local')
+        self.provider=authorization['provider'];host,path={'openai':('api.openai.com','/v1/responses'),'deepseek':('api.deepseek.com','/chat/completions')}[self.provider]
+        if any(socket.gethostbyname(n)!='127.0.0.1' for n in ('api.openai.com','api.deepseek.com')):raise AssertionError('provider name must be local')
         self.expect=expect;self.calls=calls;key=planned.key
         self.handshakes=0;self.bodies=0;self.sudo('install','-d','-o','root','-m','0755',str(ROOT))
         roles=PROCESS_ROLES['GM_WORKER']
@@ -20,7 +21,7 @@ class GMProcess:
                 pg.ROLES[role]=secrets.token_hex(24);conn.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
         files={dsn_name(r):f"host=127.0.0.1 port={pg.PORT} dbname={pg.DB} user={r} password={pg.ROLES[r]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem" for r in roles}
         files['smarton-db-ca.pem']=Path(os.environ['ROLE052_TEST_CA']).read_text()
-        files['smarton-vault-master-fixture-v1']='z'*32
+        files[master[0]]=master[1]
         files['smarton-process-authorization']=json.dumps({'process':'GM_WORKER','tenant':scope.tenant,'subject':scope.subject,'actor':scope.actor,'database':pg.DB,'job':key.job_id,
             'generation':1,'scopeGrant':planned.scope_grant_id,'scopeGeneration':1,'roleJobSHA256':authorization['roleJobSHA256'],'sourceManifestSHA256':REVIEW_MANIFEST_SHA})
         self.good={**authorization,'job':key.job_id,'scopeGrant':planned.scope_grant_id}
@@ -33,7 +34,7 @@ class GMProcess:
                 began=time.monotonic();body=self.rfile.read(int(self.headers['Content-Length']));owner.bodies+=1
                 print('provider: request %.2fs after process start'%(began-owner.began),file=sys.stderr)
                 try:
-                    if self.path!='/v1/responses' or self.headers['Host']!='api.openai.com':raise AssertionError('request')
+                    if self.path!=path or self.headers['Host']!=host:raise AssertionError('request')
                     reply=send(body,self.headers['Authorization'].removeprefix('Bearer '),30);status=200
                 except Exception as exc:owner.failure=repr(exc);reply=b'{}';status=500
                 if after_body:after_body(owner)
@@ -73,11 +74,15 @@ class GMProcess:
         for name in ('SSL_CERT_FILE','PYTHONPATH','LD_PRELOAD','HTTPS_PROXY'):
             self.expect('GM_process_'+name+'_refused',self.start(**{name:'/nonexistent'}),hold('ambient authority'))
         self.expect('GM_process_no_delivery_refused',self.start(SMARTON_DELIVERY_AUTHORIZED='0')[0],78)
-        for name,change,code in (('deepseek',{'provider':'deepseek','model':'deepseek-flash'},'provider not composed'),('unknown_provider',{'provider':'other'},'provider not composed'),
+        # The other provider's name on this job: refused before any key is read.
+        other=('deepseek','deepseek-flash') if self.provider=='openai' else ('openai','gpt-approved-test')
+        for name,change,code in ((other[0],{'provider':other[0],'model':other[1]},'authorization shape'),('unknown_provider',{'provider':'other'},'provider not composed'),
             ('fixture_model',{'model':'gpt-fixture-1'},'model'),('other_job',{'job':'other-job'},'authorization job'),('expired',{'expiresAt':1},'authorization expired'),('low_cap',{'capMicroUSD':1},'cost ceiling')):
             self.mount('smarton-gm-authorization',json.dumps({**self.good,**change}))
             self.expect('GM_process_'+name+'_refused',self.start(),hold(code))
         self.mount('smarton-gm-authorization',json.dumps(self.good))
+        extra='smarton-vault-master-fixture-v1' if self.provider=='deepseek' else 'smarton-deepseek-vault-master-fixture-v1'
+        self.mount(extra,'y'*32);self.expect('GM_process_other_provider_key_refused',self.start(),hold('secret inventory'));self.sudo('rm',str(ROOT/extra))
         self.mount('smarton-queue-reviewer-dsn','x');self.expect('GM_process_reviewer_mount_refused',self.start(),hold('secret inventory'));self.sudo('rm',str(ROOT/'smarton-queue-reviewer-dsn'))
         self.expect('GM_process_refusals_sent_nothing',self.calls,[])
     def tick(self):

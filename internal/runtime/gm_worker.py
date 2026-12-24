@@ -10,19 +10,21 @@ from internal.queue.postgres import PostgresQueue
 from internal.skills.role_attempts import RoleAttemptRepository,_digest
 from internal.skills.role_execution import RoleExecutionCoordinator,REVIEWED_MANIFEST,State
 from internal.skills.openai_transport import OpenAIResponsesTransport
+from internal.skills.deepseek_strategy_transport import DeepSeekStrategyTransport,MODEL as DEEPSEEK_MODEL
 import time
 def build_gm_worker(*,queue,scope,preclaim,inputs,private_resolver,repo,attempt_connections,promotion_connections,private_store,
-                    expected_database,credential_ref,configuration_sha256,model,manifest,content,transport,approved_job_sha,approved_authority_sha):
+                    expected_database,credential_ref,configuration_sha256,model,manifest,content,transport,approved_job_sha,approved_authority_sha,provider='openai'):
     if (type(queue) is not PostgresQueue or type(scope) is not WorkerScope or type(preclaim) is not GMScopedProof or preclaim.phase!='PLANNED'
         or type(inputs) is not GMInputRepository or not callable(private_resolver) or type(repo) is not RoleAttemptRepository
-        or not repo._production_mode or repo._key!=preclaim.key or type(private_store) is not PrivateDraftStore or type(transport) is not OpenAIResponsesTransport
-        or (scope.tenant,scope.subject,scope.actor)!=(preclaim.key.tenant,preclaim.key.subject,preclaim.key.worker_actor) or type(model) is not str or not model.startswith('gpt-')):
+        or not repo._production_mode or repo._key!=preclaim.key or type(private_store) is not PrivateDraftStore or provider not in ('openai','deepseek') or repo._provider_mode!=provider
+        or type(transport) is not (OpenAIResponsesTransport if provider=='openai' else DeepSeekStrategyTransport)
+        or (scope.tenant,scope.subject,scope.actor)!=(preclaim.key.tenant,preclaim.key.subject,preclaim.key.worker_actor) or type(model) is not str or not (model.startswith('gpt-') if provider=='openai' else model==DEEPSEEK_MODEL)):
         raise ValueError('GM worker authority unavailable')
     key=preclaim.key;sid=preclaim.scope_grant_id
     claim=GMClaim(attempt_connections,scope=scope,job_key=key.job_id,scope_grant_id=sid,credential_ref=credential_ref,
         configuration_sha256=configuration_sha256,expected_database=expected_database)
     def bind(k,s):
-        return bind_gm_sources(k,s,inputs.resolve,private_resolver,clock=time.time)
+        return bind_gm_sources(k,s,inputs.resolve,private_resolver,clock=time.time,provider=provider)
     def current_binding(k):
         if k!=key:return None
         b=reverify_running_proof(preclaim,k,sid,inputs,bind,clock=time.time)
@@ -34,7 +36,7 @@ def build_gm_worker(*,queue,scope,preclaim,inputs,private_resolver,repo,attempt_
         if b is None:return None
         a=repo.current(k)
         if (a is None or a.role!='GM' or a.skill!='marketing-marketing-plan' or a.policy_version!='gm-strategy-v2'
-            or a.role_job!=b.role_job or a.scope_grant_id!=sid or a.model!=model or a.provider!='openai' or a.route!='gpt-primary'
+            or a.role_job!=b.role_job or a.scope_grant_id!=sid or a.model!=model or a.provider!=provider or a.route!='gpt-primary'
             or _digest(a)!=approved_authority_sha):return None
         return a
     def evidence(k,i):
@@ -60,6 +62,6 @@ def build_gm_worker(*,queue,scope,preclaim,inputs,private_resolver,repo,attempt_
         if current(k) is None:raise ValueError('GM running authority unavailable')
         return RoleExecutionCoordinator(manifest,content,expected_manifest_sha256=REVIEWED_MANIFEST,
             model_routes={'gpt-primary':frozenset({model})},current=current,evidence=evidence,claim=repo.claim,
-            finish=finish,transport=safe_transport,audit=repo.audit,enable_gm_strategy_v2=True)
+            finish=finish,transport=safe_transport,audit=repo.audit,enable_gm_strategy_v2=True,provider=provider)
     return QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,atomic_promote=promoter.promote,
         job_key=key.job_id,authorized_claim=claim.claim)
