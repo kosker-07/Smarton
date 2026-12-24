@@ -23,7 +23,6 @@ DROP TABLE snapshot_v1.customer_strategy_request;
 DROP POLICY customer_request_session_read ON snapshot_v1.customer_session;DROP POLICY customer_request_session_lock ON snapshot_v1.customer_session;
 DROP POLICY customer_request_read ON snapshot_v1.membership;DROP POLICY customer_request_lock ON snapshot_v1.membership;
 DROP POLICY customer_request_read ON snapshot_v1.queue_grant;DROP POLICY customer_request_lock ON snapshot_v1.queue_grant;
-DROP POLICY customer_request_read ON snapshot_v1.queue_job;DROP POLICY customer_request_insert ON snapshot_v1.queue_job;
-DROP POLICY customer_request_insert ON snapshot_v1.queue_event;
+DROP POLICY customer_request_read ON snapshot_v1.queue_job;
 REVOKE USAGE ON SCHEMA snapshot_v1 FROM customer_strategy_requester,customer_strategy_limit_admin;
 COMMIT;

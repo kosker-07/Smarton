@@ -7,7 +7,7 @@ import w07_service_harness as pg
 from psycopg import sql
 from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest
 from internal.runtime.customer_strategy_request import CustomerStrategyRequest
-from internal.runtime.customer_strategy_dispatch import CustomerStrategyDispatch
+from internal.runtime.customer_strategy_dispatch import CustomerStrategyDispatch,CustomerStrategyStart
 ROLE='customer_strategy_requester';ASKER='Çam';LIMITS='customer_strategy_limit_admin'
 def read(name):return (pg.ROOT/'internal/db'/name).read_text()
 def fresh():return secrets.token_hex(24)
@@ -39,11 +39,15 @@ def older(shared,minutes=10,hours=0,borrowed=None):
     with shared['admin']() as c:
         c.execute('SET session_replication_role=replica');by=str(minutes)+' minutes '+str(hours)+' hours'
         c.execute("UPDATE snapshot_v1.queue_job j SET created_at=created_at-%s::interval,deadline=deadline-%s::interval FROM snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(j.tenant_id,j.subject,j.request_key)",(by,by))
-        c.execute('UPDATE snapshot_v1.customer_strategy_request SET requested_at=requested_at-%s::interval',(by,));c.commit()
+        c.execute("UPDATE snapshot_v1.customer_strategy_request SET requested_at=requested_at-%s::interval,valid_until=requested_at-%s::interval+interval '5 minutes'",(by,by));c.commit()
 
 def rows(shared):
     with shared['admin']() as c:
-        return c.execute("SELECT r.tenant_id,r.subject,j.state,j.revision,j.generation,j.predecessor,j.producer,round(extract(epoch FROM j.deadline-j.created_at)),(SELECT count(*) FROM snapshot_v1.queue_event e WHERE (e.tenant_id,e.subject,e.request_key)=(j.tenant_id,j.subject,j.request_key)) FROM snapshot_v1.customer_strategy_request r JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key) ORDER BY r.requested_at").fetchall()
+        return c.execute("SELECT r.tenant_id,r.subject,coalesce(j.state,'WISH'),j.revision,j.generation,j.predecessor,j.producer,round(extract(epoch FROM j.deadline-j.created_at)),(SELECT count(*) FROM snapshot_v1.queue_event e WHERE (e.tenant_id,e.subject,e.request_key)=(j.tenant_id,j.subject,j.request_key)) FROM snapshot_v1.customer_strategy_request r LEFT JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key) ORDER BY r.requested_at").fetchall()
+
+def work(c,subject,key,state):
+    """Test administrator only: queue work of one request in a given state."""
+    c.execute('SET session_replication_role=replica');c.execute("INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,state,created_at,deadline) VALUES(%s,%s,%s,%s,clock_timestamp(),clock_timestamp()+interval '5 minutes')",(ASKER,subject,key,state));c.commit()
 
 def everybody_else(shared):
     """The queue and the approved drafts of every other customer, row by row."""
@@ -111,7 +115,7 @@ def limits(shared,expect,ask,issue):
         limit(shared,2,3);expect('limit_two_open_allowed',(together(),ask(one,fresh()),ask(two,fresh())),([202,202],429,429))
         older(shared);expect('limit_third_of_the_day_is_shared',(ask(two,fresh()),),(202,));older(shared);expect('limit_day_reached_for_both',(ask(one,fresh()),ask(two,fresh())),(429,429))
         # An unknown end of the other person's work keeps its place, however old it is.
-        with admin() as c:c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job SET state='UNKNOWN_EXTERNAL' WHERE tenant_id=%s AND subject='second-person' AND request_key=(SELECT max(request_key) FROM snapshot_v1.customer_strategy_request WHERE subject='second-person')",(ASKER,));c.commit()
+        with admin() as c:work(c,'second-person',c.execute("SELECT max(request_key) FROM snapshot_v1.customer_strategy_request WHERE subject='second-person'").fetchone()[0],'UNKNOWN_EXTERNAL')
         older(shared,0,48);limit(shared,1,10);expect('limit_unknown_end_of_another_person_counts',ask(one,fresh()),429);clean()
         limit(shared,0,3);expect('limit_zero_closes',ask(one,fresh()),403)
         limit(shared,1,3);last=limit(shared,1,3,'400 milliseconds');time.sleep(.6);expect('limit_ended_version_does_not_wake_the_older_one',(ask(one,fresh()),last>2),(403,True))
@@ -146,7 +150,7 @@ def limits(shared,expect,ask,issue):
             c.commit()
     limit(shared);expect('limit_left_no_request',rows(shared),[])
 
-DISPATCHER='customer_strategy_dispatcher'
+DISPATCHER='customer_strategy_dispatcher';STARTER='customer_strategy_starter'
 def dispatch(shared,expect):
     """What becomes of a queued request; all requests of the fixture are long over at this point."""
     factory,admin,tenant,subject=(shared[k] for k in ('factory','admin','tenant','subject'))
@@ -158,9 +162,11 @@ def dispatch(shared,expect):
     up,down='customer_strategy_dispatch_v1.proposal.sql','customer_strategy_dispatch_v1_down.proposal.sql'
     refused('needs_its_login',up,'customer strategy dispatch prerequisites')
     with admin() as c:
-        pg.ROLES[DISPATCHER]='fixture_'+secrets.token_hex(24)
-        c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(DISPATCHER),sql.Literal(pg.ROLES[DISPATCHER])))
-        c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(DISPATCHER)));c.commit()
+        for role in (DISPATCHER,STARTER):
+            pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+            c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
+            c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
+        c.commit()
         shape=lambda:shape_of(c)
         was=shape();c.commit();c.execute(read(up),prepare=False);c.commit();c.execute(read(down),prepare=False);c.commit();expect('dispatch_there_and_back',shape(),was);c.commit();c.execute(read(up),prepare=False);c.commit()
     one=lambda t=ASKER,s=subject:CustomerStrategyDispatch(factory(DISPATCHER),expected_database=pg.DB,tenant=t,subject=s)
@@ -168,7 +174,7 @@ def dispatch(shared,expect):
     with admin() as c:c.execute('GRANT SELECT ON snapshot_v1.queue_job TO '+DISPATCHER);c.commit()
     expect('dispatch_closed_with_another_right',(mine.ready(),mine.round()),(False,('UNCLEAR',None)))
     with admin() as c:c.execute('REVOKE SELECT ON snapshot_v1.queue_job FROM '+DISPATCHER);c.commit()
-    quiet=counts(shared);others=everybody_else(shared);old=[r for r in rows(shared)];expect('dispatch_four_old_requests',[r[2] for r in old],['PLANNED']*4)
+    quiet=counts(shared);others=everybody_else(shared);old=[r for r in rows(shared)];expect('dispatch_four_old_requests',[r[2] for r in old],['WISH']*4)
     # Work nobody asked for through the page is not seen, even when it has run out.
     with admin() as c:
         c.execute('SET session_replication_role=replica');c.execute("INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,created_at,deadline) VALUES(%s,%s,'operator-work',clock_timestamp()-interval '3 days',clock_timestamp()-interval '2 days')",(ASKER,subject))
@@ -176,22 +182,30 @@ def dispatch(shared,expect):
     expect('dispatch_other_customer_has_none',(one(tenant).round(),one(ASKER,'nobody').round()),(('NONE',None),('NONE',None)))
     # The connection breaks before the commit: nothing happened, the next round does it once.
     with factory(DISPATCHER)() as c:broken=c.execute('SELECT * FROM snapshot_v1.step_customer_strategy(%s,%s)',(ASKER,subject)).fetchall();c.rollback()
-    expect('dispatch_broken_step_changed_nothing',(broken[0][0],[r[2] for r in rows(shared)]),('EXPIRED',['PLANNED']*4))
+    expect('dispatch_broken_step_changed_nothing',(broken[0][0],[r[2] for r in rows(shared)]),('EXPIRED',['WISH']*4))
     got=[];gate=threading.Barrier(2)
     def go():gate.wait();got.append(mine.round())
     both=[threading.Thread(target=go) for _ in range(2)];[t.start() for t in both];[t.join() for t in both]
     expect('dispatch_two_at_once_two_different',([x[0] for x in got],len({x[1] for x in got})),(['EXPIRED']*2,2))
     expect('dispatch_the_rest',[mine.round()[0] for _ in range(4)],['EXPIRED','EXPIRED','NONE','NONE'])
     def ends():
-        with admin() as c:return c.execute("SELECT j.state,j.revision,j.generation,e.reason,(SELECT string_agg(v.state,',' ORDER BY v.revision) FROM snapshot_v1.queue_event v WHERE (v.tenant_id,v.subject,v.request_key)=(j.tenant_id,j.subject,j.request_key)) FROM snapshot_v1.customer_strategy_end e JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key) ORDER BY e.ended_at").fetchall()
-    expect('dispatch_closed_as_expired',ends(),[('FAILED',1,0,'EXPIRED','PLANNED,FAILED')]*4)
+        with admin() as c:return c.execute("SELECT j.state,j.revision,j.generation,e.reason,(SELECT string_agg(v.state,',' ORDER BY v.revision) FROM snapshot_v1.queue_event v WHERE (v.tenant_id,v.subject,v.request_key)=(j.tenant_id,j.subject,j.request_key)) FROM snapshot_v1.customer_strategy_end e LEFT JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key) ORDER BY e.ended_at").fetchall()
+    expect('dispatch_closed_as_expired',ends(),[(None,None,None,'EXPIRED',None)]*4)
     authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
     api=CustomerStrategyRequest(factory(ROLE),expected_database=pg.DB);digest=_digest(authority.issue(VerifiedIdentity(ASKER,subject,True)))
     def click():k=fresh();return api.ask(digest,k).status,k
     told=lambda d=digest:(lambda r:(r.status,r.body.get('state')))(api.status(d))
     expect('state_after_the_step_closed_it',told(),(200,'EXPIRED'))
     expect('state_is_only_for_the_person_who_asked',(told(_digest(authority.issue(VerifiedIdentity(tenant,subject,True)))),told(b'x'*32),told(None)),((200,'NONE'),(401,None),(401,None)))
-    status,key=click();expect('dispatch_new_request_waits',(status,mine.round(),mine.round()),(202,('WAITING',key),('WAITING',key)))
+    status,key=click();expect('dispatch_new_request_waits',(status,mine.round(),mine.round()),(202,('WAITING',key),('WAITING',key)));expect('state_wish',told(),(200,'QUEUED'))
+    begin=lambda k,t=ASKER,s=subject:CustomerStrategyStart(factory(STARTER),expected_database=pg.DB,tenant=t,subject=s).start(k)
+    expect('start_login_has_one_function_only',CustomerStrategyStart(factory(STARTER),expected_database=pg.DB,tenant=ASKER,subject=subject).ready(),True)
+    with admin() as c:ended=c.execute('SELECT request_key FROM snapshot_v1.customer_strategy_end LIMIT 1').fetchone()[0]
+    expect('start_refused',(begin(fresh()),begin('operator-work'),begin(ended),begin(key,tenant),begin(key,ASKER,'nobody'),rows(shared)[-1][2]),('REFUSED',)*5+('WISH',))
+    got=[];gate=threading.Barrier(2)
+    def both_start():gate.wait();got.append(begin(key))
+    both=[threading.Thread(target=both_start) for _ in range(2)];[t.start() for t in both];[t.join() for t in both]
+    expect('start_two_at_once_one_job',(sorted(got),rows(shared)[-1],begin(key),mine.round()),(['ALREADY','STARTED'],(ASKER,subject,'PLANNED',0,0,None,None,300,1),'ALREADY',('STARTED',key)))
     with admin() as c:
         c.execute('SET session_replication_role=replica');c.execute('CREATE TEMP TABLE kept AS SELECT * FROM snapshot_v1.queue_job WHERE request_key=%s',(key,))
         now=",created_at=clock_timestamp()-interval '1 minute',deadline=clock_timestamp()+interval '4 minutes'";past=",created_at=clock_timestamp()-interval '9 minutes',deadline=clock_timestamp()-interval '4 minutes'"
@@ -216,7 +230,7 @@ def dispatch(shared,expect):
         from psycopg.types.json import Jsonb
         for table in ('gm_hold_approval','gm_hold_binding'):expect('dispatch_copied_'+table,c.execute('INSERT INTO snapshot_v1.'+table+' SELECT (jsonb_populate_record(x,%s)).* FROM snapshot_v1.'+table+' x WHERE tenant_id=%s LIMIT 1',(Jsonb(new),tenant)).rowcount,1);c.commit()
         expect('dispatch_approved_work_is_ready',(mine.round(),mine.round()),(('READY',key),)*2)
-        c.execute("UPDATE snapshot_v1.gm_hold_approval SET lease_until=1 WHERE job_id=%s",(key,));c.commit();expect('dispatch_old_approval_waits',mine.round(),('WAITING',key))
+        c.execute("UPDATE snapshot_v1.gm_hold_approval SET lease_until=1 WHERE job_id=%s",(key,));c.commit();expect('dispatch_old_approval_is_not_ready',mine.round(),('STARTED',key))
         for state in ('RUNNING','UNKNOWN_EXTERNAL'):
             lease=",lease_owner='w',lease_until=deadline" if state=='RUNNING' else ',lease_owner=NULL,lease_until=NULL'
             c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=1'+lease+' WHERE request_key=%s',(state,key));c.commit();expect('dispatch_'+state.lower()+'_is_left_alone',(mine.round(),mine.round()[0],c.execute('SELECT state FROM snapshot_v1.queue_job WHERE request_key=%s',(key,)).fetchone()),(('UNKNOWN' if state=='UNKNOWN_EXTERNAL' else 'WORKING',key),'UNKNOWN' if state=='UNKNOWN_EXTERNAL' else 'WORKING',(state,)));c.commit()
@@ -225,7 +239,14 @@ def dispatch(shared,expect):
         c.execute("UPDATE snapshot_v1.queue_grant SET active=false WHERE tenant_id=%s AND subject=%s",(ASKER,subject));c.commit()
         try:expect('dispatch_right_taken_back_ends_it',(mine.round(),mine.round(),ends()[-1][3]),(('RIGHT_ENDED',key),('NONE',None),'RIGHT_ENDED'));expect('state_right_ended',told(),(200,'RIGHT_ENDED'))
         finally:c.execute("UPDATE snapshot_v1.queue_grant SET active=true WHERE tenant_id=%s AND subject=%s",(ASKER,subject));c.commit()
-        expect('dispatch_ended_request_makes_room_and_is_not_reused',(api.ask(digest,key).status,click()[0]),(409,202));expect('dispatch_new_one_is_seen',mine.round()[0],'WAITING')
+        expect('dispatch_ended_request_makes_room_and_is_not_reused',(api.ask(digest,key).status,begin(key)),(409,'REFUSED'));status,second=click()
+        # A wish whose right ends is refused by the start and ended by the step.
+        c.execute("UPDATE snapshot_v1.queue_grant SET active=false WHERE tenant_id=%s AND subject=%s",(ASKER,subject));c.commit()
+        try:expect('wish_right_taken_back',(status,begin(second),mine.round(),told(),begin(second)),(202,'REFUSED',('RIGHT_ENDED',second),(200,'RIGHT_ENDED'),'REFUSED'))
+        finally:c.execute("UPDATE snapshot_v1.queue_grant SET active=true WHERE tenant_id=%s AND subject=%s",(ASKER,subject));c.commit()
+        # Started, but nobody took it in its five minutes.
+        status,third=click();expect('start_third',(status,begin(third)),(202,'STARTED'));c.execute("UPDATE snapshot_v1.queue_job SET created_at=created_at-interval '9 minutes',deadline=deadline-interval '9 minutes' WHERE request_key=%s",(third,));c.commit()
+        expect('started_work_expires',(mine.round(),mine.round(),ends()[-1],begin(third)),(('EXPIRED',third),('NONE',None),('FAILED',1,0,'EXPIRED','PLANNED,FAILED'),'REFUSED'))
         expect('dispatch_operator_work_untouched',c.execute("SELECT state,revision FROM snapshot_v1.queue_job WHERE request_key='operator-work'").fetchone(),('PLANNED',0));c.commit()
     expect('dispatch_no_claim_money_or_artifact',{k:(quiet[k],v) for k,v in counts(shared).items() if v!=quiet[k]},{});expect('dispatch_other_customers_same',everybody_else(shared)==others,True)
     import psycopg
@@ -234,14 +255,19 @@ def dispatch(shared,expect):
             try:c.execute(q);raise AssertionError(q)
             except psycopg.errors.InsufficientPrivilege:expect('dispatch_direct_'+str(i)+'_denied',True,True)
             c.rollback()
+    for i,q in enumerate(('SELECT * FROM snapshot_v1.customer_strategy_request',"INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,deadline) VALUES('x','y','z',clock_timestamp())","SELECT * FROM snapshot_v1.step_customer_strategy('x','y')")):
+        with factory(STARTER)() as c:
+            try:c.execute(q);raise AssertionError(q)
+            except psycopg.errors.InsufficientPrivilege:expect('start_direct_'+str(i)+'_denied',True,True)
+            c.rollback()
     for _ in range(50):
-        with admin() as c:left=c.execute('SELECT count(*) FROM pg_stat_activity WHERE usename=%s',(DISPATCHER,)).fetchone()[0]
+        with admin() as c:left=c.execute('SELECT count(*) FROM pg_stat_activity WHERE usename=ANY(%s)',([DISPATCHER,STARTER],)).fetchone()[0]
         if not left:break
         time.sleep(.1)
     refused('must_leave_first','customer_strategy_request_v1_down.proposal.sql','customer strategy dispatch is still installed')
     with admin() as c:
         c.execute('SET session_replication_role=replica');c.execute("DELETE FROM snapshot_v1.queue_event WHERE request_key='operator-work'");c.execute("DELETE FROM snapshot_v1.queue_job WHERE request_key='operator-work'")
-        c.execute('RESET session_replication_role');c.commit();c.execute(read(down),prepare=False);c.commit();expect('dispatch_down_same_shape',shape_of(c),was);expect('dispatch_down_keeps_the_reasons',c.execute('SELECT count(*) FROM snapshot_v1.customer_strategy_end').fetchone(),(5,));c.commit()
+        c.execute('RESET session_replication_role');c.commit();c.execute(read(down),prepare=False);c.commit();expect('dispatch_down_same_shape',shape_of(c),was);expect('dispatch_down_keeps_the_reasons',c.execute('SELECT count(*) FROM snapshot_v1.customer_strategy_end').fetchone(),(7,));c.commit()
     older(shared)
 
 def shape_of(c):
@@ -289,12 +315,13 @@ def database(shared,expect):
     waiting(shared,expect,ask,issue);limits(shared,expect,ask,issue)
     expect('request_refusals_left_nothing',rows(shared),[])
     # Two clicks at the same moment, each with its own key: one is queued.
+    with admin() as c:nothing=[c.execute('SELECT (SELECT count(*) FROM snapshot_v1.queue_job)+(SELECT count(*) FROM snapshot_v1.queue_event)').fetchone()[0]]
     got=[];gate=threading.Barrier(2);keys=[fresh(),fresh()]
     def click(key):gate.wait();got.append((ask(mine,key),key))
     both=[threading.Thread(target=click,args=(k,)) for k in keys];[t.start() for t in both];[t.join() for t in both]
     expect('request_two_clicks_one_queued',sorted(x[0] for x in got),[202,429]);first=next(k for s,k in got if s==202)
-    planned=(ASKER,subject,'PLANNED',0,0,None,None,300,1)
-    expect('request_only_planned',rows(shared),[planned])
+    with admin() as c:queued=[c.execute('SELECT (SELECT count(*) FROM snapshot_v1.queue_job)+(SELECT count(*) FROM snapshot_v1.queue_event)').fetchone()[0]]
+    expect('request_creates_no_queue_work',(rows(shared),queued),([(ASKER,subject,'WISH',None,None,None,None,None,0)],nothing))
     expect('request_same_key_again',(ask(mine,first),ask(issue(ASKER,subject),first)),(409,409));expect('request_one_open_at_a_time',ask(mine,fresh()),429)
     with admin() as c:taken=c.execute('SELECT request_key FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s LIMIT 1',(tenant,subject)).fetchone()[0]
     expect('request_other_customers_key_says_nothing',ask(mine,taken),400 if len(taken)!=48 else 429)
@@ -302,10 +329,10 @@ def database(shared,expect):
     expect('request_fourth_in_a_day',ask(mine,fresh()),429);older(shared,0,24);expect('request_next_day',ask(mine,fresh()),202)
     # The end of an earlier request is unknown: nothing new until somebody has looked.
     with admin() as c:
-        c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job j SET state='UNKNOWN_EXTERNAL' FROM snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(j.tenant_id,j.subject,j.request_key) AND j.request_key=%s",(first,));c.commit()
+        work(c,subject,first,'UNKNOWN_EXTERNAL')
     older(shared,0,48);expect('request_waits_for_an_unknown_end',ask(mine,fresh()),429)
     with admin() as c:
-        c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job SET state='PLANNED' WHERE request_key=%s",(first,));c.commit()
+        c.execute('SET session_replication_role=replica');c.execute("DELETE FROM snapshot_v1.queue_job WHERE request_key=%s",(first,));c.commit()
     expect('request_no_claim_money_or_artifact',{k:(before[k],v) for k,v in counts(shared).items() if v!=before[k]},{})
     with admin() as c:
         try:c.execute(read('customer_strategy_request_v1_down.proposal.sql'),prepare=False)
