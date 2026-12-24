@@ -19,6 +19,8 @@ DO $check$
   ('reserve_gm_operating','221f1df1760ba3e9e043355b767a901616cfc78c724698f4403ffe239e58500c',true),
   ('customer_vault_gm_ready','b345a54b33165f685d321cdb9d4d3c64e3de87967576a3eb585915c2ed7101fc',true),
   ('claim_preapproved_gm','afe24fc3dac7ae74dbfa6b683a2a21d431320ad216ea9e38612e0c63e73de5ef',true),
+  ('resolve_gm_inputs','992993187bfff0979a6f1284e309219d1f22c32997d8edbda10bcc6644aca311',true),
+  ('read_gm_evidence_readiness','ab5f86fd328a8a377e0a544f85b58746be766151fa15c01a7effa611acb76674',true),
   ('gm_scoped_input_proof','b14f2cf2b7121f1c49062f30278dd4d26ec988045aa383dc86eb81c53d053de4',true),
   ('gm_worker_input_proof','368bf234a5aca1dd096fa7d5c3dd60b8e5bbfb9adb8b9870f26e21cb07f6d740',true),
   ('vault_admin_write','45b12a9dbd804310e2a030d2b65e9605411ca4cf6a0b1a133f9eba755f686503',true),
@@ -1062,6 +1064,138 @@ CREATE OR REPLACE FUNCTION snapshot_v1.gm_worker_input_proof(t text,sub text,jk 
  jsonb_build_array('approved_goals_caps','goals-v'||b.goal_version||'-'||encode(sha256(cap_contents),'hex'),encode(sha256(cap_contents),'hex')))) AS z(val);
  IF jsonb_array_length(full_refs)<>6 THEN RETURN; END IF;
  RETURN QUERY SELECT sealed_sha,encode(sha256(convert_to(full_refs::text,'UTF8')),'hex'),expiry,full_refs;
+ END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.resolve_gm_inputs(t text,sub text,jk text,w text,scope_id text,expected_generation bigint)
+ RETURNS TABLE(kind text,input_id text,digest text,source_job text,source_generation bigint,producer text,content bytea,expires_at bigint)
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE b snapshot_v1.gm_evidence_bundle%ROWTYPE; m snapshot_v1.membership%ROWTYPE; j snapshot_v1.queue_job%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;
+ p snapshot_v1.owner_monthly_spend_policy%ROWTYPE; chosen text; alloc bigint; total numeric;
+ g snapshot_v1.gm_evidence_handoff%ROWTYPE; a snapshot_v1.artifact_receipt%ROWTYPE; src text; brand bytea; goals bytea; cap_contents bytea; expiry bigint; brand_exp bigint; goal_exp bigint; source_exp bigint; ga4_exp bigint; sealed_sha text;
+ BEGIN
+ IF session_user<>'gm_input_reader' OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ OR sub IS NULL OR sub !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR w IS NULL OR w !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'
+ OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR scope_id IS NULL OR scope_id !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'
+ OR expected_generation IS NULL OR expected_generation NOT BETWEEN 1 AND 2 OR w IS DISTINCT FROM nullif(current_setting('smarton.gm_worker',true),'') OR NOT snapshot_v1.recovery_is_open() THEN RETURN; END IF;
+ PERFORM set_config('smarton.gm_subject',sub,true);
+ SELECT * INTO b FROM snapshot_v1.gm_evidence_bundle WHERE tenant_id=t AND subject=sub AND job_id=jk FOR SHARE;
+ IF NOT FOUND OR b.worker_actor<>w OR b.scope_grant_id<>scope_id OR NOT b.active OR NOT b.model_input_authorized OR b.expires_at<=clock_timestamp() THEN RETURN; END IF;
+ sealed_sha:=snapshot_v1.gm_bundle_digest(t,sub,jk);
+ IF sealed_sha IS NULL OR NOT EXISTS(SELECT 1 FROM snapshot_v1.gm_evidence_seal s WHERE s.tenant_id=t AND s.subject=sub AND s.job_id=jk AND s.bundle_sha256=sealed_sha) THEN RETURN; END IF;
+ SELECT * INTO p FROM snapshot_v1.owner_monthly_spend_policy WHERE period_start=b.period_start FOR SHARE;
+ IF NOT FOUND OR p.server_charge_minor IS NULL OR b.period_start<>date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date
+ OR p.cap_minor<>b.owner_cap_minor OR p.server_receipt_sha256 IS DISTINCT FROM b.server_receipt_sha256 THEN RETURN; END IF;
+ SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=t AND subject=sub FOR SHARE;
+ IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN; END IF;
+ SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=t AND subject=w FOR SHARE;
+ IF NOT FOUND OR NOT m.active OR m.member_role<>'artifact_producer_GM' THEN RETURN; END IF;
+ SELECT * INTO q FROM snapshot_v1.queue_grant WHERE tenant_id=t AND subject=sub FOR SHARE;
+ IF NOT FOUND OR NOT q.active OR q.expires_at<=clock_timestamp() THEN RETURN; END IF;
+ SELECT * INTO j FROM snapshot_v1.queue_job WHERE tenant_id=t AND subject=sub AND request_key=jk FOR SHARE;
+ IF NOT FOUND OR j.kind<>'strategy_draft' OR j.state<>'RUNNING' OR j.generation<>expected_generation OR j.deadline<=clock_timestamp()
+ OR (j.lease_owner IS DISTINCT FROM w OR j.lease_until IS NULL OR j.lease_until<=clock_timestamp()) THEN RETURN; END IF;
+ IF EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=sub AND x.kind='strategy_draft' AND (x.created_at>j.created_at OR (x.created_at=j.created_at AND x.request_key<>jk))) THEN RETURN; END IF;
+ SELECT x.model INTO chosen FROM snapshot_v1.gm_hold_approval x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk AND x.generation=expected_generation;
+ IF NOT FOUND THEN RETURN; END IF;
+ IF NOT snapshot_v1.gm_vault_current(t,chosen,b.customer_cap_minor) THEN RETURN; END IF;
+ SELECT coalesce(sum(allocation_minor::numeric),0),max(allocation_minor) FILTER(WHERE tenant_id=t) INTO total,alloc FROM snapshot_v1.tenant_model_allocation WHERE period_start=b.period_start;
+ IF alloc IS DISTINCT FROM b.customer_cap_minor OR total+p.server_charge_minor>p.cap_minor THEN RETURN; END IF;
+ -- Do not disclose even one payload until all four accepted source receipts
+ -- and both current approved profile versions match the same bundle.
+ FOREACH src IN ARRAY ARRAY['A01_competitor_profile','A02_market_matrix','A13_attribution_evidence','A14_performance_report'] LOOP
+  IF snapshot_v1.gm_handoff_status(t,sub,jk,src)<>'READY' THEN RETURN; END IF;
+ END LOOP;
+ brand:=profile_v1.gm_pinned_payload(t,'brand',b.brand_version,b.brand_sha256);
+ goals:=profile_v1.gm_pinned_payload(t,'goal',b.goal_version,b.goal_sha256);
+ IF brand IS NULL OR goals IS NULL OR encode(sha256(brand),'hex')<>b.brand_sha256 OR encode(sha256(goals),'hex')<>b.goal_sha256 THEN RETURN; END IF;
+ cap_contents:=convert_to(jsonb_build_object('goals',convert_from(goals,'UTF8')::jsonb,'currency','USD','owner_cap_minor',b.owner_cap_minor,
+  'customer_cap_minor',b.customer_cap_minor,'measured_server_charge_minor',p.server_charge_minor,'period_start',to_char(b.period_start,'YYYY-MM-DD'),
+  'goal_version',b.goal_version)::text,'UTF8');
+ brand_exp:=profile_v1.gm_pinned_expiry(t,'brand',b.brand_version,b.brand_sha256);
+ goal_exp:=profile_v1.gm_pinned_expiry(t,'goal',b.goal_version,b.goal_sha256);
+ SELECT min(floor(extract(epoch FROM a0.issued_at+interval '24 hours'))::bigint) INTO source_exp
+ FROM snapshot_v1.gm_evidence_handoff s JOIN snapshot_v1.artifact_receipt a0 ON a0.tenant_id=s.tenant_id AND a0.receipt_id=s.receipt_id
+ WHERE s.tenant_id=t AND s.subject=sub AND s.job_id=jk;
+ SELECT least(floor(extract(epoch FROM gb.expires_at))::bigint,cg.expires_at,o.as_of+172800) INTO ga4_exp
+ FROM snapshot_v1.gm_evidence_handoff s JOIN snapshot_v1.a13_ga4_lineage l ON l.tenant_id=s.tenant_id AND l.subject=s.subject AND l.job_id=s.source_job AND l.lease_generation=s.source_generation AND l.output_sha256=s.output_sha256
+ JOIN snapshot_v1.ga4_live_binding gb ON gb.tenant_id=l.tenant_id AND gb.subject=l.subject AND gb.account=l.account AND gb.grant_generation=l.grant_generation AND gb.binding_generation=l.binding_generation AND gb.binding_sha256=l.binding_sha256
+ JOIN snapshot_v1.connector_grant cg ON cg.tenant_id=l.tenant_id AND cg.subject=l.subject AND cg.account=l.account AND cg.source='ga4_firebase' AND cg.generation=l.grant_generation
+ JOIN snapshot_v1.ga4_live_observation o ON o.tenant_id=l.tenant_id AND o.subject=l.subject AND o.account=l.account AND o.receipt_sha256=l.source_receipt_sha256
+ WHERE s.tenant_id=t AND s.subject=sub AND s.job_id=jk AND s.kind='A13_attribution_evidence';
+ IF brand_exp IS NULL OR goal_exp IS NULL OR source_exp IS NULL OR ga4_exp IS NULL THEN RETURN; END IF;
+ expiry:=least(floor(extract(epoch FROM least(b.expires_at,q.expires_at,j.deadline,j.lease_until)))::bigint,brand_exp,goal_exp,source_exp,ga4_exp);
+ IF expiry<=extract(epoch FROM clock_timestamp()) OR EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=sub AND x.kind='strategy_draft' AND (x.created_at>j.created_at OR (x.created_at=j.created_at AND x.request_key<>jk))) THEN RETURN; END IF;
+ RETURN QUERY SELECT 'versioned_brand_facts','brand-v'||b.brand_version||'-'||b.brand_sha256,b.brand_sha256,NULL::text,NULL::bigint,NULL::text,brand,expiry;
+ RETURN QUERY SELECT 'approved_goals_caps','goals-v'||b.goal_version||'-'||encode(sha256(cap_contents),'hex'),encode(sha256(cap_contents),'hex'),NULL::text,NULL::bigint,NULL::text,cap_contents,expiry;
+ FOR g IN SELECT x.* FROM snapshot_v1.gm_evidence_handoff x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk ORDER BY x.kind LOOP
+  SELECT * INTO a FROM snapshot_v1.artifact_receipt WHERE tenant_id=t AND receipt_id=g.receipt_id AND job_subject=sub AND job_key=g.source_job AND generation=g.source_generation;
+  IF NOT FOUND THEN RAISE EXCEPTION 'GM input fence changed'; END IF;
+  RETURN QUERY SELECT g.kind,g.receipt_id,g.output_sha256,g.source_job::text,g.source_generation,a.actor_id::text,NULL::bytea,expiry;
+ END LOOP;
+ -- This is input materialization only. Caller re-resolves before dispatch
+ -- and must bind these exact bytes in the reviewed authority and request.
+ END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.read_gm_evidence_readiness(digest_value bytea) RETURNS TABLE(status integer,body jsonb)
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE ss snapshot_v1.customer_session%ROWTYPE; m snapshot_v1.membership%ROWTYPE; q snapshot_v1.queue_grant%ROWTYPE;
+ j snapshot_v1.queue_job%ROWTYPE; b snapshot_v1.gm_evidence_bundle%ROWTYPE;
+ p snapshot_v1.owner_monthly_spend_policy%ROWTYPE; total numeric; allocated bigint;
+ values_obj jsonb:='{}'; k text; value text; ready boolean;
+ keys text[]:=ARRAY['versioned_brand_facts','approved_goals_caps','A01_competitor_profile','A02_market_matrix','A13_attribution_evidence','A14_performance_report'];
+ BEGIN
+ IF session_user<>'gm_readiness_reader' OR digest_value IS NULL OR octet_length(digest_value)<>32 OR NOT snapshot_v1.recovery_is_open() THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+ PERFORM set_config('smarton.gm_digest',encode(digest_value,'hex'),true);
+ PERFORM set_config('smarton.tenant','',true);PERFORM set_config('smarton.gm_subject','',true);
+ -- Digest-only discovery first. The existing restrictive session UPDATE
+ -- policy requires tenant GUC for a subsequent row lock; never lock first.
+ SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=digest_value;
+ IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+ PERFORM set_config('smarton.tenant',ss.tenant_id,true);PERFORM set_config('smarton.gm_subject',ss.subject,true);
+ SELECT * INTO ss FROM snapshot_v1.customer_session WHERE token_digest=digest_value FOR SHARE;
+ IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+ SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR SHARE;
+ IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+ SELECT * INTO q FROM snapshot_v1.queue_grant WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR SHARE;
+ IF NOT FOUND OR NOT q.active OR q.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 403,'{}'::jsonb; RETURN; END IF;
+ -- Latest requested strategy only; no stale fallback to an older bundle.
+ SELECT * INTO j FROM snapshot_v1.queue_job WHERE tenant_id=ss.tenant_id AND subject=ss.subject AND kind='strategy_draft' ORDER BY created_at DESC,request_key DESC LIMIT 1;
+ IF FOUND AND NOT EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject AND x.kind='strategy_draft' AND x.created_at=j.created_at AND x.request_key<>j.request_key)
+ THEN SELECT * INTO b FROM snapshot_v1.gm_evidence_bundle WHERE tenant_id=ss.tenant_id AND subject=ss.subject AND job_id=j.request_key FOR SHARE; END IF;
+ FOREACH k IN ARRAY keys LOOP
+   value:='MISSING';
+   IF b.job_id IS NOT NULL THEN
+    IF NOT b.active OR b.expires_at<=clock_timestamp() OR NOT b.model_input_authorized OR NOT snapshot_v1.artifact_actor_role(ss.tenant_id,b.worker_actor,'GM') THEN value:='EXPIRED';
+    ELSIF k='versioned_brand_facts' THEN value:=profile_v1.gm_pinned_status(ss.tenant_id,'brand',b.brand_version,b.brand_sha256);
+    ELSIF k='approved_goals_caps' THEN
+      value:=profile_v1.gm_pinned_status(ss.tenant_id,'goal',b.goal_version,b.goal_sha256);
+      IF value='READY' THEN
+       SELECT * INTO p FROM snapshot_v1.owner_monthly_spend_policy WHERE period_start=b.period_start FOR SHARE;
+       IF NOT FOUND OR p.server_charge_minor IS NULL THEN value:='MISSING';
+       ELSIF b.period_start<>date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date OR p.cap_minor<>b.owner_cap_minor OR p.server_receipt_sha256 IS DISTINCT FROM b.server_receipt_sha256 THEN value:='EXPIRED';
+       ELSE
+        IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=ss.tenant_id AND v.active AND v.monthly_cap_minor IS NOT NULL)
+         AND NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=ss.tenant_id AND v.active AND v.monthly_cap_minor IS NOT NULL) THEN value:='MISSING';
+        ELSIF NOT snapshot_v1.gm_vault_current(ss.tenant_id,NULL,b.customer_cap_minor) THEN value:='EXPIRED';
+        ELSE
+         SELECT coalesce(sum(allocation_minor::numeric),0),max(allocation_minor) FILTER(WHERE tenant_id=ss.tenant_id) INTO total,allocated
+          FROM snapshot_v1.tenant_model_allocation WHERE period_start=b.period_start;
+         IF allocated IS NULL OR allocated<=0 OR allocated<>b.customer_cap_minor OR total+p.server_charge_minor>p.cap_minor THEN value:='MISSING'; END IF;
+        END IF;
+       END IF;
+      END IF;
+    ELSE value:=snapshot_v1.gm_handoff_status(ss.tenant_id,ss.subject,j.request_key,k); END IF;
+   END IF;
+   values_obj:=values_obj||jsonb_build_object(k,value);
+ END LOOP;
+ ready:=NOT EXISTS(SELECT 1 FROM jsonb_each_text(values_obj) x WHERE x.value<>'READY');
+ IF j.request_key IS NOT NULL AND EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject
+   AND x.kind='strategy_draft' AND (x.created_at>j.created_at OR (x.created_at=j.created_at AND x.request_key<>j.request_key))) THEN
+  values_obj:='{}';FOREACH k IN ARRAY keys LOOP values_obj:=values_obj||jsonb_build_object(k,'MISSING');END LOOP;ready:=false;
+ END IF;
+ IF b.job_id IS NOT NULL AND b.expires_at<=clock_timestamp() THEN
+  values_obj:='{}';FOREACH k IN ARRAY keys LOOP values_obj:=values_obj||jsonb_build_object(k,'EXPIRED');END LOOP;ready:=false;
+ END IF;
+ IF ss.expires_at<=clock_timestamp() OR q.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 401,'{}'::jsonb; RETURN; END IF;
+ RETURN QUERY SELECT 200,jsonb_build_object('kind','GM_EVIDENCE_READINESS','inputs',values_obj,'allEvidenceReady',ready,'generationAuthorized',false);
  END; $fn$;
 RESET ROLE;
 COMMIT;

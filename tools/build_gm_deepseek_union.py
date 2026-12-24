@@ -85,6 +85,16 @@ def proof(sql,unapproved):
 """))
 planning=proof(function(hold,'gm_scoped_input_proof'),'')
 working=proof(function(exact,'gm_worker_input_proof'),' IF NOT FOUND THEN RETURN; END IF;\n')
+hardened=read('029_gm_evidence_hardening.proposal.sql')
+inputs=proof(function(hardened,'resolve_gm_inputs'),' IF NOT FOUND THEN RETURN; END IF;\n')
+page=change(function(hardened,'read_gm_evidence_readiness'),(' v snapshot_v1.customer_api_vault%ROWTYPE;',''),
+    ('''        SELECT * INTO v FROM snapshot_v1.customer_api_vault WHERE tenant_id=ss.tenant_id FOR SHARE;
+        IF NOT FOUND OR NOT v.active OR v.monthly_cap_minor IS NULL THEN value:='MISSING';
+        ELSIF v.monthly_cap_minor<>b.customer_cap_minor THEN value:='EXPIRED';
+''','''        IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=ss.tenant_id AND v.active AND v.monthly_cap_minor IS NOT NULL)
+         AND NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=ss.tenant_id AND v.active AND v.monthly_cap_minor IS NOT NULL) THEN value:='MISSING';
+        ELSIF NOT snapshot_v1.gm_vault_current(ss.tenant_id,NULL,b.customer_cap_minor) THEN value:='EXPIRED';
+'''))
 vault_current="""CREATE POLICY gm_input_approval_read ON snapshot_v1.gm_hold_approval FOR SELECT TO snapshot_owner
  USING(session_user='gm_input_reader' AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.gm_subject',true),''));
 CREATE FUNCTION snapshot_v1.gm_vault_current(t text,chosen text,cap bigint) RETURNS boolean
@@ -105,6 +115,7 @@ REVOKE ALL ON FUNCTION snapshot_v1.gm_vault_current(text,text,bigint) FROM PUBLI
 vault=read('017_customer_api_vault_up.sql')
 prior=[(n,function(shared,n)) for n in colliding]+[('reserve_gm_operating',function(hold,'reserve_gm_operating')),('customer_vault_gm_ready',function(exact,'customer_vault_gm_ready')),
     ('claim_preapproved_gm',function(exact,'claim_preapproved_gm')),
+    ('resolve_gm_inputs',function(hardened,'resolve_gm_inputs')),('read_gm_evidence_readiness',function(hardened,'read_gm_evidence_readiness')),
     ('gm_scoped_input_proof',function(hold,'gm_scoped_input_proof')),('gm_worker_input_proof',function(exact,'gm_worker_input_proof')),('vault_admin_write',function(vault,'vault_admin_write')),('resolve_customer_key_cipher',function(vault,'resolve_customer_key_cipher'))]
 def pin(name,sql):
     head,code,_=sql.split('$fn$')
@@ -143,7 +154,7 @@ ALTER TABLE snapshot_v1.gm_hold_approval ADD CONSTRAINT exact_provider_model_ref
  OR (model='deepseek-flash' AND credential_ref ~ '^deepseek-ref-[a-f0-9]{32}$'));
 -- Both sets of gates: every role source and hold gate of 044, and the vault,
 -- configuration, price and approval gates of the model the grant names.
-"""+replaced(current)+''.join(map(replaced,openai))+''.join(map(replaced,deepseek))+'\n'.join(revokes)+'\n'+replaced(reserve)+replaced(ready)+replaced(claim)+vault_current+replaced(planning)+replaced(working)+'RESET ROLE;\nCOMMIT;\n'
+"""+replaced(current)+''.join(map(replaced,openai))+''.join(map(replaced,deepseek))+'\n'.join(revokes)+'\n'+replaced(reserve)+replaced(ready)+replaced(claim)+vault_current+replaced(planning)+replaced(working)+replaced(inputs)+replaced(page)+'RESET ROLE;\nCOMMIT;\n'
 
 if __name__=='__main__':
     if sys.argv[1:]==['--check']:sys.exit(0 if OUT.read_text()==build() else 'union SQL differs from its sources')
