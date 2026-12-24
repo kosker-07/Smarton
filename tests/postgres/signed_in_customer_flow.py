@@ -1,34 +1,32 @@
 """The whole signed-in customer visit in a real browser, once in Turkish and once in English.
 
-Real: the branded customer origin with its customer-only boundary, HTTPS, PostgreSQL sessions,
-the authorization code flow with PKCE and signed tokens, the unchanged token exchange, the GA4
-receipt and the independently accepted strategy draft of this fixture.
-Not real: the identity provider (a test server of this file, no person behind it), the mTLS
-gateway in front of the boundary (its result is set here), and every customer.
-Both names point to this machine only; the browser can reach nothing else.
+Real: the customer image as it would be deployed (its own entry, nonroot, read-only), its public
+listener, its own mTLS hop inside, one client certificate per database login, PostgreSQL 16 that
+refuses a password without that certificate, the sign-in with PKCE and signed tokens.
+Not real: the identity provider (a test server of this file, no person behind it), the HTTPS edge
+in front of the container (a small relay here, Railway's own later), the certificate authority,
+and every customer. The network of the container has no way out; both names point to this machine.
 """
-import base64,html,json,os,secrets,ssl,time
+import base64,html,http.client,json,os,secrets,ssl,time
 from contextlib import contextmanager
+from datetime import datetime,timedelta,timezone
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import parse_qsl,urlencode,urlsplit
 import subprocess
 from wsgiref.simple_server import make_server
 import jwt
 from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+from cryptography.hazmat.primitives.asymmetric import ec,rsa
+from cryptography.hazmat.primitives.serialization import Encoding,NoEncryption,PrivateFormat,PublicFormat
+from cryptography.hazmat.primitives import hashes
+from cryptography.x509.oid import ExtendedKeyUsageOID,NameOID
 from playwright.sync_api import sync_playwright
 from session_http_harness import TLSQuiet
 from profile_019_harness import ConcurrentFixtureServer
-from internal.auth.browser_generation import BrowserGenerations
-from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
-from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
-from internal.runtime.customer import CustomerRuntime,ConnectionFactories,_ASSETS
-from internal.runtime.ga4_customer_repository import CustomerGA4Repository
-from internal.runtime.public_oidc import GenerationOIDC,PinnedTokenExchange,ProviderPolicy
-from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary
+from internal.auth.oidc_identity import SubjectBinding
 
 HOST='smarton.4you-tech.com';ORIGIN='https://'+HOST;IDP='fixture-idp.example.invalid';ISSUER='https://'+IDP
 CLIENT='fixture-customer-panel';ACR='fixture:mfa';AT={HOST:'127.41.7.3',IDP:'127.41.7.2'}
@@ -70,13 +68,13 @@ class TestIdentityProvider:
         return say('404 Not Found')
 
 @contextmanager
-def served(name,app,cert,key):
+def served(address,app,cert,key):
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,key)
     for left in range(20,-1,-1):
         # Once a run found this port taken; who holds it is printed, and the start waits a little.
-        try:server=make_server(AT[name],443,app,server_class=ConcurrentFixtureServer,handler_class=TLSQuiet);break
+        try:server=make_server(address,443,app,server_class=ConcurrentFixtureServer,handler_class=TLSQuiet);break
         except OSError:
-            if left in (20,0):print('STAT port taken',name,subprocess.run('sudo ss -tanp | grep :443; grep -i :01BB /proc/net/tcp /proc/net/tcp6',shell=True,text=True,capture_output=True).stdout[-1500:],flush=True)
+            if left in (20,0):print('STAT port taken',address,subprocess.run('sudo ss -tanp | grep :443; grep -i :01BB /proc/net/tcp /proc/net/tcp6',shell=True,text=True,capture_output=True).stdout[-1500:],flush=True)
             if not left:raise
             time.sleep(.5)
     with server:
@@ -84,30 +82,128 @@ def served(name,app,cert,key):
         try:yield
         finally:server.shutdown();thread.join(timeout=5)
 
-def run(shared,*,database,status_repository,draft_repository,draft):
-    factory,tenant,subject=(shared[k] for k in ('factory','tenant','subject'));checks=[];cert,key=(os.environ[k] for k in ('GM_PROVIDER_CERT','GM_PROVIDER_KEY'))
+IMAGE='smarton-customer-mtls:local';NET='smarton-customer-net';BOX='smarton-customer-box';DB_HOST='smarton-db.railway.internal'
+# Every reader the customer program can have today; the 046 reports are not installed in this fixture.
+ON=('PROFILE','GA4_CUSTOMER','A13_CUSTOMER','GM_READINESS','GM_FINAL_STATUS','GM_CUSTOMER_DRAFT')
+READERS=('oidc_challenge_runtime','browser_session_runtime','profile_reader','ga4_customer_reader','a13_customer_reader','gm_readiness_reader','gm_final_status_reader','gm_customer_draft_reader')
+
+def sh(*x,ok=True,data=None):
+    r=subprocess.run(x,text=True,capture_output=True,timeout=90,input=data)
+    if ok and r.returncode:raise AssertionError('step '+' '.join(x[:5])+': '+(r.stdout+r.stderr)[-600:])
+    return r
+
+class Authority:
+    """One test authority: the certificates of the database logins and of the identity provider."""
+    def __init__(self):
+        self.key=ec.generate_private_key(ec.SECP256R1());self.name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'SMARTon test authority')]);self.pem=self.make('SMARTon test authority',self.key,None)
+    def make(self,name,key,use,names=()):
+        now=datetime.now(timezone.utc);ca=use is None;flags=dict.fromkeys(('digital_signature','content_commitment','key_encipherment','data_encipherment','key_agreement','key_cert_sign','crl_sign','encipher_only','decipher_only'),False)
+        flags.update({'key_cert_sign':True,'crl_sign':True} if ca else {'digital_signature':True})
+        b=(x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,name)])).issuer_name(self.name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now-timedelta(minutes=5)).not_valid_after(now+timedelta(hours=6)).add_extension(x509.BasicConstraints(ca=ca,path_length=0 if ca else None),True).add_extension(x509.KeyUsage(**flags),True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),False).add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.key.public_key()),False))
+        if use is not None:b=b.add_extension(x509.ExtendedKeyUsage([use]),False)
+        if names:b=b.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]),False)
+        return b.sign(self.key,hashes.SHA256()).public_bytes(Encoding.PEM)
+    def pair(self,name,use,names=()):
+        key=ec.generate_private_key(ec.SECP256R1());return self.make(name,key,use,names),key.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())
+
+@contextmanager
+def customer_program(idp,secret,bindings,expect):
+    """The deployed program, reached the way its host would reach it. Nothing in it is patched."""
+    import w07_service_harness as pg
+    from internal.runtime.launch import _ROLES
+    b64=lambda b:base64.b64encode(b).decode();roles=(*_ROLES,*READERS);authority=Authority();usual=pg.DB
+    psql=lambda command:sh('docker','exec','-u','postgres','role055-pg16','psql','-U',pg.ADMIN_USER,'-d','postgres','-v','ON_ERROR_STOP=1','-Atc',command).stdout.strip()
+    def rename(old,new):
+        end=time.monotonic()+15
+        while psql("SELECT count(*) FROM pg_stat_activity WHERE datname='"+old+"'")!='0':
+            if time.monotonic()>end:raise AssertionError('still connected: '+psql("SELECT string_agg(usename||' '||state,', ') FROM pg_stat_activity WHERE datname='"+old+"'"))
+            time.sleep(.2)
+        psql(f'ALTER DATABASE {old} RENAME TO {new}')
+    with TemporaryDirectory() as folder:
+        root=Path(folder);(root/'ca.pem').write_bytes(authority.pem);(root/'ca.pem').chmod(0o644)
+        for name,pem in zip(('idp.pem','idp.key'),authority.pair('test identity provider',ExtendedKeyUsageOID.SERVER_AUTH,(IDP,))):(root/name).write_bytes(pem)
+        policy={'issuer':ISSUER,'authorization_endpoint':ISSUER+'/authorize','token_endpoint':ISSUER+'/token','jwks_endpoint':ISSUER+'/jwks','client_id':CLIENT,'provider_ref':'smarton-customer','keys':{'k1':idp.key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode()},
+            'bindings':{who:{'tenant':b.tenant,'subject':b.subject} for who,b in bindings.items()},'mfa_acr':[ACR]}
+        env={'SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE':'1','SMARTON_RAILWAY_CUSTOMER_MTLS_ENABLE':'1','SMARTON_ORIGIN':ORIGIN,'SMARTON_DATABASE':'smarton','SMARTON_OIDC_ENABLE':'1','SMARTON_PROVIDER_MODE':'local_chatgpt','SMARTON_DELIVERY_AUTHORIZED':'0','SMARTON_GA4_ENABLE':'0','SMARTON_PROFILE_ENABLE':'1',
+            **{'SMARTON_'+x+y:'1' for x in ON[1:] for y in ('_ENABLE','_READ_AUTHORIZED')},'SMARTON_RAILWAY_DB_CA_B64':b64(Path(os.environ['ROLE052_TEST_CA']).read_bytes()),'SMARTON_CUSTOMER_OIDC_POLICY_B64':b64(json.dumps(policy).encode()),
+            'SMARTON_CUSTOMER_OIDC_CLIENT_SECRET_B64':b64(secret.encode()),'SMARTON_CUSTOMER_OIDC_COOKIE_KEY_B64':b64(secrets.token_bytes(32)),'SMARTON_CUSTOMER_SESSION_VIEW_KEY_B64':b64(secrets.token_bytes(32))}
+        for role in roles:
+            crt,key=authority.pair(role,ExtendedKeyUsageOID.CLIENT_AUTH);name=role.upper();env['SMARTON_RAILWAY_DB_CLIENT_'+name+'_CERT_B64']=b64(crt);env['SMARTON_RAILWAY_DB_CLIENT_'+name+'_KEY_B64']=b64(key)
+            env['SMARTON_DB_'+name]=f'host={DB_HOST} port=5432 dbname=smarton user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem'
+        (root/'env').write_text(''.join(k+'='+v+'\n' for k,v in env.items()));(root/'env').chmod(0o600)
+        try:
+            sh('docker','network','create','--internal',NET);net=json.loads(sh('docker','network','inspect',NET).stdout)[0]['IPAM']['Config'][0]
+            sh('docker','network','connect','--alias',DB_HOST,NET,'role055-pg16')
+            # The rule for each login is the one of the deployed database: the password and the certificate with its own name.
+            rules=''.join(f"hostssl smarton {r} {net['Subnet']} scram-sha-256 clientcert=verify-full clientname=CN\n" for r in roles)+f"host all all {net['Subnet']} reject\n"
+            sh('docker','exec','-i','-u','postgres','role055-pg16','sh','-ec','cat >/tmp/client-ca.pem',data=authority.pem.decode())
+            sh('docker','exec','-i','-u','postgres','role055-pg16','sh','-ec','f=$(psql -U "$POSTGRES_USER" -d postgres -Atc "SHOW hba_file"); cp "$f" /tmp/hba.before; { cat; cat /tmp/hba.before; } >/tmp/hba.new; cat /tmp/hba.new >"$f"',data=rules)
+            psql("ALTER SYSTEM SET ssl_ca_file='/tmp/client-ca.pem'");psql('SELECT pg_reload_conf()');rename(usual,'smarton')
+            with served(net['Gateway'],idp,str(root/'idp.pem'),str(root/'idp.key')):
+                sh('docker','run','-d','--name',BOX,'--network',NET,'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/run/secrets:uid=65534,gid=65534,mode=0700','--tmpfs','/tmp:mode=1777','--add-host',IDP+':'+net['Gateway'],'-v',str(root/'ca.pem')+':/etc/ssl/certs/ca-certificates.crt:ro','--env-file',str(root/'env'),IMAGE)
+                see=json.loads(sh('docker','inspect',BOX).stdout)[0];address=see['NetworkSettings']['Networks'][NET]['IPAddress']
+                def ask(path,host=HOST,method='GET',**headers):
+                    c=http.client.HTTPConnection(address,8080,timeout=30)
+                    try:c.request(method,path,headers={'Host':host,**headers});r=c.getresponse();return r.status,r.getheaders(),r.read()
+                    finally:c.close()
+                end=time.monotonic()+40
+                while True:
+                    try:
+                        if ask('/health','healthcheck.railway.app')[0]==200:break
+                    except OSError:pass
+                    if time.monotonic()>end or not json.loads(sh('docker','inspect',BOX).stdout)[0]['State']['Running']:raise AssertionError('customer program did not start: '+sh('docker','logs',BOX,ok=False).stderr[-600:])
+                    time.sleep(.3)
+                h=see['HostConfig'];expect('program_closed',(see['Config']['User'],h['ReadonlyRootfs'],h['CapDrop'],h['SecurityOpt'],h['PortBindings'] or {},h['Privileged']),('65534:65534',True,['ALL'],['no-new-privileges'],{},False))
+                inside=lambda code:sh('docker','exec',BOX,'/usr/bin/python3','-Ic',code,ok=False)
+                expect('program_keeps_no_key_in_its_environment',inside("e=open('/proc/1/environ').read();print('KEY_B64' in e,'SECRET_B64' in e,'POLICY_B64' in e)").stdout.strip(),'False False False')
+                # The hop inside: the listener that marks a request as verified speaks to nobody without its client certificate.
+                expect('inner_listener_needs_its_certificate',inside("""import ssl,socket
+ports=[int(l.split()[1].split(':')[1],16) for l in open('/proc/net/tcp') if l.split()[3]=='0A' and l.split()[1].startswith('0100007F:')]
+assert len(ports)==1,ports
+c=ssl._create_unverified_context();got=b''
+try:
+    s=c.wrap_socket(socket.create_connection(('127.0.0.1',ports[0]),5),server_hostname='customer-app.internal');s.sendall(b'GET /v1/session/status HTTP/1.1\\r\\nHost: smarton.4you-tech.com\\r\\n\\r\\n');got=s.recv(100)
+except (ssl.SSLError,ConnectionError):pass
+print('silent' if not got else got)""").stdout.strip(),'silent')
+                expect('password_without_certificate_refused',inside("""import os,sys
+sys.path.insert(0,'/app');import psycopg
+try:psycopg.connect(os.environ['SMARTON_DB_SESSION_ISSUER']);print('in')
+except psycopg.OperationalError as e:print('certificate' in str(e))""").stdout.strip(),'True')
+                expect('claimed_gateway_header_gives_nothing',ask('/v1/session/status',**{'X-Smarton-Gateway':'verified','X-Forwarded-Proto':'https'})[0],401)
+                expect('other_names_refused',(ask('/customer/',host='example.invalid')[0],ask('/customer/',host='smarton-app-production.up.railway.app')[0]),(421,421))
+                def edge(env,start):
+                    headers={k[5:].replace('_','-').title():v for k,v in env.items() if k.startswith('HTTP_') and k not in ('HTTP_HOST','HTTP_CONNECTION')};size=int(env.get('CONTENT_LENGTH') or 0)
+                    if size:raise AssertionError('no customer request has a body')
+                    status,back,body=ask(env['PATH_INFO']+('?'+env['QUERY_STRING'] if env['QUERY_STRING'] else ''),env['HTTP_HOST'],env['REQUEST_METHOD'],**headers,**{'X-Forwarded-Proto':'https','X-Forwarded-For':'192.0.2.1'})
+                    start(str(status)+' '+http.client.responses[status],[(k,v) for k,v in back if k.lower() not in ('connection','date','server')]);return [body]
+                yield edge
+                sh('docker','stop','-t','20',BOX);expect('program_stops_cleanly',json.loads(sh('docker','inspect',BOX).stdout)[0]['State']['ExitCode'],0)
+        except BaseException:print('STAT customer program log',sh('docker','logs','--tail','30',BOX,ok=False).stderr[-1500:],flush=True);raise
+        finally:
+            sh('docker','rm','-f',BOX,ok=False)
+            if psql("SELECT count(*) FROM pg_database WHERE datname='smarton'")=='1':rename('smarton',usual)
+            sh('docker','exec','-u','postgres','role055-pg16','sh','-ec','[ ! -f /tmp/hba.before ] || cat /tmp/hba.before >"$(psql -U "$POSTGRES_USER" -d postgres -Atc "SHOW hba_file")"',ok=False);psql('ALTER SYSTEM RESET ssl_ca_file');psql('SELECT pg_reload_conf()')
+            sh('docker','network','disconnect','-f',NET,'role055-pg16',ok=False);sh('docker','network','rm',NET,ok=False)
+
+def run(shared,*,draft):
+    tenant,subject=shared['tenant'],shared['subject'];checks=[];cert,key=(os.environ[k] for k in ('GM_PROVIDER_CERT','GM_PROVIDER_KEY'))
     def expect(name,actual,wanted):
         if actual!=wanted:raise AssertionError('signed-in flow: '+name+': '+repr(actual)[:300])
         checks.append(name)
-    secret=secrets.token_urlsafe(32);idp=TestIdentityProvider(secret);keys={'k1':idp.key.public_key()};mfa=frozenset({ACR})
+    secret=secrets.token_urlsafe(32);idp=TestIdentityProvider(secret)
     bindings={'customer':SubjectBinding(tenant,subject),'other-tenant':SubjectBinding('Çam',subject),'no-mfa':SubjectBinding(tenant,subject)}
-    policy=ProviderPolicy(ISSUER,ISSUER+'/authorize',ISSUER+'/token',ISSUER+'/jwks',CLIENT,'fixture',keys,bindings,mfa)
-    ga4=CustomerGA4Repository(factory('ga4_customer_reader'),expected_database=database);expect('ga4_reader_ready',ga4.ready(),True)
-    challenges=PostgresAuthorizationChallenges(factory('oidc_challenge_runtime'),expected_database=database);generations=BrowserGenerations(factory('browser_session_runtime'),expected_database=database)
-    runtime=CustomerRuntime(ConnectionFactories(**{r:factory(r) for r in ConnectionFactories.__dataclass_fields__}),expected_database=database,allowed_origin=ORIGIN,identity_provider_ready=lambda:challenges.ready() and generations.ready(),
-        oidc_verifier=OIDCIdentityVerifier(issuer=ISSUER,audience=CLIENT,keys=keys,bindings=bindings,mfa_acr=mfa,redeem_nonce=lambda _:False),ga4_customer_repository=ga4,gm_final_status_repository=status_repository,gm_customer_draft_repository=draft_repository)
-    boundary=CustomerReadOnlyBoundary(GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,cookie_key=secrets.token_bytes(32),view_key=secrets.token_bytes(32),exchange=PinnedTokenExchange(policy,client_secret=secret),enabled=lambda:True),ORIGIN,_ASSETS)
-    def gateway(env,start):env['smarton.gateway.peer_verified']=True;return boundary(env,start)
     pin=base64.b64encode(sha256(x509.load_pem_x509_certificate(Path(cert).read_bytes()).public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).digest()).decode()
-    with served(HOST,gateway,cert,key),served(IDP,idp,cert,key),sync_playwright() as p:
+    with customer_program(idp,secret,bindings,expect) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
         try:
-            for lang in ('tr','en'):visit(chrome,lang,TEXT[lang],idp,ga4,draft,expect)
+            for lang in ('tr','en'):visit(chrome,lang,TEXT[lang],draft,expect)
         finally:chrome.close()
     expect('every_authorization_exact_and_without_customer_cookies',set(idp.visits),{(True,False)});expect('every_code_exchanged_once',(len(idp.exchanges),set(idp.exchanges)),(len(idp.visits),{True}))
-    print(json.dumps({'signed_in_customer_flow':len(checks),'languages':['tr','en'],'identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
+    print(json.dumps({'signed_in_customer_flow':len(checks),'languages':['tr','en'],'program':'customer image with its own mTLS','identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
 
-def visit(chrome,lang,text,idp,ga4,draft,expect):
+def visit(chrome,lang,text,draft,expect):
     context=chrome.new_context(service_workers='block',locale='tr-TR' if lang=='tr' else 'en-GB',reduced_motion='reduce',viewport={'width':1440,'height':900});page=context.new_page();page.set_default_timeout(15000)
     ok=lambda name,actual,wanted=True:expect(lang+'_'+name,actual,wanted)
     button=lambda name:page.get_by_role('button',name=name,exact=True)
