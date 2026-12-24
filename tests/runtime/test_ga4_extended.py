@@ -4,6 +4,7 @@ from datetime import datetime,timezone,date,timedelta
 from internal.connectors.ga4_extended import *
 from internal.connectors.marketing_reports import MarketingBinding
 from internal.runtime.ga4_extended_repository import ExtendedReports
+from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
 NOW=int(datetime(2026,12,22,15,tzinfo=timezone.utc).timestamp())
 class ExtendedTest(unittest.TestCase):
     def setUp(self):
@@ -69,6 +70,13 @@ class ExtendedTest(unittest.TestCase):
         with self.assertRaises(ValueError):self.run_report('daily')
     def test_fixture_transport_never_persisted(self):
         def unexpected(*a):raise AssertionError('fixture cannot reach repo')
-        repo=ExtendedReports(unexpected,expected_database='x',current_scope=unexpected,client=self.client())
+        repo=ExtendedReports(unexpected,expected_database='x',current_scope=unexpected,client=self.client(),setup_verifier=GA4AdminStreamVerifier(unexpected,unexpected,enabled=True))
         self.assertIsNone(repo.collect(self.ctx,'overview'));self.assertEqual(self.calls,[])
+    def test_no_collection_without_a_real_enabled_setup_check(self):
+        def unexpected(*a):raise AssertionError('nothing may be asked')
+        real=ReportClient(unexpected,enabled=True)
+        for v in (GA4AdminStreamVerifier(unexpected,unexpected),GA4AdminStreamVerifier(unexpected,unexpected,enabled=True,transport=unexpected)):
+            self.assertIsNone(ExtendedReports(unexpected,expected_database='x',current_scope=unexpected,client=real,setup_verifier=v).collect(self.ctx,'overview'))
+        with self.assertRaises(ValueError):ExtendedReports(unexpected,expected_database='x',current_scope=unexpected,client=real,setup_verifier=lambda *_:None)
+        with self.assertRaises(TypeError):ExtendedReports(unexpected,expected_database='x',current_scope=unexpected,client=real)
 if __name__=='__main__':unittest.main()

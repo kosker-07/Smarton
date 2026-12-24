@@ -1,7 +1,7 @@
 name: SMARTon 046 expanded read-only GA4 report catalog actual PG16
 on:
   push:
-    branches: ['ops/roky-ga4-046*']
+    branches: ['ops/roky-ga4-046*','ops/ga4-setup-proof','ops/technical-complete-1800']
 permissions: {}
 jobs:
   observation:

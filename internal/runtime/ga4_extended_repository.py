@@ -1,11 +1,14 @@
 """Trusted server adapter. No public selector or synthetic transport persistence."""
 from contextlib import closing
 from internal.connectors.ga4_extended import AdultReportGrant,ReportClient,Report,CATALOG,authority_ok
+from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
+from internal.connectors.ga4_live import _proof_ok
 from internal.contracts.service import Context
 
 class ExtendedReports:
-    def __init__(self,factory,*,expected_database,current_scope,client):
-        if not callable(factory) or not callable(current_scope) or type(client) is not ReportClient:raise ValueError('report setup')
+    def __init__(self,factory,*,expected_database,current_scope,client,setup_verifier):
+        if not callable(factory) or not callable(current_scope) or type(client) is not ReportClient or type(setup_verifier) is not GA4AdminStreamVerifier:raise ValueError('report setup')
+        self._setup=setup_verifier
         self._db=factory;self._database=expected_database;self._scope=current_scope;self._client=client
     def _query(self,sql,args):
         try:
@@ -18,7 +21,7 @@ class ExtendedReports:
                         rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
                         NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid) FROM pg_roles r WHERE rolname=current_user""").fetchone()
                     if role!=(self._database,'ga4_report_writer','ga4_report_writer',True,True,True):return None
-                    sigs=['snapshot_v1.ga4_ext_authority(text,text,text,text)','snapshot_v1.ga4_ext_append(text,text,text,text,bigint,bigint,date,bytea[],bytea[],bytea,bytea)']
+                    sigs=['snapshot_v1.ga4_ext_authority(text,text,text,text)','snapshot_v1.ga4_ext_append_proven(text,text,text,text,bigint,bigint,date,bytea[],bytea[],bytea,bytea,bytea,bigint,bytea,bytea,bigint)']
                     acl=db.execute("""SELECT
                         (SELECT count(*)=2 FROM pg_proc p WHERE p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x)) AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v' AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(current_user,p.oid,'EXECUTE')),
                         NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND NOT(p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x))) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
@@ -35,7 +38,7 @@ class ExtendedReports:
     def collect(self,context,kind):
         # Trusted context and fixed report kind only. No external fixture can
         # be persisted or presented as a production observation.
-        if type(context) is not Context or context.mfa is not True or kind not in CATALOG or not self._client.enabled or not self._client.actual_transport:return None
+        if type(context) is not Context or context.mfa is not True or kind not in CATALOG or not self._client.enabled or not self._client.actual_transport or not self._setup.enabled or not self._setup.actual_transport:return None
         try:
             binding,base=self._scope(context)
             extended=self._authority(context,binding,kind)
@@ -43,10 +46,14 @@ class ExtendedReports:
                 now_binding,now_base=self._scope(context)
                 if (now_binding,now_base)!=(binding,base):return None
                 return self._authority(context,binding,kind)
+            # Google names exactly this app stream first, under the same binding, grant and credential; else no report is asked for.
+            if extended is None:return None
+            proof=self._setup.verify(context,binding,base)
+            if not _proof_ok(proof,binding,base) or current()!=extended:return None
             report=self._client.read(context,binding,base,extended,kind,current)
-            if current()!=extended:return None
-            row=self._query('SELECT snapshot_v1.ga4_ext_append(%s,%s,%s,%s,%s,%s,%s::date,%s,%s,%s,%s)',
-                (context.tenant,context.subject,binding.inventory.account,kind,extended.approval_generation,report.observed,report.end,list(report.request_sha),list(report.response_sha),report.payload,report.payload_sha))
+            if not _proof_ok(proof,binding,base,report.observed) or current()!=extended:return None
+            row=self._query('SELECT snapshot_v1.ga4_ext_append_proven(%s,%s,%s,%s,%s,%s,%s::date,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                (context.tenant,context.subject,binding.inventory.account,kind,extended.approval_generation,report.observed,report.end,list(report.request_sha),list(report.response_sha),report.payload,report.payload_sha,proof.credential_sha256,proof.credential_generation,proof.request_sha256,proof.response_sha256,proof.observed_at))
             if row is None or type(row[0]) is not bytes or len(row[0])!=32 or current()!=extended:return None
             return row[0].hex()
         except Exception:return None

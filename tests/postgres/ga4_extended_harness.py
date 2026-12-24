@@ -96,6 +96,65 @@ def main():
         expect('exact_receipt_'+kind,body['receiptSha'],receipt.hex());expect('period_current_'+kind,body['currentEnd'],report.end)
         expect('foreign_tenant_'+kind,read(kind,b),(404,{}))
     expect('actual_six_fixed_wire_calls',len(calls),6)
+    # Setup proof: the real collector end to end; only the two fixed HTTPS calls are replaced.
+    import internal.connectors.ga4_admin_stream as admin_api,internal.connectors.ga4_extended as ext_api
+    from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
+    from internal.connectors.ga4_live import PostgresObservationWriter
+    from internal.runtime.ga4_extended_repository import ExtendedReports
+    def run(name):
+        with db('snapshot_owner') as c:c.execute((pg.ROOT/('internal/db/'+name+'.proposal.sql')).read_text(),prepare=False)
+    def look(q):
+        with admin() as c:return c.execute(q).fetchall()
+    receipts=lambda:look('SELECT to_jsonb(r)::text FROM snapshot_v1.ga4_report_receipt r ORDER BY as_of,report')
+    catalog=lambda:look("SELECT p.proname||pg_get_function_identity_arguments(p.oid),md5(p.prosrc),p.proacl::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' UNION ALL SELECT c.relname,c.relkind::text,c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' UNION ALL SELECT tablename||policyname,cmd,qual FROM pg_policies WHERE schemaname='snapshot_v1' ORDER BY 1,2")
+    answer={'name':'properties/222/dataStreams/333','type':'ANDROID_APP_DATA_STREAM','androidAppStreamData':{'firebaseAppId':'1:111:android:af1200','packageName':'com.fixture.app'}}
+    gets=[];after=[None]
+    def get(path,token,*,before_send):
+        if before_send() is not True:raise ValueError()
+        gets.append(path)
+        if after[0]:after[0]()
+        return json.dumps(answer).encode()
+    admin_api._fixed_get=get;ext_api._https=wire
+    owner=PostgresObservationWriter(factory('ga4_observation_writer'),expected_database=pg.DB);token=lambda ref:ScopedToken('x'*24,SCOPE,int(time.time())+600,ref)
+    exact=[replace(bnd,credential_generation=1)]
+    def credential(cg,active=True):
+        with db('ga4_binding_approver') as c:
+            pg.bind(c,tenant);c.execute("SELECT set_config('smarton.connector_subject',%s,true)",(subject,))
+            c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,'acct',1,1,'222','333',%s,%s,%s,clock_timestamp()+interval '1 hour')",(tenant,subject,cg,bnd.credential_sha256,active))
+    collect=lambda kind:ExtendedReports(factory('ga4_report_writer'),expected_database=pg.DB,current_scope=lambda _:(exact[0],base),client=ReportClient(token,enabled=True),setup_verifier=GA4AdminStreamVerifier(token,owner.authorize,enabled=True)).collect(ctx,kind)
+    kept=receipts();n=len(calls)
+    run('ga4_answer_stream_v1');credential(1)
+    expect('collector_closed_without_proof_upgrade',(collect('daily'),len(calls),receipts()),(None,n,kept))
+    before=catalog();run('ga4_report_proof_v1');run('ga4_report_proof_v1_down');expect('proof_way_back_restores_everything',catalog(),before);run('ga4_report_proof_v1')
+    expect('old_reports_unchanged_and_readable',(receipts(),read('daily')[0]),(kept,200))
+    try:
+        with db('ga4_report_writer') as c:c.execute('SELECT snapshot_v1.ga4_ext_append(%s,%s,%s,%s,1,1,current_date,NULL,NULL,NULL,NULL)',(tenant,subject,'acct','daily'))
+    except Exception as e:expect('append_without_proof_closed',e.sqlstate,'42501')
+    else:raise AssertionError('append without proof')
+    for i,kind in enumerate(CATALOG):
+        got=collect(kind);expect('collected_with_proof_'+kind,(type(got),len(gets),len(calls)),(str,i+1,n+2*(i+1)));expect('customer_sees_proven_'+kind,(read(kind)[0],read(kind)[1]['receiptSha']),(200,got))
+        row=look("SELECT credential_sha256,credential_generation,request_sha256,response_sha256,observed_at,proof_sha256 FROM snapshot_v1.ga4_report_setup_proof WHERE receipt_sha256=decode('"+got+"','hex')")[0]
+        expect('proof_binds_receipt_'+kind,row[5],digest(json.dumps(['ga4-report-proven-1',got,row[0].hex(),row[1],row[2].hex(),row[3].hex(),row[4]]).encode()));expect('proof_is_of_the_answer_'+kind,row[3],digest(json.dumps(answer).encode()))
+    done=receipts();n=len(calls)
+    good=answer['name'];answer['name']='properties/222/dataStreams/444';expect('other_stream_no_report',(collect('daily'),len(calls)),(None,n));answer['name']=good
+    exact[0]=replace(bnd,credential_generation=2);expect('other_credential_generation_no_report',(collect('daily'),len(calls)),(None,n));exact[0]=replace(bnd,credential_generation=1)
+    # The database itself, past every check of the collector.
+    time.sleep(1.1);ext=current('daily');live=ReportClient(token,enabled=True).read(ctx,exact[0],base,ext,'daily',lambda:current('daily'))
+    where=digest(b'GET https://analyticsadmin.googleapis.com/v1beta/properties/222/dataStreams/333');cred=bnd.credential_sha256;t0=live.observed
+    def raw(*proof):
+        with db('ga4_report_writer') as c:return c.execute('SELECT snapshot_v1.ga4_ext_append_proven(%s,%s,%s,%s,%s,%s,%s::date,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,'acct','daily',1,live.observed,live.end,list(live.request_sha),list(live.response_sha),live.payload,live.payload_sha,*proof)).fetchone()[0]
+    for name,proof in (('no_address',(cred,1,None,b'r'*32,t0)),('other_address',(cred,1,b'x'*32,b'r'*32,t0)),('no_answer',(cred,1,where,None,t0)),('no_time',(cred,1,where,b'r'*32,None)),('old',(cred,1,where,b'r'*32,t0-121)),('later',(cred,1,where,b'r'*32,t0+1)),('other_credential',(b'x'*32,1,where,b'r'*32,t0)),('no_credential',(None,1,where,b'r'*32,t0)),('future_generation',(cred,2,where,b'r'*32,t0))):
+        expect('direct_proof_refused_'+name,raw(*proof),None)
+    n=len(calls);after[0]=lambda:credential(2,False);expect('withdrawn_while_google_answers',(collect('daily'),len(calls)),(None,n));after[0]=None
+    expect('withdrawn_credential_direct',raw(cred,1,where,b'r'*32,t0),None);expect('refusals_stored_nothing',receipts(),done)
+    try:run('ga4_report_proof_v1_down')
+    except Exception as e:expect('proof_way_back_refused_with_report',e.sqlstate,'P0001')
+    else:raise AssertionError('way back')
+    for word,q in (('read','SELECT * FROM snapshot_v1.ga4_report_setup_proof'),('delete','DELETE FROM snapshot_v1.ga4_report_setup_proof')):
+        try:
+            with db('ga4_report_writer') as c:c.execute(q)
+        except Exception as e:expect('proof_cannot_'+word,e.sqlstate,'42501')
+        else:raise AssertionError(word)
     with db('ga4_report_approver') as c:expect('explicit_revoke',c.execute('SELECT snapshot_v1.ga4_ext_revoke(%s,%s,%s,%s,1)',(tenant,subject,'acct','overview')).fetchone(),(True,))
     expect('revoked_report_denied',read('overview'),(404,{}))
     expect('other_report_unaffected',read('daily')[0],200)
@@ -107,5 +166,5 @@ def main():
     binding(2);expect('new_baseline_grant_denies_old_extended',read('daily'),(404,{}))
     expect('revoke_session',authority.revoke_digest(a),True);expect('logout_fenced',read('daily'),(401,{}))
     expect('quarantine',RecoveryQuarantine(factory('recovery_operator'),expected_database=pg.DB).quarantine(),True);expect('quarantine_fenced',read('channels',b),(401,{}))
-    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'actual_pg16':True,'external_calls':0,'fixture_wire_calls':6,'canonical046_adopted':False}))
+    print(json.dumps({'passed':len(checks),'failed':0,'checks':checks,'actual_pg16':True,'external_calls':0,'fixture_wire_calls':len(calls),'canonical046_adopted':False}))
 if __name__=='__main__':main()
