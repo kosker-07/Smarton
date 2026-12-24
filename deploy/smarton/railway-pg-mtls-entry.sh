@@ -177,7 +177,7 @@ for item in "$volume"/* "$volume"/.[!.]* "$volume"/..?*; do
  case "$item" in
  "$data") [ -d "$item" ] && [ ! -L "$item" ] || fail volume-data-type ;;
  "$marker") [ -f "$item" ] && [ ! -L "$item" ] || fail volume-marker-type ;;
- "$volume/lost+found") [ -d "$item" ] && [ ! -L "$item" ] && [ "$(stat -c %u "$item")" = 0 ] || fail volume-lost-found-type ;;
+ "$volume/lost+found") [ -d "$item" ] && [ ! -L "$item" ] || fail volume-lost-found-type; owner=$(stat -c %u "$item") || fail volume-lost-found-type; case "$owner" in 0|"$(id -u postgres)") ;; *) case "$owner" in ""|*[!0-9]*) fail volume-lost-found-type ;; esac; printf "SMARTon volume metadata numeric UID: %s\n" "$owner" >&2; fail volume-lost-found-type ;; esac; unset owner ;;
  *) fail volume-unexpected-item ;;
  esac
 done

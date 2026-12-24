@@ -159,9 +159,12 @@ extendedKeyUsage=clientAuth
             call("docker","run","--pull=never","--rm","-v",volume+":/v","--entrypoint","/bin/sh",test_image,"-c",script)
         seed(freshvol,"touch /v/PG_VERSION");start("bootstrap",ok=False,volume=freshvol);stop()
         seed(freshvol,"rm /v/PG_VERSION; touch /v/unexpected");start("bootstrap",ok=False,volume=freshvol);stop()
-        seed(freshvol,"rm /v/unexpected");start("bootstrap",volume=freshvol);stop()
+        seed(freshvol,"rm /v/unexpected; ln -s /tmp /v/lost+found");start("bootstrap",ok=False,volume=freshvol);stop()
+        seed(freshvol,"rm /v/lost+found; touch /v/lost+found");start("bootstrap",ok=False,volume=freshvol);stop()
+        seed(freshvol,"rm /v/lost+found; mkdir /v/lost+found; chown 12345 /v/lost+found");start("bootstrap",ok=False,volume=freshvol);stop()
+        seed(freshvol,"chown root:root /v/lost+found");start("bootstrap",volume=freshvol);stop()
         STAGE="prior real deny-only initialization on adoption volume with lost+found"
-        seed(vol,"mkdir /v/lost+found; chmod 700 /v/lost+found")
+        seed(vol,"mkdir /v/lost+found; chmod 700 /v/lost+found; chown postgres:postgres /v/lost+found; printf metadata-preserve > /v/lost+found/sentinel")
         hba=("# Isolated database container only. Actual platform network independently verified.\n"
              "local all all trust\nhostnossl all all 0.0.0.0/0 reject\n"
              "hostnossl all all ::/0 reject\nhost all all 0.0.0.0/0 reject\nhost all all ::/0 reject\n").encode()
@@ -279,6 +282,7 @@ extendedKeyUsage=clientAuth
         STAGE="identity phase two explicit additional roles, persisted data"
         start("identity-runtime",later);ensure(query(c1,"oidc_challenge_runtime","oidc_challenge_runtime").endswith("|t"));query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject)
         stop();start("identity-runtime",later);ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
+        seed(vol,"test $(stat -c %u /v/lost+found) = $(id -u postgres); test $(stat -c %a /v/lost+found) = 700; test $(cat /v/lost+found/sentinel) = metadata-preserve")
         print("PASS actual PostgreSQL phase transitions, operator bootstrap/migrate, two private source addresses, mTLS/role/SCRAM/CA/CRL/cleartext deny; no provider")
     finally:
         for c in (app,db,c1,c2):subprocess.run(["docker","rm","-f",c],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
