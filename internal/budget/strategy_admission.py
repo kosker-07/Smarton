@@ -121,7 +121,10 @@ def admit_reservation(
     if request_id in known_request_ids:
         raise AdmissionError('duplicate_request_id')
 
-    reserved_micro_usd = micro_usd_to_cents(peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate))
+    if input_tokens_estimate + output_tokens_estimate == 0:
+        raise AdmissionError('price_unknown_not_free')
+
+    reserved_micro_usd = micro_usd_to_cents(peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate)) * 10_000
 
     return Reservation(
         request_id=request_id,

@@ -133,6 +133,15 @@ class AdmitReservationTests(unittest.TestCase):
         self.assertEqual(result.request_id, 'req-1')
         self.assertEqual(result.currency, 'USD')
 
+    def test_admission_reserves_whole_cents_in_micro_usd(self):
+        # 1000 in + 500 out = 900 micro-USD -> rounded up to 1 cent = 10_000 micro-USD,
+        # reserved in micro-USD, never stored as cents under a micro_usd name
+        result = admit(input_tokens_estimate=1000, output_tokens_estimate=500)
+        self.assertEqual(result.reserved_micro_usd, 10_000)
+        # exact-cent amounts round to themselves
+        result = admit(input_tokens_estimate=1_000_000, output_tokens_estimate=0)
+        self.assertEqual(result.reserved_micro_usd, 300_000)
+
     def test_admit_reservation_no_rights_raised(self):
         with self.assertRaises(AdmissionError) as ctx:
             admit(has_tenant_right=False, has_owner_right=True)
@@ -147,8 +156,9 @@ class AdmitReservationTests(unittest.TestCase):
         self.assertEqual(ctx.exception.args[0], 'invalid_tokens')
 
     def test_admit_reservation_zero_tokens_refused(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(AdmissionError) as ctx:
             admit(input_tokens_estimate=0, output_tokens_estimate=0)
+        self.assertEqual(ctx.exception.args[0], 'price_unknown_not_free')
 
 
 class OutputTokenLimitTests(unittest.TestCase):
