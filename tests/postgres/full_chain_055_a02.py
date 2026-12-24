@@ -65,7 +65,7 @@ def produce_a01_a02():
     def admin():return pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB)
     checks=[]
     def expect(name,actual,expected):
-        if actual!=expected:raise AssertionError(name)
+        if actual!=expected:print('STAT failed check',name,repr(actual)[:300],'wanted',repr(expected)[:300],flush=True);raise AssertionError(name) # a worker may swallow it
         checks.append(name)
     with admin() as c:expect('actual_pg16',c.execute("SELECT current_setting('server_version_num')::int/10000").fetchone(),(16,))
     with db('snapshot_owner') as c:expect('canonical018',migrate(c,expected_database=pg.DB)['applied'][-1],'018_tenant_onboarding')
