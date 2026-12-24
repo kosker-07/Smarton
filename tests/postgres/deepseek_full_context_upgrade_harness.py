@@ -222,7 +222,7 @@ def main(prior):
     def state():
         # A NULL ACL means the owner default; pg_dump restores an explicit default as NULL.
         with pg.admin_connect(pg.DB) as conn:
-            q=lambda s:[tuple(map(str,r)) for r in conn.execute(s).fetchall()]
+            q=lambda s:sorted(tuple(map(str,r)) for r in conn.execute(s).fetchall())
             tables=[r[0] for r in q("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind='r' ORDER BY 1")]
             return {
               "rows":[(t,*q('SELECT count(*),md5(coalesce(string_agg((to_jsonb(x)-\'provider\')::text,\'|\' ORDER BY (to_jsonb(x)-\'provider\')::text),\'\')) FROM snapshot_v1."'+t+'" x')[0]) for t in tables],
