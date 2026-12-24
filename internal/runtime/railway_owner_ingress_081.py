@@ -69,7 +69,7 @@ def _extract_headers(headers,method='GET',target='',owner_only=False,healthcheck
     lengths=headers.get_all('Content-Length') or []
     form=owner_only and method=='POST' and target in OWNER_FORMS
     if form:
-        if len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,3}',lengths[0]) or int(lengths[0])>2048 or headers.get_all('Content-Type')!=['application/x-www-form-urlencoded'] or headers.get_all('Origin')!=[ORIGIN] or headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']):raise ValueError('form')
+        if len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,3}',lengths[0]) or int(lengths[0])>2048 or headers.get_all('Content-Type') not in (['application/x-www-form-urlencoded'],['application/x-www-form-urlencoded; charset=UTF-8']) or headers.get_all('Origin')!=[ORIGIN] or headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']):raise ValueError('form')
     elif lengths not in ([],['0']) or (owner_only and headers.get_all('Content-Type')):raise ValueError('request body')
     out={'Host':PANEL_HOST,'Connection':'close'}
     for name in _PUBLIC_HEADERS:
@@ -148,8 +148,13 @@ class PublicRequest(BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(self,*args):pass
     def _reject(self,status):
-        self.send_response_only(status);self.send_header('Content-Length','0');self.send_header('Cache-Control','no-store')
+        owner_form=self.server.owner_only and self.command=='POST' and self.path in OWNER_FORMS
+        body=(b'<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SMARTon</title><main><h1>Giris tamamlanamadi / Sign-in could not be completed</h1><p>Baglantiyi yeniden ac ve tekrar dene. / Reopen the link and try again.</p><a href="/owner/login">Girise don / Return to sign-in</a></main></html>' if owner_form else b'')
+        self.send_response_only(status);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store')
+        if owner_form:
+            self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','same-origin');self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header('Connection','close');self.end_headers();self.close_connection=True
+        if body:self.wfile.write(body)
     def _forward(self):
         if not isinstance(self.connection,ssl.SSLSocket):return self._reject(403)
         return self._forward_untrusted()

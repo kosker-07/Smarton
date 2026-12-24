@@ -13,7 +13,7 @@ from internal.auth.owner_password_session import digest,kdf
 OWNER='__Host-smarton-owner'; CSRF='__Host-smarton-owner-csrf'
 TOKEN=re.compile(r'[A-Za-z0-9_-]{43}',re.ASCII)
 USERNAME=re.compile(r'[A-Za-z0-9_.@-]{1,96}',re.ASCII)
-SECURITY=[('Cache-Control','no-store'),('Pragma','no-cache'),('X-Content-Type-Options','nosniff'),('X-Frame-Options','DENY'),('Referrer-Policy','no-referrer'),('Strict-Transport-Security','max-age=31536000'),('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; connect-src 'self'")]
+SECURITY=[('Cache-Control','no-store'),('Pragma','no-cache'),('X-Content-Type-Options','nosniff'),('X-Frame-Options','DENY'),('Referrer-Policy','same-origin'),('Strict-Transport-Security','max-age=31536000'),('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; connect-src 'self'")]
 
 def cookie(name,value,max_age):
     return ('Set-Cookie',f'{name}={value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={max_age}')
@@ -28,7 +28,9 @@ def cookies(raw):
         result[name]=value
     return result
 
-def reply(start,status,body=b'',kind='text/plain; charset=utf-8',extra=(),head=False):
+def reply(start,status,body=b'',kind='text/html; charset=utf-8',extra=(),head=False):
+    if not body and status[:1] in ('4','5'):
+        body=('<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SMARTon</title><main><h1>Giriş tamamlanamadı / Sign-in could not be completed</h1><p>Bilgileri kontrol et ve tekrar dene. / Check your details and try again.</p><a href="/owner/login">Girişe dön / Return to sign-in</a></main></html>').encode('utf-8')
     start(status,[*SECURITY,('Content-Type',kind),('Content-Length',str(len(body))),*extra]);return [b'' if head else body]
 
 def redirect(start,path,extra=()):return reply(start,'303 See Other',extra=[('Location',path),*extra])
@@ -48,7 +50,7 @@ class OwnerPasswordBoundary:
         body=('<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SMARTon</title><link rel="stylesheet" href="/customer/panel.css"><main><h1>SMARTon · '+label+'</h1><p>Yalnızca ilk sahip erişimi / Initial owner access only</p><form method="post" action="/owner/'+action+'"><input type="hidden" name="csrf" value="'+html.escape(csrf)+'">'+fields+'<button type="submit">'+label+'</button></form></main></html>').encode('utf-8')
         return reply(start,'200 OK',body,'text/html; charset=utf-8',[cookie(CSRF,csrf,600)],head=head)
     def _post(self,env,jar,expected):
-        if env.get('HTTP_ORIGIN')!=self.origin or env.get('HTTP_SEC_FETCH_SITE') not in (None,'same-origin') or env.get('CONTENT_TYPE')!='application/x-www-form-urlencoded':raise ValueError('origin')
+        if env.get('HTTP_ORIGIN')!=self.origin or env.get('HTTP_SEC_FETCH_SITE') not in (None,'same-origin') or env.get('CONTENT_TYPE') not in ('application/x-www-form-urlencoded','application/x-www-form-urlencoded; charset=UTF-8'):raise ValueError('origin')
         length=env.get('CONTENT_LENGTH','')
         if not re.fullmatch(r'[1-9][0-9]{0,3}',length) or int(length)>2048:raise ValueError('body')
         raw=env['wsgi.input'].read(int(length));

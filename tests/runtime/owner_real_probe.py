@@ -25,12 +25,13 @@ def req(path,method='GET',fields=None,extra=None,jar=None):
     finally:c.close()
 assert req('/customer/')[0]==303
 assert req('/owner/login')[1].get('Location')=='/owner/setup'
-s,h,b=req('/owner/setup');assert s==200
+s,h,b=req('/owner/setup');assert s==200 and h['Referrer-Policy']=='same-origin'
 csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
 fields={'csrf':csrf,'username':p['username'],'password':p['password'],'setup_token':p['setup']}
-assert req('/owner/setup','POST',fields,extra={'Origin':'https://evil.invalid'})[0]==400
+s,h,b=req('/owner/setup','POST',fields,extra={'Origin':'null'});assert s==400 and h['Content-Type'].startswith('text/html') and b'Return to sign-in' in b
+s,h,b=req('/owner/setup','POST',fields,extra={'Origin':'https://evil.invalid'});assert s==400 and h['Content-Type'].startswith('text/html') and b'Return to sign-in' in b
 assert req('/owner/setup','POST',fields)[0]==303
-s,h,b=req('/owner/login');assert s==200
+s,h,b=req('/owner/login');assert s==200 and h['Referrer-Policy']=='same-origin'
 csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
 assert req('/owner/login','POST',{'csrf':csrf,'username':p['username'],'password':'wrong-long-fixture'})[0]==401
 s,h,b=req('/owner/login');csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
