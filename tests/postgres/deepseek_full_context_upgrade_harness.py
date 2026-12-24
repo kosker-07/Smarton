@@ -433,20 +433,28 @@ def main(mode):
         expect("owner_logout_still_works",owner("revoke_session",owner_digest(token)),True)
         def refused(n,call,good):
             try:result=call()
-            except Exception:checks.append(n);return
+            except Exception as exc:result=type(exc).__name__+": "+str(exc).splitlines()[0]
             if result==good:raise AssertionError(n)
+            outcomes[n]=str(result)
             checks.append(n)
+        outcomes={}
         refused("receipt_refused",lambda:receipt(la.key,lq.request_sha256,lp,cfg,"full-restore",150,"deepseek"),None)
         ctx=Context("Lale","Okur",True,True)
         refused("new_job_refused",lambda:queue.submit(ctx,"after-restore"),Submission.COMMITTED)
         refused("new_spend_hold_refused",lambda:budget.reserve(ctx,Request("r-after-restore","operating",production_period,"USD",1),enabled=True).reason,"reserved")
+        expect("receipt_reason",outcomes["receipt_refused"],"RaiseException: recovery quarantine")
+        # The budget layer hides database text; prove its reason on the table itself.
+        with pg.admin_connect(pg.DB) as conn:
+            try:conn.execute("INSERT INTO snapshot_v1.reservation SELECT * FROM snapshot_v1.reservation LIMIT 1")
+            except Exception as exc:expect("hold_reason",str(exc).splitlines()[0],"recovery quarantine")
+            else:raise AssertionError("hold gate missing")
         expect("holds_kept",[hold_state(x) for x in (la,ba)],["HELD","HELD"])
         now=state()
         with pg.admin_connect(pg.DB) as conn:
             conn.execute("SET session_replication_role=replica")
             conn.execute("UPDATE snapshot_v1.production_dispatch SET provider='openai' WHERE job_id='full-restore'")
         expect("tampered_marker_is_detected",state()["rows_with_marker"]!=now["rows_with_marker"],True)
-        print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"fencedRestore":True,"regroupedChecks":len(regrouped)}))
+        print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"fencedRestore":True,"outcomes":outcomes,"regroupedChecks":len(regrouped)}))
         return
     expect("restored_no_second_dispatch",lr.consume_dispatch(lq,lp),None)
     expect("restored_no_second_presend",lr.reverify_dispatch(lq,lp),None)

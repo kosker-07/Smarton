@@ -1,6 +1,6 @@
 -- Proposal only, not live. Apply as snapshot_owner after owner_password_v1.
 -- A quarantined (restored) database must not honour or issue owner sessions and
--- must not accept provider receipts. Logout keeps working. Names, arguments,
+-- must not accept provider receipts or new budget holds. Logout keeps working. Names, arguments,
 -- grants and the six-function startup proof of the owner runtime are unchanged.
 BEGIN;
 SET LOCAL search_path=pg_catalog,pg_temp;
@@ -19,12 +19,13 @@ CREATE FUNCTION snapshot_v1.end_owner_session_on_quarantine() RETURNS trigger LA
 $fn$;
 REVOKE ALL ON FUNCTION snapshot_v1.end_owner_session_on_quarantine() FROM PUBLIC;
 CREATE TRIGGER end_owner_session_on_quarantine AFTER UPDATE ON snapshot_v1.recovery_control FOR EACH ROW EXECUTE FUNCTION snapshot_v1.end_owner_session_on_quarantine();
-CREATE FUNCTION snapshot_v1.receipt_recovery_gate() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+CREATE FUNCTION snapshot_v1.write_recovery_gate() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  BEGIN
- IF snapshot_v1.recovery_is_open() IS DISTINCT FROM true THEN RAISE EXCEPTION 'provider receipt recovery quarantine'; END IF;
+ IF snapshot_v1.recovery_is_open() IS DISTINCT FROM true THEN RAISE EXCEPTION 'recovery quarantine'; END IF;
  RETURN NEW;
  END;
 $fn$;
-REVOKE ALL ON FUNCTION snapshot_v1.receipt_recovery_gate() FROM PUBLIC;
-CREATE TRIGGER receipt_recovery_gate BEFORE INSERT ON snapshot_v1.production_usage_receipt FOR EACH ROW EXECUTE FUNCTION snapshot_v1.receipt_recovery_gate();
+REVOKE ALL ON FUNCTION snapshot_v1.write_recovery_gate() FROM PUBLIC;
+CREATE TRIGGER write_recovery_gate BEFORE INSERT ON snapshot_v1.production_usage_receipt FOR EACH ROW EXECUTE FUNCTION snapshot_v1.write_recovery_gate();
+CREATE TRIGGER write_recovery_gate BEFORE INSERT ON snapshot_v1.reservation FOR EACH ROW EXECUTE FUNCTION snapshot_v1.write_recovery_gate();
 COMMIT;
