@@ -131,7 +131,9 @@ def linked(campaign_content,experiment_content):
 
 class HistoricalEvidenceReader:
     """Trusted internal plan must supply exact current scope and immutable receipt."""
-    def __init__(self,connect,*,expected_database):
+    def __init__(self,connect,*,expected_database,provider='openai'):
+        if provider not in ('openai','deepseek'):raise ValueError('evidence provider')
+        self._provider=provider
         if not callable(connect) or type(expected_database) is not str or not 1<=len(expected_database)<=63:raise ValueError('history reader configuration')
         self._connect=connect;self._database=expected_database
     def read(self,key,*,receipt_id,kind,expected_sha,scope_id,scope_generation,job_sha):
@@ -165,5 +167,5 @@ class HistoricalEvidenceReader:
                     seen_kind,digest,content=records[0]
                     if seen_kind!=kind or digest!=expected_sha or type(content) is not bytes or sha256(content).hexdigest()!=digest or not checked(kind,content):return None
                     ref=ArtifactInput(receipt_id,key.tenant,kind,digest,'VERIFIED_JOB_INPUT',None,True)
-                    return ref,ApprovedEvidence(key.tenant,receipt_id,digest,content,True,'openai',scope_id)
+                    return ref,ApprovedEvidence(key.tenant,receipt_id,digest,content,True,self._provider,scope_id)
         except Exception:return None

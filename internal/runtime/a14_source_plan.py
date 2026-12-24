@@ -13,12 +13,12 @@ _ID=re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,95}',re.ASCII)
 _HASH=re.compile('[a-f0-9]{64}',re.ASCII)
 
 class A14SourcePlan:
-    def __init__(self,*,key,job,scope_id,scope_generation,planned_connections,running_connections,expected_database):
+    def __init__(self,*,key,job,scope_id,scope_generation,planned_connections,running_connections,expected_database,provider='openai'):
         if (not _key_ok(key) or type(job) is not RoleJob or job.tenant!=key.tenant or job.actor_id!=key.worker_actor
             or type(job.inputs) is not tuple or len(job.inputs)!=3 or any(type(r) is not ArtifactInput for r in job.inputs)
             or {r.kind for r in job.inputs}!=_KINDS or len({r.id for r in job.inputs})!=3 or len({r.digest for r in job.inputs})!=3
             or type(scope_id) is not str or not _ID.fullmatch(scope_id) or type(scope_generation) is not int or scope_generation<1
-            or not callable(planned_connections) or not callable(running_connections)
+            or provider not in ('openai','deepseek') or not callable(planned_connections) or not callable(running_connections)
             or type(expected_database) is not str or not 1<=len(expected_database)<=63):raise ValueError('A14 exact source plan')
         for r in job.inputs:
             if (r.tenant!=key.tenant or r.verified is not True or type(r.digest) is not str or not _HASH.fullmatch(r.digest)
@@ -27,7 +27,7 @@ class A14SourcePlan:
             if r.kind==AGGREGATE:
                 if (r.provenance,r.producer_role)!=('AGENT_ARTIFACT','A13') or type(r.producer_id) is not str or not _ID.fullmatch(r.producer_id) or r.producer_id==key.worker_actor or r.id!='a13-aggregate-'+r.digest:raise ValueError('A14 aggregate identity')
             elif r.provenance!='VERIFIED_JOB_INPUT' or r.producer_role is not None or r.producer_id is not None or not re.fullmatch('a14-[a-f0-9]{32}',r.id):raise ValueError('A14 history identity')
-        self.key=key;self.job=job;self.scope_id=scope_id;self.scope_generation=scope_generation;self.job_sha=_digest(job)
+        self.provider=provider;self.key=key;self.job=job;self.scope_id=scope_id;self.scope_generation=scope_generation;self.job_sha=_digest(job)
         self._planned=planned_connections;self._running=running_connections;self._db=expected_database
     def _args(self):return (self.key.tenant,self.key.subject,self.key.job_id,self.key.worker_actor,self.key.lease_generation,self.scope_id,self.scope_generation,self.job_sha)
     def _execute(self,phase):
@@ -67,7 +67,7 @@ class A14SourcePlan:
                 if check_aggregate(digest,content) is None:return None
             elif not check_history(kind,content):return None
             raws[kind]=content
-            seen[kind]=ApprovedEvidence(self.key.tenant,r.id,digest,content,True,'openai',self.scope_id)
+            seen[kind]=ApprovedEvidence(self.key.tenant,r.id,digest,content,True,self.provider,self.scope_id)
         if set(seen)!=_KINDS or not linked(raws[CAMPAIGNS],raws[EXPERIMENTS]) or sum(map(len,raws.values()))>34816:return None
         return {r.id:seen[r.kind] for r in self.job.inputs}
     def _load(self,phase):

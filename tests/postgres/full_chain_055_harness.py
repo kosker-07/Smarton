@@ -49,6 +49,7 @@ from internal.connectors.postgres import PostgresReadBroker
 def h(value):return sha256(value if isinstance(value,bytes) else value.encode()).hexdigest()
 
 from full_chain_055_a02 import produce_a01_a02
+from gm_union_overlay import apply_gm_union
 from full_chain_055_a14 import produce_a13_a14
 
 def main():
@@ -82,7 +83,7 @@ def main():
     # Same genuine outputs, re-materialized from the hash-verified private
     # results of each actual QueueWorker; this is not seeded history.
     with TemporaryDirectory() as directory:
-        store=PrivateDraftStore(directory)
+        store=PrivateDraftStore('/var/lib/smarton/private-drafts' if os.getenv('GM_ACTUAL_PROCESS')=='yes' else directory)
         try:
             for kind,(source_job,generation,receipt,digest) in accepted.items():
                 key=ExecutionKey(tenant,subject,source_job,producers[kind],generation)
@@ -91,6 +92,8 @@ def main():
             gm_fixture(shared,second,accepted,store)
         finally:store.close()
 
+# Failure cases that run for both providers.
+SHARED=('revoke','mount','terminate','slow','expiry','db-expiry','nologin','kill','idle','overlap')
 def gm_fixture(shared,second,accepted,store):
     db,factory,admin,expect,checks,tenant,subject,d,foreign,other,ctx,queue,budget,period,vcipher,vref=(
         shared[k] for k in ('db','factory','admin','expect','checks','tenant','subject','d','foreign','other','ctx','queue','budget','period','vcipher','vref'))
@@ -101,8 +104,8 @@ def gm_fixture(shared,second,accepted,store):
         with admin() as c:
             # No history is fabricated: overlay applies after four real
             # accepted role jobs, exactly as a review-only integration.
-            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql'):
-                c.execute((pg.ROOT/('internal/db/'+name)).read_text(),prepare=False)
+            if os.getenv('GM_CASE','').endswith(('first','fresh')):expect('GM_union_before_the_role_jobs',c.execute("SELECT to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL").fetchone(),(True,))
+            else:apply_gm_union(c,db,expect)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
     gm_job='fixture-gm-draft'
     expect('actual_gm_queue_admission',queue.submit(ctx,gm_job),Submission.COMMITTED)
@@ -199,6 +202,35 @@ def gm_fixture(shared,second,accepted,store):
     for kind in ('A02_market_matrix','A14_performance_report'):
         sj,sg,rid,sd=accepted[kind]
         expect('strict042_current_before_gm_'+kind,strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),True)
+    import role_provider_055 as a13
+    a13.downstream(db,admin,expect,'a13_result_a14_review',lambda:strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),False)
+    with admin() as c:
+        expect('time_zone_names_identical',c.execute("SELECT count(*) FROM (SELECT DISTINCT name FROM pg_timezone_names) a FULL JOIN snapshot_v1.known_time_zone b USING(name) WHERE a.name IS NULL OR b.name IS NULL").fetchone(),(0,))
+        expect('time_zone_table_no_login_role',c.execute("SELECT count(*) FROM pg_roles r WHERE rolcanlogin AND NOT rolsuper AND rolname<>'snapshot_owner' AND has_any_column_privilege(r.oid,'snapshot_v1.known_time_zone','SELECT,INSERT,UPDATE')").fetchone(),(0,))
+    zone_key=ExecutionKey(tenant,subject,accepted['A14_performance_report'][0],shared['producers']['A14_performance_report'],accepted['A14_performance_report'][1])
+    with admin() as c:zones=c.execute("SELECT DISTINCT time_zone FROM snapshot_v1.ga4_live_binding WHERE tenant_id=%s AND subject=%s",(tenant,subject)).fetchall()
+    expect('one_time_zone_fixture',len(zones),1)
+    with admin() as c:c.execute("SET session_replication_role=replica");c.execute("INSERT INTO snapshot_v1.known_time_zone VALUES('Removed/FromServer')")
+    for number,zone in enumerate(('Not/AZone','Removed/FromServer',zones[0][0].lower(),'EST5EDT4',zones[0][0])):
+        with admin() as c:
+            c.execute("SET session_replication_role=replica")
+            c.execute("UPDATE snapshot_v1.ga4_live_binding SET time_zone=%s WHERE tenant_id=%s AND subject=%s",(zone,tenant,subject))
+        expect('time_zone_case_'+str(number),strict_review.accepted(zone_key,'A14_performance_report',accepted['A14_performance_report'][3]),number==4)
+    with admin() as c:c.execute("DELETE FROM snapshot_v1.known_time_zone WHERE name='Removed/FromServer'")
+    # A changed output source link of A14 must still be refused, then accepted again.
+    sj,sg,rid,sd=accepted['A14_performance_report'];a14_key=ExecutionKey(tenant,subject,sj,shared['producers']['A14_performance_report'],sg)
+    for change,column,value in (('digest','source_sha256',"repeat('0',64)"),('source_id','source_receipt_id,history_receipt_id',"'other-receipt','other-receipt'"),
+        ('parent','artifact_receipt_id',"'draft-'||repeat('0',64)"),('missing','job_id',"'moved-away'")):
+        where=" WHERE tenant_id=%s AND subject=%s AND source_kind='campaign_receipts' AND job_id=%s"
+        with admin() as c:
+            c.execute("SET session_replication_role=replica")
+            old=c.execute("SELECT "+column+" FROM snapshot_v1.a14_output_source"+where,(tenant,subject,sj)).fetchone()
+            expect('a14_change_'+change,c.execute("UPDATE snapshot_v1.a14_output_source SET ("+column+")=ROW("+value+")"+where,(tenant,subject,sj)).rowcount,1)
+        expect('a14_changed_'+change+'_refused',strict_review.accepted(a14_key,'A14_performance_report',sd),False)
+        with admin() as c:
+            c.execute("SET session_replication_role=replica")
+            c.execute("UPDATE snapshot_v1.a14_output_source SET ("+column+")=ROW("+",".join(['%s']*len(old))+")"+where,(*old,tenant,subject,'moved-away' if change=='missing' else sj))
+        expect('a14_restored_'+change+'_accepted',strict_review.accepted(a14_key,'A14_performance_report',sd),True)
     if os.getenv('FULL_CHAIN_GM_DISPATCH','0')!='1':
         # No GM role grant or hold/dispatch: verify strict source
         # revocations independently from any future 048 integration.
@@ -226,8 +258,36 @@ def gm_fixture(shared,second,accepted,store):
          UNION ALL SELECT h.kind,h.receipt_id,h.output_sha256,r.actor_role,r.actor_id::text FROM snapshot_v1.gm_evidence_handoff h JOIN snapshot_v1.artifact_receipt r ON r.tenant_id=h.tenant_id AND r.receipt_id=h.receipt_id WHERE h.tenant_id=%s AND h.subject=%s AND h.job_id=%s""",
          (tenant,subject,gm_job,tenant,subject,gm_job,tenant,subject,gm_job)).fetchall()
     gm_job_typed=RoleJob(tenant,tuple(ArtifactInput(i,tenant,k,digest,'VERSIONED_FACTS' if k=='versioned_brand_facts' else 'OWNER_POLICY' if k=='approved_goals_caps' else 'AGENT_ARTIFACT',role,True,producer_id=actor) for k,i,digest,role,actor in sorted(descriptors)),(),'gm-worker')
+    deepseek=os.getenv('GM_CASE','').startswith('deepseek');provider='deepseek' if deepseek else 'openai';model='deepseek-flash' if deepseek else 'gpt-approved-test'
     gm_job_hash=_digest(gm_job_typed);gm_config=h('fixture-gm-model-config')
     expires=int(time.time())+55
+    cents=32 if deepseek else 1;micro=cents*10000
+    gm_tokens=1048576 if deepseek else 1000 if os.getenv('GM_CASE')=='undercount' else 20000;gm_rate=300000 if deepseek else 400000;gm_out_rate=1200000 if deepseek else 1000000
+    fresh=os.getenv('GM_CASE')=='deepseek-fresh';only=os.getenv('GM_CASE')=='deepseek-only';gone=os.getenv('GM_CASE')=='openai-key-gone'
+    def openai_key_removed():expect('GM_openai_key_removed',shared['vault'].handle(shared['vctx'],'revoke',{},shared['vb']),Response(200,{'configured':False}))
+    if only:
+        # The accepted A01/A02/A14 work stays; the customer's OpenAI key does not.
+        openai_key_removed();expect('GM_no_key_at_all_no_sources',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),None)
+    if deepseek or gone:
+        from internal.vault.deepseek_keys import DeepSeekVaultAdminRepository,DeepSeekCipher
+        from internal.skills import deepseek_strategy_transport as ds
+        ds_writer=DeepSeekVaultAdminRepository(factory('vault_writer'),DeepSeekCipher(lambda _:b'd'*32,'fixture-v1'),expected_database=pg.DB,enabled=True)
+        if not fresh:
+         with db('vault_admin_issuer') as c:
+            pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.deepseek_vault_admin_grant VALUES(%s,%s,clock_timestamp()+interval '1 hour',true)",(tenant,subject))
+        if only:
+            # Without an OpenAI key there is no other cap to match, so it is stored,
+            # but it is not the cap the customer approved for these sources.
+            expect('GM_deepseek_other_cap_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(200,{'configured':True}))
+            expect('GM_deepseek_other_cap_no_sources',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),None)
+        elif not fresh:expect('GM_deepseek_other_cap_refused',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(403))
+        if not fresh:expect('GM_deepseek_key_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':100},shared['vb']),Response(200,{'configured':True}))
+    if only:expect('GM_sources_current_with_deepseek_key_only',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),planned)
+    if deepseek:
+        with admin() as c:openai_ref=vref;vref,ds_generation=c.execute('SELECT key_ref,generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(tenant,)).fetchone()
+        ds_token,ds_price=h('fixture-tokenizer'),h('fixture-price')
+        with db('production_provider_approver') as c:
+            pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true)",(tenant,gm_config,ds_token,ds_price,ds.RATE))
     with admin() as c:
         gm_deadline=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone()[0]
         brand_raw,goal_raw=c.execute("""SELECT convert_to(br.payload::text,'UTF8'),convert_to(jsonb_build_object('goals',go.payload,'currency','USD','owner_cap_minor',b.owner_cap_minor,'customer_cap_minor',b.customer_cap_minor,'measured_server_charge_minor',o.server_charge_minor,'period_start',to_char(b.period_start,'YYYY-MM-DD'),'goal_version',b.goal_version)::text,'UTF8')
@@ -239,24 +299,34 @@ def gm_fixture(shared,second,accepted,store):
     def private_read(k,d):return (store.path/store._name(k,d)).read_bytes() if store.contains(k,d) else None
     for kind,sj,gen,digest,actor in historical_sources:expected_raw[kind]=private_read(ExecutionKey(tenant,subject,sj,actor,gen),digest)
     gm_authority=Authority(gm_key,'GM','marketing-marketing-plan','w10-v1','ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30','50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca',REVIEWED_MANIFEST,gm_job_typed,'gm-strategy-v2','fixture-gm-grant',1,
-        'fixture-gm-bound-hold',1,'operating','USD',10000,'gpt-approved-test','gpt-primary','openai','fixture-gm-idem',gm_deadline,expires,expires,expires,1000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
+        'fixture-gm-bound-hold',1,'operating','USD',micro,model,'gpt-primary',provider,'fixture-gm-idem',gm_deadline,expires,expires,expires,gm_tokens,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     gm_authority_hash=_digest(gm_authority)
-    gm_repo=RoleAttemptRepository(factory('role_attempt_runtime'),gm_key,lambda _:gm_job_typed,expected_database=pg.DB,production_mode=True)
+    gm_repo=RoleAttemptRepository(factory('role_attempt_runtime'),gm_key,lambda _:gm_job_typed,expected_database=pg.DB,production_mode=True,provider_mode=provider)
     def expected_ev(k,i):
         ref=next(x for x in gm_job_typed.inputs if x.id==i)
-        return ApprovedEvidence(tenant,i,ref.digest,expected_raw[ref.kind],True,'openai','fixture-gm-grant')
+        return ApprovedEvidence(tenant,i,ref.digest,expected_raw[ref.kind],True,provider,'fixture-gm-grant')
     pre_coordinator=RoleExecutionCoordinator(manifest,content,expected_manifest_sha256=REVIEWED_MANIFEST,
-        model_routes={'gpt-primary':frozenset({gm_authority.model})},current=lambda _:gm_authority,evidence=expected_ev,claim=gm_repo.claim,finish=gm_repo.finish,transport=lambda _:None,audit=lambda _:True,enable_gm_strategy_v2=True)
+        model_routes={'gpt-primary':frozenset({gm_authority.model})},current=lambda _:gm_authority,evidence=expected_ev,claim=gm_repo.claim,finish=gm_repo.finish,transport=lambda _:None,audit=lambda _:True,enable_gm_strategy_v2=True,provider=provider)
     _,gm_request=pre_coordinator._prepare(gm_key,gm_authority)
-    gm_payload=h(_payload(gm_request))
+    gm_body=ds._payload(gm_request) if deepseek else _payload(gm_request)
+    gm_payload=h(gm_body)
     hold_intent=GMHoldIntent(gm_key,'fixture-gm-grant',1,gm_job_hash,seal,planned.source_tuple_sha256,gm_authority_hash)
     expect('GM_no_preapproval_no_hold',hold_adapter.reserve(hold_intent,enabled=True).reason,'stopped')
     with db('production_grant_issuer') as c:
         pg.bind(c,tenant)
         c.execute("""INSERT INTO snapshot_v1.gm_hold_approval
          (tenant_id,subject,job_id,worker_actor,generation,scope_id,scope_generation,seal_sha,source_tuple_sha,job_sha,authority_sha,reservation_id,amount,period_start,model,config_sha,credential_ref,grant_expiry,reservation_expiry,lease_until,provider_owner_ceiling_microusd)
-         VALUES(%s,%s,%s,'gm-worker',1,'fixture-gm-grant',1,%s,%s,%s,%s,'fixture-gm-bound-hold',1,%s,'gpt-approved-test',%s,%s,%s,%s,%s,10000)""",
-          (tenant,subject,gm_job,seal,planned.source_tuple_sha256,gm_job_hash,gm_authority_hash,period,gm_config,vref,expires,expires,expires))
+         VALUES(%s,%s,%s,'gm-worker',1,'fixture-gm-grant',1,%s,%s,%s,%s,'fixture-gm-bound-hold',%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+          (tenant,subject,gm_job,seal,planned.source_tuple_sha256,gm_job_hash,gm_authority_hash,cents,period,model,gm_config,vref,expires,expires,expires,micro))
+    with db('production_grant_issuer') as c:
+        # One provider's model never carries the other one's key reference.
+        pg.bind(c,tenant)
+        try:c.execute("""INSERT INTO snapshot_v1.gm_hold_approval
+         (tenant_id,subject,job_id,worker_actor,generation,scope_id,scope_generation,seal_sha,source_tuple_sha,job_sha,authority_sha,reservation_id,amount,period_start,model,config_sha,credential_ref,grant_expiry,reservation_expiry,lease_until,provider_owner_ceiling_microusd)
+         VALUES(%s,%s,%s,'gm-worker',2,'fixture-gm-grant',2,%s,%s,%s,%s,'fixture-gm-crossed',1,%s,%s,%s,%s,%s,%s,%s,10000)""",
+          (tenant,subject,gm_job,seal,planned.source_tuple_sha256,gm_job_hash,gm_authority_hash,period,'gpt-approved-test' if deepseek else 'deepseek-flash',gm_config,vref,expires,expires,expires))
+        except Exception as exc:expect('GM_model_with_other_provider_key_refused',(exc.sqlstate,exc.diag.constraint_name),('23514','exact_provider_model_ref'));c.rollback()
+        else:raise AssertionError('crossed provider')
     expect('GM_changed_seal_no_hold',hold_adapter.reserve(replace(hold_intent,seal_sha=h('changed')),enabled=True).reason,'stopped')
     expect('GM_changed_role_job_no_hold',hold_adapter.reserve(replace(hold_intent,job_sha=h('changed')),enabled=True).reason,'stopped')
     expect('GM_changed_source_tuple_no_hold',hold_adapter.reserve(replace(hold_intent,source_tuple_sha=h('changed')),enabled=True).reason,'stopped')
@@ -264,7 +334,7 @@ def gm_fixture(shared,second,accepted,store):
     expect('fixture_generic_unbound_hold',budget.reserve(ctx,Request('fixture-gm-generic-hold','operating',period,'USD',1),enabled=True).reason,'reserved')
     generic_vals=dict(shared['vals'],job_id=gm_job,worker_actor='gm-worker',role='GM',skill='marketing-marketing-plan',skill_sha256='ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30',
         envelope_sha256='50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca',role_job_sha256=gm_job_hash,authority_sha256=gm_authority_hash,policy_version='gm-strategy-v2',
-        scope_grant_id='fixture-gm-grant',reservation_id='fixture-gm-generic-hold',idempotency_key='fixture-gm-idem',grant_expires_at=expires,reservation_expires_at=expires,lease_until=expires)
+        scope_grant_id='fixture-gm-grant',reservation_id='fixture-gm-generic-hold',reserved_microusd=micro,idempotency_key='fixture-gm-idem',model=model,max_input_tokens=gm_tokens,grant_expires_at=expires,reservation_expires_at=expires,lease_until=expires)
     with db('production_grant_issuer') as c:
         pg.bind(c,tenant)
         try:c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(generic_vals[k] for k in _COLUMNS))
@@ -276,6 +346,10 @@ def gm_fixture(shared,second,accepted,store):
     # competing revoker waits then rolls back in this controlled fixture
     # so the subsequent six-positive RUNNING test remains meaningful.
     from threading import Event
+    def gm_hold_open():
+        try:return hold_adapter.reserve(hold_intent,enabled=True).reason in ('reserved','replay')
+        except Exception:return False
+    a13.downstream(db,admin,expect,'a13_result_gm_hold',gm_hold_open,False,True)
     hold_started=Event()
     def hold_race_revoke():
         with db('production_provider_revoker') as c:
@@ -301,7 +375,7 @@ def gm_fixture(shared,second,accepted,store):
         expect('GM_hold_race_rollback_after_commit',future.result(timeout=5),1)
     expect('GM_atomic_hold_replay',hold_adapter.reserve(hold_intent,enabled=True).reason,'replay')
     with admin() as c:
-        expect('one_actual_GM_hold_increment',c.execute("SELECT held FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(tenant,period)).fetchone()[0],before+1)
+        expect('one_actual_GM_hold_increment',c.execute("SELECT held FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(tenant,period)).fetchone()[0],before+cents)
         expect('one_exact_binding',c.execute("SELECT reservation_id FROM snapshot_v1.gm_hold_binding WHERE tenant_id=%s AND job_id=%s",(tenant,gm_job)).fetchall(),[('fixture-gm-bound-hold',)])
     actual_vals=dict(generic_vals,reservation_id='fixture-gm-bound-hold',deadline=gm_deadline,authority_sha256=gm_authority_hash)
     with db('production_grant_issuer') as c:
@@ -310,20 +384,35 @@ def gm_fixture(shared,second,accepted,store):
         pg.bind(c,tenant)
         c.execute("""INSERT INTO snapshot_v1.production_provider_approval
           (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
-          VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,to_timestamp(%s))""",
-          (tenant,subject,gm_job,gm_authority_hash,gm_authority.model,gm_request.request_sha256,gm_payload,gm_config,vref,expires))
+          VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s))""",
+          (tenant,subject,gm_job,gm_authority_hash,gm_authority.model,gm_request.request_sha256,gm_payload,gm_config,vref,gm_tokens,gm_rate,gm_out_rate,micro,expires))
+        if deepseek:c.execute('INSERT INTO snapshot_v1.deepseek_approval VALUES(%s,%s,%s,1,%s,%s,to_timestamp(%s),true)',(tenant,subject,gm_job,ds_generation,[e.sha256 for e in gm_request.evidence],expires))
     from internal.runtime.gm_claim import GMClaim
     gm_scope=WorkerScope(tenant,subject,'gm-worker')
+    print('gm body bytes',len(gm_body),file=sys.stderr)
+    # The canonical ledger counts whole cents: the last cent fits, one more never.
+    from datetime import date as _date
+    later=_date(period.year+1,period.month,1)
+    with admin() as c:
+        c.execute("SET session_replication_role=replica")
+        c.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap,settled,held) VALUES(%s,'operating',%s,'USD',10000,9999,0)",(tenant,later))
+    def cent(key,amount):return budget.reserve(ctx,Request(key,'operating',later,'USD',amount),enabled=True).reason
+    expect('cent_two_over_cap',cent('fixture-cent-two',2),'limit')
+    expect('cent_last_fits',cent('fixture-cent-last',1),'reserved')
+    expect('cent_replay_not_charged_twice',cent('fixture-cent-last',1),'replay')
+    expect('cent_next_refused',cent('fixture-cent-next',1),'limit')
+    with admin() as c:expect('cent_ledger_exact',c.execute("SELECT cap,settled,held FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(tenant,later)).fetchone(),(10000,9999,1))
     gm_claim=GMClaim(factory('role_attempt_runtime'),scope=gm_scope,job_key=gm_job,scope_grant_id='fixture-gm-grant',credential_ref=vref,configuration_sha256=gm_config,expected_database=pg.DB)
     expect('GM_exact_claim_ready',gm_claim.ready() and gm_claim.vault_ready(),True)
     wrong=GMClaim(factory('role_attempt_runtime'),scope=gm_scope,job_key=gm_job,scope_grant_id='wrong-scope',credential_ref=vref,configuration_sha256=gm_config,expected_database=pg.DB)
     expect('GM_wrong_scope_no_claim',wrong.claim(),None)
+    a13.downstream(db,admin,expect,'a13_result_gm_claim',gm_claim.claim,None,True)
     from role_worker_supervisor_055 import start_worker
     from internal.runtime.gm_input_bundle import bind_gm_sources
     from internal.runtime.gm_promotion import GMPromotion
     gm_calls=[]
-    resolver_gm=TenantKeyResolver(gm_repo,vcipher,gm_key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
-    gm_review=ProductionUsageReviewer(factory('production_usage_reviewer'),gm_key,lambda e:Usage(e.input_tokens,e.output_tokens,12),expected_database=pg.DB)
+    if not deepseek:resolver_gm=TenantKeyResolver(gm_repo,vcipher,gm_key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
+    gm_review=ProductionUsageReviewer(factory('production_usage_reviewer'),gm_key,lambda e:Usage(e.input_tokens,e.output_tokens,9),expected_database=pg.DB)
     ids=sorted(x.id for x in gm_job_typed.inputs)
     def loc(tr,en):return {'tr':tr,'en':en}
     reply_v2={'result_schema_version':2,'status':'DRAFT','evidence_ids':ids,'proposed_actions':[{'action':'draft_strategy','artifact_hash':None}],
@@ -333,18 +422,96 @@ def gm_fixture(shared,second,accepted,store):
             'rationale':loc('Ölçüm boşluklarını doğrula','Confirm measurement gaps'),'channel':'analytics','proposed_work':'improve_measurement','metric':'sessions','horizon':'next_7_days','priority':'high','evidence_ids':ids}],
           'limitations':[loc('Harcama onayı yoktur','No spending approval')]}}
     def send_gm(body,credential,timeout):
-        expect('GM_fixture_only_credential',credential,'sk-synthetic-never-sent-a01')
+        expect('GM_fixture_only_credential',credential,'ds-synthetic-never-sent-gm' if deepseek else 'sk-synthetic-never-sent-a01')
         actual=bind_gm_sources(gm_key,'fixture-gm-grant',binding.resolve,private_read,clock=time.time)
         expect('GM_callback_has_exact_six_private_inputs',actual is not None and _digest(actual.role_job)==gm_job_hash,True)
         gm_calls.append(h(body))
+        if deepseek:return json.dumps({'id':'resp_fixture_gm','model':model,'choices':[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':json.dumps(reply_v2)}}],'usage':{'prompt_tokens':10,'completion_tokens':5,'total_tokens':15}}).encode()
         return json.dumps({'id':'resp_fixture_gm','status':'completed','model':gm_authority.model,'output':[{'type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':json.dumps(reply_v2)}]}],'usage':{'input_tokens':10,'output_tokens':5}}).encode()
-    transport_gm=OpenAIResponsesTransport(consume_permit=gm_repo.consume_dispatch,reverify_permit=gm_repo.reverify_dispatch,token_count=lambda *_:100,
+    if not deepseek:transport_gm=OpenAIResponsesTransport(consume_permit=gm_repo.consume_dispatch,reverify_permit=gm_repo.reverify_dispatch,token_count=lambda *_:100,
         resolve_credential=resolver_gm,verify_usage=gm_review,allowed_models=frozenset({gm_authority.model}),enabled=True,send_once=send_gm)
-    gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
-        credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
-        gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
+    if os.getenv('GM_ACTUAL_PROCESS')=='yes':
+        from gm_actual_process import GMProcess
+        case=os.getenv('GM_CASE','normal')
+        if case.removeprefix('deepseek-') in SHARED:case=case.removeprefix('deepseek-')
+        def during_tls(process):
+            if case=='revoke':
+                with db('production_provider_revoker') as c:
+                    pg.bind(c,tenant)
+                    if c.execute("UPDATE snapshot_v1.production_provider_approval SET active=false WHERE tenant_id=%s AND subject=%s AND job_id=%s AND lease_generation=1",(tenant,subject,gm_job)).rowcount!=1:raise AssertionError('revoke')
+            elif case=='deepseek-approval':
+                with db('production_provider_revoker') as c:
+                    pg.bind(c,tenant)
+                    if c.execute('UPDATE snapshot_v1.deepseek_approval SET active=false WHERE tenant_id=%s AND subject=%s AND job_id=%s',(tenant,subject,gm_job)).rowcount!=1:raise AssertionError('revoke')
+            elif case=='deepseek-config':
+                with db('production_provider_revoker') as c:
+                    pg.bind(c,tenant)
+                    if c.execute('UPDATE snapshot_v1.deepseek_execution_configuration SET active=false WHERE tenant_id=%s',(tenant,)).rowcount!=1:raise AssertionError('revoke')
+            elif case=='deepseek-key':expect('GM_deepseek_key_removed',ds_writer.handle(shared['vctx'],'revoke',{},shared['vb']),Response(200,{'configured':False}))
+            elif case=='openai-key-gone':openai_key_removed()
+            elif case=='deepseek-source':shared['revoke_a02']()
+            elif case=='mount':process.mount('smarton-gm-authorization',json.dumps({**process.good,'capMicroUSD':9999}))
+            elif case=='terminate':process.child.terminate();time.sleep(.5)
+            elif case=='expiry':time.sleep(max(0,short-time.time())+1)
+            elif case=='db-expiry':
+                with admin() as c:
+                    c.execute("SET session_replication_role=replica")
+                    if c.execute("UPDATE snapshot_v1.production_provider_approval SET expires_at=clock_timestamp()+interval '500 milliseconds' WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).rowcount!=1:raise AssertionError('expiry')
+                time.sleep(1)
+            elif case=='nologin':
+                with admin() as c:c.execute('ALTER ROLE role_attempt_runtime NOLOGIN')
+        gm_worker=GMProcess(during_tls=during_tls,after_body=(lambda p:p.child.kill()) if case=='kill' else None,slow=33 if case=='slow' else 0,scope=gm_scope,planned=planned,send=send_gm,expect=expect,calls=gm_calls,master=('smarton-deepseek-vault-master-fixture-v1','d'*32) if deepseek else ('smarton-vault-master-fixture-v1','z'*32),authorization={'provider':provider,'model':gm_authority.model,**({'tokenizerSHA256':ds_token,'pricingSHA256':ds_price} if deepseek else {}),
+            'roleJobSHA256':gm_job_hash,'authoritySHA256':gm_authority_hash,'payloadSHA256':gm_payload,'configurationSHA256':gm_config,'credentialRef':vref,
+            'approvedInputTokens':gm_tokens,'maxOutputTokens':1000,'inputRate':gm_rate,'outputRate':gm_out_rate,'capMicroUSD':micro,'expiresAt':expires})
+    else:
+        gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
+            credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
+            gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
+    if os.getenv('GM_CASE','normal') not in ('normal','recovery','deepseek','first','deepseek-first','deepseek-only','deepseek-fresh'):
+        case=os.environ['GM_CASE']
+        if case.removeprefix('deepseek-') in SHARED:case=case.removeprefix('deepseek-')
+        # case: first result, handshakes, request bodies, attempt state, receipts, draft
+        first,shakes,sent,wanted,receipts,drafted={
+            'revoke':(Tick.HOLD,1,0,'NOT_SENT',0,False),'mount':(Tick.HOLD,1,0,'NOT_SENT',0,False),'terminate':(Tick.HOLD,1,0,'NOT_SENT',0,False),
+            'expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'db-expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'nologin':(Tick.HOLD,1,0,'PRESEND',0,False),
+            **{k:(Tick.HOLD,1,0,'NOT_SENT',0,False) for k in ('deepseek-approval','deepseek-config','deepseek-key','deepseek-source','openai-key-gone')},
+            'undercount':(Tick.HOLD,0,0,'NOT_SENT',0,False),'slow':(Tick.HOLD,1,1,'UNKNOWN_EXTERNAL',0,False),'kill':('KILLED',1,1,'PRESEND',0,False),
+            'idle':(Tick.HOLD,0,0,None,0,False),'overlap':([Tick.HOLD,Tick.REVIEW_PENDING],1,1,'REVIEW_PENDING',1,True)}[case]
+        if case in ('expiry','idle'):
+            # idle: too late to claim (less than 15 s of lease left), so the job waits.
+            if case=='idle':time.sleep(max(0,expires-14-time.time()))
+            short=expires-5 if case=='idle' else int(time.time())+14
+            gm_worker.mount('smarton-gm-authorization',json.dumps({**gm_worker.good,'expiresAt':short}))
+        if case=='overlap':
+            with ThreadPoolExecutor(2) as pool:got=sorted((f.result() for f in [pool.submit(gm_worker.tick) for _ in range(2)]),key=lambda x:x.name)
+        else:got=gm_worker.tick()
+        expect('GM_'+case+'_result',got,first)
+        if case=='idle':
+            expect('GM_idle_ends_with_authorization',gm_worker.last,'gm worker: HOLD (authorization ended without work)')
+            expect('GM_idle_ends_in_time',short<=time.time()<short+6,True)
+        expect('GM_'+case+'_tls_handshakes',gm_worker.handshakes,shakes)
+        expect('GM_'+case+'_request_bodies',gm_worker.bodies,sent)
+        with admin() as c:
+            row=c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone();state=row and row[0]
+            print('attempt state',case,state,file=sys.stderr);expect('GM_'+case+'_attempt_state',state,wanted)
+            expect('GM_'+case+'_hold_kept',c.execute("SELECT count(*) FROM snapshot_v1.reservation WHERE tenant_id=%s AND request_key='fixture-gm-bound-hold'",(tenant,)).fetchone(),(1,))
+            expect('GM_'+case+'_receipts',c.execute("SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone(),(receipts,))
+            expect('GM_'+case+'_draft',c.execute("SELECT draft_sha256 IS NOT NULL FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone(),(drafted,))
+        expect('GM_'+case+'_second_start_holds',gm_worker.tick(),Tick.HOLD)
+        expect('GM_'+case+'_no_second_connection',(gm_worker.handshakes,gm_worker.bodies),(shakes,sent))
+        print(json.dumps({'case':os.environ['GM_CASE'],'passed':len(checks),'failed':0,'attempt_state':state,'request_bodies':sent,'external_provider_calls':0}))
+        return
     expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
+    if deepseek:
+        with admin() as c:
+            where=" WHERE tenant_id=%s AND subject=%s AND job_id=%s"
+            expect('GM_deepseek_dispatch_and_receipt_provider',[c.execute('SELECT provider FROM snapshot_v1.'+n+where,(tenant,subject,gm_job)).fetchall() for n in ('production_dispatch','production_usage_receipt','deepseek_dispatch_binding')],[[('deepseek',)]]*3)
+            expect('GM_deepseek_other_jobs_stay_openai',c.execute("SELECT provider,count(*)>=4 FROM snapshot_v1.production_dispatch WHERE job_id<>%s GROUP BY provider",(gm_job,)).fetchall(),[('deepseek' if fresh else 'openai',True)])
+        with db('role_attempt_runtime') as c:
+            pg.bind(c,tenant);c.execute("SELECT set_config('smarton.attempt_worker','gm-worker',true)")
+            expect('GM_deepseek_job_not_on_openai_path',[c.execute('SELECT * FROM snapshot_v1.'+n+'_production_dispatch(%s,%s,%s,%s,1,%s,%s,%s)',(tenant,subject,gm_job,'gm-worker',gm_request.request_sha256,gm_payload,m)).fetchall() for n in ('consume','reverify') for m in (model,'gpt-approved-test')],[[]]*4)
+            expect('GM_deepseek_job_gets_no_openai_key',c.execute('SELECT * FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,1,%s,%s)',(tenant,subject,gm_job,'gm-worker',openai_ref,gm_config)).fetchall(),[])
     with admin() as c:
         gm_digest=c.execute("SELECT output_sha256 FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone()[0]
     draft=json.loads(private_read(gm_key,gm_digest))
@@ -358,7 +525,10 @@ def gm_fixture(shared,second,accepted,store):
     expect('GM_still_one_synthetic_callback',gm_calls,[gm_payload])
     # After GM review-pending promotion, revocations must be reflected
     # in both independent 042 proof and strict integrated GM readiness.
-    shared['revoke_a02']()
+    if os.getenv('GM_CASE','normal') in ('normal','deepseek','deepseek-only','deepseek-fresh'):
+        import gm_deepseek_final_case
+        gm_deepseek_final_case.run(shared,gm_key,gm_digest,private_read,os.getenv('GM_CASE','normal'))
+    else:shared['revoke_a02']()
     sj,sg,rid,sd=accepted['A02_market_matrix']
     expect('strict042_a02_revoked_post_gm',strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers']['A02_market_matrix'],sg),'A02_market_matrix',sd),False)
     expect('strict_gm_a02_not_ready_after_revocation',repo.latest(d).body['inputs']['A02_market_matrix']!='READY',True)
@@ -368,6 +538,9 @@ def gm_fixture(shared,second,accepted,store):
     expect('strict_gm_a14_not_ready_after_revocation',repo.latest(d).body['inputs']['A14_performance_report']!='READY',True)
     expect('strict_gm_revocation_never_redispatch',gm_worker.tick(),Tick.HOLD)
     expect('still_one_gm_callback',gm_calls,[gm_payload])
+    if os.getenv('GM_CASE')=='recovery':
+        import gm_recovery_case
+        gm_recovery_case.run(expect,start=gm_worker.start)
     print(json.dumps({'actual_pg16':True,'passed':len(checks),'failed':0,'checks':checks,'actual_accepted_role_jobs':4,'synthetic_role_callbacks':4,'synthetic_gm_callbacks':1,'external_provider_calls':0,'gm_sealed':True,'gm_dispatched':True,'gm_six_actual_backlinks':True,'strict042_revocation':True,'canonical_adopted':False}))
 
 if __name__=='__main__':main()

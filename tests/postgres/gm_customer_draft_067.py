@@ -30,8 +30,10 @@ _COOKIE='__Host-smarton-browser-session'
 def body(state):return {'kind':'GM_FINAL_STATUS','state':state,'generationAuthorized':False,'executionAuthorized':False}
 def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     db,factory,admin,expect,tenant,subject=(shared[k] for k in ('db','factory','admin','expect','tenant','subject'))
-    role='gm_final_status_reader';pg.ROLES[role]='fixture_'+secrets.token_hex(24)
-    with admin() as c:
+    role='gm_final_status_reader'
+    if not shared.get('final_installed'):
+     pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+     with admin() as c:
         c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
         c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
         c.execute((pg.ROOT/'internal/db/054_gm_final_customer_status.proposal.sql').read_text(),prepare=False)
@@ -155,6 +157,8 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
                     expect('067_query_denied',direct(_DRAFT+'?job=wrong')['status'],400)
                     expect('067_header_denied',direct(_DRAFT,extra={'X-Job-Id':'wrong'})['status'],400)
                     expect('067_method_denied',direct(_DRAFT,method='POST')['status'],405)
+                    import role_provider_055 as a13
+                    a13.downstream(shared['db'],shared['admin'],expect,'a13_result_customer_draft',lambda:(direct(_DRAFT)['status']==200,repo.latest(digest).body['state']),(False,'ACCEPTED_STALE'))
                     revoke()
                     expect('067_actual_stale_no_projection',content_repo.latest(digest).status,404)
                     expect('067_revoked_projection_write_denied',projector.project(key,parent,reviewer),False)

@@ -4,7 +4,7 @@ from internal.budget.postgres import Decision,StorageError
 from internal.runtime.a02_source_plan import A02SourcePlan
 
 ROLE='a02_hold_writer'
-PIN='7db594c807a6ea03d0ac79d41ab3942daf621f8b35435c4d4cbb4a683d14aa8a'
+PINS=['7db594c807a6ea03d0ac79d41ab3942daf621f8b35435c4d4cbb4a683d14aa8a','25f03f47e2702565ba40f2048d1d8c288a364724b5f21c8ee5e223686b336142']
 SIGNATURE='snapshot_v1.reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)'
 class A02AtomicHold:
     def __init__(self,connections,*,expected_database):
@@ -30,8 +30,8 @@ class A02AtomicHold:
                        NOT EXISTS(SELECT 1 FROM pg_proc x JOIN pg_namespace n ON n.oid=x.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.oid<>p.oid AND has_function_privilege(current_user,x.oid,'EXECUTE')),
                        NOT EXISTS(SELECT 1 FROM pg_class x JOIN pg_namespace n ON n.oid=x.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.relkind IN ('r','p','v','m','f') AND
                        (has_any_column_privilege(current_user,x.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,x.oid,'DELETE,TRUNCATE,TRIGGER')))
-                       AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s
-                       FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(PIN,SIGNATURE)).fetchone()
+                       AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=ANY(%s)
+                       FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(PINS,SIGNATURE)).fetchone()
                     if acl!=(True,True,True,True):raise ValueError()
                     rows=db.execute('SELECT * FROM snapshot_v1.reserve_a02_operating(%s,%s,%s,%s,%s,%s,%s,%s)',plan._args()).fetchall()
                     if len(rows)!=1 or rows[0] not in (('reserved','HELD'),('replay','HELD'),('stopped',None),('conflict',None),('limit',None),('missing_budget',None),('invalid',None)):raise ValueError()

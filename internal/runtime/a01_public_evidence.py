@@ -45,7 +45,9 @@ class PublicSnapshot:
 
 class PublicEvidenceReader:
     """Returns evidence only for one exact current, approved A01 job and receipt."""
-    def __init__(self,connect,*,expected_database):
+    def __init__(self,connect,*,expected_database,provider='openai'):
+        if provider not in ('openai','deepseek'):raise ValueError('evidence provider')
+        self._provider=provider
         self._connect=connect;self._database=expected_database
     def read(self,key,*,receipt_id,kind,expected_sha,scope_id,scope_generation,job_sha):
         try:
@@ -79,6 +81,6 @@ class PublicEvidenceReader:
                     reconstructed=PublicSnapshot(doc['kind'],doc['sourceUrl'],doc['capturedAtUtcEpoch'],doc['observation'],doc['channel'])
                     if reconstructed.normalized()!=content:return None
                     ref=ArtifactInput(receipt_id,key.tenant,kind,digest,'PUBLIC_EVIDENCE',None,True)
-                    evidence=ApprovedEvidence(key.tenant,receipt_id,digest,content,True,'openai',scope_id)
+                    evidence=ApprovedEvidence(key.tenant,receipt_id,digest,content,True,self._provider,scope_id)
                     return ref,evidence
         except Exception:return None

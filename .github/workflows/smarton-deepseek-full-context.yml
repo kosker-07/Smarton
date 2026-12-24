@@ -1,0 +1,73 @@
+name: SMARTon DeepSeek full context proposal (disposable only)
+on:
+  push:
+    branches: ['ops/deepseek-full-context-0610']
+permissions: {}
+jobs:
+  disposable:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: ['deepseek_strategy_provider_harness.py', 'deepseek_full_context_harness.py', 'deepseek_full_context_upgrade_harness.py', 'deepseek_full_context_upgrade_harness.py prior-deepseek', 'deepseek_full_context_upgrade_harness.py send-after-backup', 'deepseek_full_context_upgrade_harness.py fenced-restore']
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      restore:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - name: Exact immutable candidate without credentials
+        env:
+          CANDIDATE: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          git checkout -q --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+      - name: Disposable dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography postgresql-client-16
+      - name: Canonical local contracts and provider isolation
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -B -m unittest discover -s tests/skills -p 'test_role_execution.py' -v
+          /usr/bin/python3 -B -m unittest discover -s tests/skills -p 'test_gm_strategy_output.py' -v
+          /usr/bin/python3 -B -m unittest discover -s tests/skills -p 'test_deepseek_strategy_transport.py' -v
+          /usr/bin/python3 -B -m unittest discover -s tests/skills -p 'test_deepseek_full_context.py' -v
+      - name: Real PostgreSQL with mock-only provider
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          RESTORE_PGPORT: ${{ job.services.restore.ports[5432] }}
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -IB tests/postgres/${{ matrix.harness }}

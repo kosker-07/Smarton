@@ -54,14 +54,14 @@ def _id(x):return type(x) is str and bool(_ID.fullmatch(x))
 def _sha(x):return type(x) is str and bool(_SHA.fullmatch(x))
 def _digest(x):return sha256(x).hexdigest()
 
-def bind_gm_sources(key,scope_grant_id,repository,resolve_private,*,clock):
+def bind_gm_sources(key,scope_grant_id,repository,resolve_private,*,clock,provider="openai"):
     """Return None unless all exact current authorized input bytes exist.
 
     Repository must provide typed server-originated rows produced by 028
     fixed DB authority. It is called again by execution and dispatch gates,
     not cached across provider attempts. No side effect is performed here.
     """
-    if type(key) is not ExecutionKey or not _id(scope_grant_id) or not callable(repository) or not callable(resolve_private) or not callable(clock):return None
+    if type(key) is not ExecutionKey or not _id(scope_grant_id) or not callable(repository) or not callable(resolve_private) or not callable(clock) or provider not in ("openai","deepseek"):return None
     try:
         now=clock()
         if not _valid_clock(now):return None
@@ -88,7 +88,7 @@ def bind_gm_sources(key,scope_grant_id,repository,resolve_private,*,clock):
             if total>_MAX_TOTAL_BYTES:return None
             raw.decode("utf-8",errors="strict")
             refs.append(ArtifactInput(s.id,key.tenant,s.kind,s.digest,provenance,role,True,producer_id=s.producer))
-            evidence.append(ApprovedEvidence(key.tenant,s.id,s.digest,raw,True,"openai",scope_grant_id))
+            evidence.append(ApprovedEvidence(key.tenant,s.id,s.digest,raw,True,provider,scope_grant_id))
         observed=clock()
         if not _valid_clock(observed) or any(s.expires_at<=observed for s in rows):return None
         # Deterministic source identity order matches the signed role job.

@@ -4,6 +4,7 @@ from pathlib import Path
 from contextlib import closing
 import psycopg
 import w07_service_harness as pg
+import role_provider_055 as rp
 from internal.runtime.role_process_preflight import PROCESS_ROLES,manifest_roles,verify_connection
 from internal.runtime.a01_source_plan import A01SourcePlan
 from internal.runtime.a02_source_plan import A02SourcePlan
@@ -46,22 +47,22 @@ def start_worker(role,*,scope,plan,store,manifest,content,model,credential_ref,c
         with queue._tx(scope.tenant,review=True):raise AssertionError('review credential unexpectedly available')
     except QueueStorageError as e:expect('055_'+role+'_queue_review_denied',str(e),'review_unavailable')
     else:raise AssertionError('review path accepted')
-    key=plan.key
+    key=plan.key;provider='openai' if role=='GM' else rp.PROVIDER
     job=gm_role_job if role=='GM' else plan.job
     if role=='A01':
         new_plan=A01SourcePlan(key=key,job=job,scope_id=plan.scope_id,scope_generation=plan.scope_generation,
-            planned_connections=factory('a01_plan_reader'),running_connections=factory('a01_source_reader'),expected_database=pg.DB)
+            planned_connections=factory('a01_plan_reader'),running_connections=factory('a01_source_reader'),expected_database=pg.DB,provider=provider)
     elif role=='A02':
         new_plan=A02SourcePlan(key=key,job=job,scope_id=plan.scope_id,scope_generation=plan.scope_generation,
             planned_connections=factory('a02_plan_reader'),typed_connections=factory('a02_source_reader'),
-            derived_connections=factory('a01_derived_reader'),expected_database=pg.DB)
+            derived_connections=factory('a01_derived_reader'),expected_database=pg.DB,provider=provider)
     elif role=='A14':
         new_plan=A14SourcePlan(key=key,job=job,scope_id=plan.scope_id,scope_generation=plan.scope_generation,
-            planned_connections=factory('a14_plan_reader'),running_connections=factory('a14_worker_reader'),expected_database=pg.DB)
+            planned_connections=factory('a14_plan_reader'),running_connections=factory('a14_worker_reader'),expected_database=pg.DB,provider=provider)
     else:
         inputs=GMInputRepository(factory('gm_input_reader'),expected_database=pg.DB)
         if inputs.proof(key,plan.scope_grant_id,'PLANNED')!=plan:raise AssertionError('055 GM planned proof changed')
-    repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True)
+    repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode=provider)
     def fixture_callback(body,credential,timeout):
         if credential!='sk-synthetic-never-sent-a01':raise AssertionError('055 fixture credential only')
         return synthetic_send(body,credential,timeout)
@@ -69,13 +70,14 @@ def start_worker(role,*,scope,plan,store,manifest,content,model,credential_ref,c
        resolve_credential=TenantKeyResolver(repo,cipher,key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True),
        verify_usage=ProductionUsageReviewer(factory('production_usage_reviewer'),key,lambda e:Usage(e.input_tokens,e.output_tokens,12),expected_database=pg.DB),
        allowed_models=frozenset({model}),enabled=True,send_once=fixture_callback)
+    if provider=='deepseek':transport=rp.transport(repo,key,factory,pg.DB,synthetic_send)
     common=dict(queue=queue,scope=scope,repo=repo,attempt_connections=factory('role_attempt_runtime'),promotion_connections=factory(role.lower()+'_promotion_writer'),
       private_store=store,expected_database=pg.DB,credential_ref=credential_ref,configuration_sha256=configuration_sha256,model=model,manifest=manifest,content=content,transport=transport)
     if role=='GM':
         worker=build_gm_worker(**common,preclaim=plan,inputs=inputs,private_resolver=gm_private_resolver,
             approved_job_sha=gm_approved_job_sha,approved_authority_sha=gm_approved_authority_sha)
     else:
-        worker={'A01':build_a01_source_worker,'A02':build_a02_source_worker,'A14':build_a14_source_worker}[role](**common,plan=new_plan)
+        worker={'A01':build_a01_source_worker,'A02':build_a02_source_worker,'A14':build_a14_source_worker}[role](**common,plan=new_plan,provider=provider)
     expect('055_'+role+'_actual_worker_ready',worker._ready(),True)
     return worker
 

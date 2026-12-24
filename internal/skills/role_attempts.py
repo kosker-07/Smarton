@@ -37,11 +37,13 @@ class RoleAttemptRepository:
     is explicit opt-in for disposable PG tests only. No real provider transport
     is included or should be connected to these synthetic-authority rows.
     """
-    def __init__(self,connections,key,role_job_loader,*,expected_database,fixture_mode=False,production_mode=False):
+    def __init__(self,connections,key,role_job_loader,*,expected_database,fixture_mode=False,production_mode=False,provider_mode="openai"):
         if (not callable(connections) or not callable(role_job_loader) or not _key_ok(key)
             or not _id(key.subject) or type(expected_database) is not str or not expected_database
             or type(fixture_mode) is not bool or type(production_mode) is not bool or (fixture_mode and production_mode)):
             raise ValueError("attempt repository configuration")
+        if provider_mode not in ("openai","deepseek") or (provider_mode=="deepseek" and not production_mode):raise ValueError("provider mode")
+        self._provider_mode=provider_mode
         self._connections=connections
         self._key=key
         self._role_job=role_job_loader
@@ -91,12 +93,13 @@ class RoleAttemptRepository:
                 or r["fixture_only"] is not self._fixture_mode
                 or any(r[k] is not True for k in ("active","kill_switch_clear","inputs_reviewed"))
                 or r["role_job_sha256"]!=_digest(job) or r["manifest_sha256"]!=REVIEWED_MANIFEST):return None
+            if (r["model"]=="deepseek-flash")!=(self._provider_mode=="deepseek"):return None
             a=Authority(key=key,role=r["role"],skill=r["skill"],version=r["version"],skill_sha256=r["skill_sha256"],
               envelope_sha256=r["envelope_sha256"],manifest_sha256=r["manifest_sha256"],role_job=job,
               policy_version=r["policy_version"],scope_grant_id=r["scope_grant_id"],scope_generation=r["scope_generation"],
               reservation_id=r["reservation_id"],reservation_generation=r["reservation_generation"],reservation_kind="operating",
               reservation_currency="USD",reserved_microusd=r["reserved_microusd"],model=r["model"],route=r["route"],
-              provider="openai",idempotency_key=r["idempotency_key"],deadline=r["deadline"],lease_until=r["lease_until"],
+              provider=self._provider_mode,idempotency_key=r["idempotency_key"],deadline=r["deadline"],lease_until=r["lease_until"],
               grant_expires_at=r["grant_expires_at"],reservation_expires_at=r["reservation_expires_at"],
               max_input_tokens=r["max_input_tokens"],max_output_tokens=r["max_output_tokens"],phase="AUTHORIZED_PILOT",
               provider_authorized=True,reservation_active=True,kill_switch_clear=True,inputs_reviewed=True,
@@ -156,7 +159,13 @@ class RoleAttemptRepository:
         """One exact production permit after durable presend; no fixture send."""
         from internal.skills.openai_transport import DispatchPermit
         from internal.skills.role_execution import TransportRequest
-        if not self._production_mode or type(request) is not TransportRequest or not _hex(payload_sha256):return None
+        if not self._production_mode or type(request) is not TransportRequest or request.provider!=self._provider_mode or not _hex(payload_sha256):return None
+        if self._provider_mode=="deepseek":
+            from internal.skills.deepseek_strategy_transport import DeepSeekDispatchPermit,RATE
+            rows=self._run("SELECT * FROM snapshot_v1.deepseek_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",(*_key_tuple(self._key),request.request_sha256,payload_sha256,reverify))
+            if len(rows)!=1 or len(rows[0])!=8:return None
+            ref,config,deadline,input_count,cap,pins,tokenizer,pricing=rows[0]
+            return DeepSeekDispatchPermit(request.request_sha256,payload_sha256,"deepseek",request.model,ref,config,RATE,deadline,input_count,cap,tuple(pins),tokenizer,pricing)
         function="reverify_production_dispatch" if reverify else "consume_production_dispatch"
         rows=self._run("SELECT * FROM snapshot_v1."+function+"(%s,%s,%s,%s,%s,%s,%s,%s)",
             (*_key_tuple(self._key),request.request_sha256,payload_sha256,request.model))
@@ -170,3 +179,4 @@ class RoleAttemptRepository:
 
     def reverify_dispatch(self,request,payload_sha256):
         return self._dispatch(request,payload_sha256,reverify=True)
+

@@ -16,7 +16,9 @@ _RECEIPT=re.compile(r'a02-[a-f0-9]{32}',re.ASCII)
 _SIG_READY='snapshot_v1.a02_plan_ready(text,text,text,text,bigint,text,bigint,text)'
 _SIG_READ='snapshot_v1.a02_read_planned(text,text,text,text,bigint,text,bigint,text)'
 _SIG_PROOF='snapshot_v1.a02_sources_current(text,text,text,text,bigint,text,bigint,text)'
-_PINS={_SIG_READY:'f4e471d56e038bcda843ad3354c27086c6d881e1e39f6adf797673226ec25858',_SIG_READ:'4f25fdad70217de295559d61f414eea2b875685b81e196fce5b4fc95aa376750',_SIG_PROOF:'821a3c9e2b5db2a0ec977fb79d7fe83a24b1c45bfd241b974d8038d200865a52'}
+_PINS={_SIG_READY:'f4e471d56e038bcda843ad3354c27086c6d881e1e39f6adf797673226ec25858',_SIG_READ:'4f25fdad70217de295559d61f414eea2b875685b81e196fce5b4fc95aa376750'}
+# The second body is the same proof with the provider of the approved hold (role_deepseek_v1).
+_PROOFS=('821a3c9e2b5db2a0ec977fb79d7fe83a24b1c45bfd241b974d8038d200865a52','a09c1a0070876a770be19d1b75340996bf677b86b34fb5fbe213629bc694b6e6')
 def _unique(pairs):
     result=dict(pairs)
     if len(result)!=len(pairs):raise ValueError('duplicate')
@@ -30,11 +32,11 @@ def _derived(raw,digest):
         raise ValueError('invalid distinct public source')
 
 class A02SourcePlan:
-    def __init__(self,*,key,job,scope_id,scope_generation,planned_connections,typed_connections,derived_connections,expected_database):
+    def __init__(self,*,key,job,scope_id,scope_generation,planned_connections,typed_connections,derived_connections,expected_database,provider='openai'):
         if (not _key_ok(key) or type(job) is not RoleJob or job.tenant!=key.tenant or job.actor_id!=key.worker_actor
             or type(job.inputs) is not tuple or len(job.inputs)!=3 or any(type(x) is not ArtifactInput for x in job.inputs)
             or {r.kind for r in job.inputs}!={AGGREGATE,MARKET,DERIVED}
-            or type(scope_id) is not str or not _SCOPE.fullmatch(scope_id) or type(scope_generation) is not int or scope_generation<1):
+            or type(scope_id) is not str or not _SCOPE.fullmatch(scope_id) or type(scope_generation) is not int or scope_generation<1 or provider not in ('openai','deepseek')):
             raise ValueError('A02 exact three-source plan')
         envelope=verify_envelope(envelope_document('A02',_SKILL,'w10-v1',_SKILL_SHA),_ENVELOPE_SHA,'A02',_SKILL,'w10-v1',_SKILL_SHA)
         validate_job(envelope,job,frozenset(r.id for r in job.inputs),frozenset(r.digest for r in job.inputs),frozenset(h.id for h in job.handoffs))
@@ -42,10 +44,10 @@ class A02SourcePlan:
             if r.kind==DERIVED:
                 if r.id!='a01-public-'+r.digest or r.producer_id==key.worker_actor:raise ValueError('distinct competitor artifact required')
             elif not _RECEIPT.fullmatch(r.id):raise ValueError('typed A02 receipt required')
-        self.key=key;self.job=job;self.scope_id=scope_id;self.scope_generation=scope_generation;self.job_sha=_digest(job)
+        self.provider=provider;self.key=key;self.job=job;self.scope_id=scope_id;self.scope_generation=scope_generation;self.job_sha=_digest(job)
         self._planned=planned_connections;self._database=expected_database
-        self._typed=A02EvidenceReader(typed_connections,expected_database=expected_database)
-        self._derived=A02PublicEvidenceReader(derived_connections,expected_database=expected_database)
+        self._typed=A02EvidenceReader(typed_connections,expected_database=expected_database,provider=provider)
+        self._derived=A02PublicEvidenceReader(derived_connections,expected_database=expected_database,provider=provider)
     def _args(self):return (self.key.tenant,self.key.subject,self.key.job_id,self.key.worker_actor,self.key.lease_generation,self.scope_id,self.scope_generation,self.job_sha)
     def _execute(self,query):
         with closing(self._planned()) as db:
@@ -69,7 +71,7 @@ class A02SourcePlan:
                      has_function_privilege(current_user,p.oid,'EXECUTE'),encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')
                      FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(sig,)).fetchone()
                     privileged=sig in names
-                    if row!=(privileged,True,True,True,privileged,_PINS[sig]):return []
+                    if row is None or row[:5]!=(privileged,True,True,True,privileged) or row[5] not in ((_PINS[sig],) if privileged else _PROOFS):return []
                 return db.execute(query,self._args()).fetchall()
     def ready(self):
         try:return self._execute('SELECT snapshot_v1.a02_plan_ready(%s,%s,%s,%s,%s,%s,%s,%s)')==[(True,)]
@@ -85,7 +87,7 @@ class A02SourcePlan:
                 if ref is None or receipt in out or (kind,digest,producer)!=(ref.kind,ref.digest,ref.producer_id) or type(raw) is not bytes or not 1<=len(raw)<=8192 or sha256(raw).hexdigest()!=digest:return None
                 if kind==DERIVED:_derived(raw,digest)
                 else:reconstruct(raw,kind)
-                out[receipt]=ApprovedEvidence(key.tenant,receipt,digest,raw,True,'openai',self.scope_id)
+                out[receipt]=ApprovedEvidence(key.tenant,receipt,digest,raw,True,self.provider,self.scope_id)
             return out if set(out)==set(refs) else None
         except Exception:return None
     def planned(self,key,receipt_id):

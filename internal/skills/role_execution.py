@@ -125,6 +125,7 @@ class TransportRequest:
     max_output_tokens:int
     max_cost_microusd:int
     deadline:int
+    provider:str="openai"
 
 @dataclass(frozen=True,slots=True,repr=False)
 class TransportReply:
@@ -166,6 +167,12 @@ def _valid_usage(usage):
     return (type(usage) is Usage and all(_integer(x,0,10**12)
             for x in (usage.input_tokens,usage.output_tokens,usage.cost_microusd)))
 
+def _input_limit(a):
+    """Full context only for the exact DeepSeek routes; 100000 otherwise."""
+    full=((a.provider,a.model,a.route)==("deepseek","deepseek-flash","gpt-primary")
+          and (a.role,a.policy_version) in (("GM",GM_STRATEGY_POLICY),*((r,ROLE_ARTIFACT_POLICY) for r in ("A01","A02","A14"))))
+    return 1_048_576 if full else 100000
+
 class RoleExecutionCoordinator:
     """Explicit server-only dependency-injected preparation.
 
@@ -183,15 +190,18 @@ class RoleExecutionCoordinator:
     audit(AuditEvent) returns True only on acknowledged durable audit.
     """
     def __init__(self,manifest,content,*,expected_manifest_sha256,model_routes,
-                 current,evidence,claim,finish,transport,audit,clock=time.time,enable_gm_strategy_v2=False,enable_role_artifact_v2=False):
+                 current,evidence,claim,finish,transport,audit,clock=time.time,enable_gm_strategy_v2=False,enable_role_artifact_v2=False,provider="openai"):
         if (expected_manifest_sha256!=REVIEWED_MANIFEST or type(expected_manifest_sha256) is not str
             or not all(map(callable,(current,evidence,claim,finish,transport,audit,clock)))
             or type(model_routes) is not dict or not model_routes or type(enable_gm_strategy_v2) is not bool or type(enable_role_artifact_v2) is not bool or (enable_gm_strategy_v2 and enable_role_artifact_v2)):
             raise ValueError("execution configuration")
+        if provider not in ("openai","deepseek"):raise ValueError("execution configuration")
+        self._provider=provider
         routes={}
         for route,models in model_routes.items():
             if (type(route) is not str or route not in _ROUTES or type(models) is not frozenset or not models
-                or any(type(m) is not str or not _MODEL.fullmatch(m) for m in models)):
+                or any(type(m) is not str or (not _MODEL.fullmatch(m) if provider=="openai" else m!="deepseek-flash") for m in models)
+                or (provider=="deepseek" and route!="gpt-primary")):
                 raise ValueError("execution configuration")
             routes[route]=models
         self._models=MappingProxyType(routes)
@@ -221,10 +231,10 @@ class RoleExecutionCoordinator:
             or type(a.reservation_kind) is not str or a.reservation_kind!="operating"
             or type(a.reservation_currency) is not str or a.reservation_currency!="USD"
             or not _integer(a.reserved_microusd,1,10**12)
-            or type(a.provider) is not str or a.provider!="openai"
+            or type(a.provider) is not str or a.provider!=self._provider
             or type(a.route) is not str or a.route not in self._models or type(a.model) is not str or a.model not in self._models[a.route]
             or not all(_integer(x,1,_MAX_EPOCH) and now<x for x in (a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at))
-            or not _integer(a.max_input_tokens,1,100000) or not _integer(a.max_output_tokens,1,100000)
+            or not _integer(a.max_input_tokens,1,_input_limit(a)) or not _integer(a.max_output_tokens,1,4096 if a.provider=="deepseek" else 100000)
             or type(a.phase) is not str or a.phase not in ("AUTHORIZED_PILOT","PRODUCTION")
             or a.provider_authorized is not True or a.reservation_active is not True
             or a.kill_switch_clear is not True or a.inputs_reviewed is not True
@@ -237,6 +247,8 @@ class RoleExecutionCoordinator:
         artifact=a.policy_version==ROLE_ARTIFACT_POLICY
         if gm != self._gm_strategy_v2 or artifact != self._role_artifact_v2 or (gm and a.role!="GM") or (artifact and a.role not in ("A01","A02","A14")):
             raise ContractDenied("role_output_authority")
+        # The plain draft contract has one DeepSeek role: A13.
+        if a.provider=="deepseek" and not gm and not artifact and a.role!="A13":raise ContractDenied("role_output_authority")
         return "gm" if gm else "artifact" if artifact else "v1"
     def _prepare(self,key,a):
         variant=self._output_contract(a)
@@ -266,7 +278,7 @@ class RoleExecutionCoordinator:
         request=TransportRequest(a.route,a.model,request_hash,a.idempotency_key,contract.digest,
                  contract.envelope.digest,contract.role,contract.steps,tuple(inputs),schema_json,
                  a.max_input_tokens,a.max_output_tokens,a.reserved_microusd,
-                 min(a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at))
+                 min(a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at),a.provider)
         return policy,request
     def _finalize(self,claim,authority,state,*,output=None,raw_sha=None,usage=None):
         output_hash=_sha(output) if output is not None else None
@@ -359,3 +371,4 @@ class RoleExecutionCoordinator:
         except Exception:
             return self._finalize(claim,authority,State.INVALID_OUTPUT,raw_sha=raw_sha,usage=usage)
         return self._finalize(claim,authority,state,output=output,raw_sha=raw_sha,usage=usage)
+

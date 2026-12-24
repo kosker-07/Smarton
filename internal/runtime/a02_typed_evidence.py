@@ -18,7 +18,7 @@ _SHA=re.compile(r'[a-f0-9]{64}',re.ASCII)
 _SCOPE=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}',re.ASCII)
 _SIG='snapshot_v1.a02_read_source(text,text,text,text,text,bigint,text,bigint,text,text,text)'
 _BIND='snapshot_v1.a02_bind(text,text,text)'
-_PINS={_BIND:'c5131b4782ae0cf2d754f091c4ca6b19a2677a06645a4fc01f8d7015cc9e945f',_SIG:'424cbbab2431673a38c2b2824749c3c676760b8a0f42793260b0e50646a57ff5'}
+_PINS={_BIND:'c5131b4782ae0cf2d754f091c4ca6b19a2677a06645a4fc01f8d7015cc9e945f',_SIG:('424cbbab2431673a38c2b2824749c3c676760b8a0f42793260b0e50646a57ff5','700b069ad3081f354cb65918ccad4841eb63a74fb69aa0c1a2c11ab8ae2dc696')}
 
 
 def _dump(doc):
@@ -86,7 +86,9 @@ def reconstruct(content,kind):
 
 class A02EvidenceReader:
     """Only exact RUNNING A02 grant/receipt; no customer endpoint or model call."""
-    def __init__(self,connect,*,expected_database):
+    def __init__(self,connect,*,expected_database,provider='openai'):
+        if provider not in ('openai','deepseek'):raise ValueError('evidence provider')
+        self._provider=provider
         self._connect=connect;self._database=expected_database
     def read(self,key,*,receipt_id,kind,expected_sha,scope_id,scope_generation,job_sha):
         try:
@@ -111,7 +113,7 @@ class A02EvidenceReader:
                       NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))),
                       encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')
                       FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(_SIG,)).fetchone()
-                    if acl!=(True,)*7+(_PINS[_SIG],):return None
+                    if acl is None or acl[:7]!=(True,)*7 or acl[7] not in _PINS[_SIG]:return None
                     helper=db.execute("""SELECT NOT p.prosecdef,pg_get_userbyid(p.proowner)='snapshot_owner',p.provolatile='v',
                       cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp',
                       NOT has_function_privilege(current_user,p.oid,'EXECUTE'),encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')
@@ -127,6 +129,6 @@ class A02EvidenceReader:
                     if seen_kind!=kind or digest!=expected_sha or type(content) is not bytes or sha256(content).hexdigest()!=digest:return None
                     reconstruct(content,kind)
                     ref=ArtifactInput(receipt_id,key.tenant,kind,digest,'AUTHORIZED_AGGREGATE' if kind==AGGREGATE else 'OWNER_POLICY',None,True)
-                    evidence=ApprovedEvidence(key.tenant,receipt_id,digest,content,True,'openai',scope_id)
+                    evidence=ApprovedEvidence(key.tenant,receipt_id,digest,content,True,self._provider,scope_id)
                     return ref,evidence
         except Exception:return None
