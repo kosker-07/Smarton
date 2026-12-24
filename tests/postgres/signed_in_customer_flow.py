@@ -204,6 +204,13 @@ def run(shared,*,draft):
     expect('every_authorization_exact_and_without_customer_cookies',set(idp.visits),{(True,False)});expect('every_code_exchanged_once',(len(idp.exchanges),set(idp.exchanges)),(len(idp.visits),{True}))
     print(json.dumps({'signed_in_customer_flow':len(checks),'languages':['tr','en'],'program':'customer image with its own mTLS','identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
 
+def until(page,seen):
+    # Asked from here: the page's own rules forbid evaluated text in it, and they stay as they are.
+    end=time.monotonic()+15
+    while not seen():
+        if time.monotonic()>end:raise AssertionError('signed-in flow: the page never showed it')
+        page.wait_for_timeout(50)
+
 def visit(chrome,lang,text,draft,expect):
     context=chrome.new_context(service_workers='block',locale='tr-TR' if lang=='tr' else 'en-GB',reduced_motion='reduce',viewport={'width':1440,'height':900});page=context.new_page();page.set_default_timeout(15000)
     ok=lambda name,actual,wanted=True:expect(lang+'_'+name,actual,wanted)
@@ -239,8 +246,8 @@ def visit(chrome,lang,text,draft,expect):
         page.set_viewport_size({'width':1440,'height':900})
         # The customer's own numbers: what the page shows is what the database holds for this person.
         open_view('reports');ok('ga4_read',read(text['ga4'],'/v1/observations/ga4/latest'),200);body=json.loads(fetch('/v1/observations/ga4/latest')[1])
-        shown=page.locator('[data-ga4-key="sessions"] dd');page.wait_for_function("document.querySelector('[data-ga4-key=day] dd').textContent.startsWith('20')")
-        contents(page,lang,ok,answers,say,open_view,read,shot);open_view('reports');read(text['ga4'],'/v1/observations/ga4/latest');page.wait_for_function("document.querySelector('[data-ga4-key=day] dd').textContent.startsWith('20')");ok('ga4_shown_is_recorded',(shown.inner_text(),page.locator('[data-ga4-key="day"] dd').inner_text()),(f"{body['sessions']:,}".replace(',','.' if lang=='tr' else ','),body['day']));shot('ga4')
+        shown=page.locator('[data-ga4-key="sessions"] dd');until(page,lambda:page.locator('[data-ga4-key=day] dd').inner_text().startswith('20'))
+        contents(page,lang,ok,answers,say,open_view,read,shot);open_view('reports');read(text['ga4'],'/v1/observations/ga4/latest');until(page,lambda:page.locator('[data-ga4-key=day] dd').inner_text().startswith('20'));ok('ga4_shown_is_recorded',(shown.inner_text(),page.locator('[data-ga4-key="day"] dd').inner_text()),(f"{body['sessions']:,}".replace(',','.' if lang=='tr' else ','),body['day']));shot('ga4')
         open_view('strategy');ok('draft_read',read(text['draft'],'/v1/customer/strategy/approved-draft'),200);area=page.locator('[data-gm-customer-draft]');strategy=draft['strategy']
         area.get_by_text(strategy['objective'][lang],exact=True).wait_for();ok('draft_body_exact',json.loads(fetch('/v1/customer/strategy/approved-draft')[1])==draft)
         other='en' if lang=='tr' else 'tr';ok('draft_every_recommendation_in_this_language',[(area.get_by_text(x['title'][lang],exact=True).count()>=1,x['title'][other]!=x['title'][lang] and area.get_by_text(x['title'][other],exact=True).count()>0) for x in strategy['recommendations']],[(True,False)]*len(strategy['recommendations']));shot('draft')
@@ -279,6 +286,6 @@ def contents(page,lang,ok,answers,say,open_view,read,shot):
     ok('budget_not_let_through',read(say('budget.read'),'/v1/budgets/operating/2026-12-01/USD'),404);page.locator('.budget-block .queue-badge').get_by_text(say('budget.report_unavailable'),exact=True).wait_for()
     ok('budget_unknown_is_not_zero',(set(values('[data-budget-key] dd')),say('budget.report_unknown') in main.inner_text()),({none},True))
     open_view('strategy');ok('final_status_read',read(say('gm.final.read'),'/v1/customer/strategy/final-status'),200);page.locator('[data-gm-final-status]').get_by_text(say('gm.final.ACCEPTED_CURRENT'),exact=True).wait_for()
-    ok('evidence_read',read(say('gm.read'),'/v1/observations/gm/readiness'),200);page.wait_for_function("none=>[...document.querySelectorAll('[data-gm-key]')].every(x=>x.textContent!==none)",arg=none)
-    print('STAT evidence shown',lang,values('[data-gm-key]'),flush=True);ok('evidence_states_known',set(values('[data-gm-key]'))<={say('gm.state.'+x) for x in ('READY','MISSING','EXPIRED')})
+    ok('evidence_read',read(say('gm.read'),'/v1/observations/gm/readiness'),200);until(page,lambda:none not in values('[data-gm-key]'))
+    ok('evidence_all_six_ready',values('[data-gm-key]'),[say('gm.state.READY')]*6)
     ok('no_analysis_no_figures',read(say('a13.read'),'/v1/observations/a13/latest'),404);page.locator('.a13-block [role=status]').get_by_text(say('a13.unavailable'),exact=True).wait_for();ok('analysis_all_missing',set(values('[data-a13-key]')),{none})
