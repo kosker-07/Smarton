@@ -1,7 +1,7 @@
 name: SMARTon GA4 read-only live transport and proposed receipt authority
 on:
   push:
-    branches: ['ops/integrated-mvp-1600']
+    branches: ['ops/integrated-mvp-1600','ops/ga4-admin-real-tls']
   pull_request:
     branches: [main, 'recovery/**']
     paths:
