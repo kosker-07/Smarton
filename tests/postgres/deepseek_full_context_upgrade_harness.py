@@ -387,6 +387,7 @@ def main(mode):
     with tempfile.TemporaryDirectory(prefix="smarton-ds-restore-") as directory:
         archive=directory+"/synthetic.dump"
         cli("pg_dump",source_port,"--format=custom","--file="+archive)
+        saved=open(archive,"rb").read()
         if not prior:
             for name,(r,rq,pay) in late.items():
                 expect(name+"_source_sent",r.consume_dispatch(rq,pay) is not None and r.reverify_dispatch(rq,pay) is not None,True)
@@ -479,7 +480,10 @@ def main(mode):
             seen_problems=[]
             def load(grant):
                 keep,pg.DB=pg.DB,name
-                try:cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
+                try:
+                    with tempfile.NamedTemporaryFile() as copy:
+                        copy.write(saved);copy.flush()
+                        cli("pg_restore",target_port,"--exit-on-error","--single-transaction",copy.name)
                 finally:pg.DB=keep
                 with pg.admin_connect(name) as conn:
                     conn.execute(statement);seen_problems.extend(gate_problems(conn))
