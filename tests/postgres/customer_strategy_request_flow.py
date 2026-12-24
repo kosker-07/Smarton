@@ -52,6 +52,8 @@ def counts(shared):
 
 def database(shared,expect):
     factory,admin,tenant,subject=(shared[k] for k in ('factory','admin','tenant','subject'))
+    from customer_strategy_recovery_race import verify as verify_recovery_race
+    verify_recovery_race(ASKER,subject,expect)
     authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
     issue=lambda t,s:_digest(authority.issue(VerifiedIdentity(t,s,True)))
     api=CustomerStrategyRequest(factory(ROLE),expected_database=pg.DB);ask=lambda d,k:api.ask(d,k).status
