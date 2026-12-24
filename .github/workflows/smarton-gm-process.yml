@@ -69,9 +69,9 @@ jobs:
               states={**dict.fromkeys(('deepseek-approval','deepseek-config','deepseek-key','deepseek-source'),'NOT_SENT'),'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
               case='${{ matrix.case }}'
               assert result['case']==case and result['attempt_state']==states[case] and result['request_bodies']==int(case in ('slow','kill','overlap'))
-              assert result['passed']=={'slow':441,'kill':441,'overlap':441,'idle':441}.get(case,439),result['passed']
+              assert result['passed']=={'slow':442,'kill':442,'overlap':442,'idle':442}.get(case,440),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']==(573 if '${{ matrix.case }}'=='recovery' else 449),result['passed']
+          assert result['passed']=={'recovery':581}.get('${{ matrix.case }}',450),result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
