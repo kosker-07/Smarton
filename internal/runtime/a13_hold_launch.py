@@ -1,9 +1,11 @@
-"""One hold step: reserve the approved A13 amount, or give back a hold no worker claimed.
+"""One hold step: reserve the approved A13 amount, or give back holds no worker claimed.
 
-Proposal, disabled by default and not part of any release. One fixed job from one
-root-owned mount, one database login per step, then the process ends. A release names only
-the exact hold; nothing else in it would be checked. It may be started with the hold and
-waits, up to the time in its plan, for the lease to end or the consent to be taken back.
+Proposal, disabled by default and not part of any release. Everything comes from one
+root-owned mount, one database login per step, then the process ends. A reserve names one
+job. A release names the exact holds, at most LARGEST of them in one shared process; it
+never asks the database which holds exist. It asks at the start, at the end of each lease
+and once every POLL seconds in between (a consent may be taken back earlier), over one
+connection per round. After the time in its plan it asks nothing more.
 It has no provider key and no network use other than the database.
 """
 import os,re,sys,time
@@ -12,10 +14,10 @@ from pathlib import Path
 ROOT=Path('/run/secrets')
 PLAN='smarton-a13-hold-plan'
 STEPS={'reserve':'a13_hold_writer','release':'a13_hold_releaser','release_role':'role_hold_releaser'}
-DONE={'reserve':('reserved','replay'),'release':('released','replay'),'release_role':('released','replay')}
 _FIELDS={'step','tenant','subject','actor','database','job','generation','scopeGrant','scopeGeneration','roleJobSHA256'}
-_RELEASE={'step','tenant','subject','database','job','generation','giveUpAt'}
-WAIT=2;LONGEST=86400
+_RELEASE={'step','database','giveUpAt','holds'}
+_HOLD={'tenant','subject','job','generation','leaseUntil'}
+POLL=60;AGAIN=5;LONGEST=86400;LARGEST=50
 _ID=re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,95}',re.ASCII)
 class HoldUnavailable(RuntimeError):
     """Fixed codes only."""
@@ -24,24 +26,51 @@ def _need(ok,code):
 
 def read_plan(raw,step):
     from internal.runtime.role_process_preflight import parse,DB_RE
-    from internal.runtime.worker import WorkerScope
-    from internal.runtime.a13_atomic_hold import HoldKey
     d=parse(raw)
-    _need(type(d) is dict and set(d)=={'reserve':_FIELDS,'release':_RELEASE,'release_role':_RELEASE|{'role'}}[step],'plan shape')
-    _need(step!='release_role' or d['role'] in ('A01','A02','A14','GM'),'plan role')
+    _need(type(d) is dict and set(d)==(_FIELDS if step=='reserve' else _RELEASE),'plan shape')
     # The mounted plan names its step: a reserve plan never releases, nor the other way round.
     _need(d['step']==step,'plan step')
     _need(type(d['database']) is str and DB_RE.fullmatch(d['database']),'plan database')
-    _need(all(type(d[k]) is str and _ID.fullmatch(d[k]) for k in ('job',*(('scopeGrant',) if step=='reserve' else ('tenant','subject')))),'plan job')
-    _need(all(type(d[k]) is int and 1<=d[k]<=2**53-1 for k in ('generation','scopeGeneration' if step=='reserve' else 'giveUpAt')) and d['generation']<=2,'plan generation')
+    name=lambda v:type(v) is str and bool(_ID.fullmatch(v))
+    number=lambda v,most=2**53-1:type(v) is int and 1<=v<=most
     if step!='reserve':
-        _need(d['giveUpAt']<=time.time()+LONGEST,'plan time')
-        return d,HoldKey(d['tenant'],d['subject'],d['job'],d['generation'])
+        from internal.runtime.a13_atomic_hold import HoldKey
+        _need(number(d['giveUpAt']) and type(d['holds']) is list and 1<=len(d['holds'])<=LARGEST,'plan size')
+        want=_HOLD|({'role'} if step=='release_role' else set());holds=[]
+        for h in d['holds']:
+            _need(type(h) is dict and set(h)==want,'plan shape')
+            _need(all(name(h[k]) for k in ('tenant','subject','job')) and number(h['generation'],2) and number(h['leaseUntil']),'plan job')
+            _need(step!='release_role' or h['role'] in ('A01','A02','A14','GM'),'plan role')
+            holds.append((h.get('role'),HoldKey(h['tenant'],h['subject'],h['job'],h['generation']),h['leaseUntil']))
+        _need(len({x[:2] for x in holds})==len(holds),'plan repeats a hold')
+        return d,holds
+    from internal.runtime.worker import WorkerScope
+    from internal.skills.role_execution import ExecutionKey
+    _need(name(d['job']) and name(d['scopeGrant']),'plan job')
+    _need(number(d['generation'],2) and number(d['scopeGeneration']),'plan generation')
     _need(type(d['roleJobSHA256']) is str and re.fullmatch('[a-f0-9]{64}',d['roleJobSHA256']),'plan digest')
     _need(d['subject']!=d['actor'],'plan actor')
-    from internal.skills.role_execution import ExecutionKey
     scope=WorkerScope(d['tenant'],d['subject'],d['actor'])
     return d,ExecutionKey(scope.tenant,scope.subject,d['job'],scope.actor,d['generation'])
+
+def give_back(holds,ask,give_up,wall=time.time,steady=time.monotonic,sleep=time.sleep):
+    """One answer per hold. The limit is checked before every round, the first one too: by the
+    wall clock of the plan and by a steady clock, so setting the wall clock back adds no time."""
+    left=give_up-wall();_need(0<left<=LONGEST,'plan time')
+    end=steady()+left;due=dict.fromkeys(range(len(holds)),steady());said=['waiting']*len(holds)
+    while due:
+        now=steady()
+        if now>=end or wall()>=give_up:break
+        turn=[i for i,at in due.items() if at<=now]
+        if turn:
+            for i,answer in zip(turn,ask([holds[i][:2] for i in turn]),strict=True):
+                # Only a hold that is still usable, or an unconfirmed answer, is asked about again.
+                if answer not in ('stopped','unconfirmed'):said[i]=answer;del due[i];continue
+                said[i]='waiting' if answer=='stopped' else answer
+                lease=holds[i][2]-wall();due[i]=steady()+(min(POLL,lease+1) if lease>0 else AGAIN)
+            continue
+        sleep(max(0,min(min(due.values())-now,end-now,give_up-wall())))
+    return said
 
 def run():
     """Returns the step and what the database decided."""
@@ -59,13 +88,9 @@ def run():
     def connect():return psycopg.connect(**config,autocommit=False)
     if step=='reserve':
         return step,A13AtomicHold(connect,expected_database=d['database']).reserve(A13HoldRequest(key,d['scopeGrant'],d['scopeGeneration'],d['roleJobSHA256']),enabled=True).reason
-    if step=='release':hold=A13UnusedHold(connect,expected_database=d['database']);once=lambda:hold.release(key,enabled=True)
-    else:hold=RoleUnusedHold(connect,expected_database=d['database']);once=lambda:hold.release(d['role'],key,enabled=True)
-    while True:
-        result=once()
-        # Only a hold that is still usable is asked about again; every other answer is final.
-        if result!='stopped' or time.time()>=d['giveUpAt']:return step,result
-        time.sleep(WAIT)
+    hold=(A13UnusedHold if step=='release' else RoleUnusedHold)(connect,expected_database=d['database'])
+    said=give_back(key,lambda some:hold.release_many(some,enabled=True),d['giveUpAt'])
+    return step,' '.join(k+'='+str(said.count(k)) for k in ('released','replay','claimed','missing','waiting','unconfirmed') if k in said)
 
 def main():
     try:step,result=run()
@@ -76,6 +101,6 @@ def main():
         # database answers replay and never reserves or gives back twice.
         print('a13 hold: HOLD (unconfirmed, repeat the same plan)',flush=True);return 78
     print('a13 hold: '+step+' '+result,flush=True)
-    return 0 if result in DONE[step] else 78
+    return 0 if result in ('reserved','replay') or step!='reserve' and not {x.split('=')[0] for x in result.split()}-{'released','replay'} else 78
 
 if __name__=='__main__':sys.exit(main())

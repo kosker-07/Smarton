@@ -26,6 +26,40 @@ def approve(c,tenant,subject,job,request,config):
     if not FRESH:return
     c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true) ON CONFLICT DO NOTHING",(tenant,config,TOKENIZER,PRICE,ds.RATE))
     c.execute("INSERT INTO snapshot_v1.deepseek_approval VALUES(%s,%s,%s,1,1,%s,clock_timestamp()+interval '45 seconds',true)",(tenant,subject,job,[e.sha256 for e in request.evidence]))
+def release_plan(step,database,key,lease,hold=None,wait=8):
+    one={'tenant':key.tenant,'subject':key.subject,'job':key.job_id,'generation':1,'leaseUntil':lease,**(hold or {})}
+    return {'step':step,'database':database,'giveUpAt':int(time.time())+1+wait,'holds':[one]}
+def run_program(admin,database,step,plan,extra=None,count=1,during=None,env={}):
+    """The real program with root-owned mounts and a TLS database; nothing is imported from here."""
+    import subprocess,sys,tempfile
+    import w07_service_harness as pg
+    from pathlib import Path
+    from internal.runtime.a13_hold_launch import STEPS
+    from internal.runtime.role_process_preflight import dsn_name
+    root=Path('/run/secrets');role=STEPS[step]
+    if os.getenv('GITHUB_ACTIONS')!='true' or pg.HOST!='127.0.0.1' or root.exists():raise AssertionError('CI fixture only')
+    sudo=lambda *x:subprocess.run(['sudo','-n',*x],check=True,timeout=20)
+    with admin() as c:
+        pg.ROLES[role]=_h(role+str(time.time()));c.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
+    files={dsn_name(role):f"host=127.0.0.1 port={pg.PORT} dbname={database} user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem",'smarton-db-ca.pem':Path(os.environ['ROLE052_TEST_CA']).read_text(),
+        'smarton-a13-hold-plan':json.dumps(plan),**(extra or {})}
+    try:
+        sudo('install','-d','-o','root','-m','0755',str(root))
+        for name,text in files.items():
+            with tempfile.NamedTemporaryFile('w') as f:f.write(text);f.flush();sudo('install','-o','root','-g',str(os.getgid()),'-m','0440',f.name,str(root/name))
+        children=[subprocess.Popen([sys.executable,'-B','-m','internal.runtime.a13_hold_launch'],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','SMARTON_A13_HOLD_STEP':step,**env},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(count)]
+        said=[]
+        try:
+            if during:during(children[0])
+            for child in children:
+                out,err=child.communicate(timeout=20)
+                if pg.ROLES[role] in out+err or 'password=' in out+err or err:raise AssertionError('process output')
+                said.append((child.returncode,out.strip()))
+        finally:
+            for child in children:
+                if child.poll() is None:child.kill();child.wait()
+        return said[0] if count==1 else sorted(said)
+    finally:sudo('rm','-r',str(root))
 def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
     """An unclaimed hold of this role: kept while it is usable, given back once when its lease is over, never after a claim or a send."""
     if not EARLY:return
@@ -33,7 +67,7 @@ def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
     from internal.runtime.a13_atomic_hold import RoleUnusedHold,HoldKey
     key_only=HoldKey(key.tenant,key.subject,key.job_id,key.lease_generation)
     adapter=RoleUnusedHold(factory('role_hold_releaser'),expected_database=database);low=role.lower();name=low+'_unused_';approval='snapshot_v1.'+low+'_hold_approval'
-    release=lambda as_role=role:adapter.release(as_role,key_only,enabled=True);one='WHERE tenant_id=%s AND request_key=%s';row=(key.tenant,reservation)
+    release=lambda as_role=role:adapter.release_many([(as_role,key_only)],enabled=True)[0];one='WHERE tenant_id=%s AND request_key=%s';row=(key.tenant,reservation)
     job='WHERE tenant_id=%s AND subject=%s AND request_key=%s';where=(key.tenant,key.subject,key.job_id);mine='WHERE tenant_id=%s AND subject=%s AND job_id=%s'
     with admin() as c:
         c.execute('SET session_replication_role=replica')
@@ -56,7 +90,10 @@ def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
         expect(name+'claimed_job_kept',(release(),money()),('claimed',held))
         c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=%s,lease_until=%s '+job,(*was,*where));c.commit()
         with ThreadPoolExecutor(max_workers=2) as pool:expect(name+'released_once',sorted(pool.map(lambda _:release(),range(2))),['released','replay'])
-        expect(name+'money_exact',money(),given);lease_is(lease)
+        expect(name+'money_exact',money(),given);put_back()
+        # The real program gives the same money back, and a second start finds it done.
+        for word in ('released','replay'):expect(name+'program_'+word,(run_program(admin,database,'release_role',release_plan('release_role',database,key,1,{'role':role})),money()),((0,'a13 hold: release_role '+word+'=1'),given))
+        lease_is(lease)
         expect(name+'released_hold_not_reused',(reserve() in ('conflict','stopped'),money()),(True,given));put_back()
 class A13Gates:
     """Consent and bound hold of the A13 job: every gate is closed without them."""
@@ -210,7 +247,7 @@ class A13Gates:
         """A hold that no worker claimed: given back once, and never after a claim."""
         from concurrent.futures import ThreadPoolExecutor
         from internal.runtime.a13_atomic_hold import A13UnusedHold,HoldKey
-        k=self.key;expect=self.expect;adapter=A13UnusedHold(self.factory('a13_hold_releaser'),expected_database=self.database);only=HoldKey(k.tenant,k.subject,k.job_id,k.lease_generation);self.release=lambda:adapter.release(only,enabled=True)
+        k=self.key;expect=self.expect;adapter=A13UnusedHold(self.factory('a13_hold_releaser'),expected_database=self.database);only=HoldKey(k.tenant,k.subject,k.job_id,k.lease_generation);self.release=lambda:adapter.release_many([(None,only)],enabled=True)[0]
         def taken_back(c):c.execute('INSERT INTO snapshot_v1.a13_consent_revocation SELECT tenant_id,subject,job_id,generation FROM snapshot_v1.a13_provider_consent');c.commit()
         with self.admin() as c:
             c.execute('SET session_replication_role=replica');held=self.money(c);amount=c.execute('SELECT amount FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.commit()
@@ -220,7 +257,7 @@ class A13Gates:
                 c.execute("UPDATE snapshot_v1.outbox SET state='HELD' WHERE tenant_id=%s AND request_key=%s",(k.tenant,self.a.reservation_id));c.execute("UPDATE snapshot_v1.budget SET held=%s,settled=%s WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(*held[:2],k.tenant,self.period));c.commit()
                 assert self.money(c)==held;c.commit()
             expect('a13_usable_hold_not_released',(self.release(),self.money(c)),('stopped',held));c.commit()
-            expect('a13_release_disabled',adapter.release(only,enabled=False),'stopped')
+            expect('a13_release_disabled',adapter.release_many([(None,only)],enabled=False)[0],'stopped')
             with self.db('a13_hold_releaser') as r:
                 try:r.execute("SELECT * FROM snapshot_v1.budget_apply(%s,%s,%s,'operating',%s,'USD',%s,'settle',true,NULL,NULL)",(k.tenant,k.subject,self.a.reservation_id,self.period,amount));code=None
                 except Exception as exc:code=exc.sqlstate;r.rollback()
@@ -241,60 +278,59 @@ class A13Gates:
                 late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
             c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=NULL,lease_until=NULL '+job,(*was,*where));c.commit();put_back()
             self.programs(c,held,given,taken_back,put_back)
-    def process(self,step,plan_step=None,extra=None,plan=None,count=1,during=None,**env):
-        """The real program with root-owned mounts and a TLS database; nothing is imported from here."""
-        import subprocess,sys,tempfile
-        import w07_service_harness as pg
-        from pathlib import Path
-        from internal.runtime.a13_hold_launch import STEPS
-        from internal.runtime.role_process_preflight import dsn_name
-        root=Path('/run/secrets');k=self.key;a=self.a;role=STEPS[step]
-        if os.getenv('GITHUB_ACTIONS')!='true' or pg.HOST!='127.0.0.1' or root.exists():raise AssertionError('CI fixture only')
-        sudo=lambda *x:subprocess.run(['sudo','-n',*x],check=True,timeout=20)
-        with self.admin() as c:
-            pg.ROLES[role]=_h(role+k.job_id+str(time.time()));c.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
-        files={dsn_name(role):f"host=127.0.0.1 port={pg.PORT} dbname={self.database} user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem",'smarton-db-ca.pem':Path(os.environ['ROLE052_TEST_CA']).read_text(),
-            'smarton-a13-hold-plan':json.dumps({'step':plan_step or step,'tenant':k.tenant,'subject':k.subject,'database':self.database,'job':k.job_id,'generation':1,**({'giveUpAt':1} if (plan_step or step)!='reserve' else {'actor':k.worker_actor,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha}),**(plan or {})}),**(extra or {})}
-        try:
-            sudo('install','-d','-o','root','-m','0755',str(root))
-            for name,text in files.items():
-                with tempfile.NamedTemporaryFile('w') as f:f.write(text);f.flush();sudo('install','-o','root','-g',str(os.getgid()),'-m','0440',f.name,str(root/name))
-            children=[subprocess.Popen([sys.executable,'-B','-m','internal.runtime.a13_hold_launch'],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','SMARTON_A13_HOLD_STEP':step,**env},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(count)]
-            said=[]
-            try:
-                if during:during(children[0])
-                for child in children:
-                    out,err=child.communicate(timeout=20)
-                    if pg.ROLES[role] in out+err or 'password=' in out+err or err:raise AssertionError('process output')
-                    said.append((child.returncode,out.strip()))
-            finally:
-                for child in children:
-                    if child.poll() is None:child.kill();child.wait()
-            return said[0] if count==1 else sorted(said)
-        finally:sudo('rm','-r',str(root))
+    def process(self,step,plan=None,hold=None,extra=None,count=1,during=None,**env):
+        k=self.key;a=self.a
+        full={'step':'reserve','tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha} if step=='reserve' else release_plan(step,self.database,k,a.lease_until,hold)
+        return run_program(self.admin,self.database,step,{**full,**(plan or {})},extra,count,during,env)
+    def clocks(self):
+        """The waiting itself, with clocks that move only here and no database."""
+        from internal.runtime.a13_hold_launch import give_back,HoldUnavailable
+        def run(give_up,answers=lambda i,at:'stopped',leases=(10**6,),jump=0):
+            at={'wall':1000.0,'steady':50.0,'jump':jump};asked=[]
+            def sleep(s):
+                at['wall']+=s+at['jump'];at['steady']+=s;at['jump']=0
+            def ask(some):
+                asked.append((round(at['steady']-50),len(some)));return [answers(i,at['steady']-50) for i,_ in some]
+            try:return give_back([(i,None,x) for i,x in enumerate(leases)],ask,give_up,lambda:at['wall'],lambda:at['steady'],sleep),asked,round(at['steady']-50)
+            except HoldUnavailable as code:return str(code),asked
+        expect=self.expect;polls=[(0,1),(60,1),(120,1)]
+        expect('a13_clock_over_at_start_asks_nothing',(run(1000),run(999),run(1000+86401)),(('plan time',[]),)*3)
+        expect('a13_clock_nothing_after_the_end',(run(1150),run(1120)),((['waiting'],polls,150),(['waiting'],polls[:2],120)))
+        expect('a13_clock_set_back_adds_no_time',run(1150,jump=-3600),(['waiting'],polls,150))
+        expect('a13_clock_set_forward_stops',run(1150,jump=86400),(['waiting'],polls[:1],60))
+        expect('a13_clock_asks_when_the_lease_ends',run(1150,lambda i,at:'released' if at>10 else 'stopped',(1010,)),(['released'],[(0,1),(11,1)],11))
+        expect('a13_clock_one_round_for_all_holds',run(1150,lambda i,at:'claimed' if i==0 else 'unconfirmed' if i==1 and at<60 else 'stopped',(10**6,)*3),(['claimed','waiting','waiting'],[(0,3),(60,2),(120,2)],150))
     def programs(self,c,held,given,taken_back,put_back):
         expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
         expect('a13_program_disabled_by_default',self.process('reserve',SMARTON_A13_HOLD_STEP=''),said(78,'HOLD (disabled)'))
         expect('a13_program_ambient_key_refused',self.process('reserve',OPENAI_API_KEY='x'),said(78,'HOLD (ambient authority)'))
-        expect('a13_program_other_step_plan_refused',self.process('release','reserve'),said(78,'HOLD (plan shape)'))
+        expect('a13_program_other_step_plan_refused',self.process('release',plan={'step':'reserve','actor':'x'}),said(78,'HOLD (plan shape)'))
         expect('a13_program_extra_mount_refused',self.process('release',extra={'smarton-vault-master-fixture-v1':'x'*32}),said(78,'HOLD (secret inventory)'))
         expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
         expect('a13_program_release_step_name_checked',self.process('release',plan={'step':'reserve'}),said(78,'HOLD (plan step)'))
-        expect('a13_program_release_refuses_unchecked_fields',self.process('release',plan={'actor':self.key.worker_actor}),said(78,'HOLD (plan shape)'))
+        expect('a13_program_release_refuses_unchecked_fields',self.process('release',hold={'actor':self.key.worker_actor}),said(78,'HOLD (plan shape)'))
         for field,value in (('actor','other-worker'),('scopeGrant','other-grant'),('roleJobSHA256','0'*64)):
             expect('a13_program_reserve_other_'+field,(self.process('reserve',plan={field:value}),self.money(c)),(said(78,'reserve stopped'),held));c.commit()
         def revoked_later(child):
             time.sleep(1.5)
             if child.poll() is not None:raise AssertionError('program did not wait')
             taken_back(c)
-        expect('a13_program_waits_for_the_revocation',(self.process('release',plan={'giveUpAt':int(time.time())+15},during=revoked_later),self.money(c)),(said(0,'release released'),given));c.commit();put_back()
-        expect('a13_program_usable_hold_kept',(self.process('release'),self.money(c)),(said(78,'release stopped'),held));c.commit()
-        expect('a13_program_other_tenant_gets_nothing',(self.process('release',plan={'tenant':'other-tenant'}),self.money(c)),(said(78,'release missing'),held));c.commit()
+        expect('a13_program_waits_for_the_revocation',(self.process('release',hold={'leaseUntil':int(time.time())+4},plan={'giveUpAt':int(time.time())+15},during=revoked_later),self.money(c)),(said(0,'release released=1'),given));c.commit();put_back()
+        expect('a13_program_usable_hold_kept',(self.process('release',plan={'giveUpAt':int(time.time())+3}),self.money(c)),(said(78,'release waiting=1'),held));c.commit()
+        expect('a13_program_other_tenant_gets_nothing',(self.process('release',hold={'tenant':'other-tenant'}),self.money(c)),(said(78,'release missing=1'),held));c.commit()
         expect('a13_program_role_step_needs_a_role',self.process('release_role'),said(78,'HOLD (plan shape)'))
-        expect('a13_program_role_step_never_a13',(self.process('release_role',plan={'role':'A01'}),self.money(c)),(said(78,'release_role missing'),held));c.commit()
+        expect('a13_program_role_step_never_a13',(self.process('release_role',hold={'role':'A01'}),self.money(c)),(said(78,'release_role missing=1'),held));c.commit()
         hold='WHERE tenant_id=%s AND request_key=%s';where=(self.key.tenant,self.a.reservation_id)
+        # This hold could be given back at once, but the time of the plan is over.
+        taken_back(c)
+        for name,until in (('over',int(time.time())-1),('too_long',int(time.time())+90000)):expect('a13_program_plan_time_'+name,(self.process('release',plan={'giveUpAt':until}),self.money(c)),(said(78,'HOLD (plan time)'),held));c.commit()
+        whole=release_plan('release',self.database,self.key,1)['holds'][0]
+        expect('a13_program_repeated_hold_refused',(self.process('release',plan={'holds':[whole,whole]}),self.money(c)),(said(78,'HOLD (plan repeats a hold)'),held));c.commit()
+        expect('a13_program_too_many_holds_refused',self.process('release',plan={'holds':[{**whole,'job':'job-'+str(i)} for i in range(51)]}),said(78,'HOLD (plan size)'))
+        expect('a13_program_one_round_for_two_holds',(self.process('release',plan={'holds':[{**whole,'tenant':'other-tenant'},whole]}),self.money(c)),(said(78,'release released=1 missing=1'),given));c.commit();put_back()
+        self.clocks()
         taken_back(c);c.execute("UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' "+hold,where);c.commit()
-        expect('a13_program_unknown_send_kept',(self.process('release'),self.money(c)),(said(78,'release claimed'),held[:2]+('UNKNOWN_EXTERNAL',0,0)));c.commit();put_back()
+        expect('a13_program_unknown_send_kept',(self.process('release'),self.money(c)),(said(78,'release claimed=1'),held[:2]+('UNKNOWN_EXTERNAL',0,0)));c.commit();put_back()
         # Killed while it waits for the job's lock: nothing is committed, and a new start finishes the work.
         taken_back(c);mine="FROM pg_stat_activity WHERE usename='a13_hold_releaser' AND datname=current_database()"
         def until(sql,want):
@@ -314,11 +350,11 @@ class A13Gates:
                     time.sleep(.05)
             child.kill();child.wait();c.commit();until(mine,before);c.commit()
         expect('a13_program_killed_gave_nothing',(self.process('release',during=kill),self.money(c)),((-9,''),held));c.commit()
-        expect('a13_program_two_starts_release_once',(self.process('release',count=2),self.money(c)),([said(0,'release released'),said(0,'release replay')],given));c.commit()
-        expect('a13_program_restart_replay',(self.process('release'),self.money(c)),(said(0,'release replay'),given));c.commit()
+        expect('a13_program_two_starts_release_once',(self.process('release',count=2),self.money(c)),([said(0,'release released=1'),said(0,'release replay=1')],given));c.commit()
+        expect('a13_program_restart_replay',(self.process('release'),self.money(c)),(said(0,'release replay=1'),given));c.commit()
         expect('a13_program_reserve_after_revocation',(self.process('reserve'),self.money(c)),(said(78,'reserve stopped'),given));c.commit();put_back()
         lease=c.execute('SELECT lease_until FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=1');c.commit()
-        expect('a13_program_lease_over_released',(self.process('release'),self.money(c)),(said(0,'release released'),given));c.commit();put_back()
+        expect('a13_program_lease_over_released',(self.process('release'),self.money(c)),(said(0,'release released=1'),given));c.commit();put_back()
         c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=%s',(lease,));c.commit()
     def after_claim(self,name,attempt=False):
         """The real claim is done: a consent taken back now stops the job but returns no money."""

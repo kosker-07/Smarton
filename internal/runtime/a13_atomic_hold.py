@@ -58,40 +58,36 @@ class HoldKey:
     job_id:str
     lease_generation:int
     def _args(self):return (self.tenant,self.subject,self.job_id,self.lease_generation)
-RELEASER='a13_hold_releaser'
-RELEASE_SIGNATURE='snapshot_v1.release_a13_unused(text,text,text,bigint)'
-class A13UnusedHold:
+_ANSWERS=('released','replay','claimed','missing','stopped')
+class _Unused:
     """Gives back a hold that no worker claimed. After a claim, or after a send, it never does."""
     def __init__(self,connections,*,expected_database):
-        if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('A13 release configuration')
+        if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('release configuration')
         self.connections=connections;self.database=expected_database
-    def release(self,key,*,enabled):
-        if type(key)is not HoldKey or enabled is not True:return 'stopped'
+    def release_many(self,holds,*,enabled):
+        """One connection, one transaction for each exact hold; one answer for each. 'unconfirmed' may be repeated."""
+        said=['stopped' if enabled is not True or type(key)is not HoldKey or not self._role(role) else 'unconfirmed' for role,key in holds]
+        if 'unconfirmed' not in said:return said
         try:
             with closing(self.connections()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
-                with db.transaction():
-                    _exact(db,self.database,RELEASER,RELEASE_SIGNATURE)
-                    rows=db.execute('SELECT snapshot_v1.release_a13_unused(%s,%s,%s,%s)',key._args()).fetchall()
-                    if len(rows)!=1 or rows[0][0] not in ('released','replay','claimed','missing','stopped'):raise ValueError()
-                    return rows[0][0]
-        except Exception:raise StorageError('A13 release unconfirmed; repeat the exact key') from None
-
-ROLE_RELEASER='role_hold_releaser'
-ROLE_RELEASE_SIGNATURE='snapshot_v1.release_role_unused(text,text,text,text,bigint)'
-class RoleUnusedHold:
-    """The same for A01, A02, A14 and GM, once the lease of the unclaimed hold is over."""
-    def __init__(self,connections,*,expected_database):
-        if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('role release configuration')
-        self.connections=connections;self.database=expected_database
-    def release(self,role,key,*,enabled):
-        if role not in ('A01','A02','A14','GM') or type(key)is not HoldKey or enabled is not True:return 'stopped'
-        try:
-            with closing(self.connections()) as db:
-                if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
-                with db.transaction():
-                    _exact(db,self.database,ROLE_RELEASER,ROLE_RELEASE_SIGNATURE)
-                    rows=db.execute('SELECT snapshot_v1.release_role_unused(%s,%s,%s,%s,%s)',(role,*key._args())).fetchall()
-                    if len(rows)!=1 or rows[0][0] not in ('released','replay','claimed','missing','stopped'):raise ValueError()
-                    return rows[0][0]
-        except Exception:raise StorageError('role release unconfirmed; repeat the exact key') from None
+                for i,(role,key) in enumerate(holds):
+                    if said[i]!='unconfirmed':continue
+                    try:
+                        with db.transaction():
+                            _exact(db,self.database,self.LOGIN,self.SIGNATURE)
+                            args=(*((role,) if self.ROLES else ()),*key._args())
+                            rows=db.execute('SELECT '+self.SIGNATURE.split('(')[0]+'('+','.join(['%s']*len(args))+')',args).fetchall()
+                            if len(rows)!=1 or rows[0][0] not in _ANSWERS:raise ValueError()
+                        said[i]=rows[0][0] # only after the commit
+                    except Exception:
+                        if db.closed:break
+        except Exception:pass
+        return said
+class A13UnusedHold(_Unused):
+    LOGIN='a13_hold_releaser';SIGNATURE='snapshot_v1.release_a13_unused(text,text,text,bigint)';ROLES=()
+    def _role(self,role):return role is None
+class RoleUnusedHold(_Unused):
+    """A01, A02, A14 and GM: only once the lease of the unclaimed hold is over."""
+    LOGIN='role_hold_releaser';SIGNATURE='snapshot_v1.release_role_unused(text,text,text,text,bigint)';ROLES=('A01','A02','A14','GM')
+    def _role(self,role):return role in self.ROLES
