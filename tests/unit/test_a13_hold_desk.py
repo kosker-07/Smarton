@@ -1,5 +1,5 @@
 """The hold desk without a database: durability, restart, limits. Clocks move only here."""
-import errno,json,os,subprocess,sys,tempfile,unittest
+import errno,fcntl,json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from internal.runtime import a13_hold_desk as m
@@ -30,9 +30,9 @@ class DeskTest(unittest.TestCase):
         self.path.chmod(0o755);self.refused('desk directory',lambda:Desk(self.path,'a13'));self.path.chmod(0o700)
         link=self.path.parent/'link';link.symlink_to(self.path);self.refused('desk directory',lambda:Desk(link,'a13'));self.refused('desk directory',lambda:Desk(self.path/'none','a13'))
     def test_full_disk_leaves_nothing_and_is_reported(self):
-        for name in ('write','fsync','rename'):
+        for name in ('write','fsync','link'):
             with patch.object(m.os,name,side_effect=OSError(errno.ENOSPC,'full')):self.refused('desk write',lambda:self.desk.enter(hold()))
-            self.assertEqual(os.listdir(self.path),[])
+            self.assertEqual(os.listdir(self.path),['writers'])
         with patch.object(m.os,'write',return_value=3):self.refused('desk write',lambda:self.desk.enter(hold()))
     def test_most_entries(self):
         with patch.object(m,'MOST',2):
@@ -43,18 +43,51 @@ class DeskTest(unittest.TestCase):
         before=sorted(os.listdir(self.path));self.run_until(1001);self.assertEqual(self.rounds,[(1000.0,['job-1'])]);self.assertEqual(self.metrics()['unreadable'],4)
         self.assertEqual(sorted(set(os.listdir(self.path))-{'metrics.json'}),before)
     def test_leaves_only_after_a_final_answer(self):
-        for word in ('released','replay','claimed'):
+        for word in ('released','replay','settled','closed'):
             self.desk.enter(hold());total=self.run_until(self.t+1,lambda *_:word);self.assertEqual(self.desk.entries(),({},0));self.assertEqual(total[word],1)
-        for word in ('stopped','unconfirmed','busy','late'):
+        for word in ('stopped','unconfirmed','busy','late','missing','claimed'):
             self.desk.enter(hold());self.run_until(self.t+1,lambda *_:word);self.assertEqual(len(self.desk.entries()[0]),1)
     def test_entry_before_its_hold_is_kept_until_the_lease_is_over(self):
         # Asked before the hold exists, then the hold is made: it is still given back.
         self.desk.enter(hold(lease=1100));self.run_until(1400,lambda job,at:'missing' if at<1050 else 'stopped' if at<1101 else 'released');self.assertEqual(self.metrics()['released'],1)
-        # Never made: it ends as missing, but only after the lease and the longest statement are over.
-        self.rounds=[];self.desk.enter(hold('never',lease=1500));self.run_until(1900,lambda *_:'missing');self.assertEqual(self.metrics()['missing'],1);self.assertGreaterEqual(self.rounds[-1][0],1560)
+        # Never made: no date ends it, only the database's own closing.
+        self.desk.enter(hold('never',lease=1500));self.run_until(9000,lambda *_:'missing');self.assertEqual((self.metrics()['missing'],self.metrics()['waiting']),(1,1))
+        self.run_until(9100,lambda *_:'closed');self.assertEqual((self.metrics()['closed'],self.metrics()['missing'],self.metrics()['waiting']),(1,0,0))
+    def test_wall_clock_has_no_say(self):
+        for jump in (-10**6,10**6):
+            self.desk.enter(hold('j'+str(jump),lease=2000));asked=[]
+            def ask(some,left):asked.append(self.t);return ['missing']*len(some)
+            def sleep(s):self.t+=max(s,.001)
+            start=self.t;work(self.desk,ask,lambda:self.t>=start+400,poll=60,again=5,largest=50,wall=lambda:self.t+(jump if self.t>start+100 else 0),steady=lambda:self.t,sleep=sleep)
+            self.assertEqual(len(self.desk.entries()[0]),1);self.assertLessEqual(max(b-a for a,b in zip(asked,asked[1:])),65);self.run_until(self.t+1,lambda *_:'closed')
+    def test_claimed_is_kept_counted_and_asked_hourly(self):
+        self.desk.enter(hold(lease=1100));self.run_until(1000+7300,lambda *_:'claimed');self.assertEqual(len(self.rounds),3)
+        self.assertEqual((self.metrics()['claimed'],self.metrics()['oldestClaimedSecondsAfterLease']>7000),(1,True));self.run_until(self.t+1,lambda *_:'settled');self.assertEqual((self.metrics()['settled'],self.metrics()['claimed']),(1,0))
+    def writers(self,holds,most=10000):
+        """Real processes that all start their entry at the same moment."""
+        code="import sys,json,time\nfrom pathlib import Path\nfrom internal.runtime import a13_hold_desk as m\nm.MOST=int(sys.argv[3]);d=m.Desk(sys.argv[1],'a13');print('ready',flush=True)\nsys.stdin.readline()\ntry:d.enter(json.loads(sys.argv[2]));print('in')\nexcept m.DeskUnavailable as e:print(e)"
+        all=[subprocess.Popen([sys.executable,'-B','-c',code,str(self.path),json.dumps(h),str(most)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) for h in holds]
+        for p in all:self.assertEqual(p.stdout.readline(),'ready\n')
+        for p in all:p.stdin.write('go\n');p.stdin.flush()
+        return [p.communicate(timeout=60)[0].strip() for p in all]
+    def test_many_writers_one_hold_one_lease(self):
+        said=self.writers([hold(lease=2000+i) for i in range(12)]);self.assertEqual((said.count('in'),said.count('desk entry differs')),(1,11))
+        self.assertEqual([x[2] for x in self.desk.entries()[0].values()],[2000+said.index('in')])
+    def test_many_writers_never_pass_the_limit(self):
+        said=self.writers([hold('j'+str(i)) for i in range(12)],most=5);self.assertEqual((said.count('in'),said.count('desk full')),(5,7));self.assertEqual(len(self.desk.entries()[0]),5)
+        self.assertEqual([x for x in os.listdir(self.path) if x.startswith('.')],[])
+    def test_blocked_writer_loses_nothing(self):
+        self.desk.enter(hold());(name,entry),=self.desk.entries()[0].items();fd=os.open(self.path/'writers',os.O_RDWR);fcntl.flock(fd,fcntl.LOCK_EX)
+        with patch.object(m,'TURN',.05):
+            self.refused('desk busy',lambda:self.desk.enter(hold('b')));self.run_until(self.t+1,lambda *_:'released');self.assertEqual(len(self.desk.entries()[0]),1)
+        os.close(fd);self.assertFalse(self.desk.done(name,(*entry[:2],9)));self.run_until(self.t+1,lambda *_:'replay');self.assertEqual(self.desk.entries(),({},0));self.assertEqual((self.metrics()['released'],self.metrics()['replay']),(0,1))
+    def test_never_replaces_a_file_and_removes_leftovers(self):
+        (self.path/'.part-dead').write_text('{');self.desk.enter(hold());self.assertNotIn('.part-dead',os.listdir(self.path));name=next(iter(self.desk.entries()[0]))
+        with self.assertRaises(FileExistsError):self.desk._write(name,b'x')
+        self.assertEqual(len(self.desk.entries()[0]),1)
     def test_crash_and_new_start_go_on(self):
         self.desk.enter(hold('a'));self.desk.enter(hold('b'));real=self.desk.done
-        def crash(name):raise KeyboardInterrupt
+        def crash(name,entry):raise KeyboardInterrupt
         self.desk.done=crash # the money is back, the process dies before it notes that
         with self.assertRaises(KeyboardInterrupt):self.run_until(1100,lambda *_:'released')
         self.desk.done=real;self.assertEqual(len(self.desk.entries()[0]),2);again=Desk(self.path,'a13')

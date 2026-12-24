@@ -1109,13 +1109,25 @@ CREATE OR REPLACE FUNCTION snapshot_v1.resolve_gm_inputs(t text,sub text,jk text
  -- This is input materialization only. Caller re-resolves before dispatch
  -- and must bind these exact bytes in the reviewed authority and request.
  END; $fn$;
-CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g bigint,scope_id text,scope_gen bigint,job_sha text)
+-- An approved amount that was never held and whose lease is over. Written under the lock of the job;
+-- a reservation that arrives later is refused by this row, whatever any clock says then.
+CREATE TABLE snapshot_v1.a13_hold_closed(
+ tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,generation bigint NOT NULL,
+ closed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,subject,job_id,generation),
+ FOREIGN KEY(tenant_id,subject,job_id,generation) REFERENCES snapshot_v1.a13_hold_approval(tenant_id,subject,job_id,generation));
+ALTER TABLE snapshot_v1.a13_hold_closed ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.a13_hold_closed FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.a13_hold_closed FROM PUBLIC;
+CREATE POLICY a13_closed_read ON snapshot_v1.a13_hold_closed FOR SELECT TO snapshot_owner USING(tenant_id=nullif(current_setting('smarton.tenant',true),''));
+CREATE POLICY a13_closed_insert ON snapshot_v1.a13_hold_closed FOR INSERT TO snapshot_owner WITH CHECK(session_user='a13_hold_releaser' AND tenant_id=nullif(current_setting('smarton.tenant',true),''));
+CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g bigint,scope_id text,scope_gen bigint,job_sha text,approved_lease bigint)
  RETURNS TABLE(decision text,reservation_state text) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  DECLARE a snapshot_v1.a13_hold_approval%ROWTYPE; q snapshot_v1.queue_job%ROWTYPE; x snapshot_v1.queue_grant%ROWTYPE;
  p snapshot_v1.owner_monthly_spend_policy%ROWTYPE; v_active boolean; v_ref text; v_cap bigint; b snapshot_v1.budget%ROWTYPE;
  total numeric; allocated bigint; source_expiry bigint; seen boolean; result record;
  BEGIN
- IF session_user<>'a13_hold_writer' OR t IS NULL OR s IS NULL OR j IS NULL OR w IS NULL OR g IS NULL OR scope_id IS NULL OR scope_gen IS NULL OR job_sha IS NULL OR NOT snapshot_v1.recovery_is_open()
+ IF session_user<>'a13_hold_writer' OR t IS NULL OR s IS NULL OR j IS NULL OR w IS NULL OR g IS NULL OR scope_id IS NULL OR scope_gen IS NULL OR job_sha IS NULL OR approved_lease IS NULL OR NOT snapshot_v1.recovery_is_open()
  THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  -- Claim, send, promotion and revocation of this job take the same first lock, then the
  -- GA4 scope, sources, queue grant, job and budget in this order: a revocation is before
@@ -1126,7 +1138,8 @@ CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g 
  source_expiry:=snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha);
  IF source_expiry IS NULL THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  SELECT * INTO a FROM snapshot_v1.a13_hold_approval h WHERE h.tenant_id=t AND h.subject=s AND h.job_id=j AND h.generation=g;
- IF NOT FOUND OR (a.worker_actor,a.scope_id,a.scope_generation,a.job_sha) IS DISTINCT FROM (w,scope_id,scope_gen,job_sha)
+ IF NOT FOUND OR (a.worker_actor,a.scope_id,a.scope_generation,a.job_sha,a.lease_until) IS DISTINCT FROM (w,scope_id,scope_gen,job_sha,approved_lease)
+ OR EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_closed h WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g))
  OR a.period_start<>date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  SELECT * INTO x FROM snapshot_v1.queue_grant h WHERE h.tenant_id=t AND h.subject=s FOR SHARE;
  IF NOT FOUND OR NOT x.active OR x.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
@@ -1168,9 +1181,9 @@ CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g 
  IF least(a.grant_expiry,a.reservation_expiry,floor(extract(epoch FROM x.expires_at))::bigint,source_expiry)<a.lease_until OR a.lease_until<=extract(epoch FROM clock_timestamp()) OR q.deadline<=clock_timestamp() THEN RAISE EXCEPTION 'atomic hold authority expired'; END IF;
  RETURN QUERY SELECT result.decision,result.reservation_state;
  END;$fn$;
-REVOKE ALL ON FUNCTION snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_hold_writer;
-GRANT EXECUTE ON FUNCTION snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text) TO a13_hold_writer;
+GRANT EXECUTE ON FUNCTION snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text,bigint) TO a13_hold_writer;
 
 -- The existing generic operating hold remains available for other roles, but
 -- cannot be adopted by a NEW production A13 grant without this bound receipt.
@@ -1227,17 +1240,25 @@ CREATE FUNCTION snapshot_v1.release_a13_unused(t text,s text,j text,g bigint) RE
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s||':'||j,721204));
  SELECT h.* INTO a FROM snapshot_v1.a13_hold_approval h JOIN snapshot_v1.a13_hold_binding b USING(tenant_id,subject,job_id,generation,reservation_id)
  WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);
- IF NOT FOUND THEN RETURN 'missing'; END IF;
+ IF NOT FOUND THEN
+  -- Without an approval nothing is known, and before the end of the approved lease a hold may still come.
+  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_closed x WHERE (x.tenant_id,x.subject,x.job_id,x.generation)=(t,s,j,g)) THEN
+   INSERT INTO snapshot_v1.a13_hold_closed(tenant_id,subject,job_id,generation) SELECT h.tenant_id,h.subject,h.job_id,h.generation FROM snapshot_v1.a13_hold_approval h
+    WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g) AND h.lease_until<=extract(epoch FROM clock_timestamp());
+   IF NOT FOUND THEN RETURN 'missing'; END IF;
+  END IF;
+  RETURN 'closed';
+ END IF;
  IF EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_release r WHERE (r.tenant_id,r.reservation_id)=(t,a.reservation_id)) THEN RETURN 'replay'; END IF;
  SELECT * INTO q FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=s AND x.request_key=j FOR SHARE;
  -- Once claimed, a send cannot be excluded here: that money waits for its own evidence.
- IF NOT FOUND OR q.generation>=g OR q.state='RUNNING' OR EXISTS(SELECT 1 FROM snapshot_v1.role_attempt x WHERE x.tenant_id=t AND (x.reservation_id=a.reservation_id OR (x.subject,x.job_id,x.lease_generation)=(s,j,g))) THEN RETURN 'claimed'; END IF;
+ IF NOT FOUND OR q.generation>=g OR q.state='RUNNING' OR EXISTS(SELECT 1 FROM snapshot_v1.role_attempt x WHERE x.tenant_id=t AND (x.reservation_id=a.reservation_id OR (x.subject,x.job_id,x.lease_generation)=(s,j,g))) THEN RETURN CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id AND o.state='SETTLED') THEN 'settled' ELSE 'claimed' END; END IF;
  why:=CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.a13_consent_revocation r WHERE (r.tenant_id,r.subject,r.job_id,r.generation)=(t,s,j,g)) THEN 'CONSENT_REVOKED'
   WHEN a.lease_until<=extract(epoch FROM clock_timestamp()) THEN 'LEASE_OVER' END;
  IF why IS NULL THEN RETURN 'stopped'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||a.reservation_id,289547));
  SELECT o.state INTO held_state FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id;
- IF held_state IS DISTINCT FROM 'HELD' OR EXISTS(SELECT 1 FROM snapshot_v1.budget_receipt r WHERE r.tenant_id=t AND r.request_key=a.reservation_id) THEN RETURN 'claimed'; END IF;
+ IF held_state IS DISTINCT FROM 'HELD' OR EXISTS(SELECT 1 FROM snapshot_v1.budget_receipt r WHERE r.tenant_id=t AND r.request_key=a.reservation_id) THEN RETURN CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id AND o.state='SETTLED') THEN 'settled' ELSE 'claimed' END; END IF;
  INSERT INTO snapshot_v1.a13_hold_release(tenant_id,subject,job_id,generation,reservation_id,reason) VALUES(t,s,j,g,a.reservation_id,why);
  SELECT * INTO result FROM snapshot_v1.budget_apply(t,s,a.reservation_id,'operating',a.period_start,'USD',a.amount,'receipt',true,sha256(convert_to(jsonb_build_array('a13-unused-v1',t,s,j,g,a.reservation_id)::text,'UTF8')),0);
  IF result.decision IS DISTINCT FROM 'receipt_recorded' THEN RAISE EXCEPTION 'unused hold receipt refused'; END IF;
@@ -1279,12 +1300,12 @@ CREATE FUNCTION snapshot_v1.release_role_unused(role_value text,t text,s text,j 
  IF EXISTS(SELECT 1 FROM snapshot_v1.role_hold_release r WHERE (r.tenant_id,r.reservation_id)=(t,a.reservation_id)) THEN RETURN 'replay'; END IF;
  SELECT * INTO q FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=s AND x.request_key=j FOR SHARE;
  -- Once claimed, a send cannot be excluded here: that money waits for its own evidence.
- IF NOT FOUND OR q.generation>=g OR q.state='RUNNING' OR EXISTS(SELECT 1 FROM snapshot_v1.role_attempt x WHERE x.tenant_id=t AND (x.reservation_id=a.reservation_id OR (x.subject,x.job_id,x.lease_generation)=(s,j,g))) THEN RETURN 'claimed'; END IF;
+ IF NOT FOUND OR q.generation>=g OR q.state='RUNNING' OR EXISTS(SELECT 1 FROM snapshot_v1.role_attempt x WHERE x.tenant_id=t AND (x.reservation_id=a.reservation_id OR (x.subject,x.job_id,x.lease_generation)=(s,j,g))) THEN RETURN CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id AND o.state='SETTLED') THEN 'settled' ELSE 'claimed' END; END IF;
  why:=CASE WHEN a.lease_until<=extract(epoch FROM clock_timestamp()) THEN 'LEASE_OVER' END;
  IF why IS NULL THEN RETURN 'stopped'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||a.reservation_id,289547));
  SELECT o.state INTO held_state FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id;
- IF held_state IS DISTINCT FROM 'HELD' OR EXISTS(SELECT 1 FROM snapshot_v1.budget_receipt r WHERE r.tenant_id=t AND r.request_key=a.reservation_id) THEN RETURN 'claimed'; END IF;
+ IF held_state IS DISTINCT FROM 'HELD' OR EXISTS(SELECT 1 FROM snapshot_v1.budget_receipt r WHERE r.tenant_id=t AND r.request_key=a.reservation_id) THEN RETURN CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id AND o.state='SETTLED') THEN 'settled' ELSE 'claimed' END; END IF;
  INSERT INTO snapshot_v1.role_hold_release(tenant_id,subject,job_id,generation,reservation_id,role_name,reason) VALUES(t,s,j,g,a.reservation_id,role_value,why);
  SELECT * INTO result FROM snapshot_v1.budget_apply(t,s,a.reservation_id,'operating',a.period_start,'USD',a.amount,'receipt',true,sha256(convert_to(jsonb_build_array('role-unused-v1',role_value,t,s,j,g,a.reservation_id)::text,'UTF8')),0);
  IF result.decision IS DISTINCT FROM 'receipt_recorded' THEN RAISE EXCEPTION 'unused hold receipt refused'; END IF;

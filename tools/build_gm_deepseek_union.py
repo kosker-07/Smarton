@@ -346,9 +346,32 @@ $check$;
 """+''.join(replaced(approved(s,*[held(r)]*2)) for (n,s),r in zip(old,('A02','A14')))+''.join(replaced(consented(s,'false')) for _,s in a13)+'RESET ROLE;\nCOMMIT;\n'
 
 A13=DB/'a13_consent_hold_v1.proposal.sql'
+CLOSED="""-- An approved amount that was never held and whose lease is over. Written under the lock of the job;
+-- a reservation that arrives later is refused by this row, whatever any clock says then.
+CREATE TABLE snapshot_v1.a13_hold_closed(
+ tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,generation bigint NOT NULL,
+ closed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,subject,job_id,generation),
+ FOREIGN KEY(tenant_id,subject,job_id,generation) REFERENCES snapshot_v1.a13_hold_approval(tenant_id,subject,job_id,generation));
+ALTER TABLE snapshot_v1.a13_hold_closed ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.a13_hold_closed FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.a13_hold_closed FROM PUBLIC;
+CREATE POLICY a13_closed_read ON snapshot_v1.a13_hold_closed FOR SELECT TO snapshot_owner USING(TENANT);
+CREATE POLICY a13_closed_insert ON snapshot_v1.a13_hold_closed FOR INSERT TO snapshot_owner WITH CHECK(session_user='a13_hold_releaser' AND TENANT);
+""".replace("TENANT","tenant_id=nullif(current_setting('smarton.tenant',true),'')")
+NONE=""" IF NOT FOUND THEN
+  -- Without an approval nothing is known, and before the end of the approved lease a hold may still come.
+  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_closed x WHERE (x.tenant_id,x.subject,x.job_id,x.generation)=(t,s,j,g)) THEN
+   INSERT INTO snapshot_v1.a13_hold_closed(tenant_id,subject,job_id,generation) SELECT h.tenant_id,h.subject,h.job_id,h.generation FROM snapshot_v1.a13_hold_approval h
+    WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g) AND h.lease_until<=extract(epoch FROM clock_timestamp());
+   IF NOT FOUND THEN RETURN 'missing'; END IF;
+  END IF;
+  RETURN 'closed';
+ END IF;
+"""
 # Money of a hold that no worker ever used. A receipt of zero and the normal settlement give it
 # back, so the rows and states of the budget stay the ones it already knows.
-RELEASE="""-- A hold whose consent was taken back, or whose lease is over, before any worker claimed the job.
+RELEASE=("""-- A hold whose consent was taken back, or whose lease is over, before any worker claimed the job.
 CREATE TABLE snapshot_v1.a13_hold_release(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,generation bigint NOT NULL,reservation_id text NOT NULL,
  reason text NOT NULL CHECK(reason IN ('CONSENT_REVOKED','LEASE_OVER')),released_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -375,17 +398,16 @@ CREATE FUNCTION snapshot_v1.release_a13_unused(t text,s text,j text,g bigint) RE
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s||':'||j,721204));
  SELECT h.* INTO a FROM snapshot_v1.a13_hold_approval h JOIN snapshot_v1.a13_hold_binding b USING(tenant_id,subject,job_id,generation,reservation_id)
  WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);
- IF NOT FOUND THEN RETURN 'missing'; END IF;
- IF EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_release r WHERE (r.tenant_id,r.reservation_id)=(t,a.reservation_id)) THEN RETURN 'replay'; END IF;
+"""+NONE+""" IF EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_release r WHERE (r.tenant_id,r.reservation_id)=(t,a.reservation_id)) THEN RETURN 'replay'; END IF;
  SELECT * INTO q FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=s AND x.request_key=j FOR SHARE;
  -- Once claimed, a send cannot be excluded here: that money waits for its own evidence.
- IF NOT FOUND OR q.generation>=g OR q.state='RUNNING' OR EXISTS(SELECT 1 FROM snapshot_v1.role_attempt x WHERE x.tenant_id=t AND (x.reservation_id=a.reservation_id OR (x.subject,x.job_id,x.lease_generation)=(s,j,g))) THEN RETURN 'claimed'; END IF;
+ IF NOT FOUND OR q.generation>=g OR q.state='RUNNING' OR EXISTS(SELECT 1 FROM snapshot_v1.role_attempt x WHERE x.tenant_id=t AND (x.reservation_id=a.reservation_id OR (x.subject,x.job_id,x.lease_generation)=(s,j,g))) THEN RETURN CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id AND o.state='SETTLED') THEN 'settled' ELSE 'claimed' END; END IF;
  why:=CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.a13_consent_revocation r WHERE (r.tenant_id,r.subject,r.job_id,r.generation)=(t,s,j,g)) THEN 'CONSENT_REVOKED'
   WHEN a.lease_until<=extract(epoch FROM clock_timestamp()) THEN 'LEASE_OVER' END;
  IF why IS NULL THEN RETURN 'stopped'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||a.reservation_id,289547));
  SELECT o.state INTO held_state FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id;
- IF held_state IS DISTINCT FROM 'HELD' OR EXISTS(SELECT 1 FROM snapshot_v1.budget_receipt r WHERE r.tenant_id=t AND r.request_key=a.reservation_id) THEN RETURN 'claimed'; END IF;
+ IF held_state IS DISTINCT FROM 'HELD' OR EXISTS(SELECT 1 FROM snapshot_v1.budget_receipt r WHERE r.tenant_id=t AND r.request_key=a.reservation_id) THEN RETURN CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.outbox o WHERE o.tenant_id=t AND o.request_key=a.reservation_id AND o.state='SETTLED') THEN 'settled' ELSE 'claimed' END; END IF;
  INSERT INTO snapshot_v1.a13_hold_release(tenant_id,subject,job_id,generation,reservation_id,reason) VALUES(t,s,j,g,a.reservation_id,why);
  SELECT * INTO result FROM snapshot_v1.budget_apply(t,s,a.reservation_id,'operating',a.period_start,'USD',a.amount,'receipt',true,sha256(convert_to(jsonb_build_array('a13-unused-v1',t,s,j,g,a.reservation_id)::text,'UTF8')),0);
  IF result.decision IS DISTINCT FROM 'receipt_recorded' THEN RAISE EXCEPTION 'unused hold receipt refused'; END IF;
@@ -396,13 +418,13 @@ CREATE FUNCTION snapshot_v1.release_a13_unused(t text,s text,j text,g bigint) RE
 REVOKE ALL ON FUNCTION snapshot_v1.release_a13_unused(text,text,text,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_hold_releaser;
 GRANT EXECUTE ON FUNCTION snapshot_v1.release_a13_unused(text,text,text,bigint) TO a13_hold_releaser;
-""".replace("TENANT","tenant_id=nullif(current_setting('smarton.tenant',true),'')")
+""").replace("TENANT","tenant_id=nullif(current_setting('smarton.tenant',true),'')")
 def build_role_release():
     """The same rule for A01, A02, A14 and GM. They have no revocable result consent, so only an ended lease counts:
     no claim accepts an ended lease, and no send starts without a claimed attempt on held money."""
     names=('a01','a02','a14','gm');member="tenant_id=nullif(current_setting('smarton.tenant',true),'')"
     held=' UNION ALL '.join("SELECT '"+n.upper()+"' AS role_name,h.tenant_id,h.subject,h.job_id,h.generation,h.reservation_id,h.period_start,h.amount,h.lease_until FROM snapshot_v1."+n+"_hold_approval h JOIN snapshot_v1."+n+"_hold_binding b USING(tenant_id,subject,job_id,generation,reservation_id)" for n in names)
-    s=change(RELEASE,('-- A hold whose consent was taken back, or whose lease is over, before any worker claimed the job.','-- The same for a hold of A01, A02, A14 or GM whose lease is over before any worker claimed the job.'),
+    s=change(RELEASE,(NONE," IF NOT FOUND THEN RETURN 'missing'; END IF;\n"),('-- A hold whose consent was taken back, or whose lease is over, before any worker claimed the job.','-- The same for a hold of A01, A02, A14 or GM whose lease is over before any worker claimed the job.'),
         (" reason text NOT NULL CHECK(reason IN ('CONSENT_REVOKED','LEASE_OVER')),"," role_name text NOT NULL CHECK(role_name IN ('A01','A02','A14','GM')),reason text NOT NULL CHECK(reason='LEASE_OVER'),"),
         ('FOREIGN KEY(tenant_id,subject,job_id,generation) REFERENCES snapshot_v1.a13_hold_binding(tenant_id,subject,job_id,generation)','FOREIGN KEY(tenant_id,reservation_id) REFERENCES snapshot_v1.reservation(tenant_id,request_key)'),
         ('release_a13_unused(t text,','release_a13_unused(role_value text,t text,'),('DECLARE a snapshot_v1.a13_hold_approval%ROWTYPE;','DECLARE a record;'),(' OR t IS NULL OR s IS NULL',' OR role_value IS NULL OR t IS NULL OR s IS NULL'),
@@ -451,9 +473,11 @@ def build_a13():
     again="source_expiry:=coalesce(snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha),0);"
     reserve=change(reserve,(job+queue,queue+job),
         (" source_expiry:=snapshot_v1.a13_sources_current"," -- Claim, send, promotion and revocation of this job take the same first lock, then the\n -- GA4 scope, sources, queue grant, job and budget in this order: a revocation is before\n -- or after the hold, and a hold is never left behind by one that was already committed.\n PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s||':'||j,721204));\n PERFORM set_config('smarton.tenant',t,true);\n PERFORM snapshot_v1.ga4_scope_lock(t,s,c.ga4_account) FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation)=(t,s,j,g);\n source_expiry:=snapshot_v1.a13_sources_current"),
+        ("scope_gen bigint,job_sha text)","scope_gen bigint,job_sha text,approved_lease bigint)"),("job_sha IS NULL OR NOT","job_sha IS NULL OR approved_lease IS NULL OR NOT"),
+        ("a.job_sha) IS DISTINCT FROM (w,scope_id,scope_gen,job_sha)","a.job_sha,a.lease_until) IS DISTINCT FROM (w,scope_id,scope_gen,job_sha,approved_lease)\n OR EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_closed h WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g))"),
         (" SELECT EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_binding"," -- Last look after every lock: what the claim will ask for has to outlive the lease now.\n "+again+"\n IF "+late+" THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;\n SELECT EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_binding"),
         (" IF least(a.grant_expiry,a.reservation_expiry,a.lease_until,source_expiry)<=extract(epoch FROM clock_timestamp())\n OR q.deadline<=clock_timestamp() OR x.expires_at<=clock_timestamp()\n OR snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha) IS NULL THEN RAISE"," "+again+"\n IF "+late+" THEN RAISE"))
-    tail=change(rename(hold[hold.index('REVOKE ALL ON FUNCTION snapshot_v1.reserve_a01_operating'):hold.index('RESET ROLE;\nCOMMIT;')]),
+    tail=change(rename(hold[hold.index('REVOKE ALL ON FUNCTION snapshot_v1.reserve_a01_operating'):hold.index('RESET ROLE;\nCOMMIT;')]).replace('bigint,text,bigint,text)','bigint,text,bigint,text,bigint)'),
         ("NEW.policy_version<>'role-artifact-v2'","NEW.policy_version IN ('gm-strategy-v2','role-artifact-v2')"),("-- pre-035 historical","-- earlier historical"))
     who="session_user IN ('role_attempt_runtime','a13_hold_writer','a13_promotion_writer') AND tenant_id=nullif(current_setting('smarton.tenant',true),'')"
     source=''.join("CREATE POLICY a13_consent_source_read ON snapshot_v1."+t+" FOR SELECT TO snapshot_owner USING("+who+x+");\n"+
@@ -632,7 +656,7 @@ REVOKE ALL ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigi
  snapshot_v1.a13_sources_current(text,text,text,text,bigint,text,bigint,text),snapshot_v1.a13_grant_covered(text,text,text,text,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_consent_approver;
 GRANT EXECUTE ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint,boolean),snapshot_v1.a13_revoke_provider(text,text,text,bigint),snapshot_v1.a13_approve_result(text,text,text,bigint,text,text,text,bigint,text,bigint,boolean) TO a13_consent_approver;
-"""+''.join(replaced(x) for x in changed)+reserve+tail+RELEASE+build_role_release()+'RESET ROLE;\nCOMMIT;\n'
+"""+''.join(replaced(x) for x in changed)+CLOSED+reserve+tail+RELEASE+build_role_release()+'RESET ROLE;\nCOMMIT;\n'
 
 def build_down(up,prior,before,undo,after=''):
     """The way back of one file: only from exactly its own state, and never over new data."""
@@ -655,7 +679,7 @@ def build_downs(roles,final,a13):
     role_rows,final_rows,a13_rows=(OWNED[m] for m in ('role schema differs from the reviewed one','final review schema differs from the reviewed one','A13 schema differs from the reviewed one'))
     down={}
     down['role_deepseek_final_v1_down']=build_down(final,final_rows,'','')
-    own=('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release','role_hold_release')
+    own=('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_closed','a13_hold_binding','a13_hold_release','role_hold_release')
     policies=[x for x in re.findall(r'CREATE POLICY (\w+)\s+ON snapshot_v1\.(\w+)',a13) if x[1] not in own]+[(n,t) for t in ('queue_job','queue_grant','membership') for n in ('a13_hold_source_read','a13_hold_source_lock')]
     empty="""DO $empty$ DECLARE tab text; BEGIN
  -- A CHECK reads every row of every customer; a query here would only see its own.

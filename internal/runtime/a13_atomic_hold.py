@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from internal.skills.role_execution import ExecutionKey
 
 ROLE='a13_hold_writer'
-SIGNATURE='snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text)'
+SIGNATURE='snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text,bigint)'
 def _within(db,rest):
     """No statement of this transaction waits longer than 5 s, or than rest milliseconds."""
     db.execute("SELECT pg_catalog.set_config('lock_timeout',%s,true),pg_catalog.set_config('statement_timeout',%s,true)",(str(min(3000,rest)),str(min(5000,rest))))
@@ -34,9 +34,10 @@ class A13HoldRequest:
     scope_id:str
     scope_generation:int
     job_sha256:str
+    lease_until:int # exactly the approved one; the database refuses any other
     def _args(self):
         k=self.key
-        return (k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,self.scope_id,self.scope_generation,self.job_sha256)
+        return (k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,self.scope_id,self.scope_generation,self.job_sha256,self.lease_until)
 class A13AtomicHold:
     def __init__(self,connections,*,expected_database):
         if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('A13 hold configuration')
@@ -48,7 +49,7 @@ class A13AtomicHold:
                 if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
                 with db.transaction():
                     _exact(db,self.database,ROLE,SIGNATURE)
-                    rows=db.execute('SELECT * FROM snapshot_v1.reserve_a13_operating(%s,%s,%s,%s,%s,%s,%s,%s)',plan._args()).fetchall()
+                    rows=db.execute('SELECT * FROM snapshot_v1.reserve_a13_operating(%s,%s,%s,%s,%s,%s,%s,%s,%s)',plan._args()).fetchall()
                     if len(rows)!=1 or rows[0] not in (('reserved','HELD'),('replay','HELD'),('stopped',None),('conflict',None),('limit',None),('missing_budget',None),('invalid',None)):raise ValueError()
                     return Decision(*rows[0])
         except Exception:raise StorageError('A13 atomic hold transaction unconfirmed; reconcile exact key') from None
@@ -61,7 +62,9 @@ class HoldKey:
     job_id:str
     lease_generation:int
     def _args(self):return (self.tenant,self.subject,self.job_id,self.lease_generation)
-_ANSWERS=('released','replay','claimed','missing','stopped')
+# closed: never held, and the database will refuse this hold from now on. settled: a worker used it and the money is settled.
+# claimed: kept, and it needs its own evidence. missing: no hold yet, and none is ruled out.
+_ANSWERS=('released','replay','settled','closed','claimed','missing','stopped')
 class _Unused:
     """Gives back a hold that no worker claimed. After a claim, or after a send, it never does."""
     def __init__(self,connections,*,expected_database):

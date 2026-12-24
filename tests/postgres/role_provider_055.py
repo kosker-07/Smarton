@@ -253,7 +253,7 @@ class A13Gates:
     def reserve(self,insert_grant):
         from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest
         k,a=self.key,self.a;expect=self.expect
-        hold=A13AtomicHold(self.factory('a13_hold_writer'),expected_database=self.database);request=A13HoldRequest(k,a.scope_grant_id,a.scope_generation,self.sha)
+        hold=A13AtomicHold(self.factory('a13_hold_writer'),expected_database=self.database);request=A13HoldRequest(k,a.scope_grant_id,a.scope_generation,self.sha,a.lease_until)
         reserve=lambda:hold.reserve(request,enabled=True).reason
         for name,kw in (('not_attested',{'attested':False}),('unknown_provider',{'provider':'other'}),('no_provider',{'provider':None}),('not_the_worker',{'worker':'other-worker'}),('not_the_customer',{'subject':k.worker_actor}),('past',{'until':-1}),('too_long',{'until':90000})):
             expect('a13_consent_'+name+'_refused',self.approve(**kw),False)
@@ -263,6 +263,7 @@ class A13Gates:
             self.bind(c,k.tenant);c.execute('INSERT INTO snapshot_v1.a13_hold_approval VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                 (k.tenant,k.subject,k.job_id,k.worker_actor,1,a.scope_grant_id,a.scope_generation,self.sha,authority_digest(a),a.reservation_id,1,self.period,a.model,self.config,self.ref,a.grant_expires_at,a.reservation_expires_at,a.lease_until))
         self.each('a13_hold_stopped_',reserve,'stopped',bound=False);self.early_ends(reserve);self.races(reserve)
+        if EARLY:self.never_held(hold,request,reserve)
         def unbound():
             try:insert_grant()
             except Exception as exc:return getattr(exc,'sqlstate',None)
@@ -272,6 +273,26 @@ class A13Gates:
         with ThreadPoolExecutor(max_workers=2) as pool:expect('a13_hold_exactly_once',sorted(pool.map(lambda _:reserve(),range(2))),['replay','reserved'])
         with self.admin() as c:expect('a13_one_reservation_one_binding',c.execute('SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE tenant_id=%s AND request_key=%s),(SELECT count(*) FROM snapshot_v1.a13_hold_binding WHERE tenant_id=%s)',(k.tenant,a.reservation_id,k.tenant)).fetchone(),(1,1))
         self.unused(reserve)
+    def never_held(self,hold,request,reserve):
+        """An approved amount without a hold: open while its lease runs, then closed for good."""
+        from concurrent.futures import ThreadPoolExecutor
+        from dataclasses import replace
+        from internal.runtime.a13_atomic_hold import A13UnusedHold,HoldKey
+        k,a=self.key,self.a;expect=self.expect;adapter=A13UnusedHold(self.factory('a13_hold_releaser'),expected_database=self.database)
+        ask=lambda job=k.job_id:adapter.release_many([(None,HoldKey(k.tenant,k.subject,job,k.lease_generation))],enabled=True)[0]
+        expect('a13_no_hold_yet_is_not_final',(ask(),ask('job-without-approval')),('missing','missing'))
+        for name,lease in (('shorter',a.lease_until-1),('longer',a.lease_until+1),('none',None)):expect('a13_lease_'+name+'_than_approved_refused',hold.reserve(replace(request,lease_until=lease),enabled=True).reason,'stopped')
+        # A reservation that is done but not committed: the desk waits for it and cannot call it missing.
+        with self.db('a13_hold_writer') as w,ThreadPoolExecutor(max_workers=1) as pool:
+            made=w.execute('SELECT * FROM snapshot_v1.reserve_a13_operating(%s,%s,%s,%s,%s,%s,%s,%s,%s)',request._args()).fetchone();late=pool.submit(ask);time.sleep(.5);waits=not late.done();w.rollback()
+            expect('a13_paused_reservation_blocks_the_answer',(made,waits,late.result(10)),(('reserved','HELD'),True,'missing'))
+        with self.admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=1');c.commit()
+            expect('a13_never_held_is_closed',(ask(),ask()),('closed','closed'))
+            # The clock is back before the end of the lease: the closed hold still cannot be made.
+            c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=%s',(self.a.lease_until,));c.commit()
+            expect('a13_late_reservation_refused_by_the_closing',(reserve(),ask(),c.execute('SELECT count(*) FROM snapshot_v1.reservation WHERE request_key=%s',(self.a.reservation_id,)).fetchone()[0]),('stopped','closed',0))
+            c.execute('DELETE FROM snapshot_v1.a13_hold_closed');c.commit()
     def money(self,c):
         k=self.key;row=c.execute("SELECT held,settled FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(k.tenant,self.period)).fetchone()
         return row+c.execute("SELECT o.state,(SELECT count(*) FROM snapshot_v1.budget_receipt r WHERE (r.tenant_id,r.request_key)=(o.tenant_id,o.request_key)),(SELECT count(*) FROM snapshot_v1.a13_hold_release) FROM snapshot_v1.outbox o WHERE o.tenant_id=%s AND o.request_key=%s",(k.tenant,self.a.reservation_id)).fetchone()
@@ -348,7 +369,7 @@ class A13Gates:
         expect('a13_desk_entry_written_by_reserve',desk_entries('a13'),entry)
         expect('a13_no_other_lease_for_the_same_hold',self.process('reserve',plan={'leaseUntil':self.a.lease_until-1}),said(78,'HOLD (desk entry differs)'))
         expect('a13_desk_killed_keeps_entry',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','waiting',1,'kill')),desk_entries('a13'),self.money(c)),((-9,''),entry,held));c.commit();taken_back(c)
-        expect('a13_desk_restart_released',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','released',1,'terminate')),desk_entries('a13'),self.money(c)),(said(0,'desk stopped released=1 replay=0 claimed=0 missing=0'),[],given));c.commit();put_back()
+        expect('a13_desk_restart_released',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','released',1,'terminate')),desk_entries('a13'),self.money(c)),(said(0,'desk stopped released=1 replay=0 settled=0 closed=0'),[],given));c.commit();put_back()
         expect('a13_program_release_step_name_checked',self.process('release',plan={'step':'reserve'}),said(78,'HOLD (plan step)'))
         expect('a13_program_release_refuses_unchecked_fields',self.process('release',hold={'actor':self.key.worker_actor}),said(78,'HOLD (plan shape)'))
         for field,value in (('actor','other-worker'),('scopeGrant','other-grant'),('roleJobSHA256','0'*64)):

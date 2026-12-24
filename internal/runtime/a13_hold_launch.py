@@ -106,13 +106,13 @@ def run():
             kind='a13' if step=='desk' else 'role';desk=Desk(DESK/kind,kind);_need(desk.alone(),'another desk runs')
             hold=(A13UnusedHold if step=='desk' else RoleUnusedHold)(connect,expected_database=d['database'])
             total=work(desk,lambda some,left:hold.release_many([(role,HoldKey(*one)) for role,one in some],enabled=True,left=left),until_signal(),poll=POLL,again=AGAIN,largest=LARGEST)
-            return step,'stopped '+' '.join(k+'='+str(total[k]) for k in ('released','replay','claimed','missing'))
+            return step,'stopped '+' '.join(k+'='+str(total[k]) for k in ('released','replay','settled','closed'))
     except DeskUnavailable as reason:raise HoldUnavailable(str(reason)) from None
     if step=='reserve':
-        return step,A13AtomicHold(connect,expected_database=d['database']).reserve(A13HoldRequest(key,d['scopeGrant'],d['scopeGeneration'],d['roleJobSHA256']),enabled=True).reason
+        return step,A13AtomicHold(connect,expected_database=d['database']).reserve(A13HoldRequest(key,d['scopeGrant'],d['scopeGeneration'],d['roleJobSHA256'],d['leaseUntil']),enabled=True).reason
     hold=(A13UnusedHold if step=='release' else RoleUnusedHold)(connect,expected_database=d['database'])
     said=give_back(key,lambda some,left:hold.release_many(some,enabled=True,left=left),d['giveUpAt'])
-    return step,' '.join(k+'='+str(said.count(k)) for k in ('released','replay','claimed','missing','waiting','unconfirmed') if k in said)
+    return step,' '.join(k+'='+str(said.count(k)) for k in ('released','replay','settled','closed','claimed','missing','waiting','unconfirmed') if k in said)
 
 def main():
     try:step,result=run()

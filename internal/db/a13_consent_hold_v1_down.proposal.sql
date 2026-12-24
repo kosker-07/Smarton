@@ -31,11 +31,11 @@ DO $check$
   ('a13_result_allowed','6f67017796e4e9a7e3f3139ec2dad669a042a07badef5b19656095761ae1f514',false),
   ('a13_feeds','04af50959598b0c441039d3bc6f8e81be06a3d478231ee348fb220368e700d90',false),
   ('a13_approve_result','0512ef68fbf7cc6ea256a0b8af992a7e3c9d750943a4f076957ac015d2542419',true),
-  ('reserve_a13_operating','2854bf361ceea4a736b6a4a3ca560e58e9572b05c766de72ad15ce6a28fde5b5',true),
+  ('reserve_a13_operating','19a64c9aecf39572a1a8f806fc0403f3dba393fc234dd0675a1137cb4cf51302',true),
   ('a13_require_bound_hold','691f5b1c6466b8a51d8a5668cb035350b1c741a670777621cca0a6b7b2299d7d',true),
   ('a13_require_bound_provider','bbbba47027a2695fb25e91b69b055efdcc99a70ee39c0ba6cd527f663094a129',true),
-  ('release_a13_unused','3d4c172389932528b2847e546d2004388b0d1301b0ab1fdc3eb9613ba74f095b',true),
-  ('release_role_unused','93122668c4e460eaf8e074c8a13c4acc8ad3011f3478c66a10f8caa3f7138adc',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
+  ('release_a13_unused','43c58d5a7a2d5558082827cd49cf0c0df3038827bd9b850a113b0b46eb0e3a96',true),
+  ('release_role_unused','9c6522a185cc4bfdb4c2dc00870ca2b6f934c1c49ca68cef20aec78d12c8be18',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
    OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name
     AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=w.body AND p.prosecdef=w.definer AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
     AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
@@ -45,7 +45,7 @@ DO $check$
 $check$;
 DO $empty$ DECLARE tab text; BEGIN
  -- A CHECK reads every row of every customer; a query here would only see its own.
- FOREACH tab IN ARRAY ARRAY['a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release','role_hold_release'] LOOP EXECUTE format('ALTER TABLE snapshot_v1.%I ADD CONSTRAINT nothing_here CHECK(false)',tab); END LOOP;
+ FOREACH tab IN ARRAY ARRAY['a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_closed','a13_hold_binding','a13_hold_release','role_hold_release'] LOOP EXECUTE format('ALTER TABLE snapshot_v1.%I ADD CONSTRAINT nothing_here CHECK(false)',tab); END LOOP;
  EXCEPTION WHEN check_violation THEN RAISE EXCEPTION 'A13 consent or hold rows exist';
 END $empty$;
 DROP TRIGGER a13_require_bound_hold ON snapshot_v1.role_attempt_grant;
@@ -86,6 +86,7 @@ DROP POLICY a13_hold_source_lock ON snapshot_v1.membership;
 DROP TABLE snapshot_v1.role_hold_release;
 DROP TABLE snapshot_v1.a13_hold_release;
 DROP TABLE snapshot_v1.a13_hold_binding;
+DROP TABLE snapshot_v1.a13_hold_closed;
 DROP TABLE snapshot_v1.a13_hold_approval;
 DROP TABLE snapshot_v1.a13_result_consent;
 DROP TABLE snapshot_v1.a13_consent_revocation;
