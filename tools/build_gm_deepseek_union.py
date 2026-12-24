@@ -164,7 +164,8 @@ def names():
     name=r'((?:snapshot|profile)_v1\.[a-z0-9_]+)\b'
     old=lambda found:{n for n in found if 'deepseek' not in n and n!='snapshot_v1.gm_vault_current'}
     tables=old(re.findall(r'\b(?:INTO|UPDATE|ON|TABLE|REFERENCES) '+name,text)+re.findall(r'\b(?:FROM|JOIN) '+name+r'(?!\()',text))
-    return sorted(old(re.findall(name+r'\(',text))-tables),sorted(n.split('.')[1] for n in tables)
+    new=set(re.findall(r'CREATE FUNCTION '+name,text))
+    return sorted(old(re.findall(name+r'\(',text))-tables-new),sorted(n.split('.')[1] for n in tables)
 def catalog_query():
     functions,tables=names()
     return read('gm_deepseek_union_prior.sql').replace('@functions@',','.join("'"+n+"'" for n in functions)).replace('@tables@',','.join("'"+n+"'" for n in tables))
