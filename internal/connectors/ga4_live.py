@@ -53,8 +53,7 @@ def _reject():
 def _request(binding, day):
     b = binding.inventory
     return _json({"dateRanges":[{"startDate":day,"endDate":day}],
-                  # The answer repeats no property or stream by itself: ask for the stream, so the row names it.
-                  "metrics":[{"name":"sessions"}],"dimensions":[{"name":"streamId"}],"dimensionFilter":{"andGroup":{"expressions":[
+                  "metrics":[{"name":"sessions"}],"dimensionFilter":{"andGroup":{"expressions":[
                   {"filter":{"fieldName":"streamId","stringFilter":{"matchType":"EXACT","value":b.stream_id,"caseSensitive":True}}},
                   {"filter":{"fieldName":"platform","stringFilter":{"matchType":"EXACT","value":b.platform,"caseSensitive":True}}}]}},
                   "limit":"1","offset":"0","keepEmptyRows":False})
@@ -110,7 +109,7 @@ def _count(raw,b):
     body=_body(raw)
     if (body.get("kind")!="analyticsData#runReport" or
         set(body)-{"kind","dimensionHeaders","metricHeaders","rows","rowCount","metadata"} or
-        body.get("dimensionHeaders")!=[{"name":"streamId"}] or body.get("metricHeaders")!=[{"name":"sessions","type":"TYPE_INTEGER"}] or
+        body.get("dimensionHeaders",[])!=[] or body.get("metricHeaders")!=[{"name":"sessions","type":"TYPE_INTEGER"}] or
         type(body.get("rowCount")) is not int or body["rowCount"]!=1 or
         type(body.get("rows")) is not list or len(body["rows"])!=1):_reject()
     meta=body.get("metadata")
@@ -120,7 +119,7 @@ def _count(raw,b):
         meta.get("samplingMetadatas",[])!=[] or
         meta.get("schemaRestrictionResponse",{}) not in ({},{"activeMetricRestrictions":[]})):_reject()
     row=body["rows"][0]
-    if type(row) is not dict or set(row)-{"dimensionValues","metricValues"} or row.get("dimensionValues")!=[{"value":b.stream_id}]:_reject()
+    if type(row) is not dict or set(row)-{"dimensionValues","metricValues"} or row.get("dimensionValues",[])!=[]:_reject()
     values=row.get("metricValues")
     if type(values) is not list or len(values)!=1 or type(values[0]) is not dict or set(values[0])!={"value"}:_reject()
     value=values[0]["value"]

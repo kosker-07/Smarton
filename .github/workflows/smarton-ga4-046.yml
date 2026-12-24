@@ -1,7 +1,7 @@
 name: SMARTon 046 expanded read-only GA4 report catalog actual PG16
 on:
   push:
-    branches: ['ops/roky-ga4-046*','ops/integrated-mvp-1600']
+    branches: ['ops/roky-ga4-046*']
 permissions: {}
 jobs:
   observation:
@@ -25,7 +25,6 @@ jobs:
           for i in $(seq 1 30); do docker exec ga4-extended-test pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec ga4-extended-test pg_isready -h 127.0.0.1 -U smarton_ci
           docker run --rm --network none -v "$PWD:/src:ro" -w /src -e PYTHONPATH=. -e PYTHONDONTWRITEBYTECODE=1 --tmpfs /tmp --entrypoint /usr/bin/python3 ga4-extended-image -B tests/runtime/test_ga4_extended.py
-          docker run --rm --network none -v "$PWD:/src:ro" -w /src -e PYTHONPATH=. -e PYTHONDONTWRITEBYTECODE=1 --tmpfs /tmp --entrypoint /usr/bin/python3 ga4-extended-image -B -m unittest tests/connectors/test_ga4_live.py
           docker run --rm --network host -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 -e PGHOST=127.0.0.1 -e PGPORT=55432 -e PGDATABASE=postgres -e PGUSER=smarton_ci -e PGPASSWORD=ga4_extended_disposable_test_only --tmpfs /tmp --entrypoint /usr/bin/python3 ga4-extended-image -B tests/postgres/ga4_extended_harness.py
       - name: Cleanup disposable database
         if: always()

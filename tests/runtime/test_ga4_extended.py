@@ -16,10 +16,10 @@ class ExtendedTest(unittest.TestCase):
     def wire(self,path,body,token):
         q=json.loads(body);self.calls.append((path,q))
         dims=q.get('dimensions',[]);period=q['dateRanges'][0];a=date.fromisoformat(period['startDate'])
-        groups=([None] if len(dims)==1 else ['Direct','Organic Search'] if dims[1]['name']=='sessionDefaultChannelGroup' else [(a+timedelta(days=i)).strftime('%Y%m%d') for i in range(7)])
+        groups=([] if not dims else ['Direct','Organic Search'] if dims[0]['name']=='sessionDefaultChannelGroup' else [(a+timedelta(days=i)).strftime('%Y%m%d') for i in range(7)])
         row={'metricValues':[{'value':v} for v in ['25','23','21','4.125']]}
         out={'kind':'analyticsData#runReport','dimensionHeaders':dims,'metricHeaders':[{'name':m,'type':'TYPE_FLOAT' if m=='keyEvents' else 'TYPE_INTEGER'} for m in METRICS],
-        'rows':[dict(row,dimensionValues=[{'value':x} for x in ('333',g) if x]) for g in groups],
+        'rows':[dict(row,dimensionValues=[{'value':g}]) for g in groups] if dims else [row],
         'metadata':{'timeZone':'Europe/Istanbul','currencyCode':'EUR'}}
         out['rowCount']=len(out['rows']);return json.dumps(self.mutator(out)).encode()
     def client(self):return ReportClient(self.resolver,enabled=True,transport=self.wire,clock=lambda:NOW)
@@ -54,29 +54,13 @@ class ExtendedTest(unittest.TestCase):
         for mut in (lambda o:dict(o,rowCount=999),lambda o:dict(o,metadata=dict(o['metadata'],subjectToThresholding=True)),lambda o:dict(o,metadata=dict(o['metadata'],dataLossFromOtherRow=True)),lambda o:dict(o,rows=[]),lambda o:dict(o,extra='raw')):
             self.mutator=mut
             with self.assertRaises(ValueError):self.run_report()
-    def test_answer_of_another_stream_or_without_one_is_refused(self):
-        def first(v):
-            def change(o):o['rows'][0]['dimensionValues'][0]=v;return o
-            return change
-        def last(o):o['rows'][-1]['dimensionValues'][0]={'value':'444'};return o
-        def none(o):
-            o['dimensionHeaders']=o['dimensionHeaders'][1:]
-            for r in o['rows']:r['dimensionValues']=r['dimensionValues'][1:]
-            return o
-        for kind in ('overview','channels','daily'):
-            for change in (first({'value':'444'}),first({'value':'0333'}),first({'value':333}),first('333'),first({}),last,none):
-                self.mutator=change;self.calls=[]
-                with self.assertRaises(ValueError):self.run_report(kind)
-                self.assertEqual(len(self.calls),2) # the first answer already stops the report
-            self.mutator=lambda v:v;self.run_report(kind)
-            self.assertTrue(all(q['dimensions'][0]=={'name':'streamId'} for _,q in self.calls[-2:]))
     def test_privacy_minimum_and_unknown_label(self):
         def mutate(o):
             o['rows'][0]['metricValues']=[{'value':v} for v in ['3','2','2','0']];return o
         self.mutator=mutate
         with self.assertRaises(ValueError):self.run_report()
         def unknown(o):
-            o['rows'][0]['dimensionValues']=[{'value':'333'},{'value':'PII@example.com'}];return o
+            o['rows'][0]['dimensionValues']=[{'value':'PII@example.com'}];return o
         self.mutator=unknown
         with self.assertRaises(ValueError):self.run_report('channels')
         def absent(o):

@@ -75,9 +75,9 @@ def main():
     def wire(path,raw,token):
         q=json.loads(raw);calls.append(q)
         dims=q.get('dimensions',[]);d=datetime.fromisoformat(q['dateRanges'][0]['startDate']).date()
-        labels=[None] if len(dims)==1 else ['Direct','Organic Search'] if dims[1]['name']=='sessionDefaultChannelGroup' else [(d+timedelta(days=i)).strftime('%Y%m%d') for i in range(7)]
+        labels=[] if not dims else ['Direct','Organic Search'] if dims[0]['name']=='sessionDefaultChannelGroup' else [(d+timedelta(days=i)).strftime('%Y%m%d') for i in range(7)]
         row={'metricValues':[{'value':x} for x in ('25','22','21','4.125')]}
-        stream=q['dimensionFilter']['andGroup']['expressions'][0]['filter']['stringFilter']['value'];rows=[dict(row,dimensionValues=[{'value':x} for x in (stream,label) if x]) for label in labels]
+        rows=[dict(row,dimensionValues=[{'value':x}]) for x in labels] if labels else [row]
         return json.dumps({'kind':'analyticsData#runReport','dimensionHeaders':dims,'metricHeaders':[{'name':m,'type':'TYPE_FLOAT' if m=='keyEvents' else 'TYPE_INTEGER'} for m in METRICS],'rows':rows,'rowCount':len(rows),'metadata':{'timeZone':'UTC','currencyCode':'EUR'}}).encode()
     client=ReportClient(lambda _:ScopedToken('x'*24,SCOPE,now+600,'fixture'),enabled=True,transport=wire,clock=lambda:now)
     for kind in CATALOG:
