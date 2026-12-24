@@ -65,3 +65,16 @@ def apply_roles(c,refused,state,expect):
     expect('GM_union_no_hold_no_provider',one("SELECT snapshot_v1.role_job_provider('A01','no-such','no-such','no-such',1)"),None)
     expect('GM_union_role_no_public_execute',one("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.pronamespace='snapshot_v1'::regnamespace AND a.grantee=0 AND (p.proname LIKE '%%\\_for' OR p.proname='role_job_provider')"),0)
     c.commit()
+    # A13: which provider the customer agreed to, for this exact job and input set.
+    import secrets
+    from psycopg import sql
+    pg.ROLES['a13_consent_approver']='fixture_'+secrets.token_hex(24)
+    c.execute(sql.SQL('CREATE ROLE a13_consent_approver LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Literal(pg.ROLES['a13_consent_approver'])))
+    c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO a13_consent_approver').format(sql.Identifier(pg.DB)));c.commit()
+    consent=read('a13_provider_consent_v1.proposal.sql');before=state();c.commit()
+    sig='snapshot_v1.customer_vault_worker_ready(text,text,text,text,text,text)'
+    c.execute('GRANT EXECUTE ON FUNCTION '+sig+' TO PUBLIC');c.commit();refused('a13_public_function',consent,'A13 schema differs from the reviewed one');c.execute('REVOKE EXECUTE ON FUNCTION '+sig+' FROM PUBLIC');c.commit()
+    end=consent.rindex('COMMIT;');refused('a13_late_failure',consent[:end]+"DO $x$ BEGIN RAISE EXCEPTION 'late'; END $x$;\n"+consent[end:],'late')
+    expect('GM_union_a13_refusals_changed_nothing',state(),before);c.commit()
+    c.execute(consent,prepare=False);c.commit()
+    refused('a13_second_time',consent,'role provider without A13 consent required')

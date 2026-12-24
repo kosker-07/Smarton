@@ -146,6 +146,7 @@ def produce_a13_a14(shared):
         return A13Claim(factory('role_attempt_runtime'),**args)
     adapter=claim_adapter()
     expect('restricted_claim_adapter_ready',adapter.ready(),True)
+    a13_running=rp.a13_consent(db,factory,admin,expect,tenant,subject,jobid,worker,a.scope_grant_id,_digest(job),adapter.claim)
     for name,kw in [('wrong_scope',{'scope_grant_id':'wrong'}),('wrong_config',{'configuration_sha256':h('wrong')}),('wrong_vault_ref',{'credential_ref':'ref-wrong'})]:
         expect('preclaim_'+name,claim_adapter(**kw).claim(),None)
     with admin() as c:
@@ -176,6 +177,7 @@ def produce_a13_a14(shared):
                 expect('worker_claimed_expected_key',claimed_key,key)
                 expect('worker_exact_current_grant',repo.current(claimed_key),a)
                 expect('worker_ga4_current',ga4_current(claimed_key),True)
+                a13_running(lambda:repo.current(claimed_key))
                 with admin() as c:
                     expect('worker_preapproved_lease_exact',c.execute("SELECT state,generation,floor(extract(epoch FROM lease_until))::bigint,lease_owner FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone(),('RUNNING',1,lease_until,worker))
                 return coordinator(finish=finish,transport=transport)
@@ -194,6 +196,7 @@ def produce_a13_a14(shared):
                 expect('worker_one_real_db_usage_receipt',c.execute("SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,jobid)).fetchone(),(1,))
             expect('worker_no_repeat_after_terminal',actual.tick(),Tick.HOLD)
             expect('worker_still_exact_one_callback',calls,[payload])
+            rp.a13_revoked(db,expect,tenant,subject,jobid)
             # Existing actual A13 worker result receives separate fixture-only
             # test evidence and verdict; no fabricated A01/A02/A14 rows.
             with db('snapshot_seed') as c:

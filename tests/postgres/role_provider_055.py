@@ -25,6 +25,38 @@ def approve(c,tenant,subject,job,request,config):
     if not FRESH:return
     c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true) ON CONFLICT DO NOTHING",(tenant,config,TOKENIZER,PRICE,ds.RATE))
     c.execute("INSERT INTO snapshot_v1.deepseek_approval VALUES(%s,%s,%s,1,1,%s,clock_timestamp()+interval '45 seconds',true)",(tenant,subject,job,[e.sha256 for e in request.evidence]))
+def a13_consent(db,factory,admin,expect,tenant,subject,jobid,worker,scope,job_sha,claim):
+    """No claim without the customer's named provider for this exact job. Returns the
+    check that is repeated while the lease runs."""
+    if not EARLY:return lambda _:None
+    other='openai' if FRESH else 'deepseek'
+    def approve(*,w=worker,p=PROVIDER,attested=True,until=600,sha=job_sha,s=subject):
+        with db('a13_consent_approver') as c:
+            return c.execute('SELECT snapshot_v1.a13_approve_provider(%s,%s,%s,%s,1,%s,1,%s,%s,%s,%s)',(tenant,s,jobid,w,scope,sha,p,int(time.time())+until,attested)).fetchone()[0]
+    expect('a13_no_consent_no_claim',claim(),None)
+    for name,kw in (('not_attested',{'attested':False}),('unknown_provider',{'p':'other'}),('no_provider',{'p':None}),('not_the_worker',{'w':'other-worker'}),('not_the_customer',{'s':worker}),('past',{'until':-1}),('too_long',{'until':90000})):
+        expect('a13_consent_'+name+'_refused',approve(**kw),False)
+    expect('a13_consent_given',approve(),True)
+    expect('a13_consent_not_replaced',approve(p=other),False)
+    table='snapshot_v1.a13_provider_consent'
+    changes=(('other_provider',"provider='"+other+"'"),('other_inputs',"job_sha256=repeat('0',64)"),('other_scope',"scope_grant_id='other'"),('ends_before_lease','consent_until=floor(extract(epoch FROM clock_timestamp()))::bigint+5'))
+    def each(prefix,blocked):
+        """Disposable administrator only: the exact row is put back afterwards."""
+        with admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute('CREATE TEMP TABLE kept AS SELECT * FROM '+table);c.commit()
+            for name,change in changes:
+                c.execute('UPDATE '+table+' SET '+change);c.commit();expect(prefix+name,blocked(),None)
+                c.execute('DELETE FROM '+table);c.execute('INSERT INTO '+table+' SELECT * FROM kept');c.commit()
+            c.execute("INSERT INTO snapshot_v1.a13_consent_revocation SELECT tenant_id,subject,job_id,generation FROM kept");c.commit()
+            expect(prefix+'revoked',blocked(),None)
+            c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.commit()
+    each('a13_claim_stopped_',claim)
+    return lambda current:each('a13_running_stopped_',current)
+def a13_revoked(db,expect,tenant,subject,jobid):
+    if not EARLY:return
+    with db('a13_consent_approver') as c:
+        call=lambda s:c.execute('SELECT snapshot_v1.a13_revoke_provider(%s,%s,%s,1)',(tenant,s,jobid)).fetchone()[0]
+        expect('a13_consent_revoked_once',(call('other'),call(subject),call(subject)),(False,True,False))
 def cipher():
     from internal.vault.deepseek_keys import DeepSeekCipher
     return DeepSeekCipher(lambda _:b'd'*32,'fixture-v1')
