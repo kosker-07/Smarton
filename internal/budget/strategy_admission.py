@@ -19,6 +19,7 @@ DEEPSEEK_PRICE_DEN = 10
 ALLOWED_MODELS = frozenset({'deepseek-flash'})
 ALLOWED_CURRENCIES = frozenset({'USD'})
 CAP_MICRO_USD = 100_000_000     # USD 100.00 in micro-USD
+MAX_CONTEXT_TOKENS = 2_000_000  # input_tokens_estimate + output_tokens_estimate must fit context
 
 
 class AdmissionError(Exception):
@@ -101,7 +102,7 @@ def admit_reservation(
     cap exceeded. The cap counts settled cost plus held amounts plus the new
     reservation — held amounts alone are not enough.
     """
-    if not has_tenant_right or not has_owner_right:
+    if has_tenant_right is not True or has_owner_right is not True:
         raise AdmissionError('no_right')
 
     if model not in ALLOWED_MODELS:
@@ -113,12 +114,18 @@ def admit_reservation(
     if not _is_valid_token_count(input_tokens_estimate) or not _is_valid_token_count(output_tokens_estimate):
         raise AdmissionError('invalid_tokens')
 
+    if input_tokens_estimate + output_tokens_estimate > MAX_CONTEXT_TOKENS:
+        raise AdmissionError('context_exceeded')
+
     if request_id in known_request_ids:
         raise AdmissionError('duplicate_request_id')
 
     reserved_micro_usd = peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate)
     if reserved_micro_usd <= 0:
         raise AdmissionError('price_unknown_not_free')
+
+    if type(held_total_micro_usd) is not int or type(settled_total_micro_usd) is not int:
+        raise AdmissionError('invalid_amount')
 
     if held_total_micro_usd < 0 or settled_total_micro_usd < 0:
         raise AdmissionError('invalid_amount')

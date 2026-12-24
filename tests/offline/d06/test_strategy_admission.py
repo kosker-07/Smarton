@@ -11,6 +11,7 @@ from internal.budget.strategy_admission import (
     AdmissionError,
     CAP_MICRO_USD,
     HoldState,
+    MAX_CONTEXT_TOKENS,
     Reservation,
     Settlement,
     admit_reservation,
@@ -238,6 +239,84 @@ class InputsForD10Tests(unittest.TestCase):
             'known_request_ids', 'has_tenant_right', 'has_owner_right', 'usage_present',
         ):
             self.assertIn(key, inputs)
+
+
+class BoundaryExactCapTests(unittest.TestCase):
+    """PILOT-DELIVERY 07:45: restored boundary test at exactly cap.
+
+    input 1000, output 500 -> peak_price_micro_usd(1000, 500) = 900 micro-USD.
+    held 30,000,000.
+    settled 69,999,100: 30,000,000 + 69,999,100 + 900 = 100,000,000 == CAP -> admitted.
+    settled 69,999,101: 30,000,000 + 69,999,101 + 900 = 100,000,001 > CAP -> refused.
+    Comparison stays `> CAP_MICRO_USD`; cap stays CAP_MICRO_USD.
+    """
+
+    def test_boundary_at_exact_cap_admitted(self):
+        result = admit(
+            input_tokens_estimate=1000,
+            output_tokens_estimate=500,
+            held_total_micro_usd=30_000_000,
+            settled_total_micro_usd=69_999_100,
+        )
+        self.assertIsInstance(result, Reservation)
+        self.assertEqual(result.reserved_micro_usd, 900)
+
+    def test_boundary_one_over_cap_refused(self):
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(
+                input_tokens_estimate=1000,
+                output_tokens_estimate=500,
+                held_total_micro_usd=30_000_000,
+                settled_total_micro_usd=69_999_101,
+            )
+        self.assertEqual(ctx.exception.args[0], 'cap_exceeded')
+
+
+class TypeFailClosedTests(unittest.TestCase):
+    """PILOT-DELIVERY 07:45: fail closed on types."""
+
+    def test_rights_must_be_exactly_true_not_truthy(self):
+        # truthy non-True values must be refused
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(has_tenant_right=1, has_owner_right=True)
+        self.assertEqual(ctx.exception.args[0], 'no_right')
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(has_tenant_right=True, has_owner_right='yes')
+        self.assertEqual(ctx.exception.args[0], 'no_right')
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(has_tenant_right=True, has_owner_right=0)
+        self.assertEqual(ctx.exception.args[0], 'no_right')
+        # exactly True is admitted
+        ok = admit(has_tenant_right=True, has_owner_right=True)
+        self.assertIsInstance(ok, Reservation)
+
+    def test_held_and_settled_must_be_non_bool_ints(self):
+        for bad in (True, False, 1.5, '30000000', None, [30000000]):
+            with self.subTest(held=bad):
+                with self.assertRaises(AdmissionError) as ctx:
+                    admit(held_total_micro_usd=bad)
+                self.assertEqual(ctx.exception.args[0], 'invalid_amount')
+            with self.subTest(settled=bad):
+                with self.assertRaises(AdmissionError) as ctx:
+                    admit(settled_total_micro_usd=bad)
+                self.assertEqual(ctx.exception.args[0], 'invalid_amount')
+
+    def test_input_plus_output_must_fit_context(self):
+        # input + output > MAX_CONTEXT_TOKENS -> refused
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(
+                input_tokens_estimate=1_500_000,
+                output_tokens_estimate=1_000_000,
+            )
+        self.assertEqual(ctx.exception.args[0], 'context_exceeded')
+        # input + output at limit is admitted (context check is > MAX_CONTEXT_TOKENS)
+        ok = admit(
+            input_tokens_estimate=1_000_000,
+            output_tokens_estimate=1_000_000,
+            held_total_micro_usd=0,
+            settled_total_micro_usd=0,
+        )
+        self.assertIsInstance(ok, Reservation)
 
 
 if __name__ == '__main__':
