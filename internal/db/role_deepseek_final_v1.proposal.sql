@@ -11,7 +11,7 @@ DO $check$
  IF to_regprocedure('snapshot_v1.a13_result_allowed(text,text,text,text,bigint,text,bytea,boolean)') IS NULL THEN RAISE EXCEPTION 'A13 consent required'; END IF;
  IF EXISTS(SELECT 1 FROM (VALUES
   ('gm_final_a02_review_sources_current','e65f7bd9831e2129ff8111db2ff58065dc2c5fdc2d3df172824ee98e674cf350',false),
-  ('gm_final_a14_review_source_rows','32b14f3f5282d5282093bd75b5f5f4ba1f246228e38059e846745d5f418362e8',false),
+  ('gm_final_a14_review_source_rows','69b5c73b4b301088d625595feeebb36c3eb08cfeb264344723eaa00acdb25c13',false),
   ('gm_final_a13_derived_source_lineage_current','d5099166af8e830eebc2d3cbe490617106ceb461d22fba337576ae46ed3a1432',false),
   ('gm_final_a14_review_ga4_current','d5099166af8e830eebc2d3cbe490617106ceb461d22fba337576ae46ed3a1432',false)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
    OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name

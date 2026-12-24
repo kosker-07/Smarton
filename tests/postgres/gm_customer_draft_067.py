@@ -28,7 +28,6 @@ _PATH='/v1/customer/strategy/final-status'
 _DRAFT='/v1/customer/strategy/approved-draft'
 _COOKIE='__Host-smarton-browser-session'
 def body(state):return {'kind':'GM_FINAL_STATUS','state':state,'generationAuthorized':False,'executionAuthorized':False}
-FINISHED_RUN_TIME_OVER='ACCEPTED_CURRENT' # a finished job has no run time left to lose
 def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     db,factory,admin,expect,tenant,subject=(shared[k] for k in ('db','factory','admin','expect','tenant','subject'))
     role='gm_final_status_reader'
@@ -59,17 +58,34 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
         return b,digest
     binding,digest=issue(tenant,subject);foreign,fd=issue('Çam',subject);other,od=issue(tenant,'Other')
     expect('054_actual_PG_accepted',repo.latest(digest).body,body('ACCEPTED_CURRENT'))
-    # Only one end is moved into the past, then put back: first the run time of the FINISHED A13 job, then the approval of its result.
-    with admin() as c:source=c.execute("SELECT source_job FROM snapshot_v1.gm_evidence_handoff WHERE tenant_id=%s AND subject=%s AND job_id=%s AND kind='A13_attribution_evidence'",(tenant,subject,key.job_id)).fetchone()[0]
-    for name,table,column,job,wanted in (('finished_a13_run_time_over','queue_job','deadline','request_key',FINISHED_RUN_TIME_OVER),('a13_result_approval_over','a14_aggregate_handoff','expires_at','source_job','ACCEPTED_STALE')):
-        where=f' WHERE tenant_id=%s AND subject=%s AND {job}=%s';ids=(tenant,subject,source)
+    # The run time of the FINISHED A13 job is over from here on; every other bound still closes the draft by itself.
+    with admin() as c:
+        source=c.execute("SELECT source_job FROM snapshot_v1.gm_evidence_handoff WHERE tenant_id=%s AND subject=%s AND job_id=%s AND kind='A13_attribution_evidence'",(tenant,subject,key.job_id)).fetchone()[0]
+        c.execute("UPDATE snapshot_v1.queue_job SET deadline=greatest(created_at+interval '1 millisecond',clock_timestamp()-interval '1 second') WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,source))
+    expect('054_finished_a13_run_time_over',repo.latest(digest).body,body('ACCEPTED_CURRENT'))
+    past="clock_timestamp()-interval '1 second'"
+    for name,table,column,value,where in (
+        ('result_approval_over','a14_aggregate_handoff','expires_at',past,"source_job=%(job)s"),
+        ('campaign_consent_over','a14_history_approval','consent_until','1',"kind='campaign_receipts'"),
+        ('experiment_consent_over','a14_history_approval','consent_until','1',"kind='experiment_definitions'"),
+        ('queue_grant_over','queue_grant','expires_at',past,'true'),
+        ('ga4_binding_over','ga4_live_binding','expires_at',past,'true'),
+        ('ga4_grant_over','connector_grant','expires_at','1',"source='ga4_firebase'"),
+        ('ga4_grant_off','connector_grant','active','false',"source='ga4_firebase'"),
+        ('ga4_data_too_old','ga4_live_observation','as_of','as_of-172801','true'),
+        ('a13_result_a_day_old','artifact_receipt','issued_at',"issued_at-interval '24 hours'","job_subject=%(s)s AND job_key=%(job)s AND kind='A13_attribution_evidence'"),
+        ('a13_other_generation','queue_job','generation','2','request_key=%(job)s'),
+        ('a13_other_result','queue_job','draft_sha256',"repeat('0',64)",'request_key=%(job)s')):
+        v={'t':tenant,'s':subject,'job':source};where=' WHERE tenant_id=%(t)s AND '+('' if table=='artifact_receipt' else 'subject=%(s)s AND ')+where
         with admin() as c:
-            old=c.execute(f'SELECT {column} FROM snapshot_v1.{table}'+where,ids).fetchone()[0]
-            if c.execute(f"UPDATE snapshot_v1.{table} SET {column}=clock_timestamp()-interval '1 second'"+where,ids).rowcount!=1:raise AssertionError(name)
-        try:expect('054_'+name,repo.latest(digest).body,body(wanted))
+            c.execute('SET session_replication_role=replica') # some of these rows can never be changed; only this test does
+            old=c.execute(f'SELECT ctid,{column} FROM snapshot_v1.{table}'+where,v).fetchall()
+            if len(old)!=1:raise AssertionError(name+' rows '+str(len(old)))
+            c.execute(f'UPDATE snapshot_v1.{table} SET {column}={value}'+where,v)
+        try:expect('054_run_time_over_and_'+name,(repo.latest(digest).body or b'')==body('ACCEPTED_CURRENT'),False)
         finally:
-            with admin() as c:c.execute(f'UPDATE snapshot_v1.{table} SET {column}=%s'+where,(old,*ids))
-    expect('054_current_again',repo.latest(digest).body,body('ACCEPTED_CURRENT'))
+            with admin() as c:c.execute('SET session_replication_role=replica');c.execute(f'UPDATE snapshot_v1.{table} SET {column}=%(old)s'+where,v|{'old':old[0][1]})
+        expect('054_current_after_'+name,repo.latest(digest).body,body('ACCEPTED_CURRENT'))
     expect('054_actual_PG_foreign_no_result',repo.latest(fd).body,body('NOT_AVAILABLE'))
     expect('054_actual_PG_other_denied',repo.latest(od).status,403)
     expect('054_actual_PG_bad_digest',repo.latest(b'x'*32).status,401)

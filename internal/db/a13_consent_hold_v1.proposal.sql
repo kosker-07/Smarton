@@ -26,7 +26,7 @@ DO $check$
   ('a14_review_ga4_current','44e835e03d4ee63c09d93744553cd1dcafc33e3c6e399e0382aee4dc052c06f6',false),
   ('a14_worker_ga4_current','c2ffa2faf0e3296610374b4e57af060cecd26f3ced32f5d676cf12b359cf9fe8',false),
   ('gm_worker_a13_lineage_current','5fe10328f7567c186de5e89030c278fb487bb057843bff3ddc7fd80607a2e44d',false),
-  ('a14_worker_source_rows','abdd7447cd7d571c197b934cf56c9b500b0089747a5eb570fe1e7677d37f585f',false),
+  ('a14_worker_source_rows','e4781d20fe0baff3b49a57758adf7175edbec65abb46cf4190db45749c6ed18e',false),
   ('gm_scoped_input_proof','bf8494a93a88eb30aadb9e824e3865c687125bd452ebc69647729578edbda52f',true),
   ('gm_worker_input_proof','765f43b641cdf0794691dd782d072893bbd0ef95b7a273a0c917a828a5e8a3c4',true),
   ('resolve_gm_inputs','e2f0e46d7b09191ee159cc16cdf95baf8daeea0ee7cec99891eb9a9073ab1b86',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1

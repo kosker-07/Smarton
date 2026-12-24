@@ -10,7 +10,7 @@ DO $check$
  BEGIN
  IF EXISTS(SELECT 1 FROM (VALUES
   ('gm_final_a02_review_sources_current','337357aa8a8745a0de8861397e0d51a5f0f638abaeb8ddb2ca38fd1b5fd24421',false),
-  ('gm_final_a14_review_source_rows','bfb10656d0b7b28e61217742ba4f8235307d5504fc1b25e38fd199c493d9f7fc',false),
+  ('gm_final_a14_review_source_rows','b39d68f6ccda91aa6b2f69baaf67fc70bd8316b5fba38658c20230ea5150855e',false),
   ('gm_final_a13_derived_source_lineage_current','f62746b1396c25458de5486d24ef462a9af4d34fe7b7746cb5c671d3387b6801',false),
   ('gm_final_a14_review_ga4_current','f62746b1396c25458de5486d24ef462a9af4d34fe7b7746cb5c671d3387b6801',false)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
    OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name
