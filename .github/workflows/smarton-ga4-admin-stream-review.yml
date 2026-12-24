@@ -1,0 +1,50 @@
+name: SMARTon isolated Admin stream GET review
+on:
+  push:
+    branches: ['review/roky-ga4-admin-stream-0008']
+permissions: {}
+jobs:
+  ga4:
+    if: github.repository == 'kosker-07/Smarton' && github.event_name == 'push' && github.ref == 'refs/heads/review/roky-ga4-admin-stream-0008'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Install disposable PostgreSQL driver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography postgresql-client
+      - name: Tests of fixed GA4 protocol and actual PG receipt grants
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          /usr/bin/python3 -m unittest discover -s tests/connectors -p test_ga4_admin_stream.py -v
+          /usr/bin/python3 -m unittest discover -s tests/connectors -q
+          /usr/bin/python3 tests/postgres/ga4_observation_harness.py
+          docker exec "${{ job.services.postgres.id }}" psql -v ON_ERROR_STOP=1 -U smarton_ci -d postgres -c 'DROP DATABASE IF EXISTS smarton_w07_service WITH (FORCE)'
+          /usr/bin/python3 tests/postgres/ga4_answer_stream_harness.py
