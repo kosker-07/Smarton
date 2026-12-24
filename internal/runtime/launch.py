@@ -201,35 +201,46 @@ def create_application():
                 return psycopg.connect(**config.connections[role], autocommit=False,
                                        application_name="smarton-customer-"+role)
             return connect
-        factories=ConnectionFactories(**{role:factory(role) for role in _ROLES})
-        if not config.identity_enabled:
-            return UnconfiguredIdentityRuntime(CustomerRuntime(factories,expected_database=config.database,
-                 allowed_origin=config.origin,identity_provider_ready=None,ga4_broker_factory=ga4_factory))
-        policy,cookie_key,view_key,exchange=load_provider_files()
-        verifier=OIDCIdentityVerifier(issuer=policy.issuer,audience=policy.client_id,keys=policy.keys,
-            bindings=policy.bindings,mfa_acr=policy.mfa_acr,redeem_nonce=lambda _:False)
-        challenges=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=config.database)
-        generations=BrowserGenerations(factory("browser_session_runtime"),expected_database=config.database)
-        vault_admin=None
-        if config.vault_configuration.customer_key_enabled:
-            vc=config.vault_configuration
-            # Explicit delivery-only server key; validate mount before readiness.
-            load_master_key(vc.encryption_key_version)
-            vault_admin=VaultAdminRepository(factory("vault_writer"),VaultCipher(load_master_key,vc.encryption_key_version),
-                expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
-        ga4_customer_repository=CustomerGA4Repository(factory("ga4_customer_reader"),expected_database=config.database) if config.ga4_customer_enabled else None
-        ga4_extended_repository=CustomerGA4ExtendedRepository(factory("ga4_report_reader"),expected_database=config.database) if config.ga4_extended_enabled else None
-        apple_customer_repository=CustomerAppleRepository(factory("apple_customer_reader"),expected_database=config.database) if config.apple_customer_enabled else None
-        play_country_status_repository=PlayCountryStatusRepository(factory("play_country_status_reader"),expected_database=config.database) if config.play_country_status_enabled else None
-        gm_customer_draft_repository=GMCustomerDraftRepository(factory("gm_customer_draft_reader"),expected_database=config.database) if config.gm_customer_draft_enabled else None
-        gm_final_status_repository=GMFinalStatusRepository(factory("gm_final_status_reader"),expected_database=config.database) if config.gm_final_status_enabled else None
-        gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
-        a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
-        profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
-        runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-                  identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository,gm_customer_draft_repository=gm_customer_draft_repository)
-        return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
-            cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
+        return compose_application(config, factory, ga4_factory)
 
     except Exception:
         raise LaunchConfigurationError("customer runtime startup rejected") from None
+
+
+def compose_application(config, factory, ga4_factory=None):
+    """Compose existing runtime using an operator-verified role connection factory.
+
+    Kept separate from connection setup so Railway's mTLS adapter can prove
+    every exact role before constructing this same identity runtime.
+    Never enable identity from a request or a fallback connection.
+    """
+    factories=ConnectionFactories(**{role:factory(role) for role in _ROLES})
+    if not config.identity_enabled:
+        return UnconfiguredIdentityRuntime(CustomerRuntime(factories,expected_database=config.database,
+             allowed_origin=config.origin,identity_provider_ready=None,ga4_broker_factory=ga4_factory))
+    policy,cookie_key,view_key,exchange=load_provider_files()
+    verifier=OIDCIdentityVerifier(issuer=policy.issuer,audience=policy.client_id,keys=policy.keys,
+        bindings=policy.bindings,mfa_acr=policy.mfa_acr,redeem_nonce=lambda _:False)
+    challenges=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database=config.database)
+    generations=BrowserGenerations(factory("browser_session_runtime"),expected_database=config.database)
+    vault_admin=None
+    if config.vault_configuration.customer_key_enabled:
+        vc=config.vault_configuration
+        # Explicit delivery-only server key; validate mount before readiness.
+        load_master_key(vc.encryption_key_version)
+        vault_admin=VaultAdminRepository(factory("vault_writer"),VaultCipher(load_master_key,vc.encryption_key_version),
+            expected_database=config.database,mode=vc.mode,delivery_authorized=vc.delivery_authorized)
+    ga4_customer_repository=CustomerGA4Repository(factory("ga4_customer_reader"),expected_database=config.database) if config.ga4_customer_enabled else None
+    ga4_extended_repository=CustomerGA4ExtendedRepository(factory("ga4_report_reader"),expected_database=config.database) if config.ga4_extended_enabled else None
+    apple_customer_repository=CustomerAppleRepository(factory("apple_customer_reader"),expected_database=config.database) if config.apple_customer_enabled else None
+    play_country_status_repository=PlayCountryStatusRepository(factory("play_country_status_reader"),expected_database=config.database) if config.play_country_status_enabled else None
+    gm_customer_draft_repository=GMCustomerDraftRepository(factory("gm_customer_draft_reader"),expected_database=config.database) if config.gm_customer_draft_enabled else None
+    gm_final_status_repository=GMFinalStatusRepository(factory("gm_final_status_reader"),expected_database=config.database) if config.gm_final_status_enabled else None
+    gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
+    a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
+    profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
+    runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
+              identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository,gm_customer_draft_repository=gm_customer_draft_repository)
+    return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
+        cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
+
