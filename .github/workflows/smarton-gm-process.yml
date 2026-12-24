@@ -1,7 +1,7 @@
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
-    branches: ['ops/deepseek-full-context-0610']
+    branches: ['ops/deepseek-full-context-0610','ops/integrated-mvp-1600']
     paths: ['internal/runtime/gm_*','internal/db/*','internal/recovery/*','internal/skills/*','internal/runtime/a13_*','tools/build_gm_deepseek_union.py','tests/postgres/role_provider_055.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:

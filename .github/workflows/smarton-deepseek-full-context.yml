@@ -1,7 +1,7 @@
 name: SMARTon DeepSeek full context proposal (disposable only)
 on:
   push:
-    branches: ['ops/deepseek-full-context-0610']
+    branches: ['ops/deepseek-full-context-0610','ops/integrated-mvp-1600']
 permissions: {}
 jobs:
   disposable:
