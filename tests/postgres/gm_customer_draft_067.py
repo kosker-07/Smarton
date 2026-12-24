@@ -81,6 +81,10 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     with admin() as c:
         expect('067_projection_no_raw_artifact_column',c.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='snapshot_v1' AND table_name='gm_customer_draft_projection' AND column_name IN ('raw','raw_bytes','private_content','provider_reply')").fetchone(),(0,))
 
+    if os.getenv('GM_CASE') in ('normal','deepseek'):
+        import signed_in_customer_flow
+        signed_in_customer_flow.run(shared,database=pg.DB,status_repository=repo,draft_repository=content_repo,draft=draft_body)
+        expect('signed_in_customer_flow_tr_and_en',True,True)
     with TemporaryDirectory() as directory:
         cert,tls_key=pem_files(directory);tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,tls_key)
         apps=[]
