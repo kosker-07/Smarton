@@ -257,6 +257,7 @@ class A13Gates:
         def until(sql,want):
             end=time.monotonic()+10
             while c.execute('SELECT count(*) '+sql).fetchone()[0]!=want:
+                c.commit() # one transaction keeps one picture of pg_stat_activity
                 if time.monotonic()>end:raise AssertionError('process state')
                 time.sleep(.05)
         before=c.execute('SELECT count(*) '+mine).fetchone()[0];c.commit()
