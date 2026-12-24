@@ -272,7 +272,12 @@ def gm_fixture(shared,second,accepted,store):
         ds_writer=DeepSeekVaultAdminRepository(factory('vault_writer'),DeepSeekCipher(lambda _:b'd'*32,'fixture-v1'),expected_database=pg.DB,enabled=True)
         with db('vault_admin_issuer') as c:
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.deepseek_vault_admin_grant VALUES(%s,%s,clock_timestamp()+interval '1 hour',true)",(tenant,subject))
-        expect('GM_deepseek_other_cap_refused',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(403))
+        if only:
+            # Without an OpenAI key there is no other cap to match, so it is stored,
+            # but it is not the cap the customer approved for these sources.
+            expect('GM_deepseek_other_cap_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(200,{'configured':True}))
+            expect('GM_deepseek_other_cap_no_sources',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),None)
+        else:expect('GM_deepseek_other_cap_refused',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(403))
         expect('GM_deepseek_key_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':100},shared['vb']),Response(200,{'configured':True}))
     if only:expect('GM_sources_current_with_deepseek_key_only',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),planned)
     if deepseek:
