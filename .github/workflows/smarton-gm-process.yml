@@ -41,7 +41,6 @@ jobs:
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role052.pem'"
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role052.key'"
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
-          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET jit=off"
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET log_min_duration_statement=150"
           docker restart role055-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
