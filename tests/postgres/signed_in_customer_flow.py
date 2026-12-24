@@ -108,6 +108,7 @@ class Authority:
     def pair(self,name,use,names=()):
         key=ec.generate_private_key(ec.SECP256R1());return self.make(name,key,use,names),key.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())
 
+TOOK={}
 @contextmanager
 def customer_program(idp,secret,bindings,expect):
     """The deployed program, reached the way its host would reach it. Nothing in it is patched."""
@@ -176,8 +177,8 @@ except psycopg.OperationalError as e:print('certificate' in str(e))""").stdout.s
                 def edge(env,start):
                     headers={k[5:].replace('_','-').title():v for k,v in env.items() if k.startswith('HTTP_') and k not in ('HTTP_HOST','HTTP_CONNECTION')};size=int(env.get('CONTENT_LENGTH') or 0)
                     if size:raise AssertionError('no customer request has a body')
-                    status,back,body=ask(env['PATH_INFO']+('?'+env['QUERY_STRING'] if env['QUERY_STRING'] else ''),env['HTTP_HOST'],env['REQUEST_METHOD'],**headers,**{'X-Forwarded-Proto':'https','X-Forwarded-For':'192.0.2.1'})
-                    start(str(status)+' '+http.client.responses[status],[(k,v) for k,v in back if k.lower() not in ('connection','date','server')]);return [body]
+                    began=time.monotonic();status,back,body=ask(env['PATH_INFO']+('?'+env['QUERY_STRING'] if env['QUERY_STRING'] else ''),env['HTTP_HOST'],env['REQUEST_METHOD'],**headers,**{'X-Forwarded-Proto':'https','X-Forwarded-For':'192.0.2.1'})
+                    TOOK.setdefault('asset' if env['PATH_INFO'].startswith('/customer/') else env['PATH_INFO'],[]).append(round(1000*(time.monotonic()-began)));start(str(status)+' '+http.client.responses[status],[(k,v) for k,v in back if k.lower() not in ('connection','date','server')]);return [body]
                 yield edge
                 sh('docker','stop','-t','20',BOX);expect('program_stops_cleanly',json.loads(sh('docker','inspect',BOX).stdout)[0]['State']['ExitCode'],0)
         except BaseException:print('STAT customer program log',sh('docker','logs','--tail','30',BOX,ok=False).stderr[-1500:],flush=True);raise
@@ -198,7 +199,7 @@ def run(shared,*,draft):
     with customer_program(idp,secret,bindings,expect) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
         try:
-            for lang in ('tr','en'):visit(chrome,lang,TEXT[lang],draft,expect)
+            for lang in ('tr','en'):began=time.monotonic();visit(chrome,lang,TEXT[lang],draft,expect);print('STAT visit',lang,round(time.monotonic()-began),'s; answers in ms, median and slowest',{k:(sorted(v)[len(v)//2],max(v)) for k,v in sorted(TOOK.items())},flush=True)
         finally:chrome.close()
     expect('every_authorization_exact_and_without_customer_cookies',set(idp.visits),{(True,False)});expect('every_code_exchanged_once',(len(idp.exchanges),set(idp.exchanges)),(len(idp.visits),{True}))
     print(json.dumps({'signed_in_customer_flow':len(checks),'languages':['tr','en'],'program':'customer image with its own mTLS','identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
@@ -208,12 +209,15 @@ def visit(chrome,lang,text,draft,expect):
     ok=lambda name,actual,wanted=True:expect(lang+'_'+name,actual,wanted)
     button=lambda name:page.get_by_role('button',name=name,exact=True)
     fetch=lambda path,method='GET':page.evaluate("async ([path,method])=>{const s=await fetch('/v1/session/status').then(r=>r.json()).catch(()=>({}));const r=await fetch(path,{method,redirect:'manual',headers:s.viewTag?{'x-smarton-session-view':s.viewTag}:{}});return [r.status,await r.text()]}",[path,method])
+    # One look at many answers: the page's own view mark is asked once, not once for each address.
+    def answers(paths):return page.evaluate("async paths=>{const s=await fetch('/v1/session/status').then(r=>r.json()).catch(()=>({})),out={};for(const p of paths)out[p]=(await fetch(p,{headers:s.viewTag?{'x-smarton-session-view':s.viewTag}:{}})).status;return out}",list(paths))
+    say=lambda key:page.evaluate("async ([lang,key])=>(await import('/customer/locale.mjs')).text(lang,key)",[lang,key])
     def shot(name):
         target=os.getenv('SMARTON_SIGNED_IN_SCREENSHOTS')
         if target:Path(target).mkdir(parents=True,exist_ok=True);page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-'+name+'.png')),full_page=True)
     def signed_out(name):
         button(text['sign_in']).wait_for();ok(name+'_no_session',fetch('/v1/session/status')[0],401)
-        ok(name+'_no_private_data',{x:fetch(x)[0] for x in PRIVATE},{x:401 for x in PRIVATE})
+        ok(name+'_no_private_data',answers(PRIVATE),{x:401 for x in PRIVATE})
     def sign_in(who):
         button(text['sign_in']).click();page.wait_for_url(ISSUER+'/authorize?**');ok(who+'_sees_the_other_site',page.get_by_role('heading',level=1).inner_text(),'Test identity provider, no real person')
         with page.expect_navigation(url=lambda u:u.startswith(ORIGIN+'/')):button(who).click()
@@ -236,7 +240,7 @@ def visit(chrome,lang,text,draft,expect):
         # The customer's own numbers: what the page shows is what the database holds for this person.
         open_view('reports');ok('ga4_read',read(text['ga4'],'/v1/observations/ga4/latest'),200);body=json.loads(fetch('/v1/observations/ga4/latest')[1])
         shown=page.locator('[data-ga4-key="sessions"] dd');page.wait_for_function("document.querySelector('[data-ga4-key=day] dd').textContent.startsWith('20')")
-        print('STAT signed-in answers',lang,json.dumps({x:fetch(x)[0] for x in PRIVATE}),flush=True);ok('ga4_shown_is_recorded',(shown.inner_text(),page.locator('[data-ga4-key="day"] dd').inner_text()),(f"{body['sessions']:,}".replace(',','.' if lang=='tr' else ','),body['day']));shot('ga4')
+        contents(page,lang,ok,answers,say,open_view,read,shot);open_view('reports');read(text['ga4'],'/v1/observations/ga4/latest');page.wait_for_function("document.querySelector('[data-ga4-key=day] dd').textContent.startsWith('20')");ok('ga4_shown_is_recorded',(shown.inner_text(),page.locator('[data-ga4-key="day"] dd').inner_text()),(f"{body['sessions']:,}".replace(',','.' if lang=='tr' else ','),body['day']));shot('ga4')
         open_view('strategy');ok('draft_read',read(text['draft'],'/v1/customer/strategy/approved-draft'),200);area=page.locator('[data-gm-customer-draft]');strategy=draft['strategy']
         area.get_by_text(strategy['objective'][lang],exact=True).wait_for();ok('draft_body_exact',json.loads(fetch('/v1/customer/strategy/approved-draft')[1])==draft)
         other='en' if lang=='tr' else 'tr';ok('draft_every_recommendation_in_this_language',[(area.get_by_text(x['title'][lang],exact=True).count()>=1,x['title'][other]!=x['title'][lang] and area.get_by_text(x['title'][other],exact=True).count()>0) for x in strategy['recommendations']],[(True,False)]*len(strategy['recommendations']));shot('draft')
@@ -253,3 +257,28 @@ def visit(chrome,lang,text,draft,expect):
         open_view('reports');ok('other_tenant_no_ga4',read(text['ga4'],'/v1/observations/ga4/latest'),404);page.locator('.ga4-block [role=status]').get_by_text(text['ga4_none'],exact=True).wait_for()
         ok('other_tenant_sees_nothing_of_the_first',strategy['objective'][lang] in page.locator('body').inner_text(),False);leave('other_tenant_left')
     finally:context.close()
+
+# What this fixture holds for this person; everything else must say that it is missing.
+SIGNED_IN={**{x:200 for x in PRIVATE},'/v1/observations/a13/latest':404,**{'/v1/observations/ga4/reports/'+x:503 for x in ('overview','channels','daily')},**{'/v1/profiles/'+x+'/latest':404 for x in ('product','market','price')}}
+def contents(page,lang,ok,answers,say,open_view,read,shot):
+    """The words and values of every view, not only its title. Nothing missing may look like a zero or a result."""
+    ok('private_answers',answers(PRIVATE),SIGNED_IN);none=say('data.no_value');main=page.locator('main');values=lambda where:page.locator(where).all_inner_texts()
+    open_view('overview');ok('overview_names_nothing_it_does_not_know',values('.workspace dd'),[none]*4)
+    open_view('agents');ok('agents_count_nothing',(page.locator('.queue-block .queue-badge').inner_text(),set(values('[data-queue-key] dd'))),(say('panel.queue_unknown'),{none}))
+    for name in ('competitors','creative','audit'):
+        open_view(name);ok(name+'_says_not_connected',page.locator('.notice').inner_text().split('\n\n'),[say('panel.section_unavailable'),say('panel.section_unavailable_hint')])
+    open_view('connections');ok('connections_read',read(say('source.refresh'),'/v1/customer/connections/status'),200);page.locator('[data-source-key=ga4] dd').get_by_text(say('source.observed'),exact=True).wait_for()
+    ok('connections_only_ga4_observed',{x:page.locator('[data-source-key='+x+'] dd').inner_text() for x in ('ga4','firebase','google_play','app_store','apple_ads','meta')},{**dict.fromkeys(('ga4','firebase'),say('source.observed')),**dict.fromkeys(('google_play','app_store','apple_ads','meta'),say('source.unverified'))})
+    ok('connections_no_key_form',(page.locator('.vault-block .queue-badge').inner_text(),page.locator('input[type=password]').count()),(say('vault.unavailable'),0));shot('connections')
+    open_view('profiles')
+    for kind,shown in (('brand','Fixture Brand'),('goal','100'),('price',None)):
+        page.locator('select[name=profile-kind]').select_option(kind);ok('profile_'+kind+'_read',read(say('profile.read'),'/v1/profiles/'+kind+'/latest'),200 if shown else 404)
+        page.locator('.profile-block [role=status]').get_by_text(say('profile.verified' if shown else 'profile.unavailable'),exact=True).wait_for();rows=values('.profile-records dd');ok('profile_'+kind+'_shown',(rows[-1:],len(rows)),([shown],3) if shown else ([],0))
+        if kind=='brand':shot('profile')
+    open_view('budget');page.locator('select[name=kind]').select_option('operating');page.locator('input[name=period]').fill('2026-12');page.locator('select[name=currency]').select_option('USD')
+    ok('budget_not_let_through',read(say('budget.read'),'/v1/budgets/operating/2026-12-01/USD'),404);page.locator('.budget-block .queue-badge').get_by_text(say('budget.report_unavailable'),exact=True).wait_for()
+    ok('budget_unknown_is_not_zero',(set(values('[data-budget-key] dd')),say('budget.report_unknown') in main.inner_text()),({none},True))
+    open_view('strategy');ok('final_status_read',read(say('gm.final.read'),'/v1/customer/strategy/final-status'),200);page.locator('[data-gm-final-status]').get_by_text(say('gm.final.ACCEPTED_CURRENT'),exact=True).wait_for()
+    ok('evidence_read',read(say('gm.read'),'/v1/observations/gm/readiness'),200);page.wait_for_function("none=>[...document.querySelectorAll('[data-gm-key]')].every(x=>x.textContent!==none)",arg=none)
+    print('STAT evidence shown',lang,values('[data-gm-key]'),flush=True);ok('evidence_states_known',set(values('[data-gm-key]'))<={say('gm.state.'+x) for x in ('READY','MISSING','EXPIRED')})
+    ok('no_analysis_no_figures',read(say('a13.read'),'/v1/observations/a13/latest'),404);page.locator('.a13-block [role=status]').get_by_text(say('a13.unavailable'),exact=True).wait_for();ok('analysis_all_missing',set(values('[data-a13-key]')),{none})
