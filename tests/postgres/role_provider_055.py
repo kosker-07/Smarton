@@ -1,7 +1,7 @@
 """The provider the fixture's role chain runs on. In deepseek-fresh the customer
 never has an OpenAI key: every role, consent, hold and dispatch names DeepSeek.
 Synthetic key and synthetic replies only; nothing leaves the test machine."""
-import hashlib,json,os,time
+import hashlib,json,os,sys,time
 from internal.skills import deepseek_strategy_transport as ds
 from internal.skills.openai_transport import _payload as openai_payload
 from internal.skills.model_output import Usage
@@ -131,16 +131,18 @@ class A13Gates:
                     self.expect('a13_open_tls_'+('revoked' if revoke else 'kept')+'_connected_nothing_sent',dict(seen),{'handshakes':1,'bodies':0})
                     if revoke:
                         with self.db('a13_consent_approver') as c:self.expect('a13_open_tls_consent_taken_back',self.revoke(c),True)
-                return check(req,sha)
+                try:return check(req,sha)
+                except BaseException:
+                    import traceback;traceback.print_exc();raise
             credential=lambda *_:'sk-synthetic-never-sent-a01'
             def unused(*_):raise AssertionError('no answer can be used')
             if FRESH:real=ds.DeepSeekStrategyTransport(lambda *_:permit,last,credential,unused,lambda body,model,config:ds.TokenCountEvidence(ds._sha(body),config,TOKENIZER,100),True,time.time)
             else:real=OpenAIResponsesTransport(consume_permit=lambda *_:permit,reverify_permit=last,token_count=lambda *_:100,resolve_credential=credential,verify_usage=unused,allowed_models=frozenset({request.model}),enabled=True)
-            return real(request).outcome,seen['bodies']
+            result=real(request).outcome,len(asked),seen['bodies'];print('a13 open tls',PROVIDER,revoke,result,seen,file=sys.stderr);return result
         try:
-            self.expect('a13_open_tls_revoked_no_body',send(True),('NOT_SENT',0))
+            self.expect('a13_open_tls_revoked_no_body',send(True),('NOT_SENT',1 if FRESH else 2,0))
             with self.admin() as c:c.execute('DELETE FROM snapshot_v1.a13_consent_revocation')
-            self.expect('a13_open_tls_kept_consent_body_leaves',send(False),('UNKNOWN',1))
+            self.expect('a13_open_tls_kept_consent_body_leaves',send(False),('UNKNOWN',1 if FRESH else 2,1))
         finally:ds._send=patched;server.shutdown();server.server_close()
     def reserve(self,insert_grant):
         from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest
