@@ -44,7 +44,7 @@ def inventory(env):
     expected={PREFIX+r.upper()+'_'+kind for r in ROLES for kind in ('CERT_B64','KEY_B64')}
     fixed={'SMARTON_RAILWAY_MTLS_ENABLE':'1','SMARTON_RAILWAY_CLOSED':'1','SMARTON_DATABASE':'smarton','SMARTON_OIDC_ENABLE':'0','SMARTON_PROVIDER_MODE':'local_chatgpt','SMARTON_DELIVERY_AUTHORIZED':'0','SMARTON_GA4_ENABLE':'0','SMARTON_RAILWAY_OWNER_PASSWORD_ENABLE':'1'}
     allowed=set(fixed)|{'SMARTON_ORIGIN','SMARTON_RAILWAY_DB_CA_B64','SMARTON_OWNER_USERNAME','SMARTON_OWNER_SETUP_SHA256'}|{'SMARTON_DB_'+r.upper() for r in ROLES}|expected
-    if set(k for k in env if k.startswith('SMARTON_'))!=allowed or any(env.get(k)!=v for k,v in fixed.items()) or env.get('SMARTON_ORIGIN')!='https://smarton-app-production.up.railway.app' or env.get('PORT','8080')!='8080' or any(k.startswith(('PG','POSTGRES_','DATABASE_','OPENAI_','HIGGSFIELD_')) for k in env):raise ValueError('closed credential inventory')
+    if set(k for k in env if k.startswith('SMARTON_'))-{'SMARTON_OWNER_SOURCE_REGISTER_JSON'}!=allowed or any(env.get(k)!=v for k,v in fixed.items()) or env.get('SMARTON_ORIGIN')!='https://smarton-app-production.up.railway.app' or env.get('PORT','8080')!='8080' or any(k.startswith(('PG','POSTGRES_','DATABASE_','OPENAI_','HIGGSFIELD_')) for k in env):raise ValueError('closed credential inventory')
     import re
     if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,96}',env['SMARTON_OWNER_USERNAME']) or not re.fullmatch(r'[0-9a-f]{64}',env['SMARTON_OWNER_SETUP_SHA256']):raise ValueError('owner configuration')
     ca=decode(env['SMARTON_RAILWAY_DB_CA_B64'],b'CERTIFICATE');ssl.create_default_context(cadata=ca.decode('ascii'))

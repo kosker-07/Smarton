@@ -306,6 +306,7 @@ extendedKeyUsage=clientAuth
             setup=secrets.token_urlsafe(32); passwd=secrets.token_urlsafe(24); username="owner-fixture"
             app_env["SMARTON_RAILWAY_OWNER_PASSWORD_ENABLE"]="1";app_env["SMARTON_OWNER_USERNAME"]=username
             app_env["SMARTON_OWNER_SETUP_SHA256"]=hashlib.sha256(setup.encode("ascii")).hexdigest()
+            app_env["SMARTON_OWNER_SOURCE_REGISTER_JSON"]=json.dumps({"version":1,"rows":[{"source":"ga4","information":"requested","interactive":"not_verified","api":"not_verified","evidence":"reported","as_of":"2026-01-01T00:00:00Z","facts":["api_not_verified"]}]},separators=(",",":"))
             pre="SMARTON_RAILWAY_DB_CLIENT_"+owner.upper()+"_"
             app_env[pre+"CERT_B64"]=b64(p/(owner+".crt"));app_env[pre+"KEY_B64"]=b64(p/(owner+".key"))
             app_env["SMARTON_DB_"+owner.upper()]=f"host=smarton-db.railway.internal port=5432 dbname=smarton user={owner} password={passwords[owner]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem connect_timeout=5"

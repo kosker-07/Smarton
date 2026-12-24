@@ -43,9 +43,14 @@ async function boundedResult(fn,ms=8000){
 }
 async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
-export function mountCustomerPanel(root,{client=null,session=null,ownerMode=false,readOwner=null}={}){
- if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;}
- let ownerConnected=false,ownerChecked=false;
+export function mountCustomerPanel(root,{client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null}={}){
+ if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;readOwnerRegister=null;}
+ let ownerConnected=false,ownerChecked=false,ownerRegister=null,ownerTimer=null;
+ const ownerVisible=()=>document.visibilityState!=="hidden";
+ function invalidateOwner(){if(!ownerMode||disposed)return;generation++;ownerConnected=false;ownerChecked=false;ownerRegister=null;loading=false;render();}
+ function ownerVisibility(){if(!ownerVisible())invalidateOwner();else void refresh();}
+ function ownerPageShow(){if(ownerVisible())void refresh();}
+ function ownerPageHide(){invalidateOwner();}
  if(!(root instanceof HTMLElement))throw new TypeError("panel root required");
  if(typeof session?.getAccount!=="function"||(session?.mode!=="cookie"&&typeof session?.getSessionToken!=="function")||typeof session?.subscribe!=="function")session=null;
  let saved;
@@ -424,12 +429,27 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
      el("p","queue-note",t("vault.no_fallback")));content.append(section);
  }
  const refreshPanel=()=>refresh();
+ function renderOwnerRegister(){
+   const tr=locale==="tr", title=tr?"Müşteri bilgi ve erişim kaydı":"Customer source and access register";
+   const section=el("section","block");const heading=el("h2",null,title);heading.id="owner-source-register-title";section.setAttribute("aria-labelledby",heading.id);
+   section.append(heading,el("p","subline",tr?"Yalnızca kayıtlı kanıtlar. Etkileşimli erişim, API erişimi ve alınan bilgiler ayrı gösterilir. Gerçek sağlayıcı verisi veya uygulama entegrasyonu değildir.":"Recorded evidence only. Interactive access, API access and received information are separate. This is not live provider data or application integration."));
+   if(loading||!ownerConnected||!Array.isArray(ownerRegister)||!ownerRegister.length){const notice=el("p",null,loading?(tr?"Kontrol ediliyor":"Checking"):!ownerConnected?(tr?"Sahip oturumu doğrulanmadı.":"Owner session not verified."):Array.isArray(ownerRegister)?(tr?"Kayıtlı kaynak kanıtı yok.":"No recorded source evidence."):(tr?"Kaynak kaydı doğrulanamadı.":"Source register could not be verified."));notice.setAttribute("role","status");section.append(notice);content.append(section);return;}
+   const labels={received:["Alındı","Received"],requested:["İstendi","Requested"],pending:["Bekliyor","Pending"],not_received:["Alınmadı","Not received"],not_applicable:["Uygulanamaz","Not applicable"],verified:["Kanıtla doğrulandı","Evidence verified"],invite_expired:["Davet süresi dolmuş","Invitation expired"],sign_in_rejected:["Giriş reddedildi","Sign-in rejected"],not_verified:["Doğrulanmadı","Not verified"],pending_smoke:["Gerçek bağlantı testi bekliyor","Real connection test pending"],source_verified:["Kaynakla doğrulandı","Source verified"],reported:["Bildirildi","Reported"]};
+   const state=x=>labels[x]?.[tr?0:1]||labels.not_verified[tr?0:1];
+   const list=el("div","workspace");for(const r of ownerRegister){const card=el("section","block");card.append(el("h3",null,tr?r.label_tr:r.label_en));const dl=el("dl");for(const [k,v] of [[tr?"Bilgi":"Information",state(r.information)],[tr?"Etkileşimli erişim":"Interactive access",state(r.interactive)],[tr?"API erişim kanıtı":"API access evidence",state(r.api)],[tr?"Kanıt":"Evidence",state(r.evidence)],[tr?"Kontrol zamanı (UTC)":"Evidence time (UTC)",r.as_of]]){const d=el("div");d.append(el("dt",null,k),el("dd",null,v));dl.append(d)}card.append(dl);
+     if(r.plans.length){const area=el("section","block");area.append(el("h4",null,tr?"Müşteri alımındaki abonelik fiyatları (canlı mağaza fiyatı değil)":"Customer intake subscription prices (not live store prices)"));const planList=el("dl");const money=new Intl.NumberFormat(tr?"tr-TR":"en-US",{style:"currency",currency:"USD"});for(const plan of r.plans){const row=el("div");row.append(el("dt",null,`${plan.months} ${tr?"ay":"month(s)"}`),el("dd",null,money.format(plan.amount_cents/100)));planList.append(row)}area.append(planList);card.append(area);}
+     if(r.markets.length){const area=el("section","block");area.append(el("h4",null,tr?"Alımda belirtilen pilot pazarlar":"Pilot markets from intake"));const ul=el("ul");let names;try{names=new Intl.DisplayNames([tr?"tr":"en"],{type:"region"})}catch{}for(const code of r.markets)ul.append(el("li",null,names?.of(code)||code));area.append(ul);card.append(area);}
+     if(r.links.length){const area=el("section","block");area.append(el("h4",null,tr?"Onaylı resmi bağlantılar":"Approved official links"));const ul=el("ul");for(const item of r.links){const li=el("li"),anchor=el("a",null,tr?item.tr:item.en);anchor.href=item.url;anchor.rel="noopener noreferrer";anchor.target="_blank";li.append(anchor);ul.append(li)}area.append(ul);card.append(area);}
+     if(r.facts.length){const ul=el("ul");for(const f of r.facts)ul.append(el("li",null,tr?f.tr:f.en));card.append(ul);}list.append(card);}
+   section.append(list);content.append(section);
+ }
  function renderContent(){
    if(vaultPassword)vaultPassword.value="";vaultPassword=null;vaultConfirm=false;
    budgetRender=null;profileRender=null;ga4Render=null;strategyRender=null;a13Render=null;gmRender=null;finalGMRender=null;gmDraftRender=null;extRender=null;sourceRender=null;
    for(const name of VIEWS)navButtons[name].b.setAttribute("aria-pressed",String(view===name));
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";title.tabIndex=-1;
    content.append(title,el("p","subline",t("panel.connection_notice")));
+   if(ownerMode&&(view==="overview"||view==="connections"))renderOwnerRegister();
    if(view==="strategy"){strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
    if(view==="connections"){renderSources();renderVault();return;}
@@ -507,7 +527,7 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
  }
  async function refresh(){
    if(disposed||authBusy)return;
-   if(ownerMode){const ticket=++generation;loading=true;ownerConnected=false;render();const value=await bounded(()=>readOwner?.());if(disposed||ticket!==generation)return;ownerConnected=value===true;ownerChecked=true;loading=false;render();return;}
+   if(ownerMode){if(!ownerVisible()){invalidateOwner();return;}const ticket=++generation;loading=true;ownerConnected=false;ownerRegister=null;render();const value=await bounded(()=>readOwner?.());if(disposed||ticket!==generation)return;const rows=value===true?await bounded(()=>readOwnerRegister?.()):null;if(disposed||ticket!==generation)return;const current=value===true?await bounded(()=>readOwner?.()):false;if(disposed||ticket!==generation||!ownerVisible())return;ownerConnected=current===true;ownerChecked=true;ownerRegister=ownerConnected&&Array.isArray(rows)?rows:null;loading=false;render();return;}
    if(logoutPending){await verifyLogout();return;}
    const ticket=++generation;suspendStrategy();loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
@@ -545,8 +565,9 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
    account=nextAccount;snapshot=nextSnapshot;queue=nextQueue;vault=nextVault;activeBinding=nextAccount&&typeof identity?.binding==="string"?identity.binding:null;bindStrategy(activeBinding);loading=false;render();
  }
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
+ if(ownerMode){ownerTimer=setInterval(()=>{if(ownerVisible())void refresh();else invalidateOwner();},30000);document.addEventListener("visibilitychange",ownerVisibility);window.addEventListener("pageshow",ownerPageShow);window.addEventListener("pagehide",ownerPageHide);}
  render();void refresh();
- return Object.freeze({refresh,destroy(){disposed=true;generation++;clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();suspendStrategy();try{unsubscribe?.()}finally{root.replaceChildren();}}});
+ return Object.freeze({refresh,destroy(){disposed=true;if(ownerTimer!==null)clearInterval(ownerTimer);document.removeEventListener("visibilitychange",ownerVisibility);window.removeEventListener("pageshow",ownerPageShow);window.removeEventListener("pagehide",ownerPageHide);ownerRegister=null;ownerConnected=false;generation++;clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();suspendStrategy();try{unsubscribe?.()}finally{root.replaceChildren();}}});
 }
 
 

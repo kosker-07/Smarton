@@ -33,7 +33,7 @@ _MAX_BODY=2*1024*1024
 _CB_QUERY=re.compile(r'[^\x00-\x20\x7f#]{1,4096}',re.ASCII)
 
 OWNER_FORMS=frozenset(('/owner/login','/owner/setup','/owner/logout'))
-OWNER_READS=OWNER_FORMS|{'/owner/status','/customer','/customer/','/health','/ready'}
+OWNER_READS=OWNER_FORMS|{'/owner/source-register','/owner/status','/customer','/customer/','/health','/ready'}
 
 def route_ok(target,method,assets,owner_only=False):
     if type(target) is not str or not target.startswith('/') or target.startswith('//') or '\\' in target or len(target)>8192:return False

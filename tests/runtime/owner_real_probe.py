@@ -40,6 +40,9 @@ assert '__Host-smarton-owner' in cookies
 s,h,b=req('/owner/status');assert s==200
 v=json.loads(b);assert v['authenticated'] and v['assurance']=='owner-password-only' and not any(v[k] for k in ('customer_mfa','customer_data_ready','provider_ready'))
 assert h['X-SMARTon-Owner-Generation']==v['generation']
+sr,hr,br=req('/owner/source-register');assert sr==200 and hr['X-SMARTon-Owner-Generation']==v['generation'];reg=json.loads(br);assert reg['version']==1 and reg['generation']==v['generation'] and reg['provider_data_live'] is False and [x['source'] for x in reg['rows']]==['ga4'] and reg['rows'][0]['api']=='not_verified' and reg['rows'][0]['facts'][0]['code']=='api_not_verified'
+assert req('/owner/source-register',jar={})[0]==401
+assert req('/owner/source-register?x=1')[0]==404
 s,h,b=req('/customer/');assert s==200 and b'smarton-owner-assurance' in b and b'customer-root' in b
 assert req('/ready')[0]==503
 for route in ('/v1/session/status','/v1/jobs','/v1/customer/strategy/final-status','/oidc/callback','/v1/observations/ga4/latest'):
@@ -50,4 +53,5 @@ old=dict(cookies);s,h,b=req('/owner/logout');assert s==200
 csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
 assert req('/owner/logout','POST',{'csrf':csrf})[0]==303
 assert req('/owner/status',jar=old)[0]==401
+assert req('/owner/source-register',jar=old)[0]==401
 print('PASS actual setup, password login, private mTLS gateway, PG session state, owner actual panel and logout; customer/provider denied')

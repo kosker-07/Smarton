@@ -13,6 +13,7 @@ from psycopg.conninfo import conninfo_to_dict
 from .railway_mtls_closed_db import create_application,params_for
 from .railway_owner_ingress_081 import PrivateApp,PublicRequest
 from .owner_password_http import OwnerPasswordBoundary
+from .owner_source_register import parse_register
 from .customer import _ASSETS
 from internal.auth.owner_password_session import OwnerAuthority
 ROLE='owner_password_runtime'
@@ -73,11 +74,12 @@ def main():
     if os.environ.pop('SMARTON_RAILWAY_OWNER_PASSWORD_ENABLE',None)!='1':raise ValueError('owner gate')
     username=os.environ.pop('SMARTON_OWNER_USERNAME');setup_hex=os.environ.pop('SMARTON_OWNER_SETUP_SHA256')
     if not re.fullmatch(r'[0-9a-f]{64}',setup_hex):raise ValueError('owner setup hash')
+    source_register=parse_register(os.environ.pop('SMARTON_OWNER_SOURCE_REGISTER_JSON',None))
     params=owner_params(os.environ.pop('SMARTON_DB_OWNER_PASSWORD_RUNTIME'))
     closed=create_application()
     def connect():return psycopg.connect(**params,autocommit=False,application_name='smarton-owner-password')
     authority=OwnerAuthority(connect,'smarton');authority.credential()
-    owner=OwnerPasswordBoundary(closed,authority,origin=ORIGIN,username=username,setup_digest=bytes.fromhex(setup_hex),assets=_ASSETS)
+    owner=OwnerPasswordBoundary(closed,authority,origin=ORIGIN,username=username,setup_digest=bytes.fromhex(setup_hex),assets=_ASSETS,source_register=source_register)
     with tempfile.TemporaryDirectory(prefix='smarton-owner-loopback-') as directory:
         sc,cc,pin=tls_contexts(Path(directory))
         private=PrivateApp(('127.0.0.1',0),sc,pin,owner,_ASSETS,owner_only=True)

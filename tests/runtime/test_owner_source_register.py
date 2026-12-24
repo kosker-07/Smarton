@@ -1,0 +1,38 @@
+import io,json,secrets,unittest
+from internal.auth.owner_password_session import digest
+from internal.runtime.owner_password_http import OwnerPasswordBoundary,OWNER
+from internal.runtime.owner_source_register import parse_register,response_rows
+from internal.runtime.railway_owner_ingress_081 import route_ok
+
+def row(**overrides):return dict(source='ga4',information='requested',interactive='not_verified',api='not_verified',evidence='reported',as_of='2026-01-01T00:00:00Z',facts=['api_not_verified'])|overrides
+
+def raw(rows):return json.dumps({'version':1,'rows':rows})
+class Authority:
+    def __init__(self):self.token=secrets.token_urlsafe(32);self.current=True;self.resolves=0;self.expire_after=None
+    def resolve(self,t):self.resolves+=1;return self.current and t==self.token and (self.expire_after is None or self.resolves<=self.expire_after)
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.auth=Authority();self.app=OwnerPasswordBoundary(lambda e,s:[],self.auth,origin='https://smarton.example',username='owner',setup_digest=digest(secrets.token_urlsafe(32)),assets=[],source_register=parse_register(raw([row()])))
+    def request(self,token=None,tls=True):
+        out=[];env={'PATH_INFO':'/owner/source-register','REQUEST_METHOD':'GET','HTTP_HOST':'smarton.example','HTTP_COOKIE':OWNER+'='+token if token else '', 'smarton.gateway.peer_verified':tls,'wsgi.url_scheme':'https','QUERY_STRING':'','CONTENT_LENGTH':'0','wsgi.input':io.BytesIO()};body=b''.join(self.app(env,lambda status,headers:out.append((status,dict(headers)))));return out[0][0],out[0][1],body
+    def test_schema(self):
+        self.assertEqual(parse_register(None),());r=response_rows(parse_register(raw([row()])))[0];self.assertEqual(r['facts'][0]['code'],'api_not_verified');self.assertNotIn('credential',json.dumps(r));self.assertEqual(len(parse_register(raw([row(source='firebase',information='received',interactive='verified',api='not_verified',evidence='source_verified',facts=['interactive_viewer'])]))),1)
+        for candidate in (raw([row(source='secret-account')]),raw([row(facts=['sk-secret'])]),raw([row(interactive='verified')]),raw([row(as_of='2026-99-01T00:00:00Z')]),raw([row(),row()]),raw([row(account_id='123')]),'{"version":1,"version":1,"rows":[]}',raw([row(evidence='not_verified')]),raw([row(api='verified',evidence='source_verified')]),raw([row(source='openai',interactive='verified',evidence='source_verified',facts=[])]),raw([row(source='firebase',interactive='verified',evidence='source_verified',facts=[])]),raw([row(source='google_play_console',interactive='not_verified',facts=['invite_valid_terms_pending'])]),raw([row(source='apple_developer',interactive='pending',facts=['invite_expired'])]),raw([row(source='apple_ads',interactive='pending',facts=['sign_in_rejected'])]),raw([row(source='openai',api='not_verified',facts=['api_requested'])]),raw([row(source='deepseek',api='not_verified',facts=['pc_key_authorized_pending_smoke'])])):
+            with self.subTest(candidate=candidate),self.assertRaises(ValueError):parse_register(candidate)
+    def test_private_typed_intake(self):
+        # Deliberately synthetic cents, country selection and link code; no real intake prices.
+        plans=[{'months':1,'currency':'USD','amount_cents':123},{'months':6,'currency':'USD','amount_cents':456},{'months':12,'currency':'USD','amount_cents':789}]
+        price=row(source='pricing',information='received',interactive='not_applicable',api='not_applicable',evidence='source_verified',facts=['approved_current_intake_variants_unverified'],plans=plans)
+        market=row(source='marketing_brief',information='received',interactive='not_applicable',api='not_applicable',evidence='source_verified',facts=['buyer_parents_only'],markets=['UA'],links=['website'])
+        rr=response_rows(parse_register(raw([price,market])));self.assertEqual(rr[0]['plans'],plans);self.assertEqual(rr[1]['markets'],['UA']);self.assertEqual(rr[1]['links'][0]['url'],'https://smarton.biz/en/')
+        for bad in (dict(price,plans=plans[:2]),dict(price,plans=[dict(plans[0],amount_cents=True),*plans[1:]]),dict(price,plans=[dict(plans[0],currency='EUR'),*plans[1:]]),dict(price,plans=[dict(plans[0],months=6),*plans[1:]]),dict(price,evidence='reported'),dict(market,markets=['UA','UA']),dict(market,markets=['INVALID']),dict(market,links=['https://evil.invalid/']),dict(market,links=['website','website']),dict(market,evidence='reported'),dict(row(),plans=plans)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):parse_register(raw([bad]))
+    def test_owner_gates(self):
+        self.assertEqual(self.request()[0],'401 Unauthorized');self.assertEqual(self.request(secrets.token_urlsafe(32))[0],'401 Unauthorized');self.assertEqual(self.request(self.auth.token,tls=False)[0],'403 Forbidden')
+        status,h,b=self.request(self.auth.token);r=json.loads(b);self.assertEqual(status,'200 OK');self.assertEqual(r['generation'],h['X-SMARTon-Owner-Generation']);self.assertFalse(r['provider_data_live']);self.assertEqual(r['rows'][0]['api'],'not_verified');self.assertEqual(h['Cache-Control'],'no-store')
+        self.auth.current=False;self.assertEqual(self.request(self.auth.token)[0],'401 Unauthorized')
+    def test_expiry_during_response(self):
+        self.auth.expire_after=1;self.assertEqual(self.request(self.auth.token)[0],'401 Unauthorized')
+    def test_edge_allowlist(self):
+        self.assertTrue(route_ok('/owner/source-register','GET',[],True));self.assertFalse(route_ok('/owner/source-register','POST',[],True));self.assertFalse(route_ok('/owner/source-register?x=1','GET',[],True));self.assertFalse(route_ok('/owner/source-register','GET',[],False))
+if __name__=='__main__':unittest.main()

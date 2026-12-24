@@ -9,6 +9,7 @@ import re
 import secrets
 from urllib.parse import parse_qs,urlsplit
 from internal.auth.owner_password_session import digest,kdf
+from .owner_source_register import response_rows
 
 OWNER='__Host-smarton-owner'; CSRF='__Host-smarton-owner-csrf'
 TOKEN=re.compile(r'[A-Za-z0-9_-]{43}',re.ASCII)
@@ -38,10 +39,10 @@ def generation(token):return hashlib.sha256(b'smarton-owner-view-v1\0'+token.enc
 
 class OwnerPasswordBoundary:
     """Only read-only shell assets; provider and customer identity remain closed."""
-    def __init__(self,closed,authority,*,origin,username,setup_digest,assets):
+    def __init__(self,closed,authority,*,origin,username,setup_digest,assets,source_register=()):
         p=urlsplit(origin)
         if origin!='https://'+str(p.hostname) or not p.hostname or not USERNAME.fullmatch(username) or type(setup_digest) is not bytes or len(setup_digest)!=32:raise ValueError('owner configuration')
-        self.closed=closed;self.authority=authority;self.origin=origin;self.host=p.hostname;self.username=username;self.setup_digest=setup_digest;self.assets=frozenset(assets)
+        self.closed=closed;self.authority=authority;self.origin=origin;self.host=p.hostname;self.username=username;self.setup_digest=setup_digest;self.assets=frozenset(assets);self.source_register=source_register
     def _form(self,start,action,session=False,head=False):
         csrf=secrets.token_urlsafe(32);setup=action=='setup'
         fields='' if session else '<label>Kullanıcı adı / Username <input name="username" autocomplete="username" required></label><label>Şifre / Password <input name="password" type="password" autocomplete="'+('new-password' if setup else 'current-password')+'" required></label>'
@@ -118,6 +119,11 @@ class OwnerPasswordBoundary:
                 if not issued:return reply(start,'503 Service Unavailable')
                 return redirect(start,'/customer/',[cookie(OWNER,issued,900),cookie(CSRF,'',0)])
             if method=='POST':return reply(start,'503 Service Unavailable')
+            if path=='/owner/source-register':
+                if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
+                body=json.dumps({'version':1,'generation':generation(token),'provider_data_live':False,'rows':response_rows(self.source_register)},ensure_ascii=False,separators=(',',':')).encode('utf-8')
+                if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
+                return reply(start,'200 OK',body,'application/json; charset=utf-8',extra=[('X-SMARTon-Owner-Generation',generation(token))],head=head)
             if path=='/owner/status':
                 if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
                 body=json.dumps({'authenticated':True,'assurance':'owner-password-only','customer_mfa':False,'customer_data_ready':False,'provider_ready':False,'generation':generation(token)},separators=(',',':')).encode()
