@@ -1,6 +1,6 @@
 """Runs the real `python -m internal.runtime.gm_launch` against disposable TLS
 PostgreSQL and a local HTTPS server named api.openai.com. CI only; synthetic key."""
-import json,os,re,secrets,socket,ssl,subprocess,sys,tempfile,threading
+import json,os,secrets,socket,ssl,subprocess,sys,tempfile,threading,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import w07_service_harness as pg
@@ -30,12 +30,14 @@ class GMProcess:
         class Provider(BaseHTTPRequestHandler):
             def log_message(self,*_):pass
             def do_POST(self):
-                body=self.rfile.read(int(self.headers['Content-Length']))
+                began=time.monotonic();body=self.rfile.read(int(self.headers['Content-Length']))
+                print('provider: request %.2fs after process start'%(began-owner.began),file=sys.stderr)
                 try:
                     if self.path!='/v1/responses' or self.headers['Host']!='api.openai.com':raise AssertionError('request')
                     reply=send(body,self.headers['Authorization'].removeprefix('Bearer '),30);status=200
                 except Exception as exc:owner.failure=repr(exc);reply=b'{}';status=500
                 self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(reply)));self.end_headers();self.wfile.write(reply)
+                print('provider: answered in %.2fs'%(time.monotonic()-began),file=sys.stderr)
         self.failure=None
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(os.environ['GM_PROVIDER_CERT'],os.environ['GM_PROVIDER_KEY'])
         server=ThreadingHTTPServer(('127.0.0.1',443),Provider);server.socket=context.wrap_socket(server.socket,server_side=True)
@@ -48,9 +50,10 @@ class GMProcess:
     def start(self,**extra):
         env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT),'PYTHONDONTWRITEBYTECODE':'1','SSL_CERT_FILE':os.environ['GM_PROVIDER_CERT'],'SMARTON_GM_WORKER_ENABLE':'authorized',
             'SMARTON_PROVIDER_MODE':'customer_api_key','SMARTON_DELIVERY_AUTHORIZED':'1','SMARTON_VAULT_KEY_VERSION':'fixture-v1',**extra}
+        self.began=time.monotonic()
         p=subprocess.run([sys.executable,'-B','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},capture_output=True,text=True,timeout=60)
         if any(x in p.stdout+p.stderr for x in ('synthetic-never-sent','password=',*(pg.ROLES[r] for r in PROCESS_ROLES['GM_WORKER']))):raise AssertionError('secret in process output')
-        print('gm process:',p.returncode,p.stdout.strip()[-160:],p.stderr.strip()[-600:],file=sys.stderr)
+        print('gm process: %.2fs'%(time.monotonic()-self.began),p.returncode,p.stdout.strip()[-160:],p.stderr.strip()[-600:],file=sys.stderr)
         return p.returncode,p.stdout.strip()
     def refusals(self):
         hold=lambda code:(78,'gm worker: HOLD ('+code+')')
