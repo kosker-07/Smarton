@@ -168,8 +168,9 @@ def _valid_usage(usage):
             for x in (usage.input_tokens,usage.output_tokens,usage.cost_microusd)))
 
 def _input_limit(a):
-    """Full context only for the exact GM DeepSeek route; 100000 otherwise."""
-    full=(a.provider,a.model,a.role,a.route,a.policy_version)==("deepseek","deepseek-flash","GM","gpt-primary",GM_STRATEGY_POLICY)
+    """Full context only for the exact DeepSeek routes; 100000 otherwise."""
+    full=((a.provider,a.model,a.route)==("deepseek","deepseek-flash","gpt-primary")
+          and (a.role,a.policy_version) in (("GM",GM_STRATEGY_POLICY),*((r,ROLE_ARTIFACT_POLICY) for r in ("A01","A02","A14"))))
     return 1_048_576 if full and type(a.max_output_tokens) is int and a.max_output_tokens<=4096 else 100000
 
 class RoleExecutionCoordinator:
@@ -194,7 +195,7 @@ class RoleExecutionCoordinator:
             or not all(map(callable,(current,evidence,claim,finish,transport,audit,clock)))
             or type(model_routes) is not dict or not model_routes or type(enable_gm_strategy_v2) is not bool or type(enable_role_artifact_v2) is not bool or (enable_gm_strategy_v2 and enable_role_artifact_v2)):
             raise ValueError("execution configuration")
-        if provider not in ("openai","deepseek") or (provider=="deepseek" and (not enable_gm_strategy_v2 or enable_role_artifact_v2)):raise ValueError("execution configuration")
+        if provider not in ("openai","deepseek") or (provider=="deepseek" and not (enable_gm_strategy_v2 or enable_role_artifact_v2)):raise ValueError("execution configuration")
         self._provider=provider
         routes={}
         for route,models in model_routes.items():

@@ -114,7 +114,10 @@ class A01PublicProjector:
         except Exception:return None
 
 class A02PublicEvidenceReader:
-    def __init__(self,connect,*,expected_database):self._connect=connect;self._db=expected_database
+    def __init__(self,connect,*,expected_database,provider='openai'):
+        if provider not in ('openai','deepseek'):raise ValueError('evidence provider')
+        self._provider=provider
+        self._connect=connect;self._db=expected_database
     def read(self,key,*,derived_id,digest,scope_id,scope_generation,job_sha):
         try:
             if not _key_ok(key) or any(type(v) is not str for v in (derived_id,digest,scope_id,job_sha)) or not _ID.fullmatch(derived_id) or derived_id!='a01-public-'+digest or not _HASH.fullmatch(digest) or not _HASH.fullmatch(job_sha) or not _SAFE.fullmatch(scope_id) or type(scope_generation) is not int or scope_generation<1:return None
@@ -126,7 +129,7 @@ class A02PublicEvidenceReader:
                 doc=json.loads(raw,object_pairs_hook=_unique)
                 if doc.get('kind')!=_KIND or doc.get('executionAuthorized') is not False or doc.get('classification')!='public_observations_only' or doc.get('audience')!='adult_general_only' or len(doc.get('sourceObservations',[]))!=2:return None
                 ref=ArtifactInput(derived_id,key.tenant,_KIND,digest,'AGENT_ARTIFACT','A01',True,producer_id=producer)
-                return ref,ApprovedEvidence(key.tenant,derived_id,digest,raw,True,'openai',scope_id)
+                return ref,ApprovedEvidence(key.tenant,derived_id,digest,raw,True,self._provider,scope_id)
         except Exception:return None
 
 class A01ReviewSourceReader:

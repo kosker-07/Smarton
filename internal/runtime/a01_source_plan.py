@@ -7,15 +7,15 @@ from internal.skills.role_envelope import RoleJob,ArtifactInput
 from internal.runtime.a01_public_evidence import PublicEvidenceReader,WEB,ADS
 
 class A01SourcePlan:
-    def __init__(self,*,key,job,scope_id,scope_generation,planned_connections,running_connections,expected_database):
+    def __init__(self,*,key,job,scope_id,scope_generation,planned_connections,running_connections,expected_database,provider='openai'):
         if (not _key_ok(key) or type(job) is not RoleJob or job.tenant!=key.tenant or job.actor_id!=key.worker_actor
             or len(job.inputs)!=2 or {r.kind for r in job.inputs}!={WEB,ADS}
             or any(type(r) is not ArtifactInput or r.tenant!=key.tenant or r.provenance!='PUBLIC_EVIDENCE' or r.producer_role is not None or r.verified is not True for r in job.inputs)
             or len({r.id for r in job.inputs})!=2 or len({r.digest for r in job.inputs})!=2
-            or type(scope_id) is not str or type(scope_generation) is not int or scope_generation<1):raise ValueError('A01 exact source plan')
-        self.key=key;self.job=job;self.scope_id=scope_id;self.scope_generation=scope_generation;self.job_sha=_digest(job)
+            or type(scope_id) is not str or type(scope_generation) is not int or scope_generation<1 or provider not in ('openai','deepseek')):raise ValueError('A01 exact source plan')
+        self.provider=provider;self.key=key;self.job=job;self.scope_id=scope_id;self.scope_generation=scope_generation;self.job_sha=_digest(job)
         self._connections=planned_connections;self._db=expected_database
-        self._running=PublicEvidenceReader(running_connections,expected_database=expected_database)
+        self._running=PublicEvidenceReader(running_connections,expected_database=expected_database,provider=provider)
     def _args(self):return (self.key.tenant,self.key.subject,self.key.job_id,self.key.worker_actor,self.key.lease_generation,self.scope_id,self.scope_generation,self.job_sha)
     def _execute(self,query,args):
         with closing(self._connections()) as db:
@@ -52,7 +52,7 @@ class A01SourcePlan:
             if len(rows)!=1 or len(rows[0])!=3:return None
             kind,digest,content=rows[0]
             if (kind,digest)!=(ref.kind,ref.digest) or type(content) is not bytes or not 0<len(content)<=1024 or sha256(content).hexdigest()!=digest:return None
-            return ApprovedEvidence(key.tenant,ref.id,digest,content,True,'openai',self.scope_id)
+            return ApprovedEvidence(key.tenant,ref.id,digest,content,True,self.provider,self.scope_id)
         except Exception:return None
     def current(self,key,receipt_id):
         try:

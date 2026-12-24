@@ -1,6 +1,6 @@
 """Applies the reviewed GM proposals and the one-schema union to the fixture, and
 proves that the union refuses a schema it was not generated for."""
-import importlib.util,json,sys
+import importlib.util,json,os,sys
 import w07_service_harness as pg
 UNION='gm_deepseek_union_v1.proposal.sql'
 def read(name):return (pg.ROOT/'internal/db'/name).read_text()
@@ -48,4 +48,20 @@ def apply_gm_union(c,db,expect):
     expect('GM_union_refusals_changed_nothing',state(),clean);c.commit()
     c.execute(union,prepare=False);c.commit()
     refused('second_time',union,'GM schema without DeepSeek required')
+    if os.getenv('GM_CASE','').endswith('first'):apply_roles(c,refused,state,expect)
+def apply_roles(c,refused,state,expect):
+    """A01/A02/A14 with a named provider, before any role job of the fixture runs."""
+    roles=read('role_deepseek_v1.proposal.sql');before=state();c.commit()
+    sig='snapshot_v1.a02_read_source(text,text,text,text,text,bigint,text,bigint,text,text,text)'
+    original=c.execute('SELECT pg_get_functiondef(%s::regprocedure)',(sig,)).fetchone()[0];assert original.count('RETURN QUERY')==1
+    for name,drift,undo in (('role_changed_body',original.replace('RETURN QUERY','RETURN  QUERY'),original),('role_public_function','GRANT EXECUTE ON FUNCTION '+sig+' TO PUBLIC','REVOKE EXECUTE ON FUNCTION '+sig+' FROM PUBLIC')):
+        c.execute(drift,prepare=False);c.commit();refused(name,roles,'role schema differs from the reviewed one');c.execute(undo,prepare=False);c.commit()
+    end=roles.rindex('COMMIT;');refused('role_late_failure',roles[:end]+"DO $x$ BEGIN RAISE EXCEPTION 'late'; END $x$;\n"+roles[end:],'late')
+    expect('GM_union_role_refusals_changed_nothing',state(),before);c.commit()
+    c.execute(roles,prepare=False);c.commit()
+    refused('role_second_time',roles,'GM union without role provider required')
+    one=lambda q,*a:c.execute(q,a).fetchone()[0]
+    expect('GM_union_no_hold_no_provider',one("SELECT snapshot_v1.role_job_provider('A01','no-such','no-such','no-such',1)"),None)
+    expect('GM_union_role_no_public_execute',one("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.pronamespace='snapshot_v1'::regnamespace AND a.grantee=0 AND (p.proname LIKE '%%\\_for' OR p.proname='role_job_provider')"),0)
+    c.commit()
     with db('snapshot_owner') as o:o.execute(read('gm_timezone_lookup_v1.proposal.sql'),prepare=False)

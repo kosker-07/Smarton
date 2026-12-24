@@ -62,7 +62,7 @@ reserve=change(function(hold,'reserve_gm_operating'),
     (" SELECT * INTO v FROM snapshot_v1.customer_api_vault WHERE tenant_id=t FOR SHARE;\n"," IF a.model='deepseek-flash' THEN\n  SELECT v.active,v.key_ref,v.monthly_cap_minor INTO v_active,v_ref,v_cap FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t FOR SHARE;\n ELSE\n  SELECT v.active,v.key_ref,v.monthly_cap_minor INTO v_active,v_ref,v_cap FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t FOR SHARE;\n END IF;\n"),
     ('NOT v.active OR v.key_ref IS DISTINCT FROM a.credential_ref OR v.monthly_cap_minor IS NULL OR allocated IS DISTINCT FROM v.monthly_cap_minor','v_active IS DISTINCT FROM true OR v_ref IS DISTINCT FROM a.credential_ref OR v_cap IS NULL OR allocated IS DISTINCT FROM v_cap'),
     ('b.cap>v.monthly_cap_minor OR a.amount>v.monthly_cap_minor','b.cap>v_cap OR a.amount>v_cap'))
-ready=change(function(exact,'customer_vault_gm_ready'),
+def two_vaults(sql):return change(sql,
     ('   SELECT 1 FROM snapshot_v1.customer_api_vault v\n',"""   SELECT 1 FROM (SELECT tenant_id,active,monthly_cap_minor,key_ref,'openai'::text AS provider FROM snapshot_v1.customer_api_vault
      UNION ALL SELECT tenant_id,active,monthly_cap_minor,key_ref,'deepseek'::text FROM snapshot_v1.deepseek_vault) v
 """),
@@ -73,7 +73,8 @@ ready=change(function(exact,'customer_vault_gm_ready'),
        WHERE (da.tenant_id,da.subject,da.job_id,da.lease_generation)=(p.tenant_id,p.subject,p.job_id,p.lease_generation)
         AND da.active AND da.expires_at>clock_timestamp() AND dc.active AND dc.expires_at>clock_timestamp()))
     AND p.subject=sub AND p.job_id=jk"""))
-claim=change(function(exact,'claim_preapproved_gm'),("ref_value !~ '^ref-[A-Za-z0-9_-]{1,90}$'","ref_value !~ '^(ref-[A-Za-z0-9_-]{1,90}|deepseek-ref-[a-f0-9]{32})$'"))
+either_ref=("ref_value !~ '^ref-[A-Za-z0-9_-]{1,90}$'","ref_value !~ '^(ref-[A-Za-z0-9_-]{1,90}|deepseek-ref-[a-f0-9]{32})$'")
+ready=two_vaults(function(exact,'customer_vault_gm_ready'));claim=change(function(exact,'claim_preapproved_gm'),either_ref)
 
 # The source proofs name no provider themselves. The approved hold does; before it
 # exists (planning, nothing spent) any one active vault with the exact cap is enough.
@@ -204,7 +205,139 @@ DO $check$
 $check$;
 """+replaced(new)+'RESET ROLE;\nCOMMIT;\n'
 
+ROLES=DB/'role_deepseek_v1.proposal.sql';ROLES_FINAL=DB/'role_deepseek_final_v1.proposal.sql'
+JOB=(('a01','A01','035_a01_atomic_hold'),('a02','A02','041_a02_atomic_hold'),('a14','A14','038_a14_exact_source_worker'))
+def owned(rows,message):
+    """Refuse unless each named function still has exactly its reviewed body."""
+    return """ IF EXISTS(SELECT 1 FROM (VALUES
+  """+',\n  '.join(pin(*r) for r in rows)+""") AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
+   OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name
+    AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=w.body AND p.prosecdef=w.definer AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
+    AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+    AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0)))
+  THEN RAISE EXCEPTION '"""+message+"""'; END IF;
+"""
+def approved(sql,*places):
+    """'openai' in a source gate becomes the provider of the approved hold of that job."""
+    if sql.count("'openai'")!=len(places):raise SystemExit('provider gates '+str(sql.count("'openai'")))
+    for new in places:sql=re.sub(r"'openai'(::text)?",lambda _:new,sql,count=1)
+    return sql
+def held(role,job='j',gen='g',planner=None,row=None):
+    call="snapshot_v1.role_job_provider('"+role+"',t,s,"+job+","+gen+")"
+    # Planning happens before a hold can exist and spends nothing. Everyone else
+    # needs the approved hold: no hold, no provider, no source.
+    return call if planner is None else "CASE WHEN session_user IN ("+planner+") THEN coalesce("+call+","+row+".provider) ELSE "+call+" END"
+def explicit(sql,name):
+    """Same approval, but the provider the customer agreed to is said out loud."""
+    sql=change(sql,('FUNCTION snapshot_v1.'+name+'(','FUNCTION snapshot_v1.'+name+'_for('),(' boolean) RETURNS boolean' if ' boolean) RETURNS boolean' in sql else ' boolean)\n RETURNS boolean',',PROVIDER_ARG'),("'openai'",'provider_value'))
+    sql=sql.replace(',PROVIDER_ARG',' boolean,provider_value text) RETURNS boolean')
+    return change(sql,(" BEGIN\n"," BEGIN\n IF provider_value IS NULL OR provider_value NOT IN ('openai','deepseek') THEN RETURN false; END IF;\n"))
+def build_roles():
+    f=lambda file,name:function(read(file+'.proposal.sql'),name)
+    approvals=(('027_a01_public_evidence_intake','a01_approve_public','a01_public_approval'),('031_a01_public_derived_projection','a01_approve_derived','a01_public_derived_consent'),
+        ('033_a02_typed_source_intake','a02_approve_source','a02_source_approval'),('034_a14_historical_evidence','a14_approve_history','a14_history_approval'))
+    old={};new={}
+    def put(name,before,after):old[name]=before;new[name]=after
+    s=f('035_a01_atomic_hold','a01_sources_current');put('a01_sources_current',s,approved(s,held('A01',planner="'a01_plan_reader'",row='a')))
+    s=f('041_a02_atomic_hold','a02_sources_current');put('a02_sources_current',s,approved(s,held('A02',planner="'a02_plan_reader'",row='a'),held('A02',planner="'a02_plan_reader'",row='c')))
+    plan="'a14_plan_approver','a14_plan_reader'"
+    s=f('038_a14_exact_source_worker','a14_worker_source_rows');put('a14_worker_source_rows',s,approved(s,held('A14',planner=plan,row='a'),held('A14',planner=plan,row='x')))
+    s=f('031_a01_public_derived_projection','a01_read_derived');put('a01_read_derived',s,approved(s,held('A02',job='target')))
+    s=f('033_a02_typed_source_intake','a02_read_source');put('a02_read_source',s,approved(s,held('A02')))
+    s=f('034_a14_historical_evidence','a14_history_read');put('a14_history_read',s,change(s,("grant_row.model !~ '^gpt-'","a.provider IS DISTINCT FROM "+held('A14')+" OR a.provider IS DISTINCT FROM (CASE WHEN grant_row.model='deepseek-flash' THEN 'deepseek' ELSE 'openai' END)")))
+    s=f('048_gm_strict_predecessor_gate','a02_review_sources_current');put('a02_review_sources_current',s,approved(s,held('A02'),held('A02')))
+    s=f('048_gm_strict_predecessor_gate','a14_review_source_rows');put('a14_review_source_rows',s,approved(s,held('A14'),held('A14')))
+    for low,up,file in JOB:
+        s=f(file,'reserve_'+low+'_operating')
+        n=change(s,('v snapshot_v1.customer_api_vault%ROWTYPE;','v_active boolean; v_ref text; v_cap bigint;'),(' SELECT * INTO v FROM snapshot_v1.customer_api_vault WHERE tenant_id=t FOR SHARE;\n',""" IF a.model='deepseek-flash' THEN
+  SELECT v.active,v.key_ref,v.monthly_cap_minor INTO v_active,v_ref,v_cap FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t FOR SHARE;
+ ELSE
+  SELECT v.active,v.key_ref,v.monthly_cap_minor INTO v_active,v_ref,v_cap FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t FOR SHARE;
+ END IF;
+"""),('NOT v.active OR v.key_ref<>a.credential_ref OR','v_active IS DISTINCT FROM true OR v_ref IS DISTINCT FROM a.credential_ref OR'))
+        put('reserve_'+low+'_operating',s,n.replace('v.monthly_cap_minor IS NULL','v_cap IS NULL').replace('v.monthly_cap_minor<>allocated','v_cap<>allocated').replace('>v.monthly_cap_minor','>v_cap'))
+        worker={'a01':'030_a01_source_fenced_worker','a02':'037_a02_source_fenced_worker','a14':file}[low]
+        s=f(worker,'customer_vault_'+low+'_ready');put('customer_vault_'+low+'_ready',s,two_vaults(s))
+        s=f(worker,'claim_preapproved_'+low);put('claim_preapproved_'+low,s,change(s,either_ref))
+    union=read(OUT.name)
+    s=function(union,'attempt_current_row');put('attempt_current_row',s,change(s,("      IF r.role<>'GM' THEN RETURN; END IF;\n","      IF r.role NOT IN ('A01','A02','A14','GM') THEN RETURN; END IF;\n")))
+    whole=function(union,'consume_production_dispatch');start=whole.index(" IF g.role='A01' THEN");end=whole.index(' SELECT * INTO p FROM',start)
+    branches=change(whole[start:end],("'RUNNING');\n   IF source_deadline IS NULL THEN RETURN; END IF;\n END IF;\n","'RUNNING');\n   IF source_deadline IS NULL THEN RETURN; END IF;\n ELSE RETURN;\n END IF;\n"))
+    for name in ('consume_deepseek_dispatch_base','reverify_deepseek_dispatch_base'):
+        s=function(union,name);put(name,s,change(s,(' '+source,branches)))
+    dropped=lambda t,c:'ALTER TABLE snapshot_v1.'+t+' DROP CONSTRAINT '+c+';\n'
+    tables=''.join(dropped(t,t+'_provider_check')+'ALTER TABLE snapshot_v1.'+t+" ADD CONSTRAINT known_provider CHECK(provider IN ('openai','deepseek'));\n" for _,_,t in approvals)
+    for low,_,_ in JOB:
+        h=low+'_hold_approval'
+        tables+=dropped(h,h+'_model_check')+dropped(h,h+'_credential_ref_check')+'ALTER TABLE snapshot_v1.'+h+""" ADD CONSTRAINT exact_provider_model_ref CHECK(
+ (model ~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' AND model !~ '^gpt-fixture' AND credential_ref ~ '^ref-[A-Za-z0-9_-]{1,90}$')
+ OR (model='deepseek-flash' AND credential_ref ~ '^deepseek-ref-[a-f0-9]{32}$'));
+-- Tenant only: a hidden row would look like "no hold"; the callers are owner functions.
+CREATE POLICY role_provider_read ON snapshot_v1."""+h+""" FOR SELECT TO snapshot_owner USING(tenant_id=nullif(current_setting('smarton.tenant',true),''));
+"""
+    which="((role='GM' AND policy_version='gm-strategy-v2') OR (role IN ('A01','A02','A14') AND policy_version='role-artifact-v2'))"
+    tables+=dropped('role_attempt_grant','exact_fixture_or_production_model')+"""ALTER TABLE snapshot_v1.role_attempt_grant ADD CONSTRAINT exact_fixture_or_production_model
+ CHECK((fixture_only AND model='gpt-fixture-only') OR (NOT fixture_only AND
+ ((model ~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' AND model !~ '^gpt-fixture') OR
+ (model='deepseek-flash' AND route='gpt-primary' AND """+which+"""))));
+"""+dropped('role_attempt_grant','provider_context_limit')+"""ALTER TABLE snapshot_v1.role_attempt_grant ADD CONSTRAINT provider_context_limit CHECK(
+ max_input_tokens BETWEEN 1 AND 100000
+ OR (NOT fixture_only AND model='deepseek-flash' AND route='gpt-primary' AND """+which+"""
+  AND max_input_tokens BETWEEN 1 AND 1048576 AND max_output_tokens<=4096));
+"""
+    provider="""CREATE FUNCTION snapshot_v1.role_job_provider(role_value text,t text,s text,j text,g bigint) RETURNS text
+ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE chosen text;
+ BEGIN
+ IF role_value='A01' THEN SELECT h.model INTO chosen FROM snapshot_v1.a01_hold_approval h WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);
+ ELSIF role_value='A02' THEN SELECT h.model INTO chosen FROM snapshot_v1.a02_hold_approval h WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);
+ ELSIF role_value='A14' THEN SELECT h.model INTO chosen FROM snapshot_v1.a14_hold_approval h WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);
+ END IF;
+ RETURN CASE WHEN chosen IS NULL THEN NULL WHEN chosen='deepseek-flash' THEN 'deepseek' ELSE 'openai' END;
+ END; $fn$;
+REVOKE ALL ON FUNCTION snapshot_v1.role_job_provider(text,text,text,text,bigint) FROM PUBLIC;
+"""
+    said=''
+    for file,name,_ in approvals:
+        source_text=read(file+'.proposal.sql');sql=function(source_text,name)
+        who=re.findall(r'GRANT EXECUTE ON FUNCTION[^;]*snapshot_v1\.'+name+r'\(([^)]*)\)[^;]* TO ([a-z0-9_,]+);',source_text)
+        if len(who)!=1:raise SystemExit('approver of '+name+' '+str(who))
+        old[name]=sql;args=who[0][0]+',text'
+        said+=explicit(sql,name)+'REVOKE ALL ON FUNCTION snapshot_v1.'+name+'_for('+args+') FROM PUBLIC;\nGRANT EXECUTE ON FUNCTION snapshot_v1.'+name+'_for('+args+') TO '+who[0][1]+';\n'
+    return """-- GENERATED by tools/build_gm_deepseek_union.py; edit the sources or that file.
+-- Proposal only: no canonical ledger entry, no activation, no provider call.
+-- Apply after gm_deepseek_union_v1. A01, A02 and A14 may run on the customer's
+-- DeepSeek key. Consent names one provider, the approved hold names one model, and
+-- every later gate of that job compares the two. There is no second try with the
+-- other provider, and consent given for OpenAI never covers DeepSeek.
+BEGIN;
+SET LOCAL ROLE snapshot_owner;
+SET LOCAL search_path=pg_catalog;
+DO $check$
+ BEGIN
+ IF to_regclass('snapshot_v1.deepseek_vault') IS NULL OR to_regprocedure('snapshot_v1.role_job_provider(text,text,text,text,bigint)') IS NOT NULL THEN RAISE EXCEPTION 'GM union without role provider required'; END IF;
+"""+owned(list(old.items()),'role schema differs from the reviewed one')+""" END;
+$check$;
+"""+tables+provider+said+''.join(replaced(new[n]) for n in new)+'RESET ROLE;\nCOMMIT;\n'
+def build_roles_final():
+    file='067_gm_customer_draft.proposal.sql';names=('gm_final_a02_review_sources_current','gm_final_a14_review_source_rows')
+    old=[(n,function(read(file),n)) for n in names]
+    return """-- GENERATED by tools/build_gm_deepseek_union.py; edit the sources or that file.
+-- Proposal only. Apply after 067 and role_deepseek_v1: the last review reads A02 and
+-- A14 sources with the provider of the approved hold of each of those jobs.
+BEGIN;
+SET LOCAL ROLE snapshot_owner;
+SET LOCAL search_path=pg_catalog;
+DO $check$
+ BEGIN
+ IF to_regprocedure('snapshot_v1.role_job_provider(text,text,text,text,bigint)') IS NULL THEN RAISE EXCEPTION 'role provider required'; END IF;
+"""+owned(old,'final review schema differs from the reviewed one')+""" END;
+$check$;
+"""+''.join(replaced(approved(s,*[held(r)]*2)) for (n,s),r in zip(old,('A02','A14')))+'RESET ROLE;\nCOMMIT;\n'
+
 if __name__=='__main__':
     made={OUT:build(),FINAL:build_final()}
+    if OUT.read_text()!=made[OUT] and sys.argv[1:]!=['--check']:OUT.write_text(made[OUT])
+    made.update({ROLES:build_roles(),ROLES_FINAL:build_roles_final()})
     if sys.argv[1:]==['--check']:sys.exit(0 if all(p.read_text()==t for p,t in made.items()) else 'union SQL differs from its sources')
     for p,t in made.items():p.write_text(t)
