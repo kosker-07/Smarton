@@ -1,8 +1,9 @@
 """Full GM schema (019-048, both GM speed proposals, owner password, gates) with
 real fixture rows: dump, fenced restore into a second cluster, exact comparison.
 Disposable CI only."""
-import os,secrets,subprocess,tempfile,time
+import json,os,secrets,subprocess,time
 import w07_service_harness as pg
+from hashlib import sha256
 from internal.recovery.fenced_restore import fence_source,fenced_restore,gate_problems
 from internal.recovery.quarantine import RecoveryQuarantine
 from internal.recovery.backup_manifest import sign,verify,watermark,ManifestError
@@ -44,8 +45,8 @@ def inventory(db):
 def run(expect,*,start):
     def cli(command,port,*args,db=pg.DB,stdin=None,check=True):
         p=subprocess.run(["/usr/lib/postgresql/16/bin/"+command,"-h",pg.HOST,"-p",str(port),"-U",pg.ADMIN_USER,*(("-d",db) if db else ()),*args],
-            env={**os.environ,"PGPASSWORD":pg.ADMIN_PASSWORD},input=stdin,capture_output=True,text=True,timeout=120)
-        if check and p.returncode:raise AssertionError(command+" "+p.stderr[-600:])
+            env={**os.environ,"PGPASSWORD":pg.ADMIN_PASSWORD},input=stdin,capture_output=True,timeout=120)
+        if check and p.returncode:raise AssertionError(command+" "+p.stderr.decode()[-600:])
         return p.stdout
     with pg.admin_connect(pg.DB) as c:
         for role in ('owner_password_runtime','recovery_operator','profile_owner'):
@@ -64,59 +65,65 @@ def run(expect,*,start):
         expect('recovery_full_schema_gated',gate_problems(c),[])
         before=inventory(c);source_checks=checks(c)
         expect('recovery_time_zones_in_archive',c.execute('SELECT count(*)>400 FROM snapshot_v1.known_time_zone').fetchone(),(True,))
-    source,target=pg.PORT,os.environ['RESTORE_PGPORT'];roles=cli('pg_dumpall',source,'--roles-only',db=None)
+    source,target=pg.PORT,os.environ['RESTORE_PGPORT']
     role_query="SELECT rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,coalesce(rolconfig::text,''),coalesce(rolvaliduntil::text,'') FROM pg_roles WHERE left(rolname,3)<>'pg_' ORDER BY 1"
     member_query="SELECT r.rolname,m.rolname,g.rolname,a.admin_option,a.inherit_option,a.set_option FROM pg_auth_members a JOIN pg_roles r ON r.oid=a.roleid JOIN pg_roles m ON m.oid=a.member JOIN pg_roles g ON g.oid=a.grantor ORDER BY 1,2,3"
     def role_state():
         with pg.admin_connect() as c:return c.execute(role_query).fetchall(),c.execute(member_query).fetchall(),c.execute('SELECT system_identifier FROM pg_control_system()').fetchone()
     source_roles=role_state()
-    with tempfile.TemporaryDirectory(prefix='smarton-gm-restore-') as directory:
-        # Fence first: nothing may be allowed or spent after the archive is taken.
-        expect('recovery_source_fenced',fence_source(pg.admin_connect,pg.DB),True);fenced=int(time.time())
-        expect('recovery_gm_process_refused_on_fenced_source',start()[0],78)
-        archive=directory+'/synthetic.dump';cli('pg_dump',source,'--format=custom','--file='+archive)
-        with pg.admin_connect(pg.DB) as c:mark=watermark(c);expect('recovery_nothing_changed_since_fence',inventory(c)['rows'],before['rows'])
-        saved=open(archive,'rb').read();key=secrets.token_bytes(32);names=dict(source_system=source_roles[2][0],database=pg.DB)
-        manifest=sign(saved,fenced_at=fenced,captured_at=int(time.time()),mark=mark,key=key,**names)
-        expect('recovery_watermark_real',mark['dispatches']>=5 and mark['receipts']>=5 and mark['heldCents']>=5 and mark['attempts'].get('REVIEW_PENDING',0)>=5,True)
-        expect('recovery_manifest_verified',verify(manifest,saved,key=key,**names)['watermark'],mark)
-        for name,args,code in (('archive_byte',(manifest,saved[:-1]+bytes([saved[-1]^1])),'archive changed'),('archive_shorter',(manifest,saved[:-1]),'archive changed'),
-            ('field',(manifest.replace(b'"heldCents":',b'"heldCents":1',1),saved),'manifest signature'),('signature',(manifest[:-1]+(b'0' if manifest[-1:]!=b'0' else b'1'),saved),'manifest signature'),('unsigned',(manifest.split(b'\n')[0],saved),'manifest shape')):
-            try:verify(*args,key=key,**names)
-            except ManifestError as exc:expect('recovery_manifest_'+name+'_refused',str(exc),code)
-            else:raise AssertionError(name)
-        for name,change,code in (('other_key',{'key':secrets.token_bytes(32)},'manifest signature'),('other_source',{'source_system':1},'manifest source'),('other_database',{'database':'other'},'manifest source')):
-            try:verify(manifest,saved,**{'key':key,**names,**change})
-            except ManifestError as exc:expect('recovery_manifest_'+name+'_refused',str(exc),code)
-            else:raise AssertionError(name)
-        try:sign(saved,fenced_at=fenced+10,captured_at=fenced,mark=mark,key=key,**names)
-        except ManifestError as exc:expect('recovery_archive_before_fence_refused',str(exc),'manifest order')
-        else:raise AssertionError('order')
-        pg.PORT=target
-        # The administrator already exists there; everything else must be new.
-        cli('psql',target,'-X','-q',db='postgres',stdin=roles)
-        target_roles=role_state()
-        expect('recovery_second_cluster',source_roles[2]!=target_roles[2],True)
-        expect('recovery_roles_identical',target_roles[:2],source_roles[:2])
-        seen={}
-        def load():
-            verify(manifest,open(archive,'rb').read(),key=key,**names)
-            cli('pg_restore',target,'--exit-on-error','--single-transaction',archive)
-            with pg.admin_connect(pg.DB) as c:
-                seen.update(inventory(c));expect('recovery_watermark_identical',watermark(c),mark)
-                expect('recovery_checks_same_meaning_'+str(len(source_checks)),check_problems(c,source_checks),[])
-                # A weaker rule with the same name on the same table must be found.
-                with c.transaction(force_rollback=True):
-                    row=('snapshot_v1.budget',next(n for o,n,d in source_checks if o=='snapshot_v1.budget' and 'settled' in source_checks[(o,n,d)] and 'held' in source_checks[(o,n,d)]),False)
-                    c.execute('ALTER TABLE snapshot_v1.budget DROP CONSTRAINT "'+row[1]+'"');c.execute('ALTER TABLE snapshot_v1.budget ADD CONSTRAINT "'+row[1]+'" CHECK (held>=0 OR settled>=0)')
-                    expect('recovery_weaker_check_found',check_problems(c,source_checks),[row])
-        operator=RecoveryQuarantine(lambda:pg.connect('recovery_operator',pg.ROLES['recovery_operator']),expected_database=pg.DB)
-        with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
-        expect('recovery_fenced_restore',fenced_restore(pg.admin_connect,pg.DB,'snapshot_owner',load,operator.quarantine),True)
-        for k in before:
-            a,b=set(before[k]),set(seen[k])
-            if a!=b:raise AssertionError('restored '+k+' only source '+repr(sorted(a-b)[:3])[:500]+' only target '+repr(sorted(b-a)[:3])[:500])
-            expect('recovery_identical_'+k+'_'+str(len(b)),len(before[k]),len(seen[k]))
+    # Fence first: nothing may be allowed or spent after the archive is taken.
+    expect('recovery_source_fenced',fence_source(pg.admin_connect,pg.DB),True);fenced=int(time.time())
+    expect('recovery_gm_process_refused_on_fenced_source',start()[0],78)
+    # Both parts after the fence, kept as bytes; no file is read a second time.
+    files={'archive':cli('pg_dump',source,'--format=custom'),'roles':cli('pg_dumpall',source,'--roles-only',db=None)}
+    with pg.admin_connect(pg.DB) as c:
+        mark=watermark(c);after=inventory(c);expect('recovery_nothing_changed_since_fence',after,before)
+    shape=lambda found:sha256(json.dumps({k:v for k,v in found.items() if k!='rows'},sort_keys=True).encode()).hexdigest()
+    key=secrets.token_bytes(32);names=dict(source_system=source_roles[2][0],database=pg.DB);taken=int(time.time())
+    fields=dict(names,generation=7,fenced_at=fenced,captured_at=taken,expires_at=taken+3600,inventory_sha256=shape(after),mark=mark,key_id='backup-1',key=key)
+    manifest=sign(files,**fields);good=dict(names,keys={'backup-1':key},now=taken+60,last_generation=6)
+    expect('recovery_watermark_real',mark['dispatches']>=5 and mark['receipts']>=5 and mark['heldCents']>=5 and mark['attempts'].get('REVIEW_PENDING',0)>=5,True)
+    expect('recovery_manifest_verified',verify(manifest,files,**good)['watermark'],mark)
+    def bad(name,code,call):
+        try:call()
+        except ManifestError as exc:expect('recovery_manifest_'+name+'_refused',str(exc),code)
+        else:raise AssertionError(name)
+    flip=lambda b:b[:-1]+bytes([b[-1]^1])
+    changed=[('archive_byte',manifest,{**files,'archive':flip(files['archive'])},'backup changed'),('archive_shorter',manifest,{**files,'archive':files['archive'][:-1]},'backup changed'),
+        ('roles_byte',manifest,{**files,'roles':flip(files['roles'])},'backup changed'),('roles_added',manifest,{**files,'roles':files['roles']+b'ALTER ROLE queue_runtime SUPERUSER;'},'backup changed'),
+        ('roles_missing',manifest,{'archive':files['archive']},'backup parts'),('parts_swapped',manifest,{'archive':files['roles'],'roles':files['archive']},'backup changed'),
+        ('field',manifest.replace(b'"heldCents":',b'"heldCents":1',1),files,'manifest signature'),('signature',manifest[:-1]+(b'0' if manifest[-1:]!=b'0' else b'1'),files,'manifest signature'),
+        ('key_name',manifest.replace(b'backup-1',b'backup-2',1),files,'manifest key'),('unsigned',manifest.rsplit(b'\n',1)[0],files,'manifest shape')]
+    for name,raw,parts,code in changed:bad(name,code,lambda:verify(raw,parts,**good))
+    for name,change,code in (('other_key',{'keys':{'backup-1':secrets.token_bytes(32)}},'manifest signature'),('other_source',{'source_system':1},'manifest source'),('other_database',{'database':'other'},'manifest source'),
+        ('expired',{'now':taken+3600},'manifest expired'),('from_future',{'now':taken-1},'manifest expired'),('replayed',{'last_generation':7},'manifest generation'),('older',{'last_generation':8},'manifest generation')):bad(name,code,lambda:verify(manifest,files,**{**good,**change}))
+    bad('before_fence','manifest order',lambda:sign(files,**{**fields,'fenced_at':taken+10}))
+    said=verify(manifest,files,**good)
+    pg.PORT=target
+    # The administrator already exists there; everything else must be new.
+    cli('psql',target,'-X','-q',db='postgres',stdin=files['roles'])
+    target_roles=role_state()
+    expect('recovery_second_cluster',source_roles[2]!=target_roles[2],True)
+    expect('recovery_roles_identical',target_roles[:2],source_roles[:2])
+    seen={}
+    def load():
+        verify(manifest,files,**good)
+        cli('pg_restore',target,'--exit-on-error','--single-transaction',stdin=files['archive'])
+        with pg.admin_connect(pg.DB) as c:
+            seen.update(inventory(c));expect('recovery_inventory_as_signed',shape(seen),said['inventorySHA256']);expect('recovery_watermark_identical',watermark(c),mark)
+            expect('recovery_checks_same_meaning_'+str(len(source_checks)),check_problems(c,source_checks),[])
+            # A weaker rule with the same name on the same table must be found.
+            with c.transaction(force_rollback=True):
+                row=('snapshot_v1.budget',next(n for o,n,d in source_checks if o=='snapshot_v1.budget' and 'settled' in source_checks[(o,n,d)] and 'held' in source_checks[(o,n,d)]),False)
+                c.execute('ALTER TABLE snapshot_v1.budget DROP CONSTRAINT "'+row[1]+'"');c.execute('ALTER TABLE snapshot_v1.budget ADD CONSTRAINT "'+row[1]+'" CHECK (held>=0 OR settled>=0)')
+                expect('recovery_weaker_check_found',check_problems(c,source_checks),[row])
+    operator=RecoveryQuarantine(lambda:pg.connect('recovery_operator',pg.ROLES['recovery_operator']),expected_database=pg.DB)
+    with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
+    expect('recovery_fenced_restore',fenced_restore(pg.admin_connect,pg.DB,'snapshot_owner',load,operator.quarantine),True)
+    for k in before:
+        a,b=set(before[k]),set(seen[k])
+        if a!=b:raise AssertionError('restored '+k+' only source '+repr(sorted(a-b)[:3])[:500]+' only target '+repr(sorted(b-a)[:3])[:500])
+        expect('recovery_identical_'+k+'_'+str(len(b)),len(before[k]),len(seen[k]))
     def refused(name,user,statement,args=()):
         with pg.admin_connect(pg.DB) as c:
             if user:c.execute('SET SESSION AUTHORIZATION "'+user+'"')

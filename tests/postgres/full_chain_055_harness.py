@@ -303,6 +303,15 @@ def gm_fixture(shared,second,accepted,store):
          (tenant_id,subject,job_id,worker_actor,generation,scope_id,scope_generation,seal_sha,source_tuple_sha,job_sha,authority_sha,reservation_id,amount,period_start,model,config_sha,credential_ref,grant_expiry,reservation_expiry,lease_until,provider_owner_ceiling_microusd)
          VALUES(%s,%s,%s,'gm-worker',1,'fixture-gm-grant',1,%s,%s,%s,%s,'fixture-gm-bound-hold',1,%s,%s,%s,%s,%s,%s,%s,10000)""",
           (tenant,subject,gm_job,seal,planned.source_tuple_sha256,gm_job_hash,gm_authority_hash,period,model,gm_config,vref,expires,expires,expires))
+    with db('production_grant_issuer') as c:
+        # One provider's model never carries the other one's key reference.
+        pg.bind(c,tenant)
+        try:c.execute("""INSERT INTO snapshot_v1.gm_hold_approval
+         (tenant_id,subject,job_id,worker_actor,generation,scope_id,scope_generation,seal_sha,source_tuple_sha,job_sha,authority_sha,reservation_id,amount,period_start,model,config_sha,credential_ref,grant_expiry,reservation_expiry,lease_until,provider_owner_ceiling_microusd)
+         VALUES(%s,%s,%s,'gm-worker',2,'fixture-gm-grant',2,%s,%s,%s,%s,'fixture-gm-crossed',1,%s,%s,%s,%s,%s,%s,%s,10000)""",
+          (tenant,subject,gm_job,seal,planned.source_tuple_sha256,gm_job_hash,gm_authority_hash,period,'gpt-approved-test' if deepseek else 'deepseek-flash',gm_config,vref,expires,expires,expires))
+        except Exception as exc:expect('GM_model_with_other_provider_key_refused',(exc.sqlstate,exc.diag.constraint_name),('23514','exact_provider_model_ref'));c.rollback()
+        else:raise AssertionError('crossed provider')
     expect('GM_changed_seal_no_hold',hold_adapter.reserve(replace(hold_intent,seal_sha=h('changed')),enabled=True).reason,'stopped')
     expect('GM_changed_role_job_no_hold',hold_adapter.reserve(replace(hold_intent,job_sha=h('changed')),enabled=True).reason,'stopped')
     expect('GM_changed_source_tuple_no_hold',hold_adapter.reserve(replace(hold_intent,source_tuple_sha=h('changed')),enabled=True).reason,'stopped')
@@ -471,6 +480,15 @@ def gm_fixture(shared,second,accepted,store):
         return
     expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
+    if deepseek:
+        with admin() as c:
+            where=" WHERE tenant_id=%s AND subject=%s AND job_id=%s"
+            expect('GM_deepseek_dispatch_and_receipt_provider',[c.execute('SELECT provider FROM snapshot_v1.'+n+where,(tenant,subject,gm_job)).fetchall() for n in ('production_dispatch','production_usage_receipt','deepseek_dispatch_binding')],[[('deepseek',)]]*3)
+            expect('GM_deepseek_other_jobs_stay_openai',c.execute("SELECT provider,count(*)>=4 FROM snapshot_v1.production_dispatch WHERE job_id<>%s GROUP BY provider",(gm_job,)).fetchall(),[('openai',True)])
+        with db('role_attempt_runtime') as c:
+            pg.bind(c,tenant);c.execute("SELECT set_config('smarton.attempt_worker','gm-worker',true)")
+            expect('GM_deepseek_job_not_on_openai_path',[c.execute('SELECT * FROM snapshot_v1.'+n+'_production_dispatch(%s,%s,%s,%s,1,%s,%s,%s)',(tenant,subject,gm_job,'gm-worker',gm_request.request_sha256,gm_payload,m)).fetchall() for n in ('consume','reverify') for m in (model,'gpt-approved-test')],[[]]*4)
+            expect('GM_deepseek_job_gets_no_openai_key',c.execute('SELECT * FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,1,%s,%s)',(tenant,subject,gm_job,'gm-worker',openai_ref,gm_config)).fetchall(),[])
     with admin() as c:
         gm_digest=c.execute("SELECT output_sha256 FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone()[0]
     draft=json.loads(private_read(gm_key,gm_digest))

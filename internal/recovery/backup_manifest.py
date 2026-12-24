@@ -1,10 +1,14 @@
 """Authenticated description of one backup. Written after the source fence, by the
-operator; checked before a restore starts. The key and the manifest are kept
-outside both databases. No row, name or credential appears in it."""
-import hmac,json
+operator; checked before a restore starts. The keys, the manifest and the last
+restored generation are kept outside both databases. No row, name or credential
+appears in it. The caller restores the very bytes it passed to verify()."""
+import hmac,json,re
 from hashlib import sha256
 
-_FIELDS={'version','archiveSHA256','archiveBytes','sourceSystem','database','fencedAt','capturedAt','watermark'}
+PARTS=('archive','roles')
+_FIELDS={'version','parts','sourceSystem','database','generation','fencedAt','capturedAt','expiresAt','inventorySHA256','watermark'}
+_ID=re.compile(r'[A-Za-z0-9_-]{1,64}',re.ASCII)
+_HEX=re.compile(r'[a-f0-9]{64}',re.ASCII)
 _LIMIT=65536
 
 class ManifestError(RuntimeError):
@@ -27,19 +31,34 @@ def _key(key):
     if type(key) is not bytes or not 32<=len(key)<=128:raise ManifestError('manifest key')
     return key
 
-def sign(archive,*,source_system,database,fenced_at,captured_at,mark,key):
-    if type(archive) is not bytes or not archive or type(fenced_at) is not int or type(captured_at) is not int or not 0<fenced_at<=captured_at:raise ManifestError('manifest order')
-    body=_bytes({'version':1,'archiveSHA256':sha256(archive).hexdigest(),'archiveBytes':len(archive),'sourceSystem':str(source_system),'database':database,
-        'fencedAt':fenced_at,'capturedAt':captured_at,'watermark':mark})
-    return body+b'\n'+hmac.new(_key(key),body,sha256).hexdigest().encode('ascii')
+def _parts(files):
+    if type(files) is not dict or set(files)!=set(PARTS) or any(type(b) is not bytes or not b for b in files.values()):raise ManifestError('backup parts')
+    return {n:{'sha256':sha256(files[n]).hexdigest(),'bytes':len(files[n])} for n in PARTS}
+def _mac(key_id,body,key):return hmac.new(_key(key),key_id.encode('ascii')+b'\n'+body,sha256).hexdigest().encode('ascii')
 
-def verify(raw,archive,*,source_system,database,key):
-    """Signature first; nothing is parsed or believed before it matches."""
-    if type(raw) is not bytes or not 0<len(raw)<=_LIMIT or raw.count(b'\n')!=1:raise ManifestError('manifest shape')
-    body,seal=raw.split(b'\n')
-    if not hmac.compare_digest(hmac.new(_key(key),body,sha256).hexdigest().encode('ascii'),seal):raise ManifestError('manifest signature')
+def sign(files,*,source_system,database,generation,fenced_at,captured_at,expires_at,inventory_sha256,mark,key_id,key):
+    """Both parts, the archive and the roles, are taken after the fence."""
+    if any(type(n) is not int for n in (generation,fenced_at,captured_at,expires_at)) or generation<1 or not 0<fenced_at<=captured_at<expires_at:raise ManifestError('manifest order')
+    if type(key_id) is not str or not _ID.fullmatch(key_id):raise ManifestError('manifest key')
+    if type(inventory_sha256) is not str or not _HEX.fullmatch(inventory_sha256):raise ManifestError('manifest shape')
+    body=_bytes({'version':2,'parts':_parts(files),'sourceSystem':str(source_system),'database':database,'generation':generation,
+        'fencedAt':fenced_at,'capturedAt':captured_at,'expiresAt':expires_at,'inventorySHA256':inventory_sha256,'watermark':mark})
+    return key_id.encode('ascii')+b'\n'+body+b'\n'+_mac(key_id,body,key)
+
+def verify(raw,files,*,source_system,database,keys,now,last_generation):
+    """Signature first; nothing is parsed or believed before it matches.
+    last_generation comes from the operator's own record, never from a backup."""
+    if type(raw) is not bytes or not 0<len(raw)<=_LIMIT or raw.count(b'\n')!=2:raise ManifestError('manifest shape')
+    name,body,seal=raw.split(b'\n')
+    key_id=name.decode('ascii','replace')
+    if key_id not in keys:raise ManifestError('manifest key')
+    if not hmac.compare_digest(_mac(key_id,body,keys[key_id]),seal):raise ManifestError('manifest signature')
     d=json.loads(body)
-    if type(d) is not dict or set(d)!=_FIELDS or d['version']!=1 or _bytes(d)!=body:raise ManifestError('manifest shape')
+    if type(d) is not dict or set(d)!=_FIELDS or d['version']!=2 or _bytes(d)!=body:raise ManifestError('manifest shape')
+    times=tuple(d[k] for k in ('generation','fencedAt','capturedAt','expiresAt'))
+    if any(type(n) is not int for n in times) or times[0]<1 or not 0<times[1]<=times[2]<times[3]:raise ManifestError('manifest order')
     if (d['sourceSystem'],d['database'])!=(str(source_system),database):raise ManifestError('manifest source')
-    if type(archive) is not bytes or (len(archive),sha256(archive).hexdigest())!=(d['archiveBytes'],d['archiveSHA256']):raise ManifestError('archive changed')
+    if type(now) is not int or not d['capturedAt']<=now<d['expiresAt']:raise ManifestError('manifest expired')
+    if type(last_generation) is not int or d['generation']<=last_generation:raise ManifestError('manifest generation')
+    if _parts(files)!=d['parts']:raise ManifestError('backup changed')
     return d
