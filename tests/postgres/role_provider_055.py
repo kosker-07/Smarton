@@ -120,7 +120,7 @@ class A13Gates:
 def authority_digest(a):
     from internal.skills.role_attempts import _digest
     return _digest(a)
-def downstream(db,admin,expect,name,use,closed,sending=False):
+def downstream(db,admin,expect,name,use,closed,sending=False,provider=True):
     """The customer takes the A13 consent back: this use is closed. The row is removed again."""
     if not EARLY:return
     with admin() as c:
@@ -133,6 +133,7 @@ def downstream(db,admin,expect,name,use,closed,sending=False):
             c.execute('UPDATE snapshot_v1.a13_provider_consent SET consent_until=1');c.commit();expect(name+'_ended_closed',use(),closed)
             c.execute('UPDATE snapshot_v1.a13_provider_consent SET consent_until=%s',(until,));c.commit()
             # The receiving job keeps its own valid approval; only the A13 consent names the other provider.
+            if not provider:return # an internal receipt; the receiving job has no provider yet
             if c.execute('SELECT count(*) FROM snapshot_v1.a13_result_consent').fetchone()[0]:
                 for what,change in (('no_second_consent',"target_job='other-job'"),('second_consent_other_result',"output_sha256=repeat('0',64)"),('second_consent_other_model',"model='gpt-other-model'"),('second_consent_other_generation','target_generation=2'),('second_consent_ended','consent_until=1')):
                     c.execute('CREATE TEMP TABLE kept AS SELECT * FROM snapshot_v1.a13_result_consent');c.execute('UPDATE snapshot_v1.a13_result_consent SET '+change);c.commit()
