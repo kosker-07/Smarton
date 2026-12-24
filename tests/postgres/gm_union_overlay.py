@@ -72,13 +72,7 @@ def apply_roles(c,refused,state,expect):
         expect('GM_union_'+role+'_token_limits',[allowed(role,policy,*x) for x in ((1,4096),(1,4097),(1000,100000),(top,4096),(top+1,1),(top,4097))],[True,False,False,True,False,False])
     expect('GM_union_openai_token_limits_unchanged',[allowed('A01','role-artifact-v2',*x,'gpt-approved-test') for x in ((1,100000),(100000,4097),(100001,1))],[True,True,False]);c.commit()
     # A13: which provider the customer agreed to, for this exact job and input set.
-    import secrets
-    from psycopg import sql
-    for role in ('a13_consent_approver','a13_hold_writer'):
-        pg.ROLES[role]='fixture_'+secrets.token_hex(24)
-        c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
-        c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
-    c.commit()
+    a13_logins(c)
     consent=read('a13_consent_hold_v1.proposal.sql');before=state();c.commit()
     sig='snapshot_v1.customer_vault_worker_ready(text,text,text,text,text,text)'
     c.execute('GRANT EXECUTE ON FUNCTION '+sig+' TO PUBLIC');c.commit();refused('a13_public_function',consent,'A13 schema differs from the reviewed one');c.execute('REVOKE EXECUTE ON FUNCTION '+sig+' FROM PUBLIC');c.commit()
@@ -86,3 +80,49 @@ def apply_roles(c,refused,state,expect):
     expect('GM_union_a13_refusals_changed_nothing',state(),before);c.commit()
     c.execute(consent,prepare=False);c.commit()
     refused('a13_second_time',consent,'role provider without A13 consent required')
+def a13_logins(c):
+    import secrets
+    from psycopg import sql
+    for role in ('a13_consent_approver','a13_hold_writer'):
+        pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+        c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
+        c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
+    c.commit()
+def there_and_back(admin,expect,sources):
+    """A database with finished OpenAI jobs goes to the consented version and back again."""
+    ups=('role_deepseek_v1','a13_consent_hold_v1','role_deepseek_final_v1')
+    with admin() as c:
+        def schema():
+            """Every function, constraint, policy, trigger, index and right, not only the replaced ones."""
+            return c.execute("""SELECT
+              (SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(p.oid)||coalesce(p.proacl::text,'')||p.proowner,'' ORDER BY p.oid::regprocedure::text),'UTF8')),'hex') FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.prokind='f'),
+              (SELECT encode(sha256(convert_to(string_agg(conrelid::regclass::text||conname||pg_get_constraintdef(oid)||convalidated,'' ORDER BY conrelid::regclass::text,conname),'UTF8')),'hex') FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace),
+              (SELECT encode(sha256(convert_to(string_agg(p::text,'' ORDER BY p.tablename,p.policyname),'UTF8')),'hex') FROM pg_policies p WHERE p.schemaname='snapshot_v1'),
+              (SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(t.oid)||t.tgenabled,'' ORDER BY t.tgrelid::regclass::text,t.tgname),'UTF8')),'hex') FROM pg_trigger t JOIN pg_class k ON k.oid=t.tgrelid WHERE k.relnamespace='snapshot_v1'::regnamespace AND NOT t.tgisinternal),
+              (SELECT encode(sha256(convert_to(string_agg(k.relname||k.relkind::text||coalesce(k.relacl::text,'')||k.relrowsecurity||k.relforcerowsecurity,'' ORDER BY k.relname),'UTF8')),'hex') FROM pg_class k WHERE k.relnamespace='snapshot_v1'::regnamespace),
+              (SELECT nspacl::text FROM pg_namespace WHERE nspname='snapshot_v1')""").fetchone()
+        def rows():
+            found={}
+            for (name,) in c.execute("SELECT relname FROM pg_class WHERE relnamespace='snapshot_v1'::regnamespace AND relkind='r' ORDER BY relname").fetchall():
+                found[name]=c.execute("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(x)::text,'' ORDER BY to_jsonb(x)::text),''),'UTF8')),'hex') FROM snapshot_v1."+name+' x').fetchone()
+            return found
+        def refused(name,file,message):
+            try:c.execute(read(file+'.proposal.sql'),prepare=False)
+            except Exception as exc:expect('upgrade_'+name+'_refused',exc.diag.message_primary,message);c.rollback()
+            else:raise AssertionError(name)
+        a13_logins(c);old,data=schema(),rows();c.commit()
+        expect('upgrade_starts_with_finished_jobs',(sources(),data['role_attempt'][0]>=5,data['a13_ga4_lineage'][0]),(6,True,1))
+        refused('down_before_up','role_deepseek_v1_down','schema is not the one this file takes back')
+        for up in ups:c.execute(read(up+'.proposal.sql'),prepare=False);c.commit()
+        new=rows();c.commit();expect('upgrade_keeps_every_row',{k:v for k,v in new.items() if k in data},data)
+        expect('upgrade_adds_only_empty_tables',{k:v[0] for k,v in new.items() if k not in data},{k:0 for k in ('a13_provider_consent','a13_consent_revocation','a13_hold_approval','a13_hold_binding')})
+        expect('upgrade_old_a13_result_needs_consent',sources(),0)
+        refused('wrong_order_roles','role_deepseek_v1_down','take back a13_consent_hold_v1 first');refused('wrong_order_a13','a13_consent_hold_v1_down','take back role_deepseek_final_v1 first')
+        c.execute(read('role_deepseek_final_v1_down.proposal.sql'),prepare=False);c.commit()
+        # One customer decision after the upgrade: the way back stops and keeps it.
+        c.execute("SET session_replication_role=replica");c.execute("INSERT INTO snapshot_v1.a13_consent_revocation VALUES('some-tenant','someone','some-job',1)");c.execute("RESET session_replication_role");c.commit()
+        refused('new_decision','a13_consent_hold_v1_down','A13 consent or hold rows exist')
+        expect('upgrade_new_decision_kept',c.execute('SELECT count(*) FROM snapshot_v1.a13_consent_revocation').fetchone(),(1,));c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.commit()
+        for down in ('a13_consent_hold_v1_down','role_deepseek_v1_down'):c.execute(read(down+'.proposal.sql'),prepare=False);c.commit()
+        expect('upgrade_back_same_schema',schema(),old);expect('upgrade_back_same_rows',rows(),data);c.commit()
+        expect('upgrade_back_sources_open',sources(),6)

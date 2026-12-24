@@ -50,6 +50,9 @@ def install(shared,key,parent,case):
     expect('final_rows_back',count(),6)
     import role_provider_055 as a13
     a13.downstream(shared['db'],admin,expect,'a13_result_final_sources',count,0)
+    if case=='normal':
+        from gm_union_overlay import there_and_back
+        there_and_back(admin,expect,count)
     shared['final_installed']=True
 def run(shared,key,parent,private_read,case):
     expect=shared['expect'];install(shared,key,parent,case)
