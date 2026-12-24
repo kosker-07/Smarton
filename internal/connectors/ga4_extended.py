@@ -48,13 +48,14 @@ def request(b,kind,start,end):
         {'filter':{'fieldName':'streamId','stringFilter':{'matchType':'EXACT','value':b.stream_id,'caseSensitive':True}}},
         {'filter':{'fieldName':'platform','stringFilter':{'matchType':'EXACT','value':b.platform,'caseSensitive':True}}}]}},
         'limit':'32','offset':'0','keepEmptyRows':False}
-    if dim:req['dimensions']=[{'name':dim}]
+    # The answer repeats no property or stream by itself: ask for the stream, so every row names it.
+    req['dimensions']=[{'name':'streamId'}]+([{'name':dim}] if dim else [])
     return _json(req)
 
 def parse(raw,b,kind,start,end):
     body=_body(raw);dim=CATALOG[kind]
     if body.get('kind')!='analyticsData#runReport' or set(body)-{'kind','dimensionHeaders','metricHeaders','rows','rowCount','metadata'}:fail()
-    if body.get('dimensionHeaders',[])!=([{'name':dim}] if dim else []):fail()
+    if body.get('dimensionHeaders',[])!=[{'name':'streamId'}]+([{'name':dim}] if dim else []):fail()
     # GA4 keyEvents is fractional due to attribution; fixed micro-event units.
     if body.get('metricHeaders')!=[{'name':m,'type':('TYPE_FLOAT' if m=='keyEvents' else 'TYPE_INTEGER')} for m in METRICS]:fail()
     meta=body.get('metadata')
@@ -66,12 +67,10 @@ def parse(raw,b,kind,start,end):
     for row in rows:
         if type(row) is not dict or set(row)-{'dimensionValues','metricValues'}:fail()
         dv=row.get('dimensionValues',[]);mv=row.get('metricValues')
-        if not dim:
-            if dv!=[]:fail()
-            label='all'
+        if type(dv) is not list or len(dv)!=(2 if dim else 1) or any(type(d) is not dict or set(d)!={'value'} or type(d['value']) is not str for d in dv) or dv[0]['value']!=b.stream_id:fail()
+        if not dim:label='all'
         else:
-            if type(dv) is not list or len(dv)!=1 or type(dv[0]) is not dict or set(dv[0])!={'value'} or type(dv[0]['value']) is not str:fail()
-            label=dv[0]['value']
+            label=dv[1]['value']
             if kind=='channels' and label not in CHANNELS:fail()
             if kind=='daily':
                 if not re.fullmatch(r'[0-9]{8}',label):fail()

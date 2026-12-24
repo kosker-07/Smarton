@@ -15,8 +15,8 @@ class LiveGA4Tests(unittest.TestCase):
             "Android","1:111:android:af1200","Europe/Istanbul","EUR",3,8),"s","ga4-approved")
         self.g=Grant("t","s",GOOGLE,"acct",frozenset({"property:read:sessions"}),True,True,NOW+120,8)
         self.token=ScopedToken("x"*24,SCOPE,NOW+3600,"ga4-approved")
-        self.body={"kind":"analyticsData#runReport","metricHeaders":[{"name":"sessions","type":"TYPE_INTEGER"}],
-          "rows":[{"metricValues":[{"value":"0"}]}],"rowCount":1,"metadata":{"timeZone":"Europe/Istanbul","currencyCode":"EUR"}}
+        self.body={"kind":"analyticsData#runReport","dimensionHeaders":[{"name":"streamId"}],"metricHeaders":[{"name":"sessions","type":"TYPE_INTEGER"}],
+          "rows":[{"dimensionValues":[{"value":"333"}],"metricValues":[{"value":"0"}]}],"rowCount":1,"metadata":{"timeZone":"Europe/Istanbul","currencyCode":"EUR"}}
         self.calls=[];self.writes=[];self.audits=[]
         self.ctx=Context("t","s",True,False);self.request={"action":"read_authorized_aggregate","source":GOOGLE,"account":"acct","metric":"sessions"}
     def resolver(self,ref):
@@ -38,9 +38,19 @@ class LiveGA4Tests(unittest.TestCase):
         self.assertEqual(path,"/v1beta/properties/222:runReport")
         self.assertEqual(body["dateRanges"],[{"startDate":"2026-12-21","endDate":"2026-12-21"}])
         self.assertEqual(body["metrics"],[{"name":"sessions"}])
-        self.assertNotIn("dimensions",body)
+        self.assertEqual(body["dimensions"],[{"name":"streamId"}])
         self.assertEqual(body["dimensionFilter"]["andGroup"]["expressions"][0]["filter"]["stringFilter"]["value"],"333")
         self.assertEqual(len(result.binding_sha256),32)
+    def test_answer_must_name_the_bound_stream(self):
+        row=self.body["rows"][0]
+        for bad in ([{"value":"444"}],[{"value":333}],[],None,[{"value":"333"},{"value":"333"}]):
+            row["dimensionValues"]=bad
+            with self.assertRaises(ValueError):self.client().read(self.b,self.g)
+        row["dimensionValues"]=[{"value":"333"}]
+        for bad in ([],[{"name":"platform"}]):
+            self.body["dimensionHeaders"]=bad
+            with self.assertRaises(ValueError):self.client().read(self.b,self.g)
+        self.body["dimensionHeaders"]=[{"name":"streamId"}];self.assertEqual(self.client().read(self.b,self.g).sessions,0)
     def test_default_disabled_no_credential_lookup(self):
         with self.assertRaises(ValueError):self.client(False).read(self.b,self.g)
         self.assertEqual(self.calls,[])
