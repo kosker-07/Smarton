@@ -367,6 +367,9 @@ def main(mode):
             token=secrets.token_urlsafe(32)
             def owner(fn,*args):
                 with db("owner_password_runtime") as conn:return conn.execute("SELECT owner_password_v1."+fn+"("+",".join(["%s"]*len(args))+")",args).fetchone()[0]
+            expect("open_owner_attempt_still_works",owner("reserve_attempt"),True)
+            expect("open_owner_second_enroll_refused",owner("enroll",b"s"*32,b"v"*32),False)
+            expect("open_owner_verifier_still_read",len(owner("read_verifier"))>0,True)
             expect("source_owner_login",owner("issue_session",owner_digest(token)),True)
             expect("source_owner_session_open",owner("resolve_session",owner_digest(token)),True)
         # Claimed before the backup, sent by the source only after it.
@@ -486,6 +489,7 @@ def main(mode):
             else:raise AssertionError("owner session written")
             conn.rollback()
         expect("owner_attempt_refused",owner("reserve_attempt"),False)
+        expect("owner_enroll_refused",owner("enroll",b"s"*32,b"v"*32),False)
         try:owner("read_verifier")
         except Exception as exc:expect("owner_verifier_refused",str(exc).splitlines()[0],"recovery quarantine")
         else:raise AssertionError("verifier returned")
