@@ -1,5 +1,8 @@
 # SMARTon — mandatory agent entrypoint
 
+## Owner override — 24 December 2026, 03:43 TRT
+The owner explicitly requested initial username + password only, no mandatory two-step sign-in at 02:50 TRT. The initial owner-only password assurance has its own actual PostgreSQL role/ledger, one-time secure enrollment and no fake customer MFA. Keep customer MFA/provider/action authorization intact, disabled absent approval and verified real credentials. Live owner access is at the separated SMARTon Railway address; do not expose the enrollment token or credential, do not publish campaigns or spend, never change BED4BOOK. Owner enrollment and actual signed-in browser acceptance are distinct from deployed setup. Keep the old demo until the new owner panel works, remove only that old SMARTon demo when verified.
+
 ## Owner deployment override — 24 December 2026, 02:02 TRT
 Use a separately billed SMARTon-only Railway workspace and isolated private PostgreSQL, never affect BED4BOOK or any shared services, limits, runners, DNS or credentials. The owner expressly approved separate Railway and reasonable cost while retaining USD 100 adjustable server+GPT ceiling; no advertisement spend/publishing, provider authorization still required. Replace the old demo only after the actual gated application works; the present fail-closed screen is not a ready product. Prioritize real database, real authenticated owner/customer panel and independent acceptance; customer GA4/GPT/Higgsfield remain separate external dependencies. Do not restart the superseded Hostinger SMARTon route.
 
