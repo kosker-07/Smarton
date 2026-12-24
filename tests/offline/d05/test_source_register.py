@@ -36,4 +36,15 @@ class Test(unittest.TestCase):
     def test_empty_facts_still_allowed(self):
         r=response_rows(parse_register(raw([row(facts=[])])))[0]
         self.assertEqual(r['facts'],[])
+    def test_strategy_process_tested_in_ci_not_connected_accepted(self):
+        r=response_rows(parse_register(raw([row(source='strategy_process',facts=['tested_in_ci_not_connected'])])))[0]
+        self.assertEqual(r['api'],'not_verified')
+        self.assertEqual(r['interactive'],'not_verified')
+        self.assertEqual(r['facts'][0],{'code':'tested_in_ci_not_connected','tr':"CI'de bir kez başarıyla test edildi; uygulamaya henüz bağlı değil.",'en':'Tested once successfully in CI; not yet connected to the app.'})
+    def test_strategy_process_rejects_verified_interactive(self):
+        with self.assertRaises(ValueError):parse_register(raw([row(source='strategy_process',interactive='verified',facts=['tested_in_ci_not_connected'])]))
+    def test_strategy_process_rejects_requested_api(self):
+        with self.assertRaises(ValueError):parse_register(raw([row(source='strategy_process',api='requested',facts=['tested_in_ci_not_connected'])]))
+    def test_strategy_process_only_allowed_fact(self):
+        with self.assertRaises(ValueError):parse_register(raw([row(source='strategy_process',facts=['tested_once_not_connected'])]))
 if __name__=='__main__':unittest.main()

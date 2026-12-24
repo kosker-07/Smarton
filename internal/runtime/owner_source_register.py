@@ -12,8 +12,8 @@ SOURCES=MappingProxyType({
  'firebase':('Firebase','Firebase'),'ga4':('Google Analytics 4','Google Analytics 4'),
  'google_play_console':('Google Play Console','Google Play Console'),'apple_developer':('Apple Developer','Apple Developer'),
  'apple_ads':('Apple Ads','Apple Ads'),'openai':('OpenAI','OpenAI'),'higgsfield':('Higgsfield','Higgsfield'),
- 'deepseek':('DeepSeek','DeepSeek'),'nvidia':('NVIDIA','NVIDIA'),
-})
+  'deepseek':('DeepSeek','DeepSeek'),'nvidia':('NVIDIA','NVIDIA'),'strategy_process':('Strateji işlemi / GM','Strategy process / GM'),
+ })
 # Controlled facts keyed to actual evidence labels only; no data values can enter.
 # Old smoke codes stay valid (the live register may still carry them); only the new
 # tested_once_not_connected fact is added. DeepSeek is the only tested source.
@@ -50,7 +50,8 @@ FACTS=MappingProxyType({
  'openai':{'api_requested':('OpenAI API erişimi istendi; gerçek bağlantı doğrulanmadı.','OpenAI API access requested; real connectivity not verified.')},
  'higgsfield':{'api_requested':('Higgsfield API erişimi istendi; gerçek bağlantı doğrulanmadı.','Higgsfield API access requested; real connectivity not verified.')},
  'deepseek':{'tested_once_not_connected':('Bir kez başarıyla test edildi; uygulamaya henüz bağlı değil.','Tested once successfully; not yet connected to the app.'),'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
- 'nvidia':{'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
+  'nvidia':{'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
+  'strategy_process':{'tested_in_ci_not_connected':("CI'de bir kez başarıyla test edildi; uygulamaya henüz bağlı değil.",'Tested once successfully in CI; not yet connected to the app.')},
 })
 INFO=frozenset(('received','requested','pending','not_received','not_applicable'))
 INTERACTIVE=frozenset(('verified','pending','invite_expired','sign_in_rejected','not_verified','not_applicable'))
@@ -115,6 +116,7 @@ def parse_register(raw):
             if fact=='api_requested' and (r['api']!='requested' or r['interactive']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='tested_once_not_connected' and (r['api']!='not_verified' or r['interactive']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='pc_key_authorized_pending_smoke' and (r['api']!='pending_smoke' or r['interactive']!='not_verified'):raise ValueError('source register contradictory fact')
+            if fact=='tested_in_ci_not_connected' and (r['api']!='not_verified' or r['interactive']!='not_verified'):raise ValueError('source register contradictory fact')
         if r['source'] in ('marketing_brief','creative_assets','pricing') and (r['interactive']!='not_applicable' or r['api']!='not_applicable'):raise ValueError('source register scope')
         if r['source'] not in ('marketing_brief','creative_assets','pricing') and (r['interactive']=='not_applicable' and r['api']=='not_applicable'):raise ValueError('source register scope')
         seen.add(r['source']);out.append(MappingProxyType({**r,'facts':tuple(facts),'plans':plans,'markets':markets,'links':links}))
