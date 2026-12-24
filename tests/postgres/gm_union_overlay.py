@@ -48,6 +48,7 @@ def apply_gm_union(c,db,expect):
     expect('GM_union_refusals_changed_nothing',state(),clean);c.commit()
     c.execute(union,prepare=False);c.commit()
     refused('second_time',union,'GM schema without DeepSeek required')
+    with db('snapshot_owner') as o:o.execute(read('gm_timezone_lookup_v1.proposal.sql'),prepare=False)
     if os.getenv('GM_CASE','').endswith('first'):apply_roles(c,refused,state,expect)
 def apply_roles(c,refused,state,expect):
     """A01/A02/A14 with a named provider, before any role job of the fixture runs."""
@@ -64,4 +65,3 @@ def apply_roles(c,refused,state,expect):
     expect('GM_union_no_hold_no_provider',one("SELECT snapshot_v1.role_job_provider('A01','no-such','no-such','no-such',1)"),None)
     expect('GM_union_role_no_public_execute',one("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.pronamespace='snapshot_v1'::regnamespace AND a.grantee=0 AND (p.proname LIKE '%%\\_for' OR p.proname='role_job_provider')"),0)
     c.commit()
-    with db('snapshot_owner') as o:o.execute(read('gm_timezone_lookup_v1.proposal.sql'),prepare=False)
