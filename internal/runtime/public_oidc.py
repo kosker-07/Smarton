@@ -145,6 +145,7 @@ from internal.contracts.http_boundary import HttpBoundary,_path,_decode_body
 from internal.contracts.service import Context
 from .customer import _SECURITY
 from .session_http import VIEW_HEADER
+from .gm_final_status_repository import with_display
 from internal.vault.customer_keys import VaultSessionBinding
 
 _GENERATION="__Host-smarton-login-generation"
@@ -267,7 +268,7 @@ class GenerationOIDC(_OIDCComposition):
                 if self._runtime._gm_final_status is None:return _fixed(start,503)
                 context=self._current(binding,pointer)
                 if type(context) is not Context or context.mfa is not True:return _fixed(start,401)
-                result=self._runtime._gm_final_status.latest(pointer.session_digest)
+                result=with_display(self._runtime._gm_final_status.latest(pointer.session_digest),self._runtime._gm_customer_draft,pointer.session_digest)
                 if self._current(binding,pointer)!=context:return _fixed(start,401)
                 body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
                 def gm_final_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])

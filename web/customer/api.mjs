@@ -91,7 +91,7 @@ export function projectGMReadiness(value){
     value.generationAuthorized!==false)return null;
  return Object.freeze({...value,inputs:Object.freeze(Object.fromEntries(GM_EVIDENCE_KEYS.map(k=>[k,value.inputs[k]])))});
 }
-export const GM_FINAL_STATES=Object.freeze(["NOT_AVAILABLE","REQUEST_PENDING","REVIEW_REQUIRED","ACCEPTED_CURRENT","ACCEPTED_STALE"]);
+export const GM_FINAL_STATES=Object.freeze(["NOT_AVAILABLE","REQUEST_PENDING","REVIEW_REQUIRED","ACCEPTED_CURRENT","ACCEPTED_STALE","ACCEPTED_SHOWN"]);
 export function projectGMFinalStatus(v){
  if(!exact(v,["kind","state","generationAuthorized","executionAuthorized"])||v.kind!=="GM_FINAL_STATUS"||!GM_FINAL_STATES.includes(v.state)||v.generationAuthorized!==false||v.executionAuthorized!==false)return null;
  return Object.freeze({...v});

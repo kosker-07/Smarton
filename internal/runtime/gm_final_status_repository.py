@@ -9,6 +9,12 @@ def project_gm_final_status(value):
     if type(value["state"]) is not str or value["state"] not in _STATES or value["generationAuthorized"] is not False or value["executionAuthorized"] is not False:return None
     return dict(value)
 
+def with_display(result,drafts,digest):
+    """The run time of the finished work is over, or a newer request exists, while the accepted draft still has its own display
+    approval: say what the customer really sees. Asked from the one reader that shows it; it authorizes nothing new."""
+    if result.status!=200 or result.body.get("state") not in ("ACCEPTED_STALE","NOT_AVAILABLE") or drafts is None or drafts.accepted_display is not True:return result
+    return Response(200,{**result.body,"state":"ACCEPTED_SHOWN"}) if drafts.latest(digest).status==200 else result
+
 class GMFinalStatusRepository:
     def __init__(self,connections,*,expected_database):self._connections=connections;self._db=expected_database
     @contextmanager

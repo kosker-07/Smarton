@@ -200,8 +200,8 @@ def run(shared,*,draft,display):
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
         try:
             for lang in ('tr','en'):began=time.monotonic();display.renew();visit(chrome,lang,TEXT[lang],draft,expect);print('STAT visit',lang,round(time.monotonic()-began),'s; answers in ms, median and slowest',{k:(sorted(v)[len(v)//2],max(v)) for k,v in sorted(TOOK.items())},flush=True)
-            display.over();late_visit(chrome,'tr',TEXT['tr'],draft,expect,display,'ACCEPTED_STALE')
-            display.asked();late_visit(chrome,'en',TEXT['en'],draft,expect,display,'NOT_AVAILABLE')
+            display.over();late_visit(chrome,'tr',TEXT['tr'],draft,expect,display,'ACCEPTED_SHOWN')
+            display.asked();late_visit(chrome,'en',TEXT['en'],draft,expect,display,'ACCEPTED_SHOWN')
         finally:chrome.close()
     expect('every_authorization_exact_and_without_customer_cookies',set(idp.visits),{(True,False)});expect('every_code_exchanged_once',(len(idp.exchanges),set(idp.exchanges)),(len(idp.visits),{True}))
     print(json.dumps({'signed_in_customer_flow':len(checks),'languages':['tr','en'],'program':'customer image with its own mTLS','identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
@@ -310,6 +310,7 @@ def late_visit(chrome,lang,text,draft,expect,display,state):
         if target:page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-late-draft.png')),full_page=True)
         if lang=='en':
             ok('taken_back',display.revoke());ok('draft_closed_at_once',read(text['draft'],path),404);until(page,lambda:objective not in page.locator('main').inner_text());ok('draft_gone_from_page',True)
+            ok('final_status_after_taking_back',read(say('gm.final.read'),'/v1/customer/strategy/final-status'),200);page.locator('[data-gm-final-status]').get_by_text(say('gm.final.NOT_AVAILABLE'),exact=True).wait_for()
     finally:context.close()
 
 def asking_visit(chrome,lang,text,expect,request,shared):
