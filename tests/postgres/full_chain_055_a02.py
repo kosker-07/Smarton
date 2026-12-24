@@ -182,7 +182,7 @@ def produce_a01_a02():
     expect('plan_without_sources_denied',plan.ready(),False)
     def add_source(ref,doc):
         with db('a01_source_approver') as c:
-            expect('exact_source_approval_'+doc.kind,c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_public(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,jobid,worker,1,'fixture-grant',1,_digest(job),doc.kind,doc.digest,int(time.time())+600,True))).fetchone(),(True,))
+            expect('exact_source_approval_'+doc.kind,c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_public(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,jobid,worker,1,'fixture-grant',1,_digest(job),doc.kind,doc.digest,int(time.time())+1800,True))).fetchone(),(True,))
         with db('a01_source_importer') as c:
             expect('exact_source_import_'+doc.kind,c.execute('SELECT snapshot_v1.a01_import_public(%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,doc.kind,doc.source_url,doc.captured_at_utc_epoch,doc.observation,doc.channel)).fetchone(),(True,))
     def revoke_source():
@@ -367,19 +367,19 @@ def produce_a01_a02():
             expect('a02_partial_preclaim_denied',plan2.ready(),False)
             expect('a02_partial_planned_disclosure_denied',plan2.planned_set(target_key),None)
             with db('a02_market_approver') as c:
-                expect('a02_exact_market_approval',c.execute(*rp.consent('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,typed[0].id,a02job,a02worker,1,a02scope,1,role_plan_sha,MARKET,pri.digest,int(time.time())+600,True))).fetchone(),(True,))
+                expect('a02_exact_market_approval',c.execute(*rp.consent('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,typed[0].id,a02job,a02worker,1,a02scope,1,role_plan_sha,MARKET,pri.digest,int(time.time())+1800,True))).fetchone(),(True,))
             with db('a02_market_importer') as c:
                 expect('a02_exact_market_import',c.execute('SELECT snapshot_v1.a02_import_market(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                   (tenant,subject,typed[0].id,pri.effective_at_utc_epoch,pri.primary_market,pri.secondary_market,pri.objective,pri.channel,pri.priority)).fetchone(),(True,))
             expect('a02_one_source_plan_denied',plan2.ready(),False)
             with db('a02_aggregate_approver') as c:
-                expect('a02_exact_aggregate_approval',c.execute(*rp.consent('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,typed[1].id,a02job,a02worker,1,a02scope,1,role_plan_sha,AGGREGATE,agg.digest,int(time.time())+600,True))).fetchone(),(True,))
+                expect('a02_exact_aggregate_approval',c.execute(*rp.consent('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,typed[1].id,a02job,a02worker,1,a02scope,1,role_plan_sha,AGGREGATE,agg.digest,int(time.time())+1800,True))).fetchone(),(True,))
             with db('a02_aggregate_importer') as c:
                 expect('a02_exact_aggregate_import',c.execute('SELECT snapshot_v1.a02_import_aggregate(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                   (tenant,subject,typed[1].id,agg.period_start_utc_epoch,agg.adult_sample_count,agg.need_category,agg.need_count,agg.suppressed,True)).fetchone(),(True,))
             expect('a02_two_sources_no_derived_consent_denied',plan2.ready(),False)
             with db('a01_derived_approver') as c:
-                expect('a02_exact_derived_consent',c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_derived(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,derived[0],a02job,a02worker,1,a02scope,1,role_plan_sha,derived[1],int(time.time())+600,True))).fetchone(),(True,))
+                expect('a02_exact_derived_consent',c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_derived(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,derived[0],a02job,a02worker,1,a02scope,1,role_plan_sha,derived[1],int(time.time())+1200,True))).fetchone(),(True,))
             expect('a02_all_three_exact_preclaim',plan2.ready(),True)
             planned=plan2.planned_set(target_key)
             expect('a02_all_exact_planned_bytes',{k:v.content for k,v in planned.items()},

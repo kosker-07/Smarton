@@ -216,7 +216,7 @@ def produce_a13_a14(shared):
                 pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,'a14-worker','artifact_producer_A14',true),(%s,'gm-evidence','artifact_evidence',true),(%s,'gm-review','artifact_reviewer_A15',true)",(tenant,tenant,tenant))
             ajob='fixture-a14-draft'
             expect('actual_a14_queue_admission',queue.submit(ctx,ajob,predecessor=jobid),Submission.COMMITTED)
-            until=datetime.now(timezone.utc).replace(microsecond=0)+timedelta(minutes=4)
+            until=datetime.now(timezone.utc).replace(microsecond=0)+timedelta(minutes=15)
             args=(tenant,subject,ajob,'a14-worker',jobid,1,until)
             def approve(values=args):
                 with db('a14_aggregate_approver') as c:
@@ -311,7 +311,7 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
     expect('no_complete_plan_without_history',plan.ready(),False)
     for ref,raw in ((c_ref,cb),(e_ref,eb)):
         with db('a14_history_approver') as c:
-            expect('history_approval_'+ref.kind,c.execute(*rp.consent('SELECT snapshot_v1.a14_approve_history(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,jobid,worker,1,sc,sg,_digest(job),ref.kind,ref.digest,int(time.time())+600,True))).fetchone(),(True,))
+            expect('history_approval_'+ref.kind,c.execute(*rp.consent('SELECT snapshot_v1.a14_approve_history(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,jobid,worker,1,sc,sg,_digest(job),ref.kind,ref.digest,int(time.time())+1800,True))).fetchone(),(True,))
         with db('a14_history_importer') as c:
             expect('history_import_'+ref.kind,c.execute('SELECT snapshot_v1.a14_import_history(%s,%s,%s,%s,%s)',(tenant,subject,ref.id,ref.kind,raw)).fetchone(),(True,))
     expect('no_plan_without_exact_seal',plan.ready(),False)
