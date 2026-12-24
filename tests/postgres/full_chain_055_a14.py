@@ -182,11 +182,13 @@ def produce_a13_a14(shared):
                 expect('worker_claimed_expected_key',claimed_key,key)
                 expect('worker_exact_current_grant',repo.current(claimed_key),a)
                 expect('worker_ga4_current',ga4_current(claimed_key),True)
+                if gates:gates.after_claim('running')
                 if gates:gates.each('a13_running_stopped_',lambda:repo.current(claimed_key),None)
                 with admin() as c:
                     expect('worker_preapproved_lease_exact',c.execute("SELECT state,generation,floor(extract(epoch FROM lease_until))::bigint,lease_owner FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone(),('RUNNING',1,lease_until,worker))
                 return coordinator(finish=finish,transport=transport)
             def promote(k,digest):
+                if gates:gates.after_claim('sent',True)
                 if gates:gates.each('a13_promotion_stopped_',lambda:promoter.promote(k,digest),False)
                 return promoter.promote(k,digest)
             actual=QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,atomic_promote=promote,

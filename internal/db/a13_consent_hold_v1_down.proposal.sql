@@ -13,7 +13,7 @@ DO $check$
   ('customer_vault_worker_ready','4b53faf9f24490300baa55df91640017822e40bd5e17375efb0f9f21b127a617',true),
   ('attempt_current_row','d3540784d99654df06997a7025dfb7045973b217f2a93c9622bc1b549ff6a0ff',false),
   ('role_job_provider','90c611c2b0da1a85438081ee8e05324c32aae9cda1856cd907dd41476f255d0b',false),
-  ('budget_apply','7c38c136e0e3743dded69e2852bf571019e168fbceb186889e4981987dfc6f6f',true),
+  ('budget_apply','74d069865b98e21c426ba1419a0c501c7ed5e71d74a979db60d87ed63bb7452f',true),
   ('promote_a13_draft','b996cea7db22b4675e60b03012f155ef46133f5882613336eba03290e71b81e2',true),
   ('a13_source_lineage_current','7881d1c05471bdeda64b3de0c766792925f85d7546f23aabcd68918cc842f5a5',false),
   ('a13_derived_source_lineage_current','577af27b933087c36289ea6e01ff5950f914778cf18ac9c1610610ddb287e196',false),
@@ -33,7 +33,8 @@ DO $check$
   ('a13_approve_result','0512ef68fbf7cc6ea256a0b8af992a7e3c9d750943a4f076957ac015d2542419',true),
   ('reserve_a13_operating','2854bf361ceea4a736b6a4a3ca560e58e9572b05c766de72ad15ce6a28fde5b5',true),
   ('a13_require_bound_hold','691f5b1c6466b8a51d8a5668cb035350b1c741a670777621cca0a6b7b2299d7d',true),
-  ('a13_require_bound_provider','bbbba47027a2695fb25e91b69b055efdcc99a70ee39c0ba6cd527f663094a129',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
+  ('a13_require_bound_provider','bbbba47027a2695fb25e91b69b055efdcc99a70ee39c0ba6cd527f663094a129',true),
+  ('release_a13_unused','3d4c172389932528b2847e546d2004388b0d1301b0ab1fdc3eb9613ba74f095b',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
    OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name
     AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=w.body AND p.prosecdef=w.definer AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
     AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
@@ -43,7 +44,7 @@ DO $check$
 $check$;
 DO $empty$ DECLARE tab text; BEGIN
  -- A CHECK reads every row of every customer; a query here would only see its own.
- FOREACH tab IN ARRAY ARRAY['a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding'] LOOP EXECUTE format('ALTER TABLE snapshot_v1.%I ADD CONSTRAINT nothing_here CHECK(false)',tab); END LOOP;
+ FOREACH tab IN ARRAY ARRAY['a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release'] LOOP EXECUTE format('ALTER TABLE snapshot_v1.%I ADD CONSTRAINT nothing_here CHECK(false)',tab); END LOOP;
  EXCEPTION WHEN check_violation THEN RAISE EXCEPTION 'A13 consent or hold rows exist';
 END $empty$;
 DROP TRIGGER a13_require_bound_hold ON snapshot_v1.role_attempt_grant;
@@ -59,12 +60,17 @@ DROP POLICY a13_consent_source_lock ON snapshot_v1.connector_grant;
 DROP POLICY a13_hold_owner_read ON snapshot_v1.owner_monthly_spend_policy;
 DROP POLICY a13_hold_owner_lock ON snapshot_v1.owner_monthly_spend_policy;
 DROP POLICY a13_hold_allocation_read ON snapshot_v1.tenant_model_allocation;
+DROP POLICY a13_release_member_read ON snapshot_v1.membership;
+DROP POLICY a13_release_job_read ON snapshot_v1.queue_job;
+DROP POLICY a13_release_job_lock ON snapshot_v1.queue_job;
+DROP POLICY a13_release_attempt_read ON snapshot_v1.role_attempt;
 DROP POLICY a13_hold_source_read ON snapshot_v1.queue_job;
 DROP POLICY a13_hold_source_lock ON snapshot_v1.queue_job;
 DROP POLICY a13_hold_source_read ON snapshot_v1.queue_grant;
 DROP POLICY a13_hold_source_lock ON snapshot_v1.queue_grant;
 DROP POLICY a13_hold_source_read ON snapshot_v1.membership;
 DROP POLICY a13_hold_source_lock ON snapshot_v1.membership;
+DROP TABLE snapshot_v1.a13_hold_release;
 DROP TABLE snapshot_v1.a13_hold_binding;
 DROP TABLE snapshot_v1.a13_hold_approval;
 DROP TABLE snapshot_v1.a13_result_consent;
@@ -80,6 +86,7 @@ DROP FUNCTION snapshot_v1.a13_approve_result;
 DROP FUNCTION snapshot_v1.reserve_a13_operating;
 DROP FUNCTION snapshot_v1.a13_require_bound_hold;
 DROP FUNCTION snapshot_v1.a13_require_bound_provider;
+DROP FUNCTION snapshot_v1.release_a13_unused;
 CREATE OR REPLACE FUNCTION snapshot_v1.customer_vault_worker_ready(t text,sub text,jk text,worker text,ref_value text,config_hash text)
  RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  BEGIN
@@ -930,6 +937,6 @@ CREATE OR REPLACE FUNCTION snapshot_v1.resolve_gm_inputs(t text,sub text,jk text
  -- This is input materialization only. Caller re-resolves before dispatch
  -- and must bind these exact bytes in the reviewed authority and request.
  END; $fn$;
-REVOKE USAGE ON SCHEMA snapshot_v1 FROM a13_consent_approver,a13_hold_writer;
+REVOKE USAGE ON SCHEMA snapshot_v1 FROM a13_consent_approver,a13_hold_writer,a13_hold_releaser;
 RESET ROLE;
 COMMIT;

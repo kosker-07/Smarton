@@ -170,6 +170,55 @@ class A13Gates:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as pool:expect('a13_hold_exactly_once',sorted(pool.map(lambda _:reserve(),range(2))),['replay','reserved'])
         with self.admin() as c:expect('a13_one_reservation_one_binding',c.execute('SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE tenant_id=%s AND request_key=%s),(SELECT count(*) FROM snapshot_v1.a13_hold_binding WHERE tenant_id=%s)',(k.tenant,a.reservation_id,k.tenant)).fetchone(),(1,1))
+        self.unused(reserve)
+    def money(self,c):
+        k=self.key;row=c.execute("SELECT held,settled FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(k.tenant,self.period)).fetchone()
+        return row+c.execute("SELECT o.state,(SELECT count(*) FROM snapshot_v1.budget_receipt r WHERE (r.tenant_id,r.request_key)=(o.tenant_id,o.request_key)),(SELECT count(*) FROM snapshot_v1.a13_hold_release) FROM snapshot_v1.outbox o WHERE o.tenant_id=%s AND o.request_key=%s",(k.tenant,self.a.reservation_id)).fetchone()
+    def unused(self,reserve):
+        """A hold that no worker claimed: given back once, and never after a claim."""
+        from concurrent.futures import ThreadPoolExecutor
+        from internal.runtime.a13_atomic_hold import A13UnusedHold
+        k=self.key;expect=self.expect;adapter=A13UnusedHold(self.factory('a13_hold_releaser'),expected_database=self.database);self.release=lambda:adapter.release(k,enabled=True)
+        def taken_back(c):c.execute('INSERT INTO snapshot_v1.a13_consent_revocation SELECT tenant_id,subject,job_id,generation FROM snapshot_v1.a13_provider_consent');c.commit()
+        with self.admin() as c:
+            c.execute('SET session_replication_role=replica');held=self.money(c);amount=c.execute('SELECT amount FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.commit()
+            given=(held[0]-amount,held[1],'SETTLED',1,1)
+            def put_back():
+                c.execute('DELETE FROM snapshot_v1.a13_hold_release');c.execute('DELETE FROM snapshot_v1.budget_receipt WHERE tenant_id=%s AND request_key=%s',(k.tenant,self.a.reservation_id));c.execute('DELETE FROM snapshot_v1.a13_consent_revocation')
+                c.execute("UPDATE snapshot_v1.outbox SET state='HELD' WHERE tenant_id=%s AND request_key=%s",(k.tenant,self.a.reservation_id));c.execute("UPDATE snapshot_v1.budget SET held=%s,settled=%s WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(*held[:2],k.tenant,self.period));c.commit()
+                assert self.money(c)==held;c.commit()
+            expect('a13_usable_hold_not_released',(self.release(),self.money(c)),('stopped',held));c.commit()
+            expect('a13_release_disabled',adapter.release(k,enabled=False),'stopped')
+            with self.db('a13_hold_releaser') as r:
+                try:r.execute("SELECT * FROM snapshot_v1.budget_apply(%s,%s,%s,'operating',%s,'USD',%s,'settle',true,NULL,NULL)",(k.tenant,k.subject,self.a.reservation_id,self.period,amount));code=None
+                except Exception as exc:code=exc.sqlstate;r.rollback()
+            expect('a13_releaser_has_no_budget_right',code,'42501')
+            taken_back(c)
+            with ThreadPoolExecutor(max_workers=2) as pool:expect('a13_revoked_hold_released_once',sorted(pool.map(lambda _:self.release(),range(2))),['released','replay'])
+            expect('a13_released_money_exact',self.money(c),given);c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.commit()
+            expect('a13_released_hold_not_reused',(reserve(),self.money(c)),('conflict',given));c.commit();put_back()
+            until=c.execute('SELECT lease_until FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=1');c.commit()
+            expect('a13_lease_over_hold_released',(self.release(),self.money(c),c.execute('SELECT reason FROM snapshot_v1.a13_hold_release').fetchall()),('released',given,[('LEASE_OVER',)]));c.commit();put_back()
+            c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=%s',(until,));c.commit();taken_back(c)
+            c.execute("UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' WHERE tenant_id=%s AND request_key=%s",(k.tenant,self.a.reservation_id));c.commit()
+            expect('a13_unknown_send_not_released',(self.release(),self.money(c)),('claimed',held[:2]+('UNKNOWN_EXTERNAL',0,0)));c.commit();put_back();taken_back(c)
+            # A claim that holds the job's lock and commits first wins; the release waits and gives nothing back.
+            job='WHERE tenant_id=%s AND subject=%s AND request_key=%s';where=(k.tenant,k.subject,k.job_id);was=c.execute('SELECT state,generation FROM snapshot_v1.queue_job '+job,where).fetchone();c.commit()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(k.tenant+':'+k.subject+':'+k.job_id,));c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1 "+job,where)
+                late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
+            c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s '+job,(*was,*where));c.commit();put_back()
+    def after_claim(self,name,attempt=False):
+        """The real claim is done: a consent taken back now stops the job but returns no money."""
+        k=self.key
+        with self.admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute('INSERT INTO snapshot_v1.a13_consent_revocation SELECT tenant_id,subject,job_id,generation FROM snapshot_v1.a13_provider_consent');before=self.money(c);c.commit()
+            self.expect('a13_'+name+'_hold_not_released',(self.release(),self.money(c)),('claimed',before));c.commit()
+            if attempt:
+                job='WHERE tenant_id=%s AND subject=%s AND request_key=%s';where=(k.tenant,k.subject,k.job_id);was=c.execute('SELECT state,generation,lease_owner,lease_until FROM snapshot_v1.queue_job '+job,where).fetchone()
+                c.execute("UPDATE snapshot_v1.queue_job SET state='PLANNED',generation=0,lease_owner=NULL,lease_until=NULL "+job,where);c.commit()
+                self.expect('a13_'+name+'_attempt_alone_refuses',(self.release(),self.money(c)),('claimed',before));c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=%s,lease_until=%s '+job,(*was,*where))
+            c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.commit()
 def authority_digest(a):
     from internal.skills.role_attempts import _digest
     return _digest(a)
