@@ -1,12 +1,13 @@
 """Full GM schema (019-048, both GM speed proposals, owner password, gates) with
 real fixture rows: dump, fenced restore into a second cluster, exact comparison.
 Disposable CI only."""
-import hmac,json,os,secrets,subprocess,sys,tempfile,time
+import hmac,json,os,secrets,subprocess,sys,time
 from concurrent.futures import ThreadPoolExecutor
 import w07_service_harness as pg
 from hashlib import sha256
 from internal.recovery.fenced_restore import fence_source,fenced_restore,gate_problems
-from internal.recovery.generation_record import GenerationRecord,GenerationError
+from internal.recovery.generation_record import GenerationRecord,GenerationError,enroll,DONE,DESTROYED
+from internal.recovery.restore_backup import restore_backup
 from internal.recovery.quarantine import RecoveryQuarantine
 from internal.recovery.backup_manifest import sign,verify,watermark,ManifestError
 
@@ -44,26 +45,58 @@ def inventory(db):
     out['rows']=sorted(repr((t,db.execute("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(x::text,E'\\n' ORDER BY x::text COLLATE \"C\"),''),'UTF8')),'hex') FROM "+t+" x").fetchone())) for t in tables)
     return out
 
-def record_checks(expect):
+def record_checks(expect,said):
+    """The record of used backups, with real files, threads and a killed process."""
     def refused(name,code,call):
         try:call()
-        except GenerationError as exc:expect('recovery_generation_'+name+'_refused',str(exc),code)
+        except GenerationError as exc:expect('recovery_record_'+name+'_refused',str(exc),code)
         else:raise AssertionError(name)
-    with tempfile.TemporaryDirectory() as root:
-        r=GenerationRecord(root);path=root+'/last-restored-generation'
-        refused('lost_record','record missing',lambda:r.take(7));r.create(6);refused('second_record','record exists',lambda:r.create(0))
-        def attempt(_):
-            try:GenerationRecord(root).take(7);return 'taken'
-            except GenerationError as exc:return str(exc)
-        with ThreadPoolExecutor(8) as pool:expect('recovery_generation_one_winner',sorted(pool.map(attempt,range(8))),['generation used']*7+['taken'])
-        # The process dies right after taking 8: a new process may not use it again.
-        code="import os,signal,sys\nfrom internal.recovery.generation_record import GenerationRecord\nGenerationRecord(sys.argv[1]).take(8)\nos.kill(os.getpid(),signal.SIGKILL)"
-        expect('recovery_generation_process_killed',subprocess.run([sys.executable,'-c',code,root],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT)},timeout=20).returncode,-9)
-        refused('after_crash','generation used',lambda:GenerationRecord(root).take(8));refused('older','generation used',lambda:r.take(3))
-        open(path+'.new','w').write('99');expect('recovery_generation_half_write_ignored',(r.last(),r.take(9),r.last()),(8,None,9))
-        open(path,'w').write('9 \n');refused('damaged_record','record damaged',lambda:r.take(10))
-        os.unlink(path);os.symlink('/etc/hostname',path);refused('linked_record','record missing',lambda:r.take(10))
-        os.unlink(path);os.chmod(root,0o755);refused('open_directory','record directory',lambda:GenerationRecord(root))
+    def backup(generation,archive=None,at=0,**mark):
+        return {**said,'generation':generation,'capturedAt':said['capturedAt']+at,'watermark':{**said['watermark'],**mark},
+            'parts':{**said['parts'],'archive':{'bytes':1,'sha256':sha256((archive or 'archive %d'%generation).encode()).hexdigest()}}}
+    base='/var/lib/smarton/restore-record';root=base+'/one';path=root+'/restore-attempts';os.mkdir(root,0o700)
+    refused('lost',"record missing",lambda:GenerationRecord(root,(os.stat(root).st_dev,os.stat(root).st_ino),0).take(backup(1)))
+    ident=enroll(root);at=lambda n:GenerationRecord(root,ident,n)
+    refused('second_enroll','record exists',lambda:enroll(root))
+    def attempt(_):
+        try:return at(0).take(backup(1))
+        except GenerationError as exc:return str(exc)
+    with ThreadPoolExecutor(8) as pool:got=list(pool.map(attempt,range(8)))
+    expect('recovery_record_one_winner',(got.count(1),got.count('record does not fit the note')),(1,7))
+    refused('next_while_unresolved','restore unresolved',lambda:at(1).take(backup(2,at=1)))
+    refused('floor_while_unresolved','restore unresolved',lambda:at(1).floor())
+    refused('closing_another_attempt','no such attempt',lambda:at(1).close(2,DONE))
+    at(1).close(1,DONE);refused('closing_twice','no such attempt',lambda:at(1).close(1,DESTROYED))
+    refused('used_backup','backup used',lambda:at(1).take(backup(1)))
+    refused('same_archive_signed_again','backup used',lambda:at(1).take(backup(2,'archive 1',at=1)))
+    refused('old_time_new_number','backup older',lambda:at(1).take(backup(2,at=0)))
+    refused('old_counters_new_number','backup older',lambda:at(1).take(backup(2,at=1,dispatches=said['watermark']['dispatches']-1)))
+    # The process dies right after starting attempt 2.
+    code="import json,os,signal,sys\nfrom internal.recovery.generation_record import GenerationRecord\nGenerationRecord(sys.argv[1],(int(sys.argv[2]),int(sys.argv[3])),1).take(json.load(sys.stdin))\nos.kill(os.getpid(),signal.SIGKILL)"
+    expect('recovery_record_process_killed',subprocess.run([sys.executable,'-c',code,root,*map(str,ident)],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT)},input=json.dumps(backup(2,at=1)).encode(),timeout=20).returncode,-9)
+    refused('after_crash_old_note','record does not fit the note',lambda:at(1).take(backup(2,at=1)))
+    refused('after_crash','restore unresolved',lambda:at(2).take(backup(2,at=1)))
+    at(2).close(2,DESTROYED)
+    refused('other_backup_same_number','backup used',lambda:at(2).take(backup(2,'other',at=1)))
+    expect('recovery_record_repeat_after_target_destroyed',(at(2).floor(),at(2).take(backup(2,at=1))),(1,3));at(3).close(3,DONE)
+    refused('repeat_after_done','backup used',lambda:at(3).take(backup(2,at=1)))
+    with open(path+'.new','w') as f:f.write('half')
+    old=open(path,'rb').read()
+    expect('recovery_record_half_write_ignored',at(3).take(backup(3,at=2)),4);at(4).close(4,DONE)
+    now=open(path,'rb').read();write=lambda raw:open(path,'wb').write(raw)
+    write(old);refused('older_copy','record does not fit the note',lambda:at(4).take(backup(4,at=3)))
+    write(now[:-2]+b' ]\n');refused('damaged','record damaged',lambda:at(4).floor());write(now)
+    os.link(path,base+'/link');refused('second_name','record damaged',lambda:at(4).floor());os.unlink(base+'/link')
+    # The directory is exchanged while somebody waits for its lock: no second lock.
+    os.rename(root,base+'/old');os.mkdir(root,0o700)
+    refused('new_directory','record directory exchanged',lambda:at(4).take(backup(4,at=3)));enroll(root)
+    refused('copied_directory','record directory exchanged',lambda:at(4).take(backup(4,at=3)))
+    os.unlink(path);os.rmdir(root);os.symlink(base+'/old',root);refused('linked_directory','record directory',lambda:at(4).floor())
+    os.unlink(root);os.rename(base+'/old',root);expect('recovery_record_original_back',at(4).floor(),3)
+    os.chmod(root,0o750);refused('open_directory','record directory',lambda:at(4).floor());os.chmod(root,0o700)
+    os.chmod(base,0o770);refused('open_parent','record directory',lambda:at(4).floor());os.chmod(base,0o700)
+    os.unlink(path);os.symlink('/etc/hostname',path);refused('linked_file','record missing',lambda:at(4).floor())
+    os.unlink(path);refused('lost_later','record missing',lambda:at(4).take(backup(4,at=3)))
 
 def run(expect,*,start):
     def cli(command,port,*args,db=pg.DB,stdin=None,check=True):
@@ -126,17 +159,11 @@ def run(expect,*,start):
     # Even a correctly signed manifest with a wrong shape is refused on reading.
     head,body,_=manifest.split(b'\n');forged=json.loads(body);forged['watermark']['heldCents']=-1;forged=json.dumps(forged,sort_keys=True,separators=(',',':')).encode()
     bad('signed_wrong_shape','manifest watermark',lambda:verify(head+b'\n'+forged+b'\n'+hmac.new(key,head+b'\n'+forged,sha256).hexdigest().encode(),files,**good))
-    record_checks(expect)
-    said=verify(manifest,files,**good)
+    record_checks(expect,verify(manifest,files,**good))
+    vault='/var/lib/smarton/restore-record/real';os.mkdir(vault,0o700);ident=enroll(vault);target_roles=None;said=None
     pg.PORT=target
-    # The administrator already exists there; everything else must be new.
-    cli('psql',target,'-X','-q',db='postgres',stdin=files['roles'])
-    target_roles=role_state()
-    expect('recovery_second_cluster',source_roles[2]!=target_roles[2],True)
-    expect('recovery_roles_identical',target_roles[:2],source_roles[:2])
     seen={}
     def load():
-        verify(manifest,files,**good)
         cli('pg_restore',target,'--exit-on-error','--single-transaction',stdin=files['archive'])
         with pg.admin_connect(pg.DB) as c:
             seen.update(inventory(c));expect('recovery_inventory_as_signed',shape(seen),said['inventorySHA256']);expect('recovery_watermark_identical',watermark(c),mark)
@@ -147,8 +174,34 @@ def run(expect,*,start):
                 c.execute('ALTER TABLE snapshot_v1.budget DROP CONSTRAINT "'+row[1]+'"');c.execute('ALTER TABLE snapshot_v1.budget ADD CONSTRAINT "'+row[1]+'" CHECK (held>=0 OR settled>=0)')
                 expect('recovery_weaker_check_found',check_problems(c,source_checks),[row])
     operator=RecoveryQuarantine(lambda:pg.connect('recovery_operator',pg.ROLES['recovery_operator']),expected_database=pg.DB)
-    with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
-    expect('recovery_fenced_restore',fenced_restore(pg.admin_connect,pg.DB,'snapshot_owner',load,operator.quarantine),True)
+    def databases():
+        with pg.admin_connect() as c:return c.execute('SELECT count(*) FROM pg_database WHERE datname=%s',(pg.DB,)).fetchone()[0]
+    def restore(checked):
+        nonlocal said,target_roles
+        said=checked
+        # The administrator already exists there; everything else must be new.
+        cli('psql',target,'-X','-q',db='postgres',stdin=files['roles'])
+        target_roles=role_state()
+        expect('recovery_second_cluster',source_roles[2]!=target_roles[2],True)
+        expect('recovery_roles_identical',target_roles[:2],source_roles[:2])
+        with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
+        return fenced_restore(pg.admin_connect,pg.DB,'snapshot_owner',load,operator.quarantine)
+    call={k:v for k,v in good.items() if k!='last_generation'};book=lambda n:GenerationRecord(vault,ident,n)
+    def never(_):raise AssertionError('restore started')
+    try:restore_backup(manifest[:-1]+(b'0' if manifest[-1:]!=b'0' else b'1'),files,book(0),never,**call)
+    except ManifestError as exc:expect('recovery_bad_manifest_uses_nothing',(str(exc),book(0).floor(),databases()),('manifest signature',0,0))
+    else:raise AssertionError('bad manifest')
+    def broken(_):raise OSError('interrupted')
+    try:restore_backup(manifest,files,book(0),broken,**call)
+    except OSError:pass
+    try:restore_backup(manifest,files,book(1),never,**call)
+    except GenerationError as exc:expect('recovery_interrupted_restore_does_not_repeat',(str(exc),databases()),('restore unresolved',0))
+    else:raise AssertionError('repeated')
+    book(1).close(1,DESTROYED)
+    expect('recovery_restore_from_used_up_backup',restore_backup(manifest,files,book(1),restore,**call),2)
+    try:restore_backup(manifest,files,book(2),never,**call)
+    except ManifestError as exc:expect('recovery_restored_backup_does_not_repeat',str(exc),'manifest generation')
+    else:raise AssertionError('repeated')
     for k in before:
         a,b=set(before[k]),set(seen[k])
         if a!=b:raise AssertionError('restored '+k+' only source '+repr(sorted(a-b)[:3])[:500]+' only target '+repr(sorted(b-a)[:3])[:500])

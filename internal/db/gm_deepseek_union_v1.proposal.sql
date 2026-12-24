@@ -8,7 +8,9 @@
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
+SET LOCAL search_path=pg_catalog;
 DO $check$
+ DECLARE changed text;
  BEGIN
  IF to_regclass('snapshot_v1.gm_hold_binding') IS NULL OR to_regprocedure('snapshot_v1.gm_bound_sources_current(text,text,text,text,bigint,text,bigint,text,text,text)') IS NULL
   OR to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL THEN RAISE EXCEPTION 'GM schema without DeepSeek required'; END IF;
@@ -30,6 +32,26 @@ DO $check$
     AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
     AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0)))
   THEN RAISE EXCEPTION 'GM schema differs from the reviewed one'; END IF;
+ SELECT string_agg(coalesce(a.object,w.object),', ' ORDER BY coalesce(a.object,w.object)) INTO changed FROM (
+SELECT 'function '||n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')' AS object,
+ encode(sha256(convert_to(concat_ws('|',pg_get_functiondef(p.oid),pg_get_function_arguments(p.oid),pg_get_function_result(p.oid),p.proargmodes::text,pg_get_userbyid(p.proowner),
+  (SELECT string_agg(coalesce(g.rolname,'PUBLIC')||':'||x.privilege_type||':'||x.is_grantable::text,',' ORDER BY coalesce(g.rolname,'PUBLIC') COLLATE "C",x.privilege_type,x.is_grantable)
+   FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x LEFT JOIN pg_roles g ON g.oid=x.grantee)),'UTF8')),'hex') AS digest
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname||'.'||p.proname IN ('profile_v1.gm_pinned_expiry','profile_v1.gm_pinned_payload','profile_v1.gm_pinned_status','profile_v1.gm_worker_pinned_expiry','profile_v1.gm_worker_pinned_payload','snapshot_v1.a01_sources_current','snapshot_v1.a02_sources_current','snapshot_v1.a14_sources_current','snapshot_v1.artifact_actor_role','snapshot_v1.attempt_bound','snapshot_v1.attempt_current_row','snapshot_v1.budget_apply','snapshot_v1.claim_preapproved_gm','snapshot_v1.consume_deepseek_dispatch_base','snapshot_v1.consume_production_dispatch','snapshot_v1.customer_api_vault','snapshot_v1.customer_vault_gm_ready','snapshot_v1.gm_bound_sources_current','snapshot_v1.gm_bundle_digest','snapshot_v1.gm_handoff_status','snapshot_v1.gm_scoped_input_proof','snapshot_v1.gm_worker_bundle_digest','snapshot_v1.gm_worker_handoff_status','snapshot_v1.gm_worker_input_proof','snapshot_v1.membership','snapshot_v1.owner_model_cap_current','snapshot_v1.production_dispatch','snapshot_v1.production_provider_approval','snapshot_v1.queue_event','snapshot_v1.read_gm_evidence_readiness','snapshot_v1.recovery_is_open','snapshot_v1.reserve_gm_operating','snapshot_v1.resolve_customer_key_cipher','snapshot_v1.resolve_gm_inputs','snapshot_v1.reverify_deepseek_dispatch_base','snapshot_v1.reverify_production_dispatch','snapshot_v1.tenant','snapshot_v1.tenant_model_allocation','snapshot_v1.vault_admin_active','snapshot_v1.vault_admin_audit','snapshot_v1.vault_admin_write')
+UNION ALL
+SELECT 'table snapshot_v1.'||c.relname,encode(sha256(convert_to(concat_ws('|',c.relkind::text,pg_get_userbyid(c.relowner),c.relrowsecurity::text,c.relforcerowsecurity::text,
+  (SELECT string_agg(coalesce(g.rolname,'PUBLIC')||':'||x.privilege_type||':'||x.is_grantable::text,',' ORDER BY coalesce(g.rolname,'PUBLIC') COLLATE "C",x.privilege_type,x.is_grantable)
+   FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) x LEFT JOIN pg_roles g ON g.oid=x.grantee),
+  (SELECT string_agg(concat_ws(':',a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull::text,pg_get_expr(d.adbin,d.adrelid),
+    (SELECT string_agg(coalesce(g.rolname,'PUBLIC')||':'||x.privilege_type||':'||x.is_grantable::text,',' ORDER BY coalesce(g.rolname,'PUBLIC') COLLATE "C",x.privilege_type,x.is_grantable) FROM aclexplode(a.attacl) x LEFT JOIN pg_roles g ON g.oid=x.grantee)),';' ORDER BY a.attnum)
+   FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped),
+  (SELECT string_agg(k.conname||':'||k.convalidated::text||':'||pg_get_constraintdef(k.oid),';' ORDER BY k.conname COLLATE "C") FROM pg_constraint k WHERE k.conrelid=c.oid),
+  (SELECT string_agg(t.tgenabled::text||':'||pg_get_triggerdef(t.oid),';' ORDER BY t.tgname COLLATE "C") FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal),
+  (SELECT string_agg(concat_ws(':',p.policyname,p.permissive,(SELECT string_agg(r::text,',' ORDER BY r::text COLLATE "C") FROM unnest(p.roles) r),p.cmd,p.qual,'check',p.with_check),';' ORDER BY p.policyname COLLATE "C") FROM pg_policies p WHERE p.schemaname='snapshot_v1' AND p.tablename=c.relname)),'UTF8')),'hex')
+ FROM pg_class c WHERE c.relnamespace='snapshot_v1'::regnamespace AND c.relkind IN ('r','p','v','m','f') AND c.relname IN ('a01_hold_approval','a01_hold_binding','a02_hold_approval','a02_hold_binding','a13_ga4_lineage','a14_hold_approval','a14_hold_binding','artifact_receipt','budget','connector_grant','customer_api_vault','customer_session','ga4_live_binding','ga4_live_observation','gm_evidence_bundle','gm_evidence_handoff','gm_evidence_seal','gm_hold_approval','gm_hold_binding','membership','outbox','owner_monthly_spend_policy','production_dispatch','production_provider_approval','production_usage_receipt','queue_grant','queue_job','reservation','role_attempt','role_attempt_grant','tenant_model_allocation')
+) a FULL JOIN (VALUES
+  ('none','')) AS w(object,digest) ON w.object=a.object WHERE a.digest IS DISTINCT FROM w.digest;
+ IF changed IS NOT NULL THEN RAISE EXCEPTION 'GM schema differs from the reviewed one' USING DETAIL=left(changed,900); END IF;
  END;
 $check$;
 SET LOCAL search_path=pg_catalog,snapshot_v1;

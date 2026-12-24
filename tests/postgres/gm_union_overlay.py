@@ -1,5 +1,6 @@
 """Applies the reviewed GM proposals and the one-schema union to the fixture, and
 proves that the union refuses a schema it was not generated for."""
+import importlib.util,json,sys
 import w07_service_harness as pg
 UNION='gm_deepseek_union_v1.proposal.sql'
 def read(name):return (pg.ROOT/'internal/db'/name).read_text()
@@ -10,10 +11,17 @@ def apply_gm_union(c,db,expect):
     union=read(UNION);state=lambda:c.execute("""SELECT to_regclass('snapshot_v1.deepseek_vault') IS NULL,
         (SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(p.oid),'' ORDER BY p.oid::regprocedure::text),'UTF8')),'hex') FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.prokind='f'),
         (SELECT encode(sha256(convert_to(string_agg(conrelid::regclass::text||conname||pg_get_constraintdef(oid),'' ORDER BY conrelid::regclass::text,conname),'UTF8')),'hex') FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace)""").fetchone()
+    spec=importlib.util.spec_from_file_location('build_union',pg.ROOT/'tools/build_gm_deepseek_union.py');tool=importlib.util.module_from_spec(spec);spec.loader.exec_module(tool)
+    with c.transaction():
+        c.execute('SET LOCAL search_path=pg_catalog');found=dict(c.execute(tool.catalog_query()).fetchall())
+    c.commit()
+    if found!=json.loads(read('gm_deepseek_union_prior.json')):
+        print('PRIOR '+json.dumps(found,sort_keys=True),file=sys.stderr);raise AssertionError('prior catalog')
+    functions,tables=tool.names();expect('GM_union_pins_every_named_object',({n.split('(')[0].split(' ')[1] for n in found if n.startswith('function ')},{n.split('.')[1] for n in found if n.startswith('table ')}),(set(functions),set(tables)))
     clean=state();c.commit();expect('GM_union_not_there_yet',clean[0],True)
-    def refused(name,sql,message):
+    def refused(name,sql,message,detail=None):
         try:c.execute(sql,prepare=False)
-        except Exception as exc:expect('GM_union_'+name+'_refused',exc.diag.message_primary,message);c.rollback()
+        except Exception as exc:expect('GM_union_'+name+'_refused',(exc.diag.message_primary,detail if detail is None else exc.diag.message_detail),(message,detail));c.rollback()
         else:raise AssertionError(name)
     sig='snapshot_v1.customer_vault_gm_ready(text,text,text,text,text,text)'
     original=c.execute('SELECT pg_get_functiondef(%s::regprocedure)',(sig,)).fetchone()[0]
@@ -21,6 +29,20 @@ def apply_gm_union(c,db,expect):
     for name,drift,undo in (('changed_body',original.replace('RETURN false','RETURN  false'),original),('changed_rights','ALTER FUNCTION '+sig+' SECURITY INVOKER','ALTER FUNCTION '+sig+' SECURITY DEFINER'),
         ('public_function','GRANT EXECUTE ON FUNCTION '+sig+' TO PUBLIC','REVOKE EXECUTE ON FUNCTION '+sig+' FROM PUBLIC'),('changed_owner','ALTER FUNCTION '+sig+' OWNER TO smarton_ci','ALTER FUNCTION '+sig+' OWNER TO snapshot_owner')):
         c.execute(drift,prepare=False);c.commit();refused(name,union,'GM schema differs from the reviewed one');c.execute(undo,prepare=False);c.commit()
+    one=lambda q,*a:c.execute(q,a).fetchone()[0]
+    hold,grant='snapshot_v1.gm_hold_approval','snapshot_v1.role_attempt_grant'
+    check=one("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=%s::regclass AND conname='gm_hold_approval_model_check'",hold)
+    policy=one("SELECT with_check FROM pg_policies WHERE schemaname='snapshot_v1' AND policyname='gm_hold_approval_insert'")
+    swap=lambda text:'ALTER TABLE '+hold+' DROP CONSTRAINT gm_hold_approval_model_check;ALTER TABLE '+hold+' ADD CONSTRAINT gm_hold_approval_model_check '+text
+    table=lambda n:'table '+n
+    f_ready=next(n for n in found if n.startswith('function snapshot_v1.customer_vault_gm_ready('))
+    for name,drift,undo,where in (('other_role_execute','GRANT EXECUTE ON FUNCTION '+sig+' TO queue_runtime','REVOKE EXECUTE ON FUNCTION '+sig+' FROM queue_runtime',f_ready),
+        ('changed_check',swap('CHECK (true)'),swap(check),table(hold)),('changed_policy','ALTER POLICY gm_hold_approval_insert ON '+hold+' WITH CHECK(true)','ALTER POLICY gm_hold_approval_insert ON '+hold+' WITH CHECK('+policy+')',table(hold)),
+        ('extra_policy','CREATE POLICY extra ON '+grant+' USING(true)','DROP POLICY extra ON '+grant,table(grant)),('row_security_off','ALTER TABLE '+grant+' NO FORCE ROW LEVEL SECURITY','ALTER TABLE '+grant+' FORCE ROW LEVEL SECURITY',table(grant)),
+        ('table_grant','GRANT DELETE ON '+grant+' TO queue_runtime','REVOKE DELETE ON '+grant+' FROM queue_runtime',table(grant)),('column_grant','GRANT UPDATE(active) ON '+hold+' TO queue_runtime' if 'active' in [r[0] for r in c.execute("SELECT attname FROM pg_attribute WHERE attrelid=%s::regclass",(hold,))] else 'GRANT UPDATE(amount) ON '+hold+' TO queue_runtime','REVOKE ALL ON '+hold+' FROM queue_runtime',table(hold)),
+        ('trigger_off','ALTER TABLE '+grant+' DISABLE TRIGGER gm_require_bound_hold','ALTER TABLE '+grant+' ENABLE TRIGGER gm_require_bound_hold',table(grant)),
+        ('called_function','ALTER FUNCTION snapshot_v1.recovery_is_open() SECURITY '+('INVOKER' if one("SELECT prosecdef FROM pg_proc WHERE oid='snapshot_v1.recovery_is_open()'::regprocedure") else 'DEFINER'),'ALTER FUNCTION snapshot_v1.recovery_is_open() SECURITY '+('DEFINER' if one("SELECT prosecdef FROM pg_proc WHERE oid='snapshot_v1.recovery_is_open()'::regprocedure") else 'INVOKER'),'function snapshot_v1.recovery_is_open()')):
+        c.execute(drift,prepare=False);c.commit();refused(name,union,'GM schema differs from the reviewed one',where);c.execute(undo,prepare=False);c.commit()
     # A failure in the very last step leaves nothing behind.
     end=union.rindex('COMMIT;');refused('late_failure',union[:end]+"DO $x$ BEGIN RAISE EXCEPTION 'late'; END $x$;\n"+union[end:],'late')
     expect('GM_union_refusals_changed_nothing',state(),clean);c.commit()

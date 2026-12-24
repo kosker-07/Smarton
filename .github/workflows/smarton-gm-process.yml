@@ -58,7 +58,7 @@ jobs:
           openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com,DNS:api.deepseek.com >/dev/null 2>&1
           sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
-          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts /var/lib/smarton/restore-record
           export RESTORE_PGPORT=55433 GM_CASE=${{ matrix.case }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
           export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
           "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
