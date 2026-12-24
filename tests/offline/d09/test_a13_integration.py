@@ -266,6 +266,7 @@ class DraftAdmissionSubmitTests(unittest.TestCase):
             ('input_ref', 'budget:evidence', 5, future),  # policy.resolve draft_grant
             ('name',),                  # queue._insert RETURNING name → inserted=True
         ])
+        cursor.__enter__.return_value = cursor
         connect.cursor = lambda: cursor
         return connect
 
