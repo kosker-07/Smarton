@@ -180,4 +180,5 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
                     expect('067_revoked_session_no_content',direct(_DRAFT)['status'],401)
                     context.close();chrome.close()
             finally:server.shutdown();thread.join(timeout=5)
+    if os.getenv('GM_CASE') in ('normal','deepseek'):signed_in_customer_flow.run_asking(shared)
     return repo

@@ -44,6 +44,54 @@ class RuntimeGate(unittest.TestCase):
         self.assertTrue(self.check(e).profile_enabled)
         with self.assertRaises(RuntimeError):self.check(e|{"SMARTON_GA4_CUSTOMER_ENABLE":"1","SMARTON_DB_GA4_CUSTOMER_READER":"ga4_customer_reader"})
 
+class StrategyRequestSwitch(unittest.TestCase):
+    """Off unless both switches, its own login and the reader of the result are there."""
+    def full(self):
+        e=env()
+        for name,role in (("PROFILE","profile_reader"),("GA4_CUSTOMER","ga4_customer_reader"),("A13_CUSTOMER","a13_customer_reader"),("GM_READINESS","gm_readiness_reader"),
+                          ("GM_FINAL_STATUS","gm_final_status_reader"),("GM_CUSTOMER_DRAFT","gm_customer_draft_reader")):
+            e["SMARTON_"+name+"_ENABLE"]="1";e["SMARTON_DB_"+role.upper()]=role
+            if name!="PROFILE":e["SMARTON_"+name+"_READ_AUTHORIZED"]="1"
+        return e
+    ON={"SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE":"1","SMARTON_CUSTOMER_STRATEGY_REQUEST_AUTHORIZED":"1","SMARTON_DB_CUSTOMER_STRATEGY_REQUESTER":"customer_strategy_requester"}
+    def check(self,e):return validate_environment(e,load_configuration,parse)
+    def test_closed_by_default(self):
+        config=self.check(self.full());self.assertFalse(config.strategy_request_enabled);self.assertNotIn("customer_strategy_requester",config.connections)
+    def test_open_only_when_complete(self):
+        config=self.check(self.full()|self.ON);self.assertTrue(config.strategy_request_enabled);self.assertIn("customer_strategy_requester",config.connections)
+        for missing in self.ON:
+            with self.subTest(missing=missing),self.assertRaises(RuntimeError):self.check(self.full()|{k:v for k,v in self.ON.items() if k!=missing})
+        with self.assertRaises(RuntimeError):self.check(env()|self.ON)
+        with self.assertRaises(RuntimeError):self.check(self.full()|self.ON|{"SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE":"yes"})
+    def test_routes(self):
+        from email.message import Message
+        from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary
+        from internal.runtime.railway_owner_ingress_081 import route_ok,_extract_headers,STRATEGY_REQUEST as path
+        asked=[]
+        def app(env,start):asked.append(env["PATH_INFO"]);start("202 Accepted",[("Content-Length","0")]);return [b""]
+        def ask(method,may_ask,path=path,query=""):
+            got=[];list(CustomerReadOnlyBoundary(app,"https://smarton.4you-tech.com",(),may_ask=may_ask)({"smarton.gateway.peer_verified":True,"wsgi.url_scheme":"https","HTTP_HOST":"smarton.4you-tech.com","REQUEST_METHOD":method,"PATH_INFO":path,"QUERY_STRING":query},lambda status,headers:got.append(status)));return got[0][:3]
+        self.assertEqual([ask("POST",x) for x in (False,None,1,"1")],["404"]*4);self.assertEqual(asked,[])
+        self.assertEqual((ask("POST",True),ask("GET",True),ask("POST",True,query="a=1"),ask("POST",True,path="/v1/jobs")),("202","404","404","404"));self.assertEqual(asked,[path])
+        self.assertFalse(route_ok(path,"POST",(),True))
+        h=Message();h["Host"]="smarton.4you-tech.com";h["X-Smarton-Request-Key"]="a"*48
+        self.assertEqual(_extract_headers(h,"POST",path)["x-smarton-request-key"],"a"*48)
+        for other in (_extract_headers(h,"POST","/v1/session/logout"),_extract_headers(h,"GET","/owner/login",True),_extract_headers(h,"POST",path,True)):self.assertNotIn("x-smarton-request-key",other)
+        h["Content-Length"]="2"
+        with self.assertRaises(ValueError):_extract_headers(h,"POST",path)
+    def test_answers(self):
+        from internal.runtime.customer_strategy_request import CustomerStrategyRequest
+        class Fixed(CustomerStrategyRequest):
+            def __init__(self,row):self.row=row;self.calls=0
+            def _call(self,digest=None,key=None):
+                self.calls+=1
+                if isinstance(self.row,Exception):raise self.row
+                return self.row
+        for row,wanted in (((202,),202),((401,),401),((403,),403),((409,),409),((429,),429),((200,),503),(None,503),((True,),503),(OSError(),503)):
+            with self.subTest(row=row):
+                api=Fixed(row);self.assertEqual(api.ask(b"x"*32,"a"*48).status,wanted);self.assertEqual(api.calls,1)
+        api=Fixed((202,));self.assertEqual([api.ask(*x).status for x in ((b"x",'a'*48),(b"x"*32,"A"*48),(b"x"*32,None),(b"x"*32,"a"*48+"\n"))],[401,400,400,400]);self.assertEqual(api.calls,0)
+
 class MTLSRoleProof(unittest.TestCase):
     def setUp(self):
         self.config=SimpleNamespace(database="smarton",connections={"a":{},"b":{}})

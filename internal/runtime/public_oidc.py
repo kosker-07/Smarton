@@ -185,7 +185,8 @@ class GenerationOIDC(_OIDCComposition):
         gm_final_status=path=="/v1/customer/strategy/final-status"
         gm_customer_draft=path=="/v1/customer/strategy/approved-draft"
         source_status=path=="/v1/customer/connections/status"
-        protected=gm_customer_draft or source_status or vault or profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
+        strategy_request=path=="/v1/customer/strategy/request"
+        protected=strategy_request or gm_customer_draft or source_status or vault or profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status or path in ("/v1/jobs","/v1/jobs/status") or path.startswith(("/v1/snapshots/","/v1/budgets/"))
         status=path=="/v1/session/status";logout=path=="/v1/session/logout"
         if not (protected or status or logout):return self._runtime(env,start)
         if not self._bridge._transport_ok(env):return _fixed(start,403)
@@ -193,6 +194,7 @@ class GenerationOIDC(_OIDCComposition):
         if method not in ("GET","POST") or ((status or path=="/v1/jobs/status" or path.startswith("/v1/budgets/")) and method!="GET") or ((logout or (vault and not path.endswith("/status"))) and method!="POST") or (vault and path.endswith("/status") and method!="GET"):
             return _fixed(start,405)
         if (gm_customer_draft or source_status or profile or ga4_customer or ga4_extended or a13_customer or gm_readiness or gm_final_status) and method!="GET":return _fixed(start,405)
+        if strategy_request and method!="POST":return _fixed(start,405)
         if not self._bridge._origin_ok(env,method):return _fixed(start,403)
         if "HTTP_AUTHORIZATION" in env or any(name in env for name in _SPOOF):return _fixed(start,400)
         if (status or logout) and (env.get("HTTP_TRANSFER_ENCODING") or env.get("CONTENT_LENGTH") not in (None,"","0")):return _fixed(start,400)
@@ -228,6 +230,17 @@ class GenerationOIDC(_OIDCComposition):
                 body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
                 def source_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])
                 return _fixed(source_start,result.status,body)
+            if strategy_request:
+                # The browser gives one fresh key and nothing else: no body, no names, no limits.
+                if env.get("QUERY_STRING","") or _decode_body(env,method) is not None:return _fixed(start,400)
+                if self._runtime._strategy_request is None:return _fixed(start,503)
+                context=self._current(binding,pointer)
+                if type(context) is not Context or context.mfa is not True:return _fixed(start,401)
+                result=self._runtime._strategy_request.ask(pointer.session_digest,env.get("HTTP_X_SMARTON_REQUEST_KEY"))
+                # Queued for a session that has just been replaced: say unknown, never "not signed in".
+                if self._current(binding,pointer)!=context:return _fixed(start,503)
+                def request_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])
+                return _fixed(request_start,result.status,json.dumps(result.body,separators=(",",":")).encode("ascii"))
             if gm_customer_draft:
                 if any(k in env for k in ("HTTP_X_JOB","HTTP_X_JOB_ID","HTTP_X_REQUEST_KEY","HTTP_X_ARTIFACT","HTTP_X_ARTIFACT_ID","HTTP_X_RECEIPT","HTTP_X_RECEIPT_ID","HTTP_X_ACCOUNT","HTTP_X_SUBJECT","HTTP_X_WORKER","HTTP_X_INPUT","HTTP_X_EVIDENCE","HTTP_X_SCOPE_GRANT","HTTP_X_PROVIDER","HTTP_X_SOURCE")):return _fixed(start,400)
                 if env.get("QUERY_STRING","") or _decode_body(env,method) is not None:return _fixed(start,400)

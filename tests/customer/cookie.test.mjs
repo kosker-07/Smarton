@@ -98,3 +98,11 @@ test("strategy cookie admission requires exact binding and no-store, never retri
  f.protect(()=>{writes++;return response(202,{status:"QUEUED"},{"X-SMARTON-Session-View":A});});
  assert.deepEqual(await f.client.requestStrategyDraft("opaque",A),{state:"UNKNOWN_EXTERNAL"});assert.equal(writes,4);
 });
+test("the narrow request sends one fresh key, no body, and never retries",async()=>{
+ const f=fixture();await f.session.getAccount();let writes=0;const key="0123456789abcdef".repeat(3);const back={"X-SMARTON-Session-View":A,"Cache-Control":"no-store"};
+ f.protect((url,opt)=>{assert.equal(url,origin+"/v1/customer/strategy/request");writes++;assert.equal(opt.method,"POST");assert.equal(opt.body,null);assert.equal(opt.headers["X-SMARTON-Request-Key"],key);assert.equal(opt.headers["X-SMARTON-CSRF"],"1");assert.equal("Content-Type" in opt.headers,false);return response(202,{status:"QUEUED"},back);});
+ for(const [k,b,state] of [["short",A,"INVALID_REQUEST"],[key.toUpperCase(),A,"INVALID_REQUEST"],[key,undefined,"AUTH_REQUIRED"],[key,B,"AUTH_REQUIRED"]])assert.deepEqual(await f.client.askForStrategyDraft(k,b),{state});
+ assert.equal(writes,0);assert.deepEqual(await f.client.askForStrategyDraft(key,A),{state:"QUEUED"});assert.equal(writes,1);
+ for(const [status,state] of [[429,"LIMITED"],[409,"EXISTING_REQUEST"],[403,"DENIED"],[503,"UNKNOWN_EXTERNAL"]]){writes=0;f.protect(()=>{writes++;return response(status,{},back);});assert.deepEqual(await f.client.askForStrategyDraft(key,A),{state});assert.equal(writes,1);}
+ f.protect(()=>response(429,{},back));assert.deepEqual(await f.client.requestStrategyDraft("opaque",A),{state:"UNKNOWN_EXTERNAL"});
+});
