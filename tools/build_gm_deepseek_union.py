@@ -75,11 +75,37 @@ ready=change(function(exact,'customer_vault_gm_ready'),
     AND p.subject=sub AND p.job_id=jk"""))
 claim=change(function(exact,'claim_preapproved_gm'),("ref_value !~ '^ref-[A-Za-z0-9_-]{1,90}$'","ref_value !~ '^(ref-[A-Za-z0-9_-]{1,90}|deepseek-ref-[a-f0-9]{32})$'"))
 
+# The source proofs name no provider themselves. The approved hold does; before it
+# exists (planning, nothing spent) any one active vault with the exact cap is enough.
+gate_old=(" SELECT * INTO v FROM snapshot_v1.customer_api_vault WHERE tenant_id=t FOR SHARE;\n"
+    " IF NOT FOUND OR NOT v.active OR v.monthly_cap_minor IS DISTINCT FROM b.customer_cap_minor THEN RETURN; END IF;\n")
+def proof(sql,unapproved):
+    return change(sql,('v snapshot_v1.customer_api_vault%ROWTYPE;','chosen text;'),(gate_old,""" SELECT x.model INTO chosen FROM snapshot_v1.gm_hold_approval x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk AND x.generation=expected_generation;
+"""+unapproved+""" IF NOT snapshot_v1.gm_vault_current(t,chosen,b.customer_cap_minor) THEN RETURN; END IF;
+"""))
+planning=proof(function(hold,'gm_scoped_input_proof'),'')
+working=proof(function(exact,'gm_worker_input_proof'),' IF NOT FOUND THEN RETURN; END IF;\n')
+vault_current="""CREATE POLICY gm_input_approval_read ON snapshot_v1.gm_hold_approval FOR SELECT TO snapshot_owner
+ USING(session_user='gm_input_reader' AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.gm_subject',true),''));
+CREATE FUNCTION snapshot_v1.gm_vault_current(t text,chosen text,cap bigint) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ BEGIN
+ IF chosen IS DISTINCT FROM 'deepseek-flash' THEN
+  PERFORM 1 FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t AND v.active AND v.monthly_cap_minor=cap FOR SHARE;
+  IF FOUND OR chosen IS NOT NULL THEN RETURN FOUND; END IF;
+ END IF;
+ PERFORM 1 FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t AND v.active AND v.monthly_cap_minor=cap FOR SHARE;
+ RETURN FOUND;
+ END; $fn$;
+REVOKE ALL ON FUNCTION snapshot_v1.gm_vault_current(text,text,bigint) FROM PUBLIC;
+"""
+
 # What each replaced function must look like now: exact body, owner, definer rights
 # as in its source, and no PUBLIC execute. Anything else was not reviewed: refuse.
 vault=read('017_customer_api_vault_up.sql')
 prior=[(n,function(shared,n)) for n in colliding]+[('reserve_gm_operating',function(hold,'reserve_gm_operating')),('customer_vault_gm_ready',function(exact,'customer_vault_gm_ready')),
-    ('claim_preapproved_gm',function(exact,'claim_preapproved_gm')),('vault_admin_write',function(vault,'vault_admin_write')),('resolve_customer_key_cipher',function(vault,'resolve_customer_key_cipher'))]
+    ('claim_preapproved_gm',function(exact,'claim_preapproved_gm')),
+    ('gm_scoped_input_proof',function(hold,'gm_scoped_input_proof')),('gm_worker_input_proof',function(exact,'gm_worker_input_proof')),('vault_admin_write',function(vault,'vault_admin_write')),('resolve_customer_key_cipher',function(vault,'resolve_customer_key_cipher'))]
 def pin(name,sql):
     head,code,_=sql.split('$fn$')
     return "('"+name+"','"+sha256(code.encode()).hexdigest()+"',"+str('SECURITY DEFINER' in head).lower()+')'
@@ -90,8 +116,9 @@ def build():
 -- Proposal only: no canonical ledger entry, no activation, no provider call.
 -- Apply after 044, 048 and before any DeepSeek dispatch. Do NOT apply
 -- deepseek_strategy_v1 or deepseek_full_context_v1 to a GM schema: they are in here.
--- A DeepSeek GM job still needs the active OpenAI vault with the same cap, because
--- its accepted A01/A02/A14 sources and the 032/044 source proof depend on it.
+-- A DeepSeek GM job needs only the DeepSeek vault. Its A01/A02/A14 sources must
+-- still be accepted work made with OpenAI: those roles have no DeepSeek path, so a
+-- customer who never had an OpenAI key cannot get a GM draft yet.
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
@@ -116,7 +143,7 @@ ALTER TABLE snapshot_v1.gm_hold_approval ADD CONSTRAINT exact_provider_model_ref
  OR (model='deepseek-flash' AND credential_ref ~ '^deepseek-ref-[a-f0-9]{32}$'));
 -- Both sets of gates: every role source and hold gate of 044, and the vault,
 -- configuration, price and approval gates of the model the grant names.
-"""+replaced(current)+''.join(map(replaced,openai))+''.join(map(replaced,deepseek))+'\n'.join(revokes)+'\n'+replaced(reserve)+replaced(ready)+replaced(claim)+'RESET ROLE;\nCOMMIT;\n'
+"""+replaced(current)+''.join(map(replaced,openai))+''.join(map(replaced,deepseek))+'\n'.join(revokes)+'\n'+replaced(reserve)+replaced(ready)+replaced(claim)+vault_current+replaced(planning)+replaced(working)+'RESET ROLE;\nCOMMIT;\n'
 
 if __name__=='__main__':
     if sys.argv[1:]==['--check']:sys.exit(0 if OUT.read_text()==build() else 'union SQL differs from its sources')

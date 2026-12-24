@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source, first, deepseek-first, deepseek-revoke, deepseek-mount, deepseek-terminate, deepseek-slow, deepseek-expiry, deepseek-db-expiry, deepseek-nologin, deepseek-kill, deepseek-idle, deepseek-overlap]
+        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source, first, deepseek-first, deepseek-only, openai-key-gone, deepseek-revoke, deepseek-mount, deepseek-terminate, deepseek-slow, deepseek-expiry, deepseek-db-expiry, deepseek-nologin, deepseek-kill, deepseek-idle, deepseek-overlap]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -66,12 +66,12 @@ jobs:
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
           if 'case' in result:
-              states={**dict.fromkeys(('deepseek-approval','deepseek-config','deepseek-key','deepseek-source'),'NOT_SENT'),'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
+              states={**dict.fromkeys(('deepseek-approval','deepseek-config','deepseek-key','deepseek-source','openai-key-gone'),'NOT_SENT'),'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
               case='${{ matrix.case }}';shared=('revoke','mount','terminate','slow','expiry','db-expiry','nologin','kill','idle','overlap');base=case.removeprefix('deepseek-') if case.removeprefix('deepseek-') in shared else case
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
-              assert result['passed']==449+2*(base in ('slow','kill','overlap','idle'))+3*case.startswith('deepseek')+(case in ('deepseek-key','deepseek-source')),result['passed']
+              assert result['passed']==449+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':459,'first':460,'deepseek':466,'deepseek-first':467,'recovery':617}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':459,'first':460,'deepseek':466,'deepseek-first':467,'deepseek-only':469,'recovery':617}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])

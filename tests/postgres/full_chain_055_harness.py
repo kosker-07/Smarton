@@ -261,7 +261,12 @@ def gm_fixture(shared,second,accepted,store):
     expires=int(time.time())+55
     cents=32 if deepseek else 1;micro=cents*10000
     gm_tokens=1048576 if deepseek else 1000 if os.getenv('GM_CASE')=='undercount' else 20000;gm_rate=300000 if deepseek else 400000;gm_out_rate=1200000 if deepseek else 1000000
-    if deepseek:
+    only=os.getenv('GM_CASE')=='deepseek-only';gone=os.getenv('GM_CASE')=='openai-key-gone'
+    def openai_key_removed():expect('GM_openai_key_removed',shared['vault'].handle(shared['vctx'],'revoke',{},shared['vb']),Response(200,{'configured':False}))
+    if only:
+        # The accepted A01/A02/A14 work stays; the customer's OpenAI key does not.
+        openai_key_removed();expect('GM_no_key_at_all_no_sources',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),None)
+    if deepseek or gone:
         from internal.vault.deepseek_keys import DeepSeekVaultAdminRepository,DeepSeekCipher
         from internal.skills import deepseek_strategy_transport as ds
         ds_writer=DeepSeekVaultAdminRepository(factory('vault_writer'),DeepSeekCipher(lambda _:b'd'*32,'fixture-v1'),expected_database=pg.DB,enabled=True)
@@ -269,6 +274,8 @@ def gm_fixture(shared,second,accepted,store):
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.deepseek_vault_admin_grant VALUES(%s,%s,clock_timestamp()+interval '1 hour',true)",(tenant,subject))
         expect('GM_deepseek_other_cap_refused',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(403))
         expect('GM_deepseek_key_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':100},shared['vb']),Response(200,{'configured':True}))
+    if only:expect('GM_sources_current_with_deepseek_key_only',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),planned)
+    if deepseek:
         with admin() as c:openai_ref=vref;vref,ds_generation=c.execute('SELECT key_ref,generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(tenant,)).fetchone()
         ds_token,ds_price=h('fixture-tokenizer'),h('fixture-price')
         with db('production_provider_approver') as c:
@@ -428,6 +435,7 @@ def gm_fixture(shared,second,accepted,store):
                     pg.bind(c,tenant)
                     if c.execute('UPDATE snapshot_v1.deepseek_execution_configuration SET active=false WHERE tenant_id=%s',(tenant,)).rowcount!=1:raise AssertionError('revoke')
             elif case=='deepseek-key':expect('GM_deepseek_key_removed',ds_writer.handle(shared['vctx'],'revoke',{},shared['vb']),Response(200,{'configured':False}))
+            elif case=='openai-key-gone':openai_key_removed()
             elif case=='deepseek-source':shared['revoke_a02']()
             elif case=='mount':process.mount('smarton-gm-authorization',json.dumps({**process.good,'capMicroUSD':9999}))
             elif case=='terminate':process.child.terminate();time.sleep(.5)
@@ -446,14 +454,14 @@ def gm_fixture(shared,second,accepted,store):
         gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
             credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
             gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
-    if os.getenv('GM_CASE','normal') not in ('normal','recovery','deepseek','first','deepseek-first'):
+    if os.getenv('GM_CASE','normal') not in ('normal','recovery','deepseek','first','deepseek-first','deepseek-only'):
         case=os.environ['GM_CASE']
         if case.removeprefix('deepseek-') in SHARED:case=case.removeprefix('deepseek-')
         # case: first result, handshakes, request bodies, attempt state, receipts, draft
         first,shakes,sent,wanted,receipts,drafted={
             'revoke':(Tick.HOLD,1,0,'NOT_SENT',0,False),'mount':(Tick.HOLD,1,0,'NOT_SENT',0,False),'terminate':(Tick.HOLD,1,0,'NOT_SENT',0,False),
             'expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'db-expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'nologin':(Tick.HOLD,1,0,'PRESEND',0,False),
-            **{k:(Tick.HOLD,1,0,'NOT_SENT',0,False) for k in ('deepseek-approval','deepseek-config','deepseek-key','deepseek-source')},
+            **{k:(Tick.HOLD,1,0,'NOT_SENT',0,False) for k in ('deepseek-approval','deepseek-config','deepseek-key','deepseek-source','openai-key-gone')},
             'undercount':(Tick.HOLD,0,0,'NOT_SENT',0,False),'slow':(Tick.HOLD,1,1,'UNKNOWN_EXTERNAL',0,False),'kill':('KILLED',1,1,'PRESEND',0,False),
             'idle':(Tick.HOLD,0,0,None,0,False),'overlap':([Tick.HOLD,Tick.REVIEW_PENDING],1,1,'REVIEW_PENDING',1,True)}[case]
         if case in ('expiry','idle'):
