@@ -12,8 +12,9 @@ def run_final_review(shared,key,parent_sha,raw,private_read):
     import secrets
     import w07_service_harness as pg
     role='gm_final_review_writer'
-    pg.ROLES[role]='fixture_'+secrets.token_hex(24)
-    with admin() as c:
+    if not shared.get('final_installed'):pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+    if not shared.get('final_installed'):
+     with admin() as c:
         c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
         c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
         c.execute((pg.ROOT/'internal/db/051_gm_final_review.proposal.sql').read_text(),prepare=False)

@@ -30,8 +30,10 @@ _COOKIE='__Host-smarton-browser-session'
 def body(state):return {'kind':'GM_FINAL_STATUS','state':state,'generationAuthorized':False,'executionAuthorized':False}
 def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     db,factory,admin,expect,tenant,subject=(shared[k] for k in ('db','factory','admin','expect','tenant','subject'))
-    role='gm_final_status_reader';pg.ROLES[role]='fixture_'+secrets.token_hex(24)
-    with admin() as c:
+    role='gm_final_status_reader'
+    if not shared.get('final_installed'):
+     pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+     with admin() as c:
         c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
         c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
         c.execute((pg.ROOT/'internal/db/054_gm_final_customer_status.proposal.sql').read_text(),prepare=False)
