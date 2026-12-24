@@ -8,7 +8,7 @@ from psycopg import sql
 from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest
 from internal.runtime.customer_strategy_request import CustomerStrategyRequest
 from internal.runtime.customer_strategy_dispatch import CustomerStrategyDispatch
-ROLE='customer_strategy_requester';ASKER='Çam'
+ROLE='customer_strategy_requester';ASKER='Çam';LIMITS='customer_strategy_limit_admin'
 def read(name):return (pg.ROOT/'internal/db'/name).read_text()
 def fresh():return secrets.token_hex(24)
 
@@ -17,11 +17,17 @@ def install(shared,expect):
         try:c.execute(read('customer_strategy_request_v1.proposal.sql'),prepare=False)
         except Exception as exc:expect('request_refused_without_its_login',exc.diag.message_primary,'customer strategy request prerequisites');c.rollback()
         else:raise AssertionError('installed without its login')
-        pg.ROLES[ROLE]='fixture_'+secrets.token_hex(24)
-        c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(ROLE),sql.Literal(pg.ROLES[ROLE])))
-        c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(ROLE)));c.commit()
+        for role in (ROLE,LIMITS):
+            pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+            c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
+            c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
+        c.commit()
         # There, back and there again while nobody has asked yet.
         for name in ('','_down',''):c.execute(read('customer_strategy_request_v1'+name+'.proposal.sql'),prepare=False);c.commit()
+    expect('limit_first_version',limit(shared),1)
+
+def limit(shared,most=1,day=3,until='1 day',tenant=ASKER):
+    with shared['factory'](LIMITS)() as c:n=c.execute('SELECT snapshot_v1.set_customer_strategy_limit(%s,%s,%s,clock_timestamp()+%s::interval)',(tenant,most,day,until)).fetchone()[0];c.commit();return n
 
 def older(shared,minutes=10,hours=0,borrowed=None):
     """Test administrator only: the requests of the fixture customer were made earlier.
@@ -47,7 +53,7 @@ def everybody_else(shared):
 def counts(shared):
     """Everything a click must never touch: claims, money, artifacts."""
     with shared['admin']() as c:
-        names=[x[0] for x in c.execute("SELECT relname FROM pg_class k JOIN pg_namespace n ON n.oid=k.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND relkind='r' AND relname NOT IN ('customer_strategy_request','customer_strategy_end','queue_job','queue_event','customer_session','oidc_challenge') AND relname NOT LIKE 'browser%' ORDER BY 1").fetchall()]
+        names=[x[0] for x in c.execute("SELECT relname FROM pg_class k JOIN pg_namespace n ON n.oid=k.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND relkind='r' AND relname NOT IN ('customer_strategy_request','customer_strategy_end','customer_strategy_limit','queue_job','queue_event','customer_session','oidc_challenge') AND relname NOT LIKE 'browser%' ORDER BY 1").fetchall()]
         spaces={x[0]:x[1] for x in c.execute("SELECT relname,nspname FROM pg_class k JOIN pg_namespace n ON n.oid=k.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND relkind='r'").fetchall()}
         return {x:c.execute(sql.SQL('SELECT count(*) FROM {}.{}').format(sql.Identifier(spaces[x]),sql.Identifier(x))).fetchone()[0] for x in names}
 
@@ -81,6 +87,64 @@ def waiting(shared,expect,ask,issue):
         c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.customer_session SET expires_at=clock_timestamp()+interval '1500 milliseconds' WHERE token_digest=%s",(d,));c.commit()
         hold.execute(grant.format('active=active'),(subject,));t,got=start(lambda:ask(d,fresh()));blocked(ROLE);time.sleep(1.6);hold.rollback();t.join()
     expect('request_session_time_over_while_waiting',(got,rows(shared)),([503],[]))
+
+def limits(shared,expect,ask,issue):
+    """What the owner allows one customer: all persons together, newest version only. Leaves no request behind."""
+    import psycopg
+    admin,factory,tenant,subject=(shared[k] for k in ('admin','factory','tenant','subject'));own="tenant_id='"+ASKER+"' AND subject="
+    def clean():
+        with admin() as c:
+            c.execute('SET session_replication_role=replica')
+            for t in ('customer_strategy_end','queue_event','queue_job','customer_strategy_request'):c.execute('DELETE FROM snapshot_v1.'+t+" x WHERE tenant_id='"+ASKER+"'"+(' AND EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(x.tenant_id,x.subject,x.request_key))' if t!='customer_strategy_request' else ''))
+            c.commit()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica');from psycopg.types.json import Jsonb
+        for t in ('membership','queue_grant'):expect('limit_second_person_'+t,c.execute('INSERT INTO snapshot_v1.'+t+' SELECT (jsonb_populate_record(x,%s)).* FROM snapshot_v1.'+t+' x WHERE '+own+'%s',(Jsonb({'subject':'second-person'}),subject)).rowcount,1)
+        c.commit()
+    one,two=issue(ASKER,subject),issue(ASKER,'second-person')
+    def together():
+        got=[];gate=threading.Barrier(2)
+        def go(d):gate.wait();got.append(ask(d,fresh()))
+        ts=[threading.Thread(target=go,args=(d,)) for d in (one,two)];[t.start() for t in ts];[t.join() for t in ts];return sorted(got)
+    try:
+        expect('limit_two_persons_share_one_open',together(),[202,429]);clean()
+        limit(shared,2,3);expect('limit_two_open_allowed',(together(),ask(one,fresh()),ask(two,fresh())),([202,202],429,429))
+        older(shared);expect('limit_third_of_the_day_is_shared',(ask(two,fresh()),),(202,));older(shared);expect('limit_day_reached_for_both',(ask(one,fresh()),ask(two,fresh())),(429,429))
+        # An unknown end of the other person's work keeps its place, however old it is.
+        with admin() as c:c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job SET state='UNKNOWN_EXTERNAL' WHERE tenant_id=%s AND subject='second-person' AND request_key=(SELECT max(request_key) FROM snapshot_v1.customer_strategy_request WHERE subject='second-person')",(ASKER,));c.commit()
+        older(shared,0,48);limit(shared,1,10);expect('limit_unknown_end_of_another_person_counts',ask(one,fresh()),429);clean()
+        limit(shared,0,3);expect('limit_zero_closes',ask(one,fresh()),403)
+        limit(shared,1,3);last=limit(shared,1,3,'400 milliseconds');time.sleep(.6);expect('limit_ended_version_does_not_wake_the_older_one',(ask(one,fresh()),last>2),(403,True))
+        with admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute('CREATE TEMP TABLE kept AS SELECT * FROM snapshot_v1.customer_strategy_limit');c.execute('DELETE FROM snapshot_v1.customer_strategy_limit');c.commit()
+            limit(shared,1,3,tenant='somebody-else');expect('limit_missing_or_of_another_customer',ask(one,fresh()),403)
+            c.execute('DELETE FROM snapshot_v1.customer_strategy_limit');c.execute('INSERT INTO snapshot_v1.customer_strategy_limit SELECT * FROM kept');c.execute('DROP TABLE kept');c.commit()
+        # The owner closes it while a click waits.
+        limit(shared,1,3)
+        with factory(LIMITS)() as c:
+            c.execute("SELECT snapshot_v1.set_customer_strategy_limit(%s,0,0,clock_timestamp()+interval '1 day')",(ASKER,));got=[];t=threading.Thread(target=lambda:got.append(ask(one,fresh())));t.start()
+            for _ in range(100):
+                with admin() as w:
+                    if w.execute("SELECT count(*) FROM pg_stat_activity WHERE usename=%s AND wait_event_type='Lock' AND wait_event='advisory'",(ROLE,)).fetchone()[0]:break
+                time.sleep(.02)
+            else:raise AssertionError('the click does not wait for the limit')
+            c.commit();t.join()
+        expect('limit_closed_while_waiting',(got,rows(shared)),([403],[]))
+        for name,values in (('four_open',(4,3,'1 day')),('eleven_a_day',(1,11,'1 day')),('negative',(-1,3,'1 day')),('over_90_days',(1,3,'91 days')),('already_over',(1,3,'-1 second'))):
+            try:limit(shared,*values);raise AssertionError(name)
+            except psycopg.errors.CheckViolation:expect('limit_refused_'+name,True,True)
+        for role,q in ((LIMITS,"INSERT INTO snapshot_v1.customer_strategy_limit(tenant_id,version,max_open,max_day,valid_until) VALUES('x',1,1,1,clock_timestamp()+interval '1 day')"),(LIMITS,'SELECT * FROM snapshot_v1.customer_strategy_request'),(LIMITS,"SELECT snapshot_v1.request_customer_strategy('x','y')"),(ROLE,"SELECT snapshot_v1.set_customer_strategy_limit('x',1,1,clock_timestamp()+interval '1 day')"),(ROLE,'SELECT * FROM snapshot_v1.customer_strategy_limit')):
+            with factory(role)() as c:
+                try:c.execute(q);raise AssertionError(q)
+                except psycopg.errors.InsufficientPrivilege:expect('limit_denied_'+role.rsplit('_',1)[1]+'_'+q.split('(')[0].split('.')[-1],True,True)
+                c.rollback()
+    finally:
+        clean()
+        with admin() as c:
+            c.execute('SET session_replication_role=replica')
+            for t in ('customer_session','queue_grant','membership'):c.execute('DELETE FROM snapshot_v1.'+t+" WHERE tenant_id=%s AND subject='second-person'",(ASKER,))
+            c.commit()
+    limit(shared);expect('limit_left_no_request',rows(shared),[])
 
 DISPATCHER='customer_strategy_dispatcher'
 def dispatch(shared,expect):
@@ -196,8 +260,8 @@ def database(shared,expect):
         expect('request_not_ready_after_'+grant[6:12].strip(),(api.ready(),ask(issue(ASKER,subject),fresh())),(False,503))
         with admin() as c:c.execute(back);c.commit()
     with admin() as c:
-        text=c.execute("SELECT pg_get_functiondef('snapshot_v1.request_customer_strategy(bytea,text)'::regprocedure)").fetchone()[0];assert text.count('>=3 THEN')==1
-        c.execute(text.replace('>=3 THEN','>=9 THEN'),prepare=False);c.commit()
+        text=c.execute("SELECT pg_get_functiondef('snapshot_v1.request_customer_strategy(bytea,text)'::regprocedure)").fetchone()[0];assert text.count('>=l.max_day THEN')==1
+        c.execute(text.replace('>=l.max_day THEN','>=9 THEN'),prepare=False);c.commit()
         try:expect('request_not_ready_with_another_body',(api.ready(),ask(issue(ASKER,subject),fresh())),(False,503))
         finally:c.execute(text,prepare=False);c.commit()
     expect('request_ready_again',api.ready(),True)
@@ -222,7 +286,7 @@ def database(shared,expect):
         c.execute('SET session_replication_role=replica');was=c.execute('SELECT state FROM snapshot_v1.recovery_control').fetchone()[0];c.execute("UPDATE snapshot_v1.recovery_control SET state='QUARANTINED',quarantined_at=clock_timestamp()");c.commit()
         try:expect('request_closed_during_recovery',(was,ask(mine,fresh())),('OPEN',401))
         finally:c.execute('UPDATE snapshot_v1.recovery_control SET state=%s,quarantined_at=NULL',(was,));c.commit()
-    waiting(shared,expect,ask,issue)
+    waiting(shared,expect,ask,issue);limits(shared,expect,ask,issue)
     expect('request_refusals_left_nothing',rows(shared),[])
     # Two clicks at the same moment, each with its own key: one is queued.
     got=[];gate=threading.Barrier(2);keys=[fresh(),fresh()]
@@ -255,5 +319,9 @@ def remove(shared,expect):
         c.execute('DELETE FROM snapshot_v1.queue_event e USING snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(e.tenant_id,e.subject,e.request_key)')
         c.execute('DELETE FROM snapshot_v1.queue_job j USING snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(j.tenant_id,j.subject,j.request_key)')
         c.execute('DELETE FROM snapshot_v1.customer_strategy_end');c.execute('DELETE FROM snapshot_v1.customer_strategy_request');c.execute('RESET session_replication_role');c.commit()
+        try:c.execute(read('customer_strategy_request_v1_down.proposal.sql'),prepare=False)
+        except Exception as exc:expect('request_down_keeps_the_limits',exc.diag.message_primary,'customer strategy limits are recorded');c.rollback()
+        else:raise AssertionError('limits lost')
+        c.execute('SET session_replication_role=replica');c.execute('DELETE FROM snapshot_v1.customer_strategy_limit');c.execute('RESET session_replication_role');c.commit()
         c.execute(read('customer_strategy_request_v1_down.proposal.sql'),prepare=False);c.commit()
-        expect('request_down_leaves_nothing',c.execute("SELECT (SELECT count(*) FROM pg_policies WHERE policyname LIKE 'customer_request%'),to_regclass('snapshot_v1.customer_strategy_request'),to_regprocedure('snapshot_v1.request_customer_strategy(bytea,text)'),to_regprocedure('snapshot_v1.read_customer_strategy_request(bytea)'),to_regclass('snapshot_v1.customer_strategy_end'),has_schema_privilege('customer_strategy_requester','snapshot_v1','USAGE')").fetchone(),(0,None,None,None,None,False))
+        expect('request_down_leaves_nothing',c.execute("SELECT (SELECT count(*) FROM pg_policies WHERE policyname LIKE 'customer_request%'),to_regclass('snapshot_v1.customer_strategy_request'),to_regprocedure('snapshot_v1.request_customer_strategy(bytea,text)'),to_regprocedure('snapshot_v1.read_customer_strategy_request(bytea)'),to_regclass('snapshot_v1.customer_strategy_end'),to_regclass('snapshot_v1.customer_strategy_limit'),has_schema_privilege('customer_strategy_requester','snapshot_v1','USAGE') OR has_schema_privilege('customer_strategy_limit_admin','snapshot_v1','USAGE')").fetchone(),(0,None,None,None,None,None,False))

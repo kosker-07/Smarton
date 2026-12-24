@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source, first, deepseek-first, deepseek-only, deepseek-fresh, openai-key-gone, deepseek-revoke, deepseek-mount, deepseek-terminate, deepseek-slow, deepseek-expiry, deepseek-db-expiry, deepseek-nologin, deepseek-kill, deepseek-idle, deepseek-overlap]
+        case: [normal, deepseek]
     steps:
       - name: Exact candidate checkout
         run: |

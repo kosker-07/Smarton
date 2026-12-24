@@ -1,11 +1,12 @@
 -- A signed-in customer asks for one new strategy draft. Queue admission only.
 -- Closed by default: no login is created here and the customer program needs its own two switches.
--- The caller names no tenant, subject or limit; everything comes from the current session row.
+-- The caller names no tenant, subject or limit; everything comes from the current session row and the owner's limit row.
+-- Without a limit row nobody of that customer can ask.
 BEGIN;
 DO $pre$ BEGIN
  IF to_regclass('snapshot_v1.customer_strategy_request') IS NOT NULL OR to_regprocedure('snapshot_v1.read_gm_customer_draft(bytea)') IS NULL
-  OR NOT EXISTS(SELECT 1 FROM pg_roles r WHERE rolname='customer_strategy_requester' AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication)
-   AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)) THEN
+  OR (SELECT count(*) FROM pg_roles r WHERE rolname IN ('customer_strategy_requester','customer_strategy_limit_admin') AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication)
+   AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))<>2 THEN
   RAISE EXCEPTION 'customer strategy request prerequisites'; END IF;
 END $pre$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
@@ -29,6 +30,26 @@ CREATE TABLE snapshot_v1.customer_strategy_end(
 ALTER TABLE snapshot_v1.customer_strategy_end ENABLE ROW LEVEL SECURITY;
 ALTER TABLE snapshot_v1.customer_strategy_end FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON snapshot_v1.customer_strategy_end FROM PUBLIC;
+-- How much one customer may ask, all persons together. The owner's separate login adds versions; only the newest one counts,
+-- also when it has ended, and zero closes. Nothing here is a budget: money has its own approvals.
+CREATE TABLE snapshot_v1.customer_strategy_limit(
+ tenant_id snapshot_v1.label NOT NULL,version integer NOT NULL CHECK(version>0),
+ max_open integer NOT NULL CHECK(max_open BETWEEN 0 AND 3),max_day integer NOT NULL CHECK(max_day BETWEEN 0 AND 10),
+ set_at timestamptz NOT NULL DEFAULT clock_timestamp(),valid_until timestamptz NOT NULL,
+ PRIMARY KEY(tenant_id,version),CHECK(valid_until>set_at AND valid_until<=set_at+interval '90 days')
+);
+ALTER TABLE snapshot_v1.customer_strategy_limit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.customer_strategy_limit FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.customer_strategy_limit FROM PUBLIC;
+CREATE POLICY customer_limit_read ON snapshot_v1.customer_strategy_limit FOR SELECT TO snapshot_owner
+ USING(session_user='customer_strategy_limit_admin' OR (session_user='customer_strategy_requester' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')));
+CREATE POLICY customer_limit_add ON snapshot_v1.customer_strategy_limit FOR INSERT TO snapshot_owner WITH CHECK(session_user='customer_strategy_limit_admin');
+-- Counting for the whole customer needs the marked requests of the other persons, and the state of exactly that work.
+CREATE POLICY customer_request_count ON snapshot_v1.customer_strategy_request FOR SELECT TO snapshot_owner
+ USING(session_user='customer_strategy_requester' AND tenant_id=nullif(current_setting('smarton.tenant',true),''));
+CREATE POLICY customer_request_count ON snapshot_v1.queue_job FOR SELECT TO snapshot_owner
+ USING(session_user='customer_strategy_requester' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
+  AND EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(queue_job.tenant_id,queue_job.subject,queue_job.request_key)));
 DO $pol$ DECLARE tab text;mine constant text:='session_user=''customer_strategy_requester'' AND tenant_id=nullif(current_setting(''smarton.tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''')'; BEGIN
  FOREACH tab IN ARRAY ARRAY['membership','queue_grant','queue_job','customer_strategy_request','customer_strategy_end'] LOOP
   EXECUTE format('CREATE POLICY customer_request_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(%s)',tab,mine);
@@ -45,10 +66,10 @@ CREATE POLICY customer_request_session_read ON snapshot_v1.customer_session FOR 
  USING(session_user='customer_strategy_requester' AND encode(token_digest,'hex')=current_setting('smarton.request_session',true));
 CREATE POLICY customer_request_session_lock ON snapshot_v1.customer_session FOR UPDATE TO snapshot_owner
  USING(session_user='customer_strategy_requester' AND encode(token_digest,'hex')=current_setting('smarton.request_session',true)) WITH CHECK(false);
--- 202 queued, 401 no current session, 403 no current right to ask, 409 this key was used, 429 one is open or three in 24 hours.
+-- 202 queued, 401 no current session, 403 no current right to ask or no limit set, 409 this key was used, 429 an own request is open or the customer's limit is reached.
 CREATE FUNCTION snapshot_v1.request_customer_strategy(digest_value bytea,key_value text) RETURNS integer
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE ss snapshot_v1.customer_session%ROWTYPE;m snapshot_v1.membership%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;
+DECLARE ss snapshot_v1.customer_session%ROWTYPE;m snapshot_v1.membership%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;
 BEGIN
  IF session_user<>'customer_strategy_requester' OR octet_length(digest_value) IS DISTINCT FROM 32 OR NOT snapshot_v1.recovery_is_open() THEN RETURN 401;END IF;
  IF key_value IS NULL OR key_value!~'^[a-f0-9]{48}$' THEN RETURN 403;END IF;
@@ -62,18 +83,25 @@ BEGIN
  IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN 401;END IF;
  SELECT * INTO m FROM snapshot_v1.membership WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR SHARE;
  IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN 401;END IF;
- -- The exclusive lock puts two clicks of one customer in order; the limits below see the first.
+ -- One person's clicks wait here for each other and for the closing step.
  SELECT * INTO q FROM snapshot_v1.queue_grant WHERE tenant_id=ss.tenant_id AND subject=ss.subject FOR UPDATE;
  IF NOT FOUND OR NOT q.active OR q.expires_at<=clock_timestamp() THEN RETURN 403;END IF;
  IF EXISTS(SELECT 1 FROM snapshot_v1.queue_job WHERE tenant_id=ss.tenant_id AND subject=ss.subject AND request_key=key_value) THEN RETURN 409;END IF;
+ -- All persons of the customer, and a new version of the limit, wait here for each other.
+ PERFORM pg_advisory_xact_lock(hashtextextended('customer_strategy_limit:'||ss.tenant_id,0));
+ SELECT * INTO l FROM snapshot_v1.customer_strategy_limit WHERE tenant_id=ss.tenant_id ORDER BY version DESC LIMIT 1;
+ IF NOT FOUND OR l.valid_until<=clock_timestamp() OR l.max_open=0 OR l.max_day=0 THEN RETURN 403;END IF;
+ -- Open is what still may run, and what has an unknown end for as long as nobody has settled it.
  IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_request r JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key)
    WHERE r.tenant_id=ss.tenant_id AND r.subject=ss.subject AND (j.state='UNKNOWN_EXTERNAL' OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))
-  OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r WHERE r.tenant_id=ss.tenant_id AND r.subject=ss.subject AND r.requested_at>clock_timestamp()-interval '24 hours')>=3 THEN RETURN 429;END IF;
+  OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key)
+   WHERE r.tenant_id=ss.tenant_id AND (j.state='UNKNOWN_EXTERNAL' OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))>=l.max_open
+  OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r WHERE r.tenant_id=ss.tenant_id AND r.requested_at>clock_timestamp()-interval '24 hours')>=l.max_day THEN RETURN 429;END IF;
  INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,created_at,deadline) VALUES(ss.tenant_id,ss.subject,key_value,clock_timestamp(),clock_timestamp()+interval '5 minutes');
  INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(ss.tenant_id,ss.subject,key_value,0,'PLANNED');
  INSERT INTO snapshot_v1.customer_strategy_request(tenant_id,subject,request_key) VALUES(ss.tenant_id,ss.subject,key_value);
  -- A session or grant that ended while waiting leaves nothing behind.
- IF ss.expires_at<=clock_timestamp() OR q.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'customer request authority ended';END IF;
+ IF ss.expires_at<=clock_timestamp() OR q.expires_at<=clock_timestamp() OR l.valid_until<=clock_timestamp() THEN RAISE EXCEPTION 'customer request authority ended';END IF;
  RETURN 202;
 END;$f$;
 -- What became of the customer's latest own request. It changes nothing. 401 as above, otherwise 200 and one word:
@@ -105,8 +133,21 @@ BEGIN
  IF ss.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
  RETURN QUERY SELECT 200,said;
 END;$f$;
+-- The owner's separate login adds a version: at most three open, ten a day, 90 days. It answers the new version, or nothing at all.
+CREATE FUNCTION snapshot_v1.set_customer_strategy_limit(t text,open_value integer,day_value integer,until_value timestamptz) RETURNS integer
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE n integer;
+BEGIN
+ IF session_user<>'customer_strategy_limit_admin' OR t IS NULL OR open_value IS NULL OR day_value IS NULL OR until_value IS NULL OR NOT snapshot_v1.recovery_is_open() THEN RETURN NULL;END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('customer_strategy_limit:'||t,0));
+ SELECT coalesce(max(version),0)+1 INTO n FROM snapshot_v1.customer_strategy_limit WHERE tenant_id=t;
+ INSERT INTO snapshot_v1.customer_strategy_limit(tenant_id,version,max_open,max_day,valid_until) VALUES(t,n,open_value,day_value,until_value);
+ RETURN n;
+END;$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.set_customer_strategy_limit(text,integer,integer,timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) FROM PUBLIC;
-GRANT USAGE ON SCHEMA snapshot_v1 TO customer_strategy_requester;
+GRANT USAGE ON SCHEMA snapshot_v1 TO customer_strategy_requester,customer_strategy_limit_admin;
+GRANT EXECUTE ON FUNCTION snapshot_v1.set_customer_strategy_limit(text,integer,integer,timestamptz) TO customer_strategy_limit_admin;
 GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text),snapshot_v1.read_customer_strategy_request(bytea) TO customer_strategy_requester;
 COMMIT;
