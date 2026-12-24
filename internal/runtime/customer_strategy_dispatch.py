@@ -52,7 +52,7 @@ class CustomerStrategyStart(CustomerStrategyDispatch):
     """For the operator's private login only; the customer program and the round never hold it.
     Customer and operator come from the enrollment in the database, never from here."""
     _login=("customer_strategy_starter","snapshot_v1.start_customer_strategy(text,text,integer)",
-        "de343b87c50618191bf0505b6c93b09690000922dfcf87bc06fa55317f92d0f7","SELECT snapshot_v1.start_customer_strategy(%s,%s,%s)")
+        "a9cf056561473e1da10b1df743a3f8acfd80adcf2759f72d2ad56475de2a6e70","SELECT snapshot_v1.start_customer_strategy(%s,%s,%s)")
     def __init__(self,factory,*,expected_database,subject):
         super().__init__(factory,expected_database=expected_database,tenant="enrolled",subject=subject)
     def round(self):raise TypeError("start has no rounds")

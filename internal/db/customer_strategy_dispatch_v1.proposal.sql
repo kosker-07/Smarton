@@ -209,9 +209,10 @@ BEGIN
   IF stop<=instant+interval '5 minutes' THEN RETURN 'REFUSED';END IF;
  END IF;
  INSERT INTO snapshot_v1.customer_strategy_run(tenant_id,subject,request_key,operator,policy_version,minutes,started_at,deadline) VALUES(t,s,key_value,p.actor,v.version,minutes_value,instant,stop);
- FOR row_value IN SELECT x.stage,x.before FROM (VALUES(1,'A01',NULL),(2,'A02','A01'),(3,'A13',NULL),(4,'A14','A13'),(5,'GM',NULL)) x(n,stage,before) WHERE x.stage='GM' OR minutes_value IS NOT NULL ORDER BY x.n LOOP
+ -- One after the other, the strategy last: the existing rules for reading and showing a draft take the newest work of a person.
+ FOR row_value IN SELECT x.n,x.stage,x.before FROM (VALUES(1,'A01',NULL),(2,'A02','A01'),(3,'A13',NULL),(4,'A14','A13'),(5,'GM',NULL)) x(n,stage,before) WHERE x.stage='GM' OR minutes_value IS NOT NULL ORDER BY x.n LOOP
   INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,predecessor,created_at,deadline)
-   VALUES(t,s,snapshot_v1.customer_strategy_stage_key(key_value,row_value.stage),snapshot_v1.customer_strategy_stage_key(key_value,row_value.before),instant,stop);
+   VALUES(t,s,snapshot_v1.customer_strategy_stage_key(key_value,row_value.stage),snapshot_v1.customer_strategy_stage_key(key_value,row_value.before),instant-(5-row_value.n)*interval '1 microsecond',stop);
   INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(t,s,snapshot_v1.customer_strategy_stage_key(key_value,row_value.stage),0,'PLANNED');
   INSERT INTO snapshot_v1.customer_strategy_run_job(tenant_id,subject,job_key,request_key,stage) VALUES(t,s,snapshot_v1.customer_strategy_stage_key(key_value,row_value.stage),key_value,row_value.stage);
  END LOOP;
