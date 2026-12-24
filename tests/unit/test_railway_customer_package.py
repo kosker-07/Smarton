@@ -105,7 +105,7 @@ class GenerationRotation(unittest.TestCase):
         self.wall=1000000;self.mono=100
         self.entered=threading.Event();self.resume=threading.Event()
         def app(env,start):
-            if env.get("PATH_INFO")=="/customer/":
+            if env.get("PATH_INFO")=="/login":
                 self.entered.set()
                 if not self.resume.wait(3):raise RuntimeError("fixture timeout")
             start("200 OK",[("Content-Length","0")]);return [b""]
@@ -164,7 +164,7 @@ class GenerationRotation(unittest.TestCase):
         self.assertIsNot(self.manager.current,original)
     def test_inflight_public_request_finishes_across_rotation(self):
         old=self.manager.current;results=[]
-        t=threading.Thread(target=lambda:results.append(self.request("/customer/")))
+        t=threading.Thread(target=lambda:results.append(self.request("/login")))
         t.start()
         try:
             self.assertTrue(self.entered.wait(2));self.assertEqual(old.users,1)
