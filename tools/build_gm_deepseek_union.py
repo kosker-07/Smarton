@@ -128,9 +128,9 @@ def assemble(catalog_check):
 -- Proposal only: no canonical ledger entry, no activation, no provider call.
 -- Apply after 044, 048 and before any DeepSeek dispatch. Do NOT apply
 -- deepseek_strategy_v1 or deepseek_full_context_v1 to a GM schema: they are in here.
--- A DeepSeek GM job needs only the DeepSeek vault. Its A01/A02/A14 sources must
--- still be accepted work made with OpenAI: those roles have no DeepSeek path, so a
--- customer who never had an OpenAI key cannot get a GM draft yet.
+-- A DeepSeek GM job needs only the DeepSeek vault. With this file alone its
+-- A01/A02/A13/A14 sources must be accepted work made with OpenAI; a customer who
+-- never had an OpenAI key also needs role_deepseek_v1.
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
@@ -189,8 +189,8 @@ def build_final():
 -- Proposal only: no canonical ledger entry, no activation, no provider call.
 -- Apply after 051, 054, 059, 067 and gm_deepseek_union_v1. The model of the approved
 -- hold picks the vault that must still be active with the same cap; the other
--- provider's vault neither helps nor blocks. Every other gate is unchanged. The
--- A01/A02/A14 sources of the draft must still be accepted work made with OpenAI.
+-- provider's vault neither helps nor blocks. Every other gate is unchanged. A02
+-- and A14 sources made with DeepSeek also need role_deepseek_final_v1.
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog;

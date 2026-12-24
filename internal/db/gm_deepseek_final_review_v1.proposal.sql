@@ -2,8 +2,8 @@
 -- Proposal only: no canonical ledger entry, no activation, no provider call.
 -- Apply after 051, 054, 059, 067 and gm_deepseek_union_v1. The model of the approved
 -- hold picks the vault that must still be active with the same cap; the other
--- provider's vault neither helps nor blocks. Every other gate is unchanged. The
--- A01/A02/A14 sources of the draft must still be accepted work made with OpenAI.
+-- provider's vault neither helps nor blocks. Every other gate is unchanged. A02
+-- and A14 sources made with DeepSeek also need role_deepseek_final_v1.
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog;
