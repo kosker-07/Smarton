@@ -157,7 +157,7 @@ def produce_a13_a14(shared):
         expect('invalid_claims_leave_planned',c.execute("SELECT state,generation,lease_until FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone(),('PLANNED',0,None))
     resolver=TenantKeyResolver(repo,vcipher,key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
     review=ProductionUsageReviewer(factory('production_usage_reviewer'),key,lambda e:Usage(e.input_tokens,e.output_tokens,12),expected_database=pg.DB)
-    if gates:repo.reverify_dispatch=gates.after_tls(repo.reverify_dispatch)
+    if gates:repo.consume_dispatch=gates.keep(repo.consume_dispatch);repo.reverify_dispatch=gates.after_tls(repo.reverify_dispatch)
     calls=[]
     reply={'result_schema_version':1,'status':'DRAFT','evidence_ids':list(evidence),'proposed_actions':[{'action':'draft_attribution_evidence','artifact_hash':None}],
            'artifact_hashes':[],'confidence':0.75,'blockers':[],'next_task_proposals':[]}

@@ -1,7 +1,7 @@
 """The provider the fixture's role chain runs on. In deepseek-fresh the customer
 never has an OpenAI key: every role, consent, hold and dispatch names DeepSeek.
 Synthetic key and synthetic replies only; nothing leaves the test machine."""
-import hashlib,json,os,sys,time
+import hashlib,json,os,time
 from internal.skills import deepseek_strategy_transport as ds
 from internal.skills.openai_transport import _payload as openai_payload
 from internal.skills.model_output import Usage
@@ -91,17 +91,22 @@ class A13Gates:
             with self.admin() as m:m.execute('SET session_replication_role=replica');m.execute('UPDATE '+consent+' SET consent_until=1')
             c.commit();self.expect('a13_race_lost_while_waiting_no_hold',(late.result(10),after.result(10),self.nothing_held(c)),('stopped',True,before));c.commit()
             c.execute('SET session_replication_role=replica');c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.execute('UPDATE '+consent+' t SET consent_until=k.consent_until FROM kept k WHERE (t.tenant_id,t.job_id)=(k.tenant_id,k.job_id)');c.execute('DROP TABLE kept');c.commit()
+    def keep(self,consume):
+        def kept(request,payload_sha):
+            self.permit=consume(request,payload_sha);return self.permit
+        return kept
     def after_tls(self,check):
-        """The last check before the body, with the consent just taken back: first alone, then on an open TLS connection."""
+        """The last check before the body, with the consent just taken back: first alone, then on an open TLS connection.
+        DeepSeek allows one successful last check per attempt, so the open case comes last and is the one that counts."""
         def reverify(request,payload_sha):
             try:
-                permit=check(request,payload_sha);self.expect('a13_last_check_open',permit is not None,True)
                 downstream(self.db,self.admin,self.expect,'a13_last_check',lambda:check(request,payload_sha),None)
-                self.open_tls(request,permit,check)
+                passed=self.open_tls(request,self.permit,check);self.expect('a13_last_check_open',passed==self.permit,True)
+                self.expect('a13_last_check_repeated',check(request,payload_sha),None if FRESH else self.permit)
             except BaseException:
                 # The transport turns every error into "not sent"; the reason must stay visible.
                 import traceback;traceback.print_exc();raise
-            return check(request,payload_sha)
+            return passed
         return reverify
     def open_tls(self,request,permit,check):
         """The real transport against a local server with the provider's name: connected, then revoked, no body."""
@@ -120,9 +125,9 @@ class A13Gates:
                 raw,address=self.socket.accept();raw.settimeout(10);secure=context.wrap_socket(raw,server_side=True);seen['handshakes']+=1;return secure,address
             def handle_error(self,*_):pass
         server=Server(('127.0.0.1',443),Provider);threading.Thread(target=server.serve_forever,daemon=True).start()
-        patched,ds._send=ds._send,REAL_SEND
+        patched,ds._send=ds._send,REAL_SEND;answers=[]
         def send(revoke):
-            seen.update(handshakes=0,bodies=0);asked=[]
+            seen.update(handshakes=0,bodies=0);asked=[];answers.clear()
             def last(req,sha):
                 asked.append(sha)
                 if len(asked)==(1 if FRESH else 2):
@@ -131,18 +136,18 @@ class A13Gates:
                     self.expect('a13_open_tls_'+('revoked' if revoke else 'kept')+'_connected_nothing_sent',dict(seen),{'handshakes':1,'bodies':0})
                     if revoke:
                         with self.db('a13_consent_approver') as c:self.expect('a13_open_tls_consent_taken_back',self.revoke(c),True)
-                try:return check(req,sha)
+                try:answers.append(check(req,sha));return answers[-1]
                 except BaseException:
                     import traceback;traceback.print_exc();raise
             credential=lambda *_:'sk-synthetic-never-sent-a01'
             def unused(*_):raise AssertionError('no answer can be used')
             if FRESH:real=ds.DeepSeekStrategyTransport(lambda *_:permit,last,credential,unused,lambda body,model,config:ds.TokenCountEvidence(ds._sha(body),config,TOKENIZER,100),True,time.time)
             else:real=OpenAIResponsesTransport(consume_permit=lambda *_:permit,reverify_permit=last,token_count=lambda *_:100,resolve_credential=credential,verify_usage=unused,allowed_models=frozenset({request.model}),enabled=True)
-            result=real(request).outcome,len(asked),seen['bodies'];print('a13 open tls',PROVIDER,revoke,result,seen,file=sys.stderr);return result
+            result=real(request).outcome,len(asked),seen['bodies'];return result
         try:
             self.expect('a13_open_tls_revoked_no_body',send(True),('NOT_SENT',1 if FRESH else 2,0))
             with self.admin() as c:c.execute('DELETE FROM snapshot_v1.a13_consent_revocation')
-            self.expect('a13_open_tls_kept_consent_body_leaves',send(False),('UNKNOWN',1 if FRESH else 2,1))
+            self.expect('a13_open_tls_kept_consent_body_leaves',send(False),('UNKNOWN',1 if FRESH else 2,1));return answers[-1]
         finally:ds._send=patched;server.shutdown();server.server_close()
     def reserve(self,insert_grant):
         from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest
