@@ -339,13 +339,21 @@ def main(prior):
         cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
     expect("archive_removed",os.path.exists(archive),False)
     restored=state()
-    # Re-parsing "x BETWEEN a AND b AND c" flattens nested ANDs, so only the
-    # parentheses of CHECK text may differ; name, table, validity and terms may not.
-    flat=lambda rows:sorted((*r[:3],r[3].replace("(","").replace(")","")) if r[3].startswith("CHECK ") else r for r in rows)
-    regrouped=sorted(set(source["constraints"])-set(restored["constraints"]))
-    if regrouped:
-        expect("restored_constraints_same_except_check_parentheses",flat(restored["constraints"]),flat(source["constraints"]))
-        expect("regrouped_checks_contain_no_or",[r[1] for r in regrouped if " OR " in r[3]],[])
+    # PostgreSQL flattens nested ANDs when CHECK text is parsed again, so pg_dump
+    # changes the text. Proof of equality: parse the source text on the target and
+    # require exactly the restored definition. Everything else must match as it is.
+    key=lambda rows:{r[:3]:r[3] for r in rows}
+    before,after=key(source["constraints"]),key(restored["constraints"])
+    expect("restored_constraint_names_tables_validity",sorted(after),sorted(before))
+    regrouped=sorted(k for k in before if before[k]!=after[k])
+    expect("only_check_text_regrouped",[k for k in regrouped if not before[k].startswith("CHECK ")],[])
+    with pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD) as conn:
+        for table,name,_ in regrouped:
+            conn.execute("ALTER TABLE "+table+" ADD CONSTRAINT zz_probe "+before[(table,name,_)])
+            got=conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='zz_probe' AND conrelid=%s::regclass",(table,)).fetchone()[0]
+            if got!=after[(table,name,_)]:raise AssertionError("constraint changed by restore "+name)
+            conn.rollback()
+    checks.append("regrouped_checks_reparse_to_restored_definition")
     for k in source:
         if k=="constraints" and regrouped:continue
         if source[k]!=restored[k]:
@@ -367,5 +375,5 @@ def main(prior):
     with pg.admin_connect(pg.DB) as conn:
         conn.execute("REVOKE ALL ON snapshot_v1.production_usage_receipt FROM production_usage_reviewer")
     expect("removed_grant_is_detected",state()["table_acl"]!=source["table_acl"],True)
-    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True,"regroupedChecks":[r[1] for r in regrouped]}))
+    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True,"regroupedChecks":len(regrouped)}))
 if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"])
