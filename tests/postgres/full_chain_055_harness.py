@@ -101,8 +101,10 @@ def gm_fixture(shared,second,accepted,store):
         with admin() as c:
             # No history is fabricated: overlay applies after four real
             # accepted role jobs, exactly as a review-only integration.
-            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql','gm_review_rows_once_v1.proposal.sql','gm_timezone_lookup_v1.proposal.sql'):
+            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql','gm_review_rows_once_v1.proposal.sql'):
                 c.execute((pg.ROOT/('internal/db/'+name)).read_text(),prepare=False)
+            c.commit()
+            with db('snapshot_owner') as o:o.execute((pg.ROOT/'internal/db/gm_timezone_lookup_v1.proposal.sql').read_text(),prepare=False)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
     gm_job='fixture-gm-draft'
     expect('actual_gm_queue_admission',queue.submit(ctx,gm_job),Submission.COMMITTED)
