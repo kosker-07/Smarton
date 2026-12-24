@@ -12,6 +12,7 @@ from .loader import _hex
 HOST='api.deepseek.com';PATH='/chat/completions';MODEL='deepseek-flash'
 INPUT_RATE=300_000;OUTPUT_RATE=1_200_000;RATE='deepseek-peak-2026-12-24'
 MAX_RESPONSE=262144
+CONTEXT_TOKENS=1_048_576
 
 @dataclass(frozen=True,slots=True,repr=False)
 class DeepSeekDispatchPermit:
@@ -54,7 +55,7 @@ class DeepSeekResponseEvidence:
 
 def _int(n,lo,hi):return type(n) is int and lo<=n<=hi
 def _payload(req):
-    if type(req) is not TransportRequest or req.provider!='deepseek' or req.model!=MODEL or req.role!='GM' or req.route!='gpt-primary' or not all(_hex(s) for s in (req.request_sha256,req.contract_sha256,req.envelope_sha256)) or not _int(req.max_input_tokens,1,1_000_000) or not _int(req.max_output_tokens,1,4096) or not _int(req.max_cost_microusd,1,100_000_000):raise ValueError()
+    if type(req) is not TransportRequest or req.provider!='deepseek' or req.model!=MODEL or req.role!='GM' or req.route!='gpt-primary' or not all(_hex(s) for s in (req.request_sha256,req.contract_sha256,req.envelope_sha256)) or not _int(req.max_input_tokens,1,CONTEXT_TOKENS) or not _int(req.max_output_tokens,1,4096) or not _int(req.max_cost_microusd,1,100_000_000):raise ValueError()
     schema=_parse(req.schema_json)
     if type(schema) is not dict or schema.get('type')!='object' or schema.get('additionalProperties') is not False:raise ValueError()
     if type(req.steps) is not tuple or not all(type(s) is str and len(s)<=4096 for s in req.steps):raise ValueError()
@@ -125,7 +126,7 @@ class DeepSeekStrategyTransport:
             msg=cs[0]['message'];reply=msg.get('content')
             if msg.get('role')!='assistant' or any(msg.get(k) for k in ('tool_calls','server_tool_calls','reasoning_content','annotations','refusal')) or type(reply) is not str or not 1<=len(reply.encode('utf-8'))<=65536:raise ValueError()
             u=obj['usage'];inp,out=u['prompt_tokens'],u['completion_tokens']
-            if not _int(inp,1,permit.approved_input_tokens) or not _int(out,1,req.max_output_tokens) or u['total_tokens']!=inp+out or self.clock()>=permit.deadline:raise ValueError()
+            if not _int(inp,1,permit.approved_input_tokens) or not _int(out,1,req.max_output_tokens) or u['total_tokens']!=inp+out or inp+out>CONTEXT_TOKENS or self.clock()>=permit.deadline:raise ValueError()
             ceiling=(inp*INPUT_RATE+out*OUTPUT_RATE+999999)//1000000
             evidence=DeepSeekResponseEvidence(req.request_sha256,digest,_sha(("deepseek:"+obj["id"]).encode("ascii")),_sha(raw),_sha(reply.encode('utf-8')),MODEL,inp,out,ceiling,permit.configuration_sha256,RATE,permit.tokenizer_sha256,permit.pricing_sha256)
             usage=self.verify_usage(evidence)
