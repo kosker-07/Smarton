@@ -81,9 +81,9 @@ ALTER TABLE snapshot_v1.role_attempt_grant ADD CONSTRAINT exact_fixture_or_produ
  (model='deepseek-flash' AND route='gpt-primary' AND ((role='GM' AND policy_version='gm-strategy-v2') OR (role IN ('A01','A02','A14') AND policy_version='role-artifact-v2') OR (role='A13' AND policy_version NOT IN ('gm-strategy-v2','role-artifact-v2')))))));
 ALTER TABLE snapshot_v1.role_attempt_grant DROP CONSTRAINT provider_context_limit;
 ALTER TABLE snapshot_v1.role_attempt_grant ADD CONSTRAINT provider_context_limit CHECK(
- max_input_tokens BETWEEN 1 AND 100000
- OR (NOT fixture_only AND model='deepseek-flash' AND route='gpt-primary' AND role<>'A13' AND ((role='GM' AND policy_version='gm-strategy-v2') OR (role IN ('A01','A02','A14') AND policy_version='role-artifact-v2') OR (role='A13' AND policy_version NOT IN ('gm-strategy-v2','role-artifact-v2')))
-  AND max_input_tokens BETWEEN 1 AND 1048576 AND max_output_tokens<=4096));
+ (model<>'deepseek-flash' AND max_input_tokens BETWEEN 1 AND 100000)
+ OR (NOT fixture_only AND model='deepseek-flash' AND route='gpt-primary' AND ((role='GM' AND policy_version='gm-strategy-v2') OR (role IN ('A01','A02','A14') AND policy_version='role-artifact-v2') OR (role='A13' AND policy_version NOT IN ('gm-strategy-v2','role-artifact-v2')))
+  AND max_input_tokens BETWEEN 1 AND (CASE WHEN role='A13' THEN 100000 ELSE 1048576 END) AND max_output_tokens<=4096));
 CREATE FUNCTION snapshot_v1.role_job_provider(role_value text,t text,s text,j text,g bigint) RETURNS text
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
  DECLARE chosen text;

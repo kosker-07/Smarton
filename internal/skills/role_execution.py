@@ -171,7 +171,7 @@ def _input_limit(a):
     """Full context only for the exact DeepSeek routes; 100000 otherwise."""
     full=((a.provider,a.model,a.route)==("deepseek","deepseek-flash","gpt-primary")
           and (a.role,a.policy_version) in (("GM",GM_STRATEGY_POLICY),*((r,ROLE_ARTIFACT_POLICY) for r in ("A01","A02","A14"))))
-    return 1_048_576 if full and type(a.max_output_tokens) is int and a.max_output_tokens<=4096 else 100000
+    return 1_048_576 if full else 100000
 
 class RoleExecutionCoordinator:
     """Explicit server-only dependency-injected preparation.
@@ -234,7 +234,7 @@ class RoleExecutionCoordinator:
             or type(a.provider) is not str or a.provider!=self._provider
             or type(a.route) is not str or a.route not in self._models or type(a.model) is not str or a.model not in self._models[a.route]
             or not all(_integer(x,1,_MAX_EPOCH) and now<x for x in (a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at))
-            or not _integer(a.max_input_tokens,1,_input_limit(a)) or not _integer(a.max_output_tokens,1,100000)
+            or not _integer(a.max_input_tokens,1,_input_limit(a)) or not _integer(a.max_output_tokens,1,4096 if a.provider=="deepseek" else 100000)
             or type(a.phase) is not str or a.phase not in ("AUTHORIZED_PILOT","PRODUCTION")
             or a.provider_authorized is not True or a.reservation_active is not True
             or a.kill_switch_clear is not True or a.inputs_reviewed is not True

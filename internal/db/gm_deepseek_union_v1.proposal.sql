@@ -484,7 +484,7 @@ DO $check$
 $check$;
 ALTER TABLE snapshot_v1.role_attempt_grant DROP CONSTRAINT role_attempt_grant_max_input_tokens_check;
 ALTER TABLE snapshot_v1.role_attempt_grant ADD CONSTRAINT provider_context_limit CHECK(
- max_input_tokens BETWEEN 1 AND 100000
+ (model<>'deepseek-flash' AND max_input_tokens BETWEEN 1 AND 100000)
  OR (NOT fixture_only AND model='deepseek-flash' AND role='GM' AND route='gpt-primary' AND policy_version='gm-strategy-v2'
   AND max_input_tokens BETWEEN 1 AND 1048576 AND max_output_tokens<=4096));
 -- The approval marker is derived from the approved model and cannot be supplied.
@@ -498,7 +498,7 @@ ALTER TABLE snapshot_v1.production_provider_approval ADD CONSTRAINT approval_pro
 ALTER TABLE snapshot_v1.production_dispatch ADD COLUMN provider text NOT NULL DEFAULT 'openai' CHECK(provider IN ('openai','deepseek'));
 ALTER TABLE snapshot_v1.production_dispatch DROP CONSTRAINT production_dispatch_approved_input_tokens_check;
 ALTER TABLE snapshot_v1.production_dispatch ADD CONSTRAINT provider_context_limit CHECK(
- approved_input_tokens BETWEEN 1 AND 100000
+ (provider='openai' AND approved_input_tokens BETWEEN 1 AND 100000)
  OR (provider='deepseek' AND approved_input_tokens BETWEEN 1 AND 1048576 AND max_output_tokens<=4096));
 ALTER TABLE snapshot_v1.production_dispatch ADD CONSTRAINT dispatch_provider_identity
  UNIQUE(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,provider);

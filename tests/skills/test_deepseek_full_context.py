@@ -21,7 +21,7 @@ class FullContext(Base):
     def test_reserve_of_exactly_319488_is_sent(self):
         self.full(reserved_microusd=319488);self.assertEqual(self.execute().state,State.REVIEW_PENDING)
     def test_one_token_over_or_wide_output_denied(self):
-        for change in ({"max_input_tokens":1_048_577},{"max_output_tokens":4097}):
+        for change in ({"max_input_tokens":1_048_577},{"max_output_tokens":4097},{"max_input_tokens":1000,"max_output_tokens":4097},{"max_input_tokens":1,"max_output_tokens":100_000}):
             with self.subTest(change=change):
                 self.full(**change);self.assertEqual(self.execute().state,State.DENIED);self.consume.assert_not_called()
     def test_usage_over_context_is_unknown(self):

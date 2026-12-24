@@ -65,6 +65,12 @@ def apply_roles(c,refused,state,expect):
     expect('GM_union_no_hold_no_provider',one("SELECT snapshot_v1.role_job_provider('A01','no-such','no-such','no-such',1)"),None)
     expect('GM_union_role_no_public_execute',one("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.pronamespace='snapshot_v1'::regnamespace AND a.grantee=0 AND (p.proname LIKE '%%\\_for' OR p.proname='role_job_provider')"),0)
     c.commit()
+    # The output cap holds for every role and any input size, not only above 100000.
+    check=one("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='snapshot_v1.role_attempt_grant'::regclass AND conname='provider_context_limit'")
+    assert check.startswith('CHECK (');allowed=lambda role,policy,i,o,model='deepseek-flash':one('SELECT '+check[6:]+' FROM (VALUES(%s::text,%s::text,%s::integer,%s::integer,%s::text,false,%s::text)) v(role,policy_version,max_input_tokens,max_output_tokens,model,fixture_only,route)',role,policy,i,o,model,'gpt-primary')
+    for role,policy,top in (('A01','role-artifact-v2',1048576),('A02','role-artifact-v2',1048576),('A13','policy-1',100000),('A14','role-artifact-v2',1048576),('GM','gm-strategy-v2',1048576)):
+        expect('GM_union_'+role+'_token_limits',[allowed(role,policy,*x) for x in ((1,4096),(1,4097),(1000,100000),(top,4096),(top+1,1),(top,4097))],[True,False,False,True,False,False])
+    expect('GM_union_openai_token_limits_unchanged',[allowed('A01','role-artifact-v2',*x,'gpt-approved-test') for x in ((1,100000),(100000,4097),(100001,1))],[True,True,False]);c.commit()
     # A13: which provider the customer agreed to, for this exact job and input set.
     import secrets
     from psycopg import sql

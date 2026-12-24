@@ -295,6 +295,7 @@ def main():
     rejected("fixture_100001_grant_denied","23514",lambda:make("lim-fixture",limits=(100001,1000)))
     rejected("deepseek_1048577_grant_denied","23514",lambda:make("lim-ds",production=True,deepseek=True,limits=(1048577,4096)))
     rejected("deepseek_4097_output_grant_denied","23514",lambda:make("lim-ds-out",production=True,deepseek=True,limits=(1048576,4097)))
+    rejected("deepseek_small_input_4097_output_grant_denied","23514",lambda:make("lim-ds-small",production=True,deepseek=True,limits=(1000,4097)))
     olr,ola,_,_=make("lim-openai-approval",production=True,limits=(100000,1000))
     def wide_openai_approval():
         with db("production_provider_approver") as conn:
