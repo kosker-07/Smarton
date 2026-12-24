@@ -379,7 +379,7 @@ def produce_a01_a02():
                   (tenant,subject,typed[1].id,agg.period_start_utc_epoch,agg.adult_sample_count,agg.need_category,agg.need_count,agg.suppressed,True)).fetchone(),(True,))
             expect('a02_two_sources_no_derived_consent_denied',plan2.ready(),False)
             with db('a01_derived_approver') as c:
-                expect('a02_exact_derived_consent',c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_derived(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,derived[0],a02job,a02worker,1,a02scope,1,role_plan_sha,derived[1],int(time.time())+300,True))).fetchone(),(True,))
+                expect('a02_exact_derived_consent',c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_derived(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,derived[0],a02job,a02worker,1,a02scope,1,role_plan_sha,derived[1],int(time.time())+600,True))).fetchone(),(True,))
             expect('a02_all_three_exact_preclaim',plan2.ready(),True)
             planned=plan2.planned_set(target_key)
             expect('a02_all_exact_planned_bytes',{k:v.content for k,v in planned.items()},
