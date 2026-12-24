@@ -220,15 +220,16 @@ def main(prior):
         with db("snapshot_owner") as conn:
             conn.execute((pg.ROOT/"internal/db/deepseek_full_context_v1.proposal.sql").read_text(),prepare=False)
     def state():
+        # A NULL ACL means the owner default; pg_dump restores an explicit default as NULL.
         with pg.admin_connect(pg.DB) as conn:
             q=lambda s:[tuple(map(str,r)) for r in conn.execute(s).fetchall()]
             tables=[r[0] for r in q("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind='r' ORDER BY 1")]
             return {
               "rows":[(t,*q('SELECT count(*),md5(coalesce(string_agg((to_jsonb(x)-\'provider\')::text,\'|\' ORDER BY (to_jsonb(x)-\'provider\')::text),\'\')) FROM snapshot_v1."'+t+'" x')[0]) for t in tables],
-              "table_acl":q("SELECT c.relname,c.relkind,c.relacl,c.relrowsecurity,c.relforcerowsecurity,c.relowner::regrole FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','v','S') ORDER BY 1"),
+              "table_acl":q("SELECT c.relname,c.relkind,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(c.relacl,acldefault((CASE c.relkind WHEN 'S' THEN 's' ELSE 'r' END)::\"char\",c.relowner))) x),c.relrowsecurity,c.relforcerowsecurity,c.relowner::regrole FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','v','S') ORDER BY 1"),
               "column_acl":q("SELECT a.attrelid::regclass,a.attname,a.attacl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND a.attacl IS NOT NULL ORDER BY 1,2"),
               "policies":q("SELECT * FROM pg_policies WHERE schemaname='snapshot_v1' ORDER BY tablename,policyname"),
-              "functions":q("SELECT p.oid::regprocedure,p.proacl,p.prosecdef,p.proconfig,p.proowner::regrole,md5(p.prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' ORDER BY 1::text"),
+              "functions":q("SELECT p.oid::regprocedure,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),p.prosecdef,p.proconfig,p.proowner::regrole,md5(p.prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' ORDER BY 1::text"),
               "columns":q("SELECT table_name,column_name,data_type,column_default,is_nullable,generation_expression FROM information_schema.columns WHERE table_schema='snapshot_v1' ORDER BY 1,2"),
               "constraints":q("SELECT conrelid::regclass,conname,convalidated,pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace ORDER BY 1::text,2"),
               "triggers":q("SELECT tgrelid::regclass,tgname,tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1::text,2")}
@@ -315,7 +316,7 @@ def main(prior):
     # Backup and restore into a second, separate PostgreSQL cluster.
     if prior:lr,la,lq,lp=hr,ha,hq,hp
     else:
-        lr,la,lq,lp=full("full-restore")
+        lr,la,lq,lp,_=setup_job("full-restore");claim_send(lr,la,lq.request_sha256)
         expect("full-restore_dispatched",lr.consume_dispatch(lq,lp) is not None,True)
         expect("full-restore_presend",lr.reverify_dispatch(lq,lp) is not None,True)
         with pg.admin_connect(pg.DB) as conn:
