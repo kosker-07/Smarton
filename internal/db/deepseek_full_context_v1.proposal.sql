@@ -18,14 +18,14 @@ ALTER TABLE snapshot_v1.production_provider_approval ADD COLUMN provider text NO
 ALTER TABLE snapshot_v1.production_provider_approval DROP CONSTRAINT production_provider_approval_approved_input_tokens_check;
 ALTER TABLE snapshot_v1.production_provider_approval ADD CONSTRAINT provider_context_limit CHECK(
  approved_input_tokens BETWEEN 1 AND 100000 OR (model='deepseek-flash' AND approved_input_tokens BETWEEN 1 AND 1048576));
-ALTER TABLE snapshot_v1.production_provider_approval ADD CONSTRAINT exact_provider_identity
+ALTER TABLE snapshot_v1.production_provider_approval ADD CONSTRAINT approval_provider_identity
  UNIQUE(tenant_id,subject,job_id,lease_generation,request_sha256,payload_sha256,configuration_sha256,provider);
 ALTER TABLE snapshot_v1.production_dispatch ADD COLUMN provider text NOT NULL DEFAULT 'openai' CHECK(provider IN ('openai','deepseek'));
 ALTER TABLE snapshot_v1.production_dispatch DROP CONSTRAINT production_dispatch_approved_input_tokens_check;
 ALTER TABLE snapshot_v1.production_dispatch ADD CONSTRAINT provider_context_limit CHECK(
  approved_input_tokens BETWEEN 1 AND 100000
  OR (provider='deepseek' AND approved_input_tokens BETWEEN 1 AND 1048576 AND max_output_tokens<=4096));
-ALTER TABLE snapshot_v1.production_dispatch ADD CONSTRAINT exact_provider_identity
+ALTER TABLE snapshot_v1.production_dispatch ADD CONSTRAINT dispatch_provider_identity
  UNIQUE(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,provider);
 ALTER TABLE snapshot_v1.deepseek_dispatch_binding ADD COLUMN provider text NOT NULL DEFAULT 'deepseek' CHECK(provider='deepseek');
 ALTER TABLE snapshot_v1.deepseek_dispatch_binding ADD CONSTRAINT exact_provider_dispatch
