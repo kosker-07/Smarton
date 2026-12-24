@@ -369,13 +369,35 @@ def gm_fixture(shared,second,accepted,store):
         resolve_credential=resolver_gm,verify_usage=gm_review,allowed_models=frozenset({gm_authority.model}),enabled=True,send_once=send_gm)
     if os.getenv('GM_ACTUAL_PROCESS')=='yes':
         from gm_actual_process import GMProcess
-        gm_worker=GMProcess(scope=gm_scope,planned=planned,send=send_gm,expect=expect,calls=gm_calls,authorization={'provider':'openai','model':gm_authority.model,
+        case=os.getenv('GM_CASE','normal')
+        def during_tls(process):
+            if case=='revoke':
+                with db('production_provider_revoker') as c:
+                    pg.bind(c,tenant)
+                    if c.execute("UPDATE snapshot_v1.production_provider_approval SET active=false WHERE tenant_id=%s AND subject=%s AND job_id=%s AND lease_generation=1",(tenant,subject,gm_job)).rowcount!=1:raise AssertionError('revoke')
+            elif case=='mount':process.mount('smarton-gm-authorization',json.dumps({**process.good,'capMicroUSD':9999}))
+            elif case=='terminate':process.child.terminate();time.sleep(.5)
+        gm_worker=GMProcess(during_tls=during_tls,slow=33 if case=='slow' else 0,scope=gm_scope,planned=planned,send=send_gm,expect=expect,calls=gm_calls,authorization={'provider':'openai','model':gm_authority.model,
             'roleJobSHA256':gm_job_hash,'authoritySHA256':gm_authority_hash,'payloadSHA256':gm_payload,'configurationSHA256':gm_config,'credentialRef':vref,
             'approvedInputTokens':1000,'maxOutputTokens':1000,'inputRate':1000000,'outputRate':1000000,'capMicroUSD':10000,'expiresAt':expires})
     else:
         gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
             credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
             gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
+    if os.getenv('GM_CASE','normal')!='normal':
+        case=os.environ['GM_CASE'];sent=1 if case=='slow' else 0
+        expect('GM_'+case+'_holds',gm_worker.tick(),Tick.HOLD)
+        expect('GM_'+case+'_tls_was_complete',gm_worker.handshakes,1)
+        expect('GM_'+case+'_request_bodies',gm_worker.bodies,sent)
+        with admin() as c:
+            state=c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone()[0]
+            expect('GM_'+case+'_hold_kept',c.execute("SELECT count(*) FROM snapshot_v1.reservation WHERE tenant_id=%s AND request_key='fixture-gm-bound-hold'",(tenant,)).fetchone(),(1,))
+            expect('GM_'+case+'_no_receipt',c.execute("SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(tenant,subject,gm_job)).fetchone(),(0,))
+            expect('GM_'+case+'_no_draft',c.execute("SELECT draft_sha256 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone(),(None,))
+        expect('GM_'+case+'_second_start_holds',gm_worker.tick(),Tick.HOLD)
+        expect('GM_'+case+'_no_second_connection',(gm_worker.handshakes,gm_worker.bodies),(1,sent))
+        print(json.dumps({'case':case,'passed':len(checks),'failed':0,'attempt_state':state,'request_bodies':sent,'external_provider_calls':0}))
+        return
     expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
     with admin() as c:

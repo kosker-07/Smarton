@@ -9,11 +9,11 @@ from internal.runtime.worker import Tick
 ROOT=Path('/run/secrets')
 
 class GMProcess:
-    def __init__(self,*,scope,planned,authorization,send,expect,calls):
+    def __init__(self,*,scope,planned,authorization,send,expect,calls,during_tls=None,slow=0):
         if os.getenv('GM_ACTUAL_PROCESS')!='yes' or os.getenv('GITHUB_ACTIONS')!='true' or pg.HOST!='127.0.0.1' or ROOT.exists():raise AssertionError('CI fixture only')
         if socket.gethostbyname('api.openai.com')!='127.0.0.1':raise AssertionError('provider name must be local')
         self.expect=expect;self.calls=calls;key=planned.key
-        self.sudo('install','-d','-o','root','-m','0755',str(ROOT))
+        self.handshakes=0;self.bodies=0;self.sudo('install','-d','-o','root','-m','0755',str(ROOT))
         roles=PROCESS_ROLES['GM_WORKER']
         with pg.admin_connect() as conn:
             for role in roles:
@@ -30,17 +30,26 @@ class GMProcess:
         class Provider(BaseHTTPRequestHandler):
             def log_message(self,*_):pass
             def do_POST(self):
-                began=time.monotonic();body=self.rfile.read(int(self.headers['Content-Length']))
+                began=time.monotonic();body=self.rfile.read(int(self.headers['Content-Length']));owner.bodies+=1
                 print('provider: request %.2fs after process start'%(began-owner.began),file=sys.stderr)
                 try:
                     if self.path!='/v1/responses' or self.headers['Host']!='api.openai.com':raise AssertionError('request')
                     reply=send(body,self.headers['Authorization'].removeprefix('Bearer '),30);status=200
                 except Exception as exc:owner.failure=repr(exc);reply=b'{}';status=500
+                time.sleep(slow)
                 self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(reply)));self.end_headers();self.wfile.write(reply)
                 print('provider: answered in %.2fs'%(time.monotonic()-began),file=sys.stderr)
         self.failure=None
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(os.environ['GM_PROVIDER_CERT'],os.environ['GM_PROVIDER_KEY'])
-        server=ThreadingHTTPServer(('127.0.0.1',443),Provider);server.socket=context.wrap_socket(server.socket,server_side=True)
+        class Server(ThreadingHTTPServer):
+            def get_request(self):
+                raw,address=self.socket.accept()
+                # The client is connected and has already passed its first check.
+                if during_tls:during_tls(owner)
+                secure=context.wrap_socket(raw,server_side=True);owner.handshakes+=1
+                return secure,address
+            def handle_error(self,*_):pass
+        server=Server(('127.0.0.1',443),Provider)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.refusals()
     def sudo(self,*args):subprocess.run(['sudo','-n',*args],check=True,timeout=20)
@@ -48,10 +57,11 @@ class GMProcess:
         with tempfile.NamedTemporaryFile('w') as f:
             f.write(text);f.flush();self.sudo('install','-o','root','-g',str(os.getgid()),'-m','0440',f.name,str(ROOT/name))
     def start(self,**extra):
-        env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT),'PYTHONDONTWRITEBYTECODE':'1','SSL_CERT_FILE':os.environ['GM_PROVIDER_CERT'],'SMARTON_GM_WORKER_ENABLE':'authorized',
+        env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','PYTHON_VERSION':'as-in-image','SMARTON_GM_WORKER_ENABLE':'authorized',
             'SMARTON_PROVIDER_MODE':'customer_api_key','SMARTON_DELIVERY_AUTHORIZED':'1','SMARTON_VAULT_KEY_VERSION':'fixture-v1',**extra}
         self.began=time.monotonic()
-        p=subprocess.run([sys.executable,'-B','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},capture_output=True,text=True,timeout=60)
+        self.child=subprocess.Popen([sys.executable,'-B','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        out,err=self.child.communicate(timeout=70);p=subprocess.CompletedProcess([],self.child.returncode,out,err)
         if any(x in p.stdout+p.stderr for x in ('synthetic-never-sent','password=',*(pg.ROLES[r] for r in PROCESS_ROLES['GM_WORKER']))):raise AssertionError('secret in process output')
         print('gm process: %.2fs'%(time.monotonic()-self.began),p.returncode,p.stdout.strip()[-160:],p.stderr.strip()[-600:],file=sys.stderr)
         return p.returncode,p.stdout.strip()
@@ -59,6 +69,8 @@ class GMProcess:
         hold=lambda code:(78,'gm worker: HOLD ('+code+')')
         self.expect('GM_process_disabled_by_default',self.start(SMARTON_GM_WORKER_ENABLE=None),hold('disabled'))
         self.expect('GM_process_ambient_key_refused',self.start(OPENAI_API_KEY='x'),hold('ambient authority'))
+        for name in ('SSL_CERT_FILE','PYTHONPATH','LD_PRELOAD','HTTPS_PROXY'):
+            self.expect('GM_process_'+name+'_refused',self.start(**{name:'/nonexistent'}),hold('ambient authority'))
         self.expect('GM_process_no_delivery_refused',self.start(SMARTON_DELIVERY_AUTHORIZED='0')[0],78)
         for name,change,code in (('deepseek',{'provider':'deepseek','model':'deepseek-flash'},'provider not composed'),('unknown_provider',{'provider':'other'},'provider not composed'),
             ('fixture_model',{'model':'gpt-fixture-1'},'model'),('other_job',{'job':'other-job'},'authorization job'),('expired',{'expiresAt':1},'authorization expired'),('low_cap',{'capMicroUSD':1},'cost ceiling')):

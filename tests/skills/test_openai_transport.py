@@ -100,6 +100,28 @@ class ProviderTransportTests(unittest.TestCase):
             self.assertLess(time.monotonic()-start,.05)
             time.sleep(.07)
         conn.request.assert_not_called()
+    def wire(self,conn):
+        with patch("internal.skills.openai_transport.http.client.HTTPSConnection",return_value=conn):
+            return OpenAIResponsesTransport(consume_permit=self.permit,reverify_permit=self.reverify,token_count=self.count,resolve_credential=self.credential,verify_usage=self.verify,
+                allowed_models=frozenset((self.req.model,)),enabled=True)(self.req)
+    def test_authority_asked_again_after_connect_and_before_request(self):
+        good=self.reverify.side_effect
+        for change in ("none","revoked","error"):
+            order=[];conn=Mock();conn.sock=Mock();self.reverify.reset_mock()
+            conn.connect.side_effect=lambda:order.append("connect")
+            def request(*_,**__):order.append("request");raise OSError("after send")
+            conn.request.side_effect=request
+            def reverify(req,digest):
+                order.append("verify")
+                if "connect" in order and change=="error":raise RuntimeError("database")
+                return None if "connect" in order and change=="revoked" else good(req,digest)
+            self.reverify.side_effect=reverify
+            with self.subTest(change):
+                self.assertEqual(self.wire(conn).outcome,"UNKNOWN" if change=="none" else "NOT_SENT")
+                self.assertEqual(order[order.index("connect"):],["connect","verify","request"] if change=="none" else ["connect","verify"])
+    def test_connect_failure_is_not_sent(self):
+        conn=Mock();conn.sock=Mock();conn.connect.side_effect=OSError("tls")
+        self.assertEqual(self.wire(conn).outcome,"NOT_SENT");conn.request.assert_not_called()
     def test_unapproved_model_no_call(self):
         self.assertEqual(self.transport()(replace(self.req,model="gpt-unapproved")).outcome,"NOT_SENT")
         self.permit.assert_not_called()

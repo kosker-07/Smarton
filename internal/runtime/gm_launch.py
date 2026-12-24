@@ -38,9 +38,10 @@ def _authorization(raw,plan,now):
     _need((d['approvedInputTokens']*d['inputRate']+d['maxOutputTokens']*d['outputRate']+999999)//1000000<=d['capMicroUSD'],'cost ceiling')
     return d
 
-def create_gm_worker():
+def create_gm_worker(stop):
+    """Returns the worker and the end of its one authorization."""
     _need(os.environ.get('SMARTON_GM_WORKER_ENABLE')=='authorized','disabled')
-    _need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_')) or k in ('SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ),'ambient authority')
+    _need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_','SSL_','LD_')) or k.lower().endswith('_proxy') or k in ('PYTHONPATH','PYTHONHOME','PYTHONUSERBASE','PYTHONPLATLIBDIR','PYTHONPYCACHEPREFIX','PYTHONSTARTUP','SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ),'ambient authority')
     from internal.runtime import role_process_preflight as pre
     from internal.runtime.worker_authority import read_secret,PrivateDraftStore,_reviewed
     from internal.vault.customer_keys import load_delivery_configuration,load_master_key,VaultCipher,TenantKeyResolver
@@ -98,7 +99,7 @@ def create_gm_worker():
             job.append(bound.role_job)
         return job[0]
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,role_job,expected_database=plan.database,production_mode=True)
-    def current():return time.time()<d['expiresAt'] and read_secret(ROOT/AUTHORIZATION,16384)==raw
+    def current():return not stop.is_set() and time.time()<d['expiresAt'] and read_secret(ROOT/AUTHORIZATION,16384)==raw
     def exact(permit):
         return permit if permit is not None and current() and (permit.model,permit.configuration_sha256,permit.credential_ref,permit.approved_input_tokens,permit.input_rate_microusd_per_million,
             permit.output_rate_microusd_per_million,permit.owner_cap_microusd)==(d['model'],d['configurationSHA256'],d['credentialRef'],d['approvedInputTokens'],d['inputRate'],d['outputRate'],d['capMicroUSD']) else None
@@ -117,15 +118,16 @@ def create_gm_worker():
         verify_usage=ProductionUsageReviewer(factory('production_usage_reviewer'),key,cost,expected_database=plan.database),
         allowed_models=frozenset({d['model']}),enabled=True)
     manifest,content=_reviewed()
-    return build_gm_worker(queue=PostgresQueue.for_worker(factory('queue_runtime')),scope=scope,preclaim=planned,inputs=inputs,private_resolver=private,repo=repo,
+    worker=build_gm_worker(queue=PostgresQueue.for_worker(factory('queue_runtime')),scope=scope,preclaim=planned,inputs=inputs,private_resolver=private,repo=repo,
         attempt_connections=factory('role_attempt_runtime'),promotion_connections=factory('gm_promotion_writer'),private_store=store,expected_database=plan.database,
         credential_ref=d['credentialRef'],configuration_sha256=d['configurationSHA256'],model=d['model'],manifest=manifest,content=content,transport=transport,
         approved_job_sha=plan.role_job_sha,approved_authority_sha=d['authoritySHA256'])
+    return worker,d['expiresAt']
 
 def main():
     stop=Event()
     signal.signal(signal.SIGTERM,lambda *_:stop.set());signal.signal(signal.SIGINT,lambda *_:stop.set())
-    try:worker=create_gm_worker()
+    try:worker,deadline=create_gm_worker(stop)
     except GMUnavailable as reason:
         print('gm worker: HOLD ('+str(reason)+')',flush=True);return 78
     except Exception:
@@ -137,7 +139,9 @@ def main():
             print('gm worker: draft waiting for review',flush=True);return 0
         if result is not Tick.IDLE:
             print('gm worker: HOLD (unconfirmed work, no retry)',flush=True);return 78
-        stop.wait(5)
-    return 0
+        if time.time()>=deadline:
+            print('gm worker: HOLD (authorization ended without work)',flush=True);return 78
+        stop.wait(max(0,min(5,deadline-time.time())))
+    print('gm worker: stopped before work',flush=True);return 78
 
 if __name__=='__main__':sys.exit(main())

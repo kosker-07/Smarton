@@ -2,13 +2,17 @@ name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
     branches: ['ops/deepseek-full-context-0610']
-    paths: ['internal/runtime/gm_*','internal/db/gm_*','tests/postgres/gm_actual_process.py','tests/postgres/full_chain_055*','.github/workflows/smarton-gm-process.yml']
+    paths: ['internal/runtime/gm_*','internal/db/gm_*','internal/skills/openai_transport.py','tests/postgres/gm_actual_process.py','tests/postgres/full_chain_055*','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
   gm-process:
     if: github.repository == 'kosker-07/Smarton'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [normal, revoke, mount, terminate, slow]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -26,6 +30,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/role052"
           "$RUNNER_TEMP/role052/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest discover -s tests/deploy -p 'test_role_queue_055.py'
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
       - name: Disposable real TLS PostgreSQL16
         run: |
           set -euo pipefail
@@ -48,14 +53,17 @@ jobs:
           echo '127.0.0.1 api.openai.com' | sudo tee -a /etc/hosts >/dev/null
           sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
           openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com >/dev/null 2>&1
+          sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts
-          export GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          export GM_CASE=${{ matrix.case }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
           export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
           "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          if 'case' in result:
+              assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
