@@ -94,9 +94,13 @@ class A13Gates:
     def after_tls(self,check):
         """The last check before the body, with the consent just taken back: first alone, then on an open TLS connection."""
         def reverify(request,payload_sha):
-            permit=check(request,payload_sha);self.expect('a13_last_check_open',permit is not None,True)
-            downstream(self.db,self.admin,self.expect,'a13_last_check',lambda:check(request,payload_sha),None)
-            self.open_tls(request,permit,check)
+            try:
+                permit=check(request,payload_sha);self.expect('a13_last_check_open',permit is not None,True)
+                downstream(self.db,self.admin,self.expect,'a13_last_check',lambda:check(request,payload_sha),None)
+                self.open_tls(request,permit,check)
+            except BaseException:
+                # The transport turns every error into "not sent"; the reason must stay visible.
+                import traceback;traceback.print_exc();raise
             return check(request,payload_sha)
         return reverify
     def open_tls(self,request,permit,check):
@@ -132,7 +136,7 @@ class A13Gates:
             def unused(*_):raise AssertionError('no answer can be used')
             if FRESH:real=ds.DeepSeekStrategyTransport(lambda *_:permit,last,credential,unused,lambda body,model,config:ds.TokenCountEvidence(ds._sha(body),config,TOKENIZER,100),True,time.time)
             else:real=OpenAIResponsesTransport(consume_permit=lambda *_:permit,reverify_permit=last,token_count=lambda *_:100,resolve_credential=credential,verify_usage=unused,allowed_models=frozenset({request.model}),enabled=True)
-            return real(request).status,seen['bodies']
+            return real(request).outcome,seen['bodies']
         try:
             self.expect('a13_open_tls_revoked_no_body',send(True),('NOT_SENT',0))
             with self.admin() as c:c.execute('DELETE FROM snapshot_v1.a13_consent_revocation')
