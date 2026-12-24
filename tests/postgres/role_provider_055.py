@@ -60,10 +60,17 @@ def run_program(admin,database,step,plan,extra=None,count=1,during=None,env={}):
                 if child.poll() is None:child.kill();child.wait()
         return said[0] if count==1 else sorted(said)
     finally:sudo('rm','-r',str(root))
+def race(connect,adapter,role,key):
+    """Two calls of the database function itself: the program would let only one round run."""
+    from concurrent.futures import ThreadPoolExecutor
+    args=(*((role,) if role else ()),*key._args())
+    def one(_):
+        with connect() as c:said=c.execute('SELECT '+adapter.SIGNATURE.split('(')[0]+'('+','.join(['%s']*len(args))+')',args).fetchone()[0];c.commit()
+        return said
+    with ThreadPoolExecutor(max_workers=2) as pool:return sorted(pool.map(one,range(2)))
 def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
     """An unclaimed hold of this role: kept while it is usable, given back once when its lease is over, never after a claim or a send."""
     if not EARLY:return
-    from concurrent.futures import ThreadPoolExecutor
     from internal.runtime.a13_atomic_hold import RoleUnusedHold,HoldKey
     key_only=HoldKey(key.tenant,key.subject,key.job_id,key.lease_generation)
     adapter=RoleUnusedHold(factory('role_hold_releaser'),expected_database=database);low=role.lower();name=low+'_unused_';approval='snapshot_v1.'+low+'_hold_approval'
@@ -89,7 +96,7 @@ def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
         c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1,lease_owner=%s,lease_until=clock_timestamp()+interval '1 minute' "+job,(key.worker_actor,*where));c.commit()
         expect(name+'claimed_job_kept',(release(),money()),('claimed',held))
         c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=%s,lease_until=%s '+job,(*was,*where));c.commit()
-        with ThreadPoolExecutor(max_workers=2) as pool:expect(name+'released_once',sorted(pool.map(lambda _:release(),range(2))),['released','replay'])
+        expect(name+'released_once',race(factory('role_hold_releaser'),adapter,role,key_only),['released','replay'])
         expect(name+'money_exact',money(),given);put_back()
         # The real program gives the same money back, and a second start finds it done.
         for word in ('released','replay'):expect(name+'program_'+word,(run_program(admin,database,'release_role',release_plan('release_role',database,key,1,{'role':role})),money()),((0,'a13 hold: release_role '+word+'=1'),given))
@@ -263,7 +270,7 @@ class A13Gates:
                 except Exception as exc:code=exc.sqlstate;r.rollback()
             expect('a13_releaser_has_no_budget_right',code,'42501')
             taken_back(c)
-            with ThreadPoolExecutor(max_workers=2) as pool:expect('a13_revoked_hold_released_once',sorted(pool.map(lambda _:self.release(),range(2))),['released','replay'])
+            expect('a13_revoked_hold_released_once',race(self.factory('a13_hold_releaser'),adapter,None,only),['released','replay'])
             expect('a13_released_money_exact',self.money(c),given);c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.commit()
             expect('a13_released_hold_not_reused',(reserve(),self.money(c)),('conflict',given));c.commit();put_back()
             until=c.execute('SELECT lease_until FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=1');c.commit()
