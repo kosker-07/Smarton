@@ -11,9 +11,11 @@ from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from .railway_mtls_closed_db import create_application,params_for
-from .railway_owner_ingress_081 import PrivateApp,PublicRequest
+from .railway_owner_ingress_081 import PrivateApp,ConcurrentAssetApp,PublicRequest,ASSET_SLOTS
 from .owner_password_http import OwnerPasswordBoundary
 from .owner_source_register import parse_register
+from .owner_asset_store import load_bucket_store
+from internal.connectors.firebase_receipt_mtls import ReceiptClient,receipt_tls_context
 from .customer import _ASSETS
 from internal.auth.owner_password_session import OwnerAuthority
 ROLE='owner_password_runtime'
@@ -24,9 +26,9 @@ class EdgeRequest(PublicRequest):
     do_GET=_forward;do_HEAD=_forward;do_POST=_forward
 class Edge(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,bind,port,ctx,assets):
+    def __init__(self,bind,port,ctx,assets,asset_port):
         self.app_address='127.0.0.1';self.app_port=port;self.app_sni=SNI;self.app_tls=ctx;self.assets=frozenset(assets);self.owner_only=True
-        self.slots=threading.BoundedSemaphore(16)
+        self.slots=threading.BoundedSemaphore(16);self.asset_slots=threading.BoundedSemaphore(ASSET_SLOTS);self.asset_port=asset_port
         super().__init__(bind,EdgeRequest)
     def process_request(self,request,address):
         if not self.slots.acquire(blocking=False):
@@ -75,23 +77,32 @@ def main():
     username=os.environ.pop('SMARTON_OWNER_USERNAME');setup_hex=os.environ.pop('SMARTON_OWNER_SETUP_SHA256')
     if not re.fullmatch(r'[0-9a-f]{64}',setup_hex):raise ValueError('owner setup hash')
     source_register=parse_register(os.environ.pop('SMARTON_OWNER_SOURCE_REGISTER_JSON',None))
+    asset_store=load_bucket_store(os.environ.pop('SMARTON_OWNER_ASSET_MANIFEST_JSON',None),os.environ)
+    receipt_reader=None
+    enabled=os.environ.pop('SMARTON_FIREBASE_RECEIPT_ENABLE',None);pin=os.environ.pop('SMARTON_FIREBASE_RECEIPT_SERVER_PIN',None)
+    if enabled is not None or pin is not None:
+        if enabled!='1' or not re.fullmatch('[0-9a-f]{64}',pin or ''):raise ValueError('firebase receipt gate')
+        receipt_reader=ReceiptClient(receipt_tls_context(Path('/run/secrets/firebase-receipt')),pin)
     params=owner_params(os.environ.pop('SMARTON_DB_OWNER_PASSWORD_RUNTIME'))
     closed=create_application()
     def connect():return psycopg.connect(**params,autocommit=False,application_name='smarton-owner-password')
     authority=OwnerAuthority(connect,'smarton');authority.credential()
-    owner=OwnerPasswordBoundary(closed,authority,origin=ORIGIN,username=username,setup_digest=bytes.fromhex(setup_hex),assets=_ASSETS,source_register=source_register)
+    owner=OwnerPasswordBoundary(closed,authority,origin=ORIGIN,username=username,setup_digest=bytes.fromhex(setup_hex),assets=_ASSETS,source_register=source_register,asset_store=asset_store,firebase_receipt_reader=receipt_reader)
     with tempfile.TemporaryDirectory(prefix='smarton-owner-loopback-') as directory:
         sc,cc,pin=tls_contexts(Path(directory))
-        private=PrivateApp(('127.0.0.1',0),sc,pin,owner,_ASSETS,owner_only=True)
-        public=Edge(('0.0.0.0',8080),private.server_port,cc,_ASSETS)
+        private=PrivateApp(('127.0.0.1',0),sc,pin,owner,_ASSETS,owner_only=True,control_only=True)
+        binary=ConcurrentAssetApp(('127.0.0.1',0),sc,pin,owner,_ASSETS)
+        public=Edge(('0.0.0.0',8080),private.server_port,cc,_ASSETS,binary.server_port)
         # Private TLS worker starts before public serving. No raw forwarded
         # headers select an identity anywhere.
-        thread=threading.Thread(target=private.serve_forever,daemon=True);thread.start()
+        for srv in (private,binary):threading.Thread(target=srv.serve_forever,daemon=True).start()
         def stop(*_):raise KeyboardInterrupt()
         signal.signal(signal.SIGTERM,stop)
         try:public.serve_forever()
         except KeyboardInterrupt:pass
-        finally:public.server_close();private.shutdown();private.server_close()
+        finally:
+            public.server_close()
+            for srv in (private,binary):srv.shutdown();srv.server_close()
 if __name__=='__main__':
     try:main()
     except Exception:

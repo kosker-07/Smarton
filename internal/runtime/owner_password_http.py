@@ -7,9 +7,12 @@ import html
 import json
 import re
 import secrets
+import time
 from urllib.parse import parse_qs,urlsplit
 from internal.auth.owner_password_session import digest,kdf
 from .owner_source_register import response_rows
+from .owner_asset_store import AssetStore,SHARE,byte_range
+from internal.connectors.firebase_owner_projection import status as firebase_status
 
 OWNER='__Host-smarton-owner'; CSRF='__Host-smarton-owner-csrf'
 TOKEN=re.compile(r'[A-Za-z0-9_-]{43}',re.ASCII)
@@ -39,10 +42,10 @@ def generation(token):return hashlib.sha256(b'smarton-owner-view-v1\0'+token.enc
 
 class OwnerPasswordBoundary:
     """Only read-only shell assets; provider and customer identity remain closed."""
-    def __init__(self,closed,authority,*,origin,username,setup_digest,assets,source_register=()):
+    def __init__(self,closed,authority,*,origin,username,setup_digest,assets,source_register=(),asset_store=None,firebase_receipt_reader=None):
         p=urlsplit(origin)
         if origin!='https://'+str(p.hostname) or not p.hostname or not USERNAME.fullmatch(username) or type(setup_digest) is not bytes or len(setup_digest)!=32:raise ValueError('owner configuration')
-        self.closed=closed;self.authority=authority;self.origin=origin;self.host=p.hostname;self.username=username;self.setup_digest=setup_digest;self.assets=frozenset(assets);self.source_register=source_register
+        self.closed=closed;self.authority=authority;self.origin=origin;self.host=p.hostname;self.username=username;self.setup_digest=setup_digest;self.assets=frozenset(assets);self.source_register=source_register;self.asset_store=asset_store if asset_store is not None else AssetStore({});self.firebase_receipt_reader=firebase_receipt_reader
     def _form(self,start,action,session=False,head=False):
         csrf=secrets.token_urlsafe(32);setup=action=='setup'
         fields='' if session else '<label>Kullanıcı adı / Username <input name="username" autocomplete="username" required></label><label>Şifre / Password <input name="password" type="password" autocomplete="'+('new-password' if setup else 'current-password')+'" required></label>'
@@ -76,7 +79,7 @@ class OwnerPasswordBoundary:
         if status!='200 OK' or typ!=['text/html; charset=utf-8'] or body.count(b'<body>')!=1:raise ValueError('shell response')
         banner=('<aside id="smarton-owner-assurance" data-generation="'+generation(token)+'" role="status">Sahip girişi: kullanıcı adı ve şifre / Owner sign-in: username and password. Müşteri MFA, veri ve sağlayıcılar kapalıdır / Customer MFA, data and providers are disabled. <a href="/owner/logout">Çıkış / Sign out</a></aside>').encode('utf-8')
         body=body.replace(b'<body>',b'<body>'+banner,1)
-        headers=[(k,v) for k,v in headers if k.lower() not in ('content-length','cache-control','etag','last-modified')]
+        headers=[(k,v+"; media-src 'self'" if k.lower()=='content-security-policy' else v) for k,v in headers if k.lower() not in ('content-length','cache-control','etag','last-modified')]
         if not self.authority.resolve(token):return redirect(start,'/owner/login')
         start(status,[*headers,('Content-Length',str(len(body))),('Cache-Control','no-store'),('X-SMARTon-Owner-Generation',generation(token))]);return [body]
     def __call__(self,env,start):
@@ -119,9 +122,39 @@ class OwnerPasswordBoundary:
                 if not issued:return reply(start,'503 Service Unavailable')
                 return redirect(start,'/customer/',[cookie(OWNER,issued,900),cookie(CSRF,'',0)])
             if method=='POST':return reply(start,'503 Service Unavailable')
+            if path=='/owner/assets':
+                if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
+                body=json.dumps({'version':1,'generation':generation(token),'assets':self.asset_store.metadata()},ensure_ascii=False,separators=(',',':')).encode('utf-8')
+                if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
+                return reply(start,'200 OK',body,'application/json; charset=utf-8',extra=[('X-SMARTon-Owner-Generation',generation(token))],head=head)
+            target=SHARE.fullmatch(path or '')
+            if target:
+                if not self.authority.resolve(token) or not hmac.compare_digest(target[1],generation(token)):return reply(start,'401 Unauthorized')
+                asset=self.asset_store.get(target[2])
+                if asset is None:return reply(start,'404 Not Found')
+                try:lo,hi,partial=byte_range(env.get('HTTP_RANGE'),len(asset.body))
+                except ValueError:return reply(start,'416 Range Not Satisfiable',extra=[('Content-Range','bytes */'+str(len(asset.body)))],head=head)
+                if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
+                headers=[*SECURITY,('Content-Type',asset.mime),('Content-Length',str(hi-lo+1)),('Accept-Ranges','bytes'),('Content-Disposition','inline'),('Cross-Origin-Resource-Policy','same-origin'),('X-SMARTon-Owner-Generation',generation(token))]
+                if partial:headers.append(('Content-Range',f'bytes {lo}-{hi}/{len(asset.body)}'))
+                start('206 Partial Content' if partial else '200 OK',headers)
+                if head:return [b'']
+                def stream():
+                    # Existing authorized response only; stop a long transfer when
+                    # current owner validation fails, never send further bytes.
+                    deadline=env.get('smarton.asset.deadline',time.monotonic()+10.)
+                    timeout=env.get('smarton.asset.timeout')
+                    for pos in range(lo,hi+1,256*1024):
+                        if time.monotonic()>=deadline or not self.authority.resolve(token):return
+                        left=deadline-time.monotonic()
+                        if left<=0:return
+                        if callable(timeout):timeout(left)
+                        yield asset.body[pos:min(pos+256*1024,hi+1)]
+                return stream()
             if path=='/owner/source-register':
                 if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
-                body=json.dumps({'version':1,'generation':generation(token),'provider_data_live':False,'rows':response_rows(self.source_register)},ensure_ascii=False,separators=(',',':')).encode('utf-8')
+                metadata=firebase_status(self.firebase_receipt_reader)
+                body=json.dumps({'version':1,'generation':generation(token),'provider_data_live':False,'rows':response_rows(self.source_register),'firebase_project_metadata':metadata},ensure_ascii=False,separators=(',',':')).encode('utf-8')
                 if not self.authority.resolve(token):return reply(start,'401 Unauthorized')
                 return reply(start,'200 OK',body,'application/json; charset=utf-8',extra=[('X-SMARTon-Owner-Generation',generation(token))],head=head)
             if path=='/owner/status':

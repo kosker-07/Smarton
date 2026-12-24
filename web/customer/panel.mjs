@@ -43,11 +43,11 @@ async function boundedResult(fn,ms=8000){
 }
 async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
-export function mountCustomerPanel(root,{client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null}={}){
- if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;readOwnerRegister=null;}
- let ownerConnected=false,ownerChecked=false,ownerRegister=null,ownerTimer=null;
+export function mountCustomerPanel(root,{client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
+ if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;readOwnerRegister=null;readOwnerAssets=null;}
+ let ownerConnected=false,ownerChecked=false,ownerRegister=null,ownerAssets=null,ownerFirebase=null,ownerTimer=null;
  const ownerVisible=()=>document.visibilityState!=="hidden";
- function invalidateOwner(){if(!ownerMode||disposed)return;generation++;ownerConnected=false;ownerChecked=false;ownerRegister=null;loading=false;render();}
+ function invalidateOwner(){if(!ownerMode||disposed)return;generation++;ownerConnected=false;ownerChecked=false;ownerRegister=null;ownerAssets=null;ownerFirebase=null;loading=false;render();}
  function ownerVisibility(){if(!ownerVisible())invalidateOwner();else void refresh();}
  function ownerPageShow(){if(ownerVisible())void refresh();}
  function ownerPageHide(){invalidateOwner();}
@@ -429,10 +429,17 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
      el("p","queue-note",t("vault.no_fallback")));content.append(section);
  }
  const refreshPanel=()=>refresh();
+ function renderOwnerAssets(){
+   const tr=locale==="tr",section=el("section","block"),heading=el("h2",null,tr?"Orijinal marka ve tanıtım varlıkları":"Original brand and promotional assets");heading.id="owner-asset-title";section.setAttribute("aria-labelledby",heading.id);section.append(heading,el("p","subline",tr?"Yalnız sahip erişimi. Müşteriden alınan orijinal dosyalar; üretilmiş içerik veya yayın değil.":"Owner access only. Original supplied files; not generated content or publishing."));
+   if(loading||!ownerConnected||!Array.isArray(ownerAssets)||!ownerAssets.length){section.append(el("p",null,loading?(tr?"Kontrol ediliyor":"Checking"):!ownerConnected?(tr?"Sahip oturumu doğrulanmadı.":"Owner session not verified."):Array.isArray(ownerAssets)?(tr?"Özel dosyalar henüz yüklenmedi.":"Private files not yet loaded."):(tr?"Özel dosya kaydı doğrulanamadı.":"Private asset register could not be verified.")));content.append(section);return;}
+   const grid=el("div","workspace");for(const a of ownerAssets){const item=el("section","block"),label=tr?a.label_tr:a.label_en;item.append(el("h3",null,label));if(a.mime==="image/png"){const image=el("img");image.alt=label;image.loading="lazy";image.width=320;image.src=a.url;item.append(image);}else{const video=el("video");video.controls=true;video.preload="none";video.playsInline=true;video.width=320;video.src=a.url;video.setAttribute("aria-label",label);item.append(video);}const link=el("a",null,tr?"Orijinali aç":"Open original");link.href=a.url;link.target="_blank";link.rel="noopener noreferrer";item.append(link);grid.append(item);}
+   section.append(grid);content.append(section);
+ }
  function renderOwnerRegister(){
    const tr=locale==="tr", title=tr?"Müşteri bilgi ve erişim kaydı":"Customer source and access register";
    const section=el("section","block");const heading=el("h2",null,title);heading.id="owner-source-register-title";section.setAttribute("aria-labelledby",heading.id);
    section.append(heading,el("p","subline",tr?"Yalnızca kayıtlı kanıtlar. Etkileşimli erişim, API erişimi ve alınan bilgiler ayrı gösterilir. Gerçek sağlayıcı verisi veya uygulama entegrasyonu değildir.":"Recorded evidence only. Interactive access, API access and received information are separate. This is not live provider data or application integration."));
+   if(!loading&&ownerConnected&&ownerFirebase){const verified=ownerFirebase.state==="PROJECT_METADATA_VERIFIED";section.append(el("p",null,verified?(tr?"Firebase proje meta verisi API ile doğrulandı; GA4 analitiği doğrulanmadı.":"Firebase project metadata verified by API; GA4 analytics not verified."):(tr?"Firebase proje API bağlantısı doğrulanmadı.":"Firebase project API connection not verified.")));if(verified)section.append(el("p",null,new Date(ownerFirebase.asOf*1000).toISOString()));}
    if(loading||!ownerConnected||!Array.isArray(ownerRegister)||!ownerRegister.length){const notice=el("p",null,loading?(tr?"Kontrol ediliyor":"Checking"):!ownerConnected?(tr?"Sahip oturumu doğrulanmadı.":"Owner session not verified."):Array.isArray(ownerRegister)?(tr?"Kayıtlı kaynak kanıtı yok.":"No recorded source evidence."):(tr?"Kaynak kaydı doğrulanamadı.":"Source register could not be verified."));notice.setAttribute("role","status");section.append(notice);content.append(section);return;}
    const labels={received:["Alındı","Received"],requested:["İstendi","Requested"],pending:["Bekliyor","Pending"],not_received:["Alınmadı","Not received"],not_applicable:["Uygulanamaz","Not applicable"],verified:["Kanıtla doğrulandı","Evidence verified"],invite_expired:["Davet süresi dolmuş","Invitation expired"],sign_in_rejected:["Giriş reddedildi","Sign-in rejected"],not_verified:["Doğrulanmadı","Not verified"],pending_smoke:["Gerçek bağlantı testi bekliyor","Real connection test pending"],source_verified:["Kaynakla doğrulandı","Source verified"],reported:["Bildirildi","Reported"]};
    const state=x=>labels[x]?.[tr?0:1]||labels.not_verified[tr?0:1];
@@ -450,6 +457,7 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
    content.replaceChildren();const title=el("h1",null,t("nav."+view));title.id="view-title";title.tabIndex=-1;
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(ownerMode&&(view==="overview"||view==="connections"))renderOwnerRegister();
+   if(ownerMode&&(view==="overview"||view==="creative"))renderOwnerAssets();
    if(view==="strategy"){strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
    if(view==="connections"){renderSources();renderVault();return;}
@@ -527,7 +535,7 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
  }
  async function refresh(){
    if(disposed||authBusy)return;
-   if(ownerMode){if(!ownerVisible()){invalidateOwner();return;}const ticket=++generation;loading=true;ownerConnected=false;ownerRegister=null;render();const value=await bounded(()=>readOwner?.());if(disposed||ticket!==generation)return;const rows=value===true?await bounded(()=>readOwnerRegister?.()):null;if(disposed||ticket!==generation)return;const current=value===true?await bounded(()=>readOwner?.()):false;if(disposed||ticket!==generation||!ownerVisible())return;ownerConnected=current===true;ownerChecked=true;ownerRegister=ownerConnected&&Array.isArray(rows)?rows:null;loading=false;render();return;}
+   if(ownerMode){if(!ownerVisible()){invalidateOwner();return;}const ticket=++generation;loading=true;ownerConnected=false;ownerRegister=null;ownerAssets=null;ownerFirebase=null;render();const value=await bounded(()=>readOwner?.());if(disposed||ticket!==generation)return;const [rows,assets]=value===true?await Promise.all([bounded(()=>readOwnerRegister?.()),bounded(()=>readOwnerAssets?.())]):[null,null];if(disposed||ticket!==generation)return;const current=value===true?await bounded(()=>readOwner?.()):false;if(disposed||ticket!==generation||!ownerVisible())return;ownerConnected=current===true;ownerChecked=true;ownerRegister=ownerConnected&&Array.isArray(rows?.rows)?rows.rows:null;ownerFirebase=ownerConnected&&ownerRegister?rows.firebase:null;ownerAssets=ownerConnected&&Array.isArray(assets)?assets:null;loading=false;render();return;}
    if(logoutPending){await verifyLogout();return;}
    const ticket=++generation;suspendStrategy();loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);
@@ -567,7 +575,7 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
  if(typeof session?.subscribe==="function"){try{const off=session.subscribe(event=>{if(logoutPending&&event?.signedOut===true)logoutConfirmed=true;void refresh()});if(typeof off==="function")unsubscribe=off;else session=null;}catch{session=null;}}
  if(ownerMode){ownerTimer=setInterval(()=>{if(ownerVisible())void refresh();else invalidateOwner();},30000);document.addEventListener("visibilitychange",ownerVisibility);window.addEventListener("pageshow",ownerPageShow);window.addEventListener("pagehide",ownerPageHide);}
  render();void refresh();
- return Object.freeze({refresh,destroy(){disposed=true;if(ownerTimer!==null)clearInterval(ownerTimer);document.removeEventListener("visibilitychange",ownerVisibility);window.removeEventListener("pageshow",ownerPageShow);window.removeEventListener("pagehide",ownerPageHide);ownerRegister=null;ownerConnected=false;generation++;clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();suspendStrategy();try{unsubscribe?.()}finally{root.replaceChildren();}}});
+ return Object.freeze({refresh,destroy(){disposed=true;if(ownerTimer!==null)clearInterval(ownerTimer);document.removeEventListener("visibilitychange",ownerVisibility);window.removeEventListener("pageshow",ownerPageShow);window.removeEventListener("pagehide",ownerPageHide);ownerRegister=null;ownerAssets=null;ownerFirebase=null;ownerConnected=false;generation++;clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();suspendStrategy();try{unsubscribe?.()}finally{root.replaceChildren();}}});
 }
 
 

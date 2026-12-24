@@ -1,0 +1,63 @@
+name: SMARTon private owner assets and Firebase receipt review
+on:
+  push:
+    branches: ['review/roky-smarton-owner-assets-firebase-0510']
+    paths: ['.github/workflows/smarton-owner-assets-firebase-review.yml']
+permissions:
+  contents: read
+jobs:
+  owner-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SMARTON_RAILWAY_CONTAINER_FIXTURE: 'yes'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact disposable database, operator and application images
+        run: |
+          set -euo pipefail
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -f deploy/smarton/Dockerfile.railway-postgres-mtls -t smarton-mtls-db-test .
+          docker build -f deploy/smarton/Dockerfile.railway-mtls-operator -t smarton-mtls-operator-test .
+          docker build -f Dockerfile.railway-mtls-closed-db -t smarton-mtls-app-test .
+          docker build -f deploy/smarton/Dockerfile.railway-pg-deny -t smarton-prior-deny-test .
+          docker build -f Dockerfile.railway-owner-password -t smarton-owner-password-test .
+      - name: Actual DB phases, owner setup, password login and real session panel
+        run: PYTHONPATH=. python3 tests/runtime/owner_phase_app_ci.py . smarton-mtls-db-test smarton-mtls-operator-test smarton-mtls-app-test smarton-prior-deny-test smarton-owner-password-test
+
+  owner-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Actual pinned Chromium fixture dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/owner-browser"
+          "$RUNNER_TEMP/owner-browser/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/owner-browser/bin/python" -m playwright install --with-deps chromium
+      - name: Strict schema and real browser owner register generation
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.
+          "$RUNNER_TEMP/owner-browser/bin/python" -m unittest discover -s tests/runtime -p test_owner_source_register.py
+          export SMARTON_TEST_PLAYWRIGHT="$("$RUNNER_TEMP/owner-browser/bin/python" -c 'from pathlib import Path;import playwright;print(Path(playwright.__file__).parent/"driver"/"package")')"
+          export SMARTON_TEST_CHROMIUM="$("$RUNNER_TEMP/owner-browser/bin/python" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          node tests/runtime/owner_source_register_browser.mjs
+          node tests/runtime/owner_assets_browser.mjs
+      - name: Actual local TLS, durable Firebase and private media contracts (no providers)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-cryptography
+          export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
+          /usr/bin/python3 -m unittest discover -s tests/runtime -p 'test_owner_asset_*.py' -v
+          /usr/bin/python3 -m unittest discover -s tests -p test_mtls.py -v
+          /usr/bin/python3 -m unittest discover -s tests -p test_private_operator.py -v
