@@ -42,10 +42,19 @@ def generation(token):return hashlib.sha256(b'smarton-owner-view-v1\0'+token.enc
 
 class OwnerPasswordBoundary:
     """Only read-only shell assets; provider and customer identity remain closed."""
-    def __init__(self,closed,authority,*,origin,username,setup_digest,assets,source_register=(),asset_store=None,firebase_receipt_reader=None):
+    def __init__(self,closed,authority,*,origin,username,setup_digest,assets,source_register=(),asset_store=None,firebase_receipt_reader=None,second_host=None):
         p=urlsplit(origin)
         if origin!='https://'+str(p.hostname) or not p.hostname or not USERNAME.fullmatch(username) or type(setup_digest) is not bytes or len(setup_digest)!=32:raise ValueError('owner configuration')
-        self.closed=closed;self.authority=authority;self.origin=origin;self.host=p.hostname;self.username=username;self.setup_digest=setup_digest;self.assets=frozenset(assets);self.source_register=source_register;self.asset_store=asset_store if asset_store is not None else AssetStore({});self.firebase_receipt_reader=firebase_receipt_reader
+        if second_host is not None and (type(second_host) is not str or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+',second_host) or second_host==p.hostname):raise ValueError('owner configuration')
+        self._closed=closed;self.hosts=frozenset({p.hostname}|({second_host} if second_host else set()));self.authority=authority;self.origin=origin;self.host=p.hostname;self.username=username;self.setup_digest=setup_digest;self.assets=frozenset(assets);self.source_register=source_register;self.asset_store=asset_store if asset_store is not None else AssetStore({});self.firebase_receipt_reader=firebase_receipt_reader
+    def closed(self,env,start):
+        # The closed screen knows one name only. The second name was compared
+        # whole before this; an Origin that is not its own stays refused.
+        host=env.get('HTTP_HOST')
+        if host!=self.host:
+            env={**env,'HTTP_HOST':self.host}
+            if env.get('HTTP_ORIGIN') is not None:env['HTTP_ORIGIN']=self.origin if env['HTTP_ORIGIN']=='https://'+host else 'null'
+        return self._closed(env,start)
     def _form(self,start,action,session=False,head=False):
         csrf=secrets.token_urlsafe(32);setup=action=='setup'
         fields='' if session else '<label>Kullanıcı adı / Username <input name="username" autocomplete="username" required></label><label>Şifre / Password <input name="password" type="password" autocomplete="'+('new-password' if setup else 'current-password')+'" required></label>'
@@ -54,7 +63,7 @@ class OwnerPasswordBoundary:
         body=('<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SMARTon</title><link rel="stylesheet" href="/customer/panel.css"><main><h1>SMARTon · '+label+'</h1><p>Yalnızca ilk sahip erişimi / Initial owner access only</p><form method="post" action="/owner/'+action+'"><input type="hidden" name="csrf" value="'+html.escape(csrf)+'">'+fields+'<button type="submit">'+label+'</button></form></main></html>').encode('utf-8')
         return reply(start,'200 OK',body,'text/html; charset=utf-8',[cookie(CSRF,csrf,600)],head=head)
     def _post(self,env,jar,expected):
-        if env.get('HTTP_ORIGIN')!=self.origin or env.get('HTTP_SEC_FETCH_SITE') not in (None,'same-origin') or env.get('CONTENT_TYPE') not in ('application/x-www-form-urlencoded','application/x-www-form-urlencoded; charset=UTF-8'):raise ValueError('origin')
+        if env.get('HTTP_ORIGIN')!='https://'+env['HTTP_HOST'] or env.get('HTTP_SEC_FETCH_SITE') not in (None,'same-origin') or env.get('CONTENT_TYPE') not in ('application/x-www-form-urlencoded','application/x-www-form-urlencoded; charset=UTF-8'):raise ValueError('origin')
         length=env.get('CONTENT_LENGTH','')
         if not re.fullmatch(r'[1-9][0-9]{0,3}',length) or int(length)>2048:raise ValueError('body')
         raw=env['wsgi.input'].read(int(length));
@@ -85,7 +94,7 @@ class OwnerPasswordBoundary:
     def __call__(self,env,start):
         path=env.get('PATH_INFO'); method=env.get('REQUEST_METHOD');head=method=='HEAD'
         if env.get('smarton.gateway.peer_verified') is not True or env.get('wsgi.url_scheme')!='https':return reply(start,'403 Forbidden')
-        if env.get('HTTP_HOST')!=self.host:return reply(start,'421 Misdirected Request')
+        if env.get('HTTP_HOST') not in self.hosts:return reply(start,'421 Misdirected Request')
         if env.get('QUERY_STRING') or env.get('HTTP_TRANSFER_ENCODING') or any(env.get(k) for k in ('HTTP_AUTHORIZATION','HTTP_X_SMARTON_SESSION_VIEW')):return reply(start,'400 Bad Request')
         if method not in ('GET','HEAD','POST'):return reply(start,'405 Method Not Allowed')
         if method!='POST' and (env.get('CONTENT_LENGTH') not in (None,'','0') or env.get('CONTENT_TYPE')):return reply(start,'400 Bad Request')

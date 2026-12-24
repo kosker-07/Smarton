@@ -21,6 +21,9 @@ from .owner_asset_store import SHARE,RANGE,MAX_MP4,MAX_PNG,byte_range
 
 PANEL_HOST='smarton-app-production.up.railway.app'
 ORIGIN='https://'+PANEL_HOST
+BRAND_HOST='smarton.4you-tech.com'
+# Exactly these two names, compared whole; a form must come from its own name.
+HOSTS=frozenset({PANEL_HOST,BRAND_HOST})
 _HEX=re.compile('[0-9a-f]{64}',re.ASCII)
 _PUBLIC_HEADERS=frozenset({'cookie','origin','sec-fetch-site','sec-fetch-mode','sec-fetch-dest',
     'x-smarton-csrf','x-smarton-session-view','accept','accept-language','user-agent'})
@@ -68,16 +71,18 @@ def _tls_client(ctx):
     return isinstance(ctx,ssl.SSLContext) and ctx.protocol==ssl.PROTOCOL_TLS_CLIENT and ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED and ctx.minimum_version>=ssl.TLSVersion.TLSv1_2
 
 def _host_ok(headers):
-    return headers.get_all('Host')==[PANEL_HOST]
+    values=headers.get_all('Host') or []
+    return len(values)==1 and values[0] in HOSTS
 
 def _extract_headers(headers,method='GET',target='',owner_only=False,healthcheck=False):
     if not (_host_ok(headers) or (healthcheck and headers.get_all('Host')==['healthcheck.railway.app'])) or any(headers.get_all(h) for h in ('Transfer-Encoding','Authorization','Expect')):raise ValueError('request')
+    host=headers.get_all('Host')[0] if _host_ok(headers) else PANEL_HOST
     lengths=headers.get_all('Content-Length') or []
     form=owner_only and method=='POST' and target in OWNER_FORMS
     if form:
-        if len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,3}',lengths[0]) or int(lengths[0])>2048 or headers.get_all('Content-Type') not in (['application/x-www-form-urlencoded'],['application/x-www-form-urlencoded; charset=UTF-8']) or headers.get_all('Origin')!=[ORIGIN] or headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']):raise ValueError('form')
+        if len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,3}',lengths[0]) or int(lengths[0])>2048 or headers.get_all('Content-Type') not in (['application/x-www-form-urlencoded'],['application/x-www-form-urlencoded; charset=UTF-8']) or headers.get_all('Origin')!=['https://'+host] or headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']):raise ValueError('form')
     elif lengths not in ([],['0']) or (owner_only and headers.get_all('Content-Type')):raise ValueError('request body')
-    out={'Host':PANEL_HOST,'Connection':'close'}
+    out={'Host':host,'Connection':'close'}
     ranges=headers.get_all('Range') or []
     if ranges:
         if not(owner_only and method in ('GET','HEAD') and SHARE.fullmatch(target) and len(ranges)==1 and RANGE.fullmatch(ranges[0])):raise ValueError('range')
@@ -139,7 +144,7 @@ class PrivateApp(WSGIServer):
         self.socket=ctx.wrap_socket(self.socket,server_side=True)
         def guarded(env,start):
             if (env.get('smarton.gateway.peer_verified') is not True or
-                env.get('wsgi.url_scheme')!='https' or env.get('HTTP_HOST')!=PANEL_HOST):
+                env.get('wsgi.url_scheme')!='https' or env.get('HTTP_HOST') not in HOSTS):
                 start('403 Forbidden',[('Content-Length','0')]);return [b'']
             target=env.get('PATH_INFO','');query=env.get('QUERY_STRING','')
             if query:target+='?'+query

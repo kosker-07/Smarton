@@ -12,7 +12,7 @@ def openssl(*args):subprocess.run(['openssl',*map(str,args)],check=True,stdout=s
 def certificates(root):
     ca=root/'ca.pem';key=root/'ca.key';openssl('req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',ca,'-subj','/CN=Disposable asset root','-addext','basicConstraints=critical,CA:TRUE')
     result={}
-    for name,host,usage in [('public',gw.PANEL_HOST,'serverAuth'),('private','private.localhost','serverAuth'),('gateway','gateway.localhost','clientAuth'),('rogue','rogue.localhost','clientAuth')]:
+    for name,host,usage in [('public',gw.PANEL_HOST+',DNS:'+gw.BRAND_HOST,'serverAuth'),('private','private.localhost','serverAuth'),('gateway','gateway.localhost','clientAuth'),('rogue','rogue.localhost','clientAuth')]:
         k=root/(name+'.key');q=root/(name+'.csr');p=root/(name+'.pem');ext=root/(name+'.ext');ext.write_text('subjectAltName=DNS:'+host+'\nextendedKeyUsage='+usage+'\nbasicConstraints=CA:FALSE\n');openssl('req','-new','-newkey','rsa:2048','-nodes','-keyout',k,'-out',q,'-subj','/CN='+host);openssl('x509','-req','-in',q,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-out',p,'-extfile',ext);result[name]=(p,k)
     return ca,result
 

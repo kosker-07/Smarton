@@ -11,7 +11,7 @@ from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from .railway_mtls_closed_db import create_application,params_for
-from .railway_owner_ingress_081 import PrivateApp,ConcurrentAssetApp,PublicRequest,ASSET_SLOTS
+from .railway_owner_ingress_081 import PrivateApp,ConcurrentAssetApp,PublicRequest,ASSET_SLOTS,BRAND_HOST
 from .owner_password_http import OwnerPasswordBoundary
 from .owner_source_register import parse_register
 from .owner_asset_store import load_bucket_store
@@ -87,7 +87,7 @@ def main():
     closed=create_application()
     def connect():return psycopg.connect(**params,autocommit=False,application_name='smarton-owner-password')
     authority=OwnerAuthority(connect,'smarton');authority.credential()
-    owner=OwnerPasswordBoundary(closed,authority,origin=ORIGIN,username=username,setup_digest=bytes.fromhex(setup_hex),assets=_ASSETS,source_register=source_register,asset_store=asset_store,firebase_receipt_reader=receipt_reader)
+    owner=OwnerPasswordBoundary(closed,authority,origin=ORIGIN,username=username,setup_digest=bytes.fromhex(setup_hex),assets=_ASSETS,source_register=source_register,asset_store=asset_store,firebase_receipt_reader=receipt_reader,second_host=BRAND_HOST)
     with tempfile.TemporaryDirectory(prefix='smarton-owner-loopback-') as directory:
         sc,cc,pin=tls_contexts(Path(directory))
         private=PrivateApp(('127.0.0.1',0),sc,pin,owner,_ASSETS,owner_only=True,control_only=True)

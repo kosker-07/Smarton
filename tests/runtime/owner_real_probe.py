@@ -54,4 +54,21 @@ csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
 assert req('/owner/logout','POST',{'csrf':csrf})[0]==303
 assert req('/owner/status',jar=old)[0]==401
 assert req('/owner/source-register',jar=old)[0]==401
+# The branded name: its own sign-in, its own form origin, nothing from another.
+first=host
+for wrong in ('evil.invalid','x.smarton.4you-tech.com','4you-tech.com','www.4you-tech.com','smarton.4you-tech.com.','smarton.4you-tech.com:443','SMARTON.4you-tech.com','smarton.4you-tech.com.evil.invalid'):
+    host=wrong
+    for path in ('/health','/owner/login'):assert req(path,jar={})[0]==421,wrong
+host='smarton.4you-tech.com';cookies.clear()
+assert req('/health')[0]==200 and req('/ready')[0]==503 and req('/owner/assets')[0]==401
+s,h,b=req('/owner/login');assert s==200
+csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
+fields={'csrf':csrf,'username':p['username'],'password':p['password']}
+for wrong in ('https://'+first,'https://evil.invalid','http://'+host,'null'):assert req('/owner/login','POST',fields,extra={'Origin':wrong})[0]==400
+origin='https://'+host;assert req('/owner/login','POST',fields)[0]==303
+s,h,b=req('/customer/');assert s==200 and b'smarton-owner-assurance' in b and b'customer-root' in b
+s,h,b=req('/owner/logout');csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode();old=dict(cookies)
+assert req('/owner/logout','POST',{'csrf':csrf},extra={'Origin':'https://'+first})[0]==400 and req('/owner/status')[0]==200
+assert req('/owner/logout','POST',{'csrf':csrf})[0]==303 and req('/owner/status',jar=old)[0]==401
+print('PASS branded name: health, sign-in, panel, logout; other names and origins refused')
 print('PASS actual setup, password login, private mTLS gateway, PG session state, owner actual panel and logout; customer/provider denied')
