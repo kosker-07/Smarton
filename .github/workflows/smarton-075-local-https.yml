@@ -1,0 +1,128 @@
+name: SMARTon 075 real standalone private local compose HTTPS
+on:
+  push:
+    branches: ['ops/roky-smarton-075*']
+permissions: {}
+jobs:
+  compose-https:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      SMARTON_075_CI_DISPOSABLE: "yes"
+      SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED: "yes"
+      # Official Docker Hub multi-platform index for nginx stable 1.30.7 Alpine 3.24.
+      # Disposable CI test candidate only, NOT owner/production release approval.
+      SMARTON_PROXY_IMAGE: docker.io/library/nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Confirm exact official proxy index and existing package pins
+        run: |
+          set -euo pipefail
+          docker pull "$SMARTON_PROXY_IMAGE"
+          docker image inspect "$SMARTON_PROXY_IMAGE" --format '{{json .RepoDigests}}' | python -c 'import json,sys; x=json.load(sys.stdin); assert any(i.endswith("@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce") and i.split("@")[0] in ("nginx","docker.io/library/nginx") for i in x); print("official nginx exact RepoDigest verified")'
+          docker image inspect "$SMARTON_PROXY_IMAGE" --format 'resolved proxy image ID={{.Id}}, platform={{.Os}}/{{.Architecture}}'
+          docker compose version
+          python -m py_compile deploy/smarton/local-bootstrap-075.py deploy/smarton/local-entry-075.py tests/deploy/owner_local_075_fixture.py
+          sh -n deploy/smarton/local-owner-075.sh
+          echo "SMARTON_LOCAL_075_ROOT=$RUNNER_TEMP/smarton-075-fixture" >> "$GITHUB_ENV"
+      - name: Generate isolated fixture, never print secrets
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=smarton-owner-local-075)"
+          if docker volume inspect smarton-owner-local-075_local-db-data >/dev/null 2>&1; then exit 2; fi
+          touch "$RUNNER_TEMP/local075-cleanup-owned"
+          python tests/deploy/owner_local_075_fixture.py prepare
+          docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml config --quiet
+          docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release build
+          # Verify the pinned package inventory inside the built proxy image.
+          image="$(docker image inspect smarton-owner-local-075-proxy --format '{{.Id}}')"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "SMARTON_LOCAL_075_PROXY_BUILT_ID=$image" >> "$GITHUB_ENV"
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec 'apk info -v | grep -Fx busybox-1.37.0-r35; apk info -v | grep -Fx busybox-binsh-1.37.0-r35; apk info -v | grep -Fx ssl_client-1.37.0-r35; apk info -v | grep -Fx zlib-1.4-r0'
+      - name: Actual dedicated empty Compose DB and independent marker
+        run: |
+          set -euo pipefail
+          sh deploy/smarton/local-owner-075.sh db
+          cluster="$(sh deploy/smarton/local-owner-075.sh cluster-id)"
+          python tests/deploy/owner_local_075_fixture.py marker "$cluster"
+          printf '%s' "$cluster" > "$RUNNER_TEMP/local075-cluster"
+      - name: Actual 024 canonical bootstrap and exact 069 local operator
+        run: |
+          set -euo pipefail
+          sh deploy/smarton/local-owner-075.sh bootstrap
+          sh deploy/smarton/local-owner-075.sh fresh > "$RUNNER_TEMP/local075-receipt.json"
+          python tests/deploy/owner_local_075_fixture.py verify-marker "$(cat "$RUNNER_TEMP/local075-cluster")" "$RUNNER_TEMP/local075-receipt.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["productionApproved"] is False; print("actual 069 local operator verified without production approval")' "$RUNNER_TEMP/local075-receipt.json"
+      - name: Actual customer and original nginx local HTTPS proxy
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          unset SMARTON_LOCAL_075_EMPTY_DB_CONFIRMED
+          sh deploy/smarton/local-owner-075.sh start
+          # Diagnose the real proxy before host-loopback assertions. No network,
+          # firewall, TLS or provider-policy changes. Never print full inspect.
+          compose() { docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile release "$@"; }
+          proxy="$(compose ps -aq proxy)"
+          customer="$(compose ps -q customer)"
+          test -n "$proxy" && test -n "$customer"
+          docker inspect "$proxy" | python -c 'import json,sys; d=json.load(sys.stdin)[0]; print(json.dumps({"proxyRunning":d["State"]["Running"],"proxyExit":d["State"]["ExitCode"],"requestedPorts":d["HostConfig"]["PortBindings"],"actualPorts":d["NetworkSettings"]["Ports"]})); assert d["State"]["Running"] is True'
+          if docker exec "$proxy" nginx -t >/dev/null 2>&1; then echo "proxyNginxConfigValid=true"; else echo "proxyNginxConfigValid=false"; exit 1; fi
+          echo "actual docker port result:"; docker port "$proxy" 8443/tcp || true
+          echo "actual host 443 TCP listener:"; ss -H -ltn 'sport = :443' || true
+          # Actual in-network TLS from the existing customer, using only
+          # public test CA sent via stdin; no added mount or fake TLS/auth.
+          docker exec -i "$customer" /usr/bin/python3 -c 'import socket,ssl,sys; ctx=ssl.create_default_context(cadata=sys.stdin.read()); s=ctx.wrap_socket(socket.create_connection(("172.29.241.2",8443),timeout=5),server_hostname="smarton.localhost"); s.sendall(b"GET /customer/ HTTP/1.1\r\nHost: smarton.localhost\r\nConnection: close\r\n\r\n"); line=s.makefile("rb").readline(256); print("actualInternalProxyTLSStatus="+line.decode("ascii").strip()); assert line.split()[1]==b"200"' < "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem"
+          # Actual bridge IP reachability from Docker host (diagnostic only).
+          code="$(curl -q --noproxy '*' --silent --show-error --max-time 5 --cacert "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem" --connect-to smarton.localhost:443:172.29.241.2:8443 -o /dev/null -w '%{http_code}' "https://smarton.localhost/customer/")"
+          echo "actualHostBridgeTLSStatus=$code"; test "$code" = 200
+          # Fixed, explicit disposable host-only relay. No firewall changes,
+          # no Docker published ports, no routes outside the internal proxy.
+          test -z "$(ss -H -ltn 'sport = :443')"
+          # Keep background relay descriptors out of the workflow log pipe;
+          # root-supervised timeout kills even the privilege-dropped child.
+          relay_log="$RUNNER_TEMP/local075-relay.log"
+          sh deploy/smarton/local-owner-075.sh relay >"$relay_log" 2>&1 &
+          relay_pid=$!
+          trap 'wait "$relay_pid" 2>/dev/null || true; if [ -f "$relay_log" ]; then grep -F "fixed local TLS relay" "$relay_log" || true; rm -f -- "$relay_log"; fi' EXIT
+          for i in $(seq 1 30); do
+            if curl -q --noproxy '*' --silent --max-time 4 --cacert "$SMARTON_LOCAL_075_ROOT/web-client-ca.pem" --resolve smarton.localhost:443:127.0.0.1 -o /dev/null "https://smarton.localhost/customer/"; then break; fi
+            sleep 1
+          done
+          sh deploy/smarton/local-owner-075.sh check
+          ss -H -ltn 'sport = :443' | python -c 'import sys; rows=[x.split() for x in sys.stdin if x.strip()]; assert rows and all(r[3]=="127.0.0.1:443" for r in rows); print("actual host fixed loopback listener only")'
+          compose() { docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile release "$@"; }
+          db="$(compose ps -q smarton-owner-local-074-db)"
+          customer="$(compose ps -q customer)"
+          proxy="$(compose ps -q proxy)"
+          docker inspect "$db" "$customer" "$proxy" | python -c 'import json,sys; d,c,p=json.load(sys.stdin); assert not d["HostConfig"]["PortBindings"] and not c["HostConfig"]["PortBindings"]; assert not p["HostConfig"]["PortBindings"]; assert p["NetworkSettings"]["Networks"]["smarton-owner-local-075_edge"]["IPAddress"]=="172.29.241.2"; assert not any("operator" in x["Destination"] or "admin" in x["Destination"] for x in c["Mounts"]); assert c["HostConfig"]["ReadonlyRootfs"]; print("real private network/mount and no-published-port checks passed")'
+          docker network inspect smarton-owner-local-075_edge smarton-owner-local-075_database | python -c 'import json,sys; assert all(i["Internal"] for i in json.load(sys.stdin)); print("both actual networks internal")'
+          # Let the exact root timeout supervisor end its own process group.
+          relay_rc=0
+          wait "$relay_pid" || relay_rc=$?
+          test "$relay_rc" = 124
+          test -z "$(ss -H -ltn 'sport = :443')"
+          grep -Fx 'fixed local TLS relay 127.0.0.1:443 active (no public listener)' "$relay_log"
+          rm -f -- "$relay_log"
+          trap - EXIT
+          echo '{"actualComposeHTTPS":true,"relayCleanedUp":true,"ownerLogin":false,"externalProviderCalls":0,"productionApproved":false}'
+      - name: Destroy only disposable hosted runner project
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/local075-cleanup-owned" ] && [ -n "${SMARTON_LOCAL_075_ROOT:-}" ] && [ "$SMARTON_LOCAL_075_ROOT" = "$RUNNER_TEMP/smarton-075-fixture" ]; then
+            docker compose -p smarton-owner-local-075 -f deploy/smarton/compose.owner-local-075.yaml --profile operator --profile release down -v || true
+            sudo rm -rf -- "$SMARTON_LOCAL_075_ROOT"
+          fi
+          rm -f -- "$RUNNER_TEMP/local075-cluster" "$RUNNER_TEMP/local075-receipt.json" "$RUNNER_TEMP/local075-cleanup-owned"

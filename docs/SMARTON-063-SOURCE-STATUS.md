@@ -1,0 +1,10 @@
+# 063 Source observation status
+Base exact 058 3e005c24ea22e2cfc6282d5af3705ed5ae9ce9ff and isolated exact 061 1d8c99ff524cf250c1e1a3292815515b3edf1ec3 (include 061 files, do not change 061). Review-only additive SQL, no canonical adoption.
+- Fixed cookie-MFA protected GET /v1/customer/connections/status; verify current generation and X-SMARTON-Session-View before and after status evaluation; no account/tenant/source selector, provider request, credential details, counts or write.
+- Existing GA4 current receipt reader reused. GA4 and Firebase intentionally share same Android/iOS application stream evidence, not two independent connections. A raw W09 seed or human login cannot confer observation availability.
+- Play country scoped receipt status-only role and function recheck exact current membership, grant, approval, expiry/revocation, single-account ambiguity and fresh normalized receipt. Customer process has no Play collector or writer credential. Only explicit SMARTON_PLAY_COUNTRY_STATUS_ENABLE + READ_AUTHORIZED and separate TLS DB credential allows reader. Unconfigured defaults unknown.
+- App Store, Apple Ads and Meta display NOT_VERIFIED pending independently approved current source receipt projection. No fabricated connection or inferred zero. OBSERVED is a historical recorded observation (UTC timestamp), not a provider connectivity check or final live metric.
+- TR/EN cards, explicit check only; source session view tag and revision fences discard stale/logout/navigation results. No publication or spend.
+- Local 6/6 Node strict projection tests and Python/Node syntax passed. Hosted actual PG16 + HTTPS Chromium positive/foreign/seed/rotation/revocation/no-write/TR+EN mobile test staged, not yet executed. No external call or live deployment. Synthetic fixture evidence is never represented as customer live data.
+
+Workflow requires canonical018→019→020, exact061 proposal then063 proposal; other exact058 source retained in checkout. New proposed role play_country_status_reader must be independently provisioned for real integration; no production manifest, activation or owner approval changed.

@@ -1,0 +1,122 @@
+name: SMARTon Ops tenant isolation through proxy
+on:
+  push:
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer','ops/roky-ga4-integrated','ops/roky-strategy-integrated']
+permissions: {}
+jobs:
+  proxy:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+      BASE: d94e6d930276f43c5285aba39db0bd532e2129c9
+      SMARTON_SECRET_DIR: /opt/smarton-prod-ci
+      SMARTON_OIDC_ENABLE: "1"
+      SMARTON_BIND_ADDRESS: 127.0.0.1
+      SMARTON_PROXY_IMAGE: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Checkout exact commit
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+          python3 - <<'PY'
+          import os, subprocess
+          expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\t.github/workflows/smarton-profile-019.yml","M\tdeploy/smarton/Dockerfile.migrate","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/compose.profile-operator.yaml","A\tdeploy/smarton/compose.profile.yaml","M\tdeploy/smarton/entry.py","A\tdeploy/smarton/local-closed.sh","M\tdeploy/smarton/preflight.py","A\tdeploy/smarton/profile-prepare.py","A\tdocs/PROFILE_019_OPERATOR.md","A\tinternal/db/019_profile_up.sql","A\tinternal/db/profile_migration.py","M\tinternal/runtime/customer.py","M\tinternal/runtime/launch.py","A\tinternal/runtime/profile_repository.py","M\tinternal/runtime/public_oidc.py","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py","A\ttests/postgres/profile_019_harness.py","A\ttests/postgres/profile_operator_preflight_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-profile-browser.yml","A\ttests/postgres/profile-browser-requirements.txt","A\ttests/postgres/profile_browser_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["M\tweb/customer/api.mjs","A\ttests/customer/profile-client.test.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["M\tDockerfile.worker","A\tinternal/contracts/provider_response.py","M\tinternal/connectors/ga4_live.py","M\tinternal/skills/openai_transport.py","M\ttests/skills/test_openai_transport.py","A\ttests/session_http/test_provider_framing.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-profile-restore.yml","A\ttests/postgres/profile_restore_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\tweb/customer/profile.mjs","M\tweb/customer/panel.mjs","M\tweb/customer/locale.mjs","M\tweb/customer/panel.css","A\ttests/browser/profile-projection.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-ga4-customer-proposal.yml","A\tinternal/db/020_ga4_customer_up.sql","A\tinternal/db/ga4_customer_migration.py","A\tinternal/runtime/ga4_customer_repository.py","A\ttests/postgres/ga4_customer_observation_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-ga4-customer-restore.yml","A\t.github/workflows/smarton-ga4-rendered.yml","A\t.github/workflows/smarton-ga4-customer-operator.yml","A\ttests/postgres/ga4_customer_restore_harness.py","A\ttests/postgres/ga4_rendered_browser_harness.py","A\ttests/browser/ga4-projection.mjs","A\tweb/customer/ga4.mjs","A\tdeploy/smarton/compose.ga4-customer-operator.yaml","A\tdeploy/smarton/compose.ga4-customer.yaml","A\tdeploy/smarton/ga4-customer-prepare.py","A\tdocs/GA4_CUSTOMER_020_OPERATOR.md","A\ttests/deploy/test_ga4_customer_operator.py","A\ttests/launch/test_ga4_customer_launch.py"]
+          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-strategy-integrated":
+              expected += ["A\t.github/workflows/smarton-strategy-admission.yml","A\tweb/customer/strategy.mjs","A\ttests/browser/strategy-admission.mjs","A\ttests/postgres/strategy_admission_browser_harness.py","M\ttests/customer/cookie.test.mjs"]
+          actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
+          if sorted(actual) != sorted(expected):
+              raise SystemExit("unexpected exact integration diff: " + repr(actual))
+          print("Exact authorized integration diff verified")
+          PY
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
+          git diff --name-status "$BASE" HEAD
+          # Pinned P05 blobs read by tests/skills, fetched as in smarton-customer-runtime.yml.
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
+          python3 -B -m unittest discover -s tests/deploy -v > /tmp/deploy-tests.txt 2>&1
+          cat /tmp/deploy-tests.txt
+          python3 - <<'PY'
+          import re
+          text=open("/tmp/deploy-tests.txt").read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", text)
+          if len(rows)!=1 or int(rows[0])<12 or [x.strip() for x in text.splitlines() if x.startswith(("OK","FAILED"))]!=["OK"]:
+              raise SystemExit("deployment test receipt incomplete")
+          PY
+      - name: Disposable CI identity and certificate (never used outside this job)
+        run: |
+          set -euo pipefail
+          sudo python3 deploy/smarton/local-prepare.py "$SMARTON_SECRET_DIR"
+          sudo bash -euo pipefail <<'S'
+          cd /opt/smarton-prod-ci
+          printf 'subjectAltName=DNS:smarton.4you-tech.com\nextendedKeyUsage=serverAuth\n' > ci.ext
+          openssl x509 -req -in web.csr -CA local-ca-cert.pem -CAkey local-ca-key -CAcreateserial -days 1 -extfile ci.ext -out web-cert 2>/dev/null
+          S
+          sudo python3 - <<'PY'
+          import json, os, secrets, subprocess
+          from pathlib import Path
+          d = Path("/opt/smarton-prod-ci/identity")
+          key = subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048"],check=True,capture_output=True).stdout
+          pub = subprocess.run(["openssl","pkey","-pubout"],input=key,check=True,capture_output=True).stdout.decode()
+          b = "https://idp.invalid"
+          policy = {"issuer":b,"authorization_endpoint":b+"/authorize","token_endpoint":b+"/token","jwks_endpoint":b+"/jwks",
+                    "client_id":"ci-disposable","provider_ref":"ci-disposable","keys":{"ci-key":pub},
+                    "bindings":{"ci-only":{"tenant":"ci-only","subject":"ci-only"}},"mfa_acr":["mfa"]}
+          for name, value in (("smarton-oidc-policy.json",json.dumps(policy).encode()),("smarton-oidc-client-secret",secrets.token_hex(32).encode()),
+                              ("smarton-oidc-cookie-key",secrets.token_bytes(32)),("smarton-session-view-key",secrets.token_bytes(32))):
+              (d/name).write_bytes(value); os.chown(d/name,65534,65534); os.chmod(d/name,0o400)
+          PY
+      - name: Production compose with real patched proxy
+        working-directory: deploy/smarton
+        run: |
+          set -euo pipefail
+          keep=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE,SMARTON_BIND_ADDRESS
+          sudo --preserve-env=$keep python3 preflight.py
+          c() { sudo --preserve-env=$keep docker compose -p smarton-ci -f "$F" "$@"; }
+          boot() { c up -d --wait smarton-db; c --profile bootstrap run --rm bootstrap; c up -d --wait customer; }
+          F=compose.yaml; boot
+          c --profile release up -d --wait proxy
+          docker inspect -f '{{.Name}} {{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}' smarton-ci-customer-1 smarton-ci-proxy-1
+          sudo cat "$SMARTON_SECRET_DIR/local-ca-cert.pem" > /tmp/ca.pem
+          code() { curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 "https://smarton.4you-tech.com$1"; }
+          r="$(code /customer/) $(code /ready) $(code /login/status)"
+          echo "AFTER shell/ready/login_status=$r"
+          test "$r" = '200 404 200'
+          c --profile release restart; sleep 5
+          c --profile release up -d --wait proxy
+          test "$(code /customer/)" = 200
+          echo 'AFTER restart shell=200'
+          CAND=d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CAND"
+          echo 'Exact integration path approval checked at candidate checkout'
+          echo "CANDIDATE files outside the listed additions identical to $CAND"
+          cd ../..
+          docker exec -i smarton-ci-smarton-db-1 psql -q -U smarton_admin -d smarton < ops-probe/seed.sql
+          docker exec -i smarton-ci-customer-1 /usr/bin/python3 - < ops-probe/sessions.py > /tmp/sessions.json
+          python3 ops-probe/client.py
+          docker restart smarton-ci-customer-1 smarton-ci-proxy-1 >/dev/null
+          cd deploy/smarton; for i in $(seq 1 40); do [ "$(code /customer/ 2>/dev/null || true)" = 200 ] && break; sleep 3; done; cd ../..
+          python3 ops-probe/client.py after
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          docker ps -aq | xargs -r docker rm -f
+          sudo rm -rf "$SMARTON_SECRET_DIR"

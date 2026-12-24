@@ -1,0 +1,30 @@
+name: SMARTon 062 Apple read-only provider wire contracts
+on:
+  push:
+    branches: ['ops/roky-smarton-062*']
+permissions: {}
+jobs:
+  strict-read-contract:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install existing hash-pinned fixture dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/apple062"
+          "$RUNNER_TEMP/apple062/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Strict read-only wire and authorization fixture tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. "$RUNNER_TEMP/apple062/bin/python" -B -m unittest discover -s tests/connectors -p 'test_*_062.py' -v

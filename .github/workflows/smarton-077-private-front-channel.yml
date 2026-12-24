@@ -1,0 +1,39 @@
+name: SMARTon 077 private browser front channel
+on:
+  push:
+    branches: ['ops/roky-smarton-front-077']
+permissions: {}
+jobs:
+  private-front-channel:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Strict actual TLS and Chromium loopback acceptance
+        run: |
+          set -euo pipefail
+          export CHROME_PATH="$(command -v google-chrome)"
+          test -x "$CHROME_PATH"
+          SMARTON_REQUIRE_BROWSER_077=1 python3 tests/unit/test_private_sni_relay_077.py
+          sh -n deploy/smarton/local-owner-075.sh
+  fixed-docker-topology:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual same fixed-address internal Docker topology
+        run: bash tests/deploy/front_channel_077.sh

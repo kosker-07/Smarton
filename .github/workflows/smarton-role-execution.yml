@@ -1,0 +1,30 @@
+name: SMARTon role execution authorization gate
+on:
+  pull_request:
+    paths:
+      - 'internal/skills/role_execution.py'
+      - 'tests/skills/test_role_execution.py'
+      - '.github/workflows/smarton-role-execution.yml'
+permissions: {}
+jobs:
+  coordinator:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Verify inert manifest and execution gate with trusted test spies
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests/skills -p 'test_role_execution.py' -v
+          python3 -B -m unittest discover -s tests/skills -p 'test_static_envelope_review.py' -v

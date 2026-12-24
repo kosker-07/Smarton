@@ -1,0 +1,26 @@
+services:
+  profile-migrate:
+    profiles: [profile-operator]
+    build:
+      context: ../..
+      dockerfile: deploy/smarton/Dockerfile.migrate
+    command: [profile_migrate]
+    environment:
+      SMARTON_PROFILE_OPERATOR_ENABLE: '${SMARTON_PROFILE_OPERATOR_ENABLE:?explicit reviewed operator 1 required}'
+      SMARTON_PROFILE_ENABLE: '0'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    networks: [database]
+    depends_on:
+      smarton-db:
+        condition: service_healthy
+    secrets: [smarton-db-ca.pem, db-admin-password, smarton-profile-reader-password, smarton-profile-writer-password, smarton-profile-approver-password]
+    restart: 'no'
+secrets:
+  smarton-profile-reader-password:
+    file: '${SMARTON_SECRET_DIR:?}/profile/customer/smarton-profile-reader-password'
+  smarton-profile-writer-password:
+    file: '${SMARTON_SECRET_DIR:?}/profile/operator/smarton-profile-writer-password'
+  smarton-profile-approver-password:
+    file: '${SMARTON_SECRET_DIR:?}/profile/operator/smarton-profile-approver-password'

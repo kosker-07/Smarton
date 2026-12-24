@@ -1,0 +1,30 @@
+{
+  "activated": false,
+  "author": "roky-session-author",
+  "candidate_commit": "02376f24e8ca175312540b9588ef0d012ecaad8b",
+  "candidate_index_sha256": "529b3d7d16861f002f38c806d2a47e6868ccfadceadb447b931b459eabecfc51",
+  "external_permissions_cleared": false,
+  "job_metadata_cleared": false,
+  "manifest_sha256": "b9b5a7963dcc6fbf380ad91c06c309d2f439f14a2afb84412664102f51121864",
+  "production_release": false,
+  "reviewed_roles": [
+    "GM",
+    "A01",
+    "A02",
+    "A03",
+    "A04",
+    "A05",
+    "A06",
+    "A07",
+    "A08",
+    "A09",
+    "A10",
+    "A11",
+    "A12",
+    "A13",
+    "A14",
+    "A15"
+  ],
+  "reviewer": "roky-independent-w07",
+  "scope": "inert original JSON static review only"
+}

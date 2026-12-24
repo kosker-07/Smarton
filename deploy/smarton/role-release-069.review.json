@@ -1,0 +1,661 @@
+{
+  "acceptedEvidence": {
+    "046": {
+      "commit": "277dcf7adadc8441d4b92eb19fe39b306a26b930",
+      "run": 51306985284
+    },
+    "049": {
+      "checks": 105,
+      "commit": "f73199736f1b9a91ff00e4c2a3d7d825c9005c87",
+      "run": 51309669695
+    },
+    "050": {
+      "checks": 468,
+      "commit": "3bf4851af86b088d622601225677076ef51e07da",
+      "run": 51310770369
+    },
+    "051": {
+      "commit": "0b5cbe5f329d8bde3a15512941d9d917215c109b",
+      "dispatchChecks": 372,
+      "nonDispatchChecks": 313,
+      "run": 51310778367
+    },
+    "054": {
+      "commit": "8f8f195eec6d5dd5d343ba61df0c7f5639f9317d",
+      "dispatchChecks": 396,
+      "nonDispatchChecks": 313,
+      "run": 51312874416
+    },
+    "057": {
+      "checks": 525,
+      "commit": "e747c79b68d3e6103a9ceaaf96ba3ade0c4982b1",
+      "run": 51313294636
+    },
+    "058": {
+      "catalogSHA256": "8f34bf8bb991210f8ba608fcfed7a2687ebf4ea04e910ff8007b6ee56dd2d151",
+      "checks": 849,
+      "commit": "3e005c24ea22e2cfc6282d5af3705ed5ae9ce9ff",
+      "effectiveACLSHA256": "8292eed021eafad20c09b701ebd217a2946123c47215bba775332c16ba424741",
+      "externalProviderCalls": 0,
+      "run": 51315229290
+    },
+    "059": {
+      "checks": 591,
+      "commit": "0620e41e590d419beececc274b81b624a7716cef",
+      "externalProviderCalls": 0,
+      "run": 51324085759
+    },
+    "060": {
+      "catalogSHA256": "3c35f382d905682d066e61f99027f8a15bff26b3a09e3fe704785e8c94d3ee2e",
+      "checks": 126,
+      "commit": "03b2b86e2b5873578fb40b543641f6cffa1e5291",
+      "effectiveACLSHA256": "c5a14752270bb690a2f39cd2d172902bbe35f76d16cc9c3d9729437519f7f14c",
+      "run": 51326165094
+    },
+    "061": {
+      "checks": 35,
+      "commit": "1d8c99ff524cf250c1e1a3292815515b3edf1ec3",
+      "run": 51325159476
+    },
+    "062": {
+      "checks": 16,
+      "commit": "70612b64915fb665c350b611176cf8a679075546",
+      "run": 51325628718
+    },
+    "063": {
+      "checks": 62,
+      "commit": "387378c8a6789c02300d7a4e009f9f886bd25ef9",
+      "run": 51326291112
+    },
+    "064": {
+      "checks": 58,
+      "commit": "b8b481f375a19972d37770b74c08ea42605315da",
+      "regressionChecks": 16,
+      "run": 51326618345
+    },
+    "065-warm-chain": {
+      "checks": 573,
+      "commit": "4d452a7c4cf08c6bf63b0b64e9f297f5b69facc7",
+      "externalProviderCalls": 0,
+      "run": 51343045736
+    },
+    "066": {
+      "checks": 83,
+      "commit": "c4e9554bbf2938fb82b2a01029b3920e938cad49",
+      "externalProviderCalls": 0,
+      "nodeChecks": 8,
+      "run": 51332938264
+    },
+    "067": {
+      "commit": "e9b1fee5a62098256eab25157084a59f00c3377a",
+      "dispatchChecks": 429,
+      "externalProviderCalls": 0,
+      "nodeChecks": 6,
+      "nonDispatchChecks": 313,
+      "run": 51334616547
+    },
+    "068": {
+      "browserChecks": 83,
+      "commit": "35dc27dd1dc9cb2f2ea727070955e168e2a2b1aa",
+      "draftDispatchChecks": 431,
+      "draftNonDispatchChecks": 313,
+      "externalProviderCalls": 0,
+      "priorChecks": 148,
+      "rollbackChecks": 18,
+      "run": 51343788030
+    },
+    "full047": {
+      "commit": "0f92cd848c7c4759207afa95d56160c172a057d3",
+      "dispatchChecks": 345,
+      "externalProviderCalls": 0,
+      "nonDispatchChecks": 313,
+      "run": 51308065869
+    }
+  },
+  "approvedReleaseCommit": null,
+  "baseCommit": "03c2b437676332f67358f293543738b9353f5e86",
+  "canonicalA13HelperPin": "8a6e57c0f75d3b0b56769271ba8e330dae8344ea7490ca22efe5e1663bb91531",
+  "canonicalParent": "024_a13_ga4_source_lineage",
+  "existingRoleAddedFunctions": {
+    "role_attempt_runtime": [
+      "snapshot_v1.claim_preapproved_a01(text,text,text,text,text,text,text)",
+      "snapshot_v1.claim_preapproved_a02(text,text,text,text,text,text,text)",
+      "snapshot_v1.claim_preapproved_a14(text,text,text,text,text,text,text)",
+      "snapshot_v1.claim_preapproved_gm(text,text,text,text,text,text,text)",
+      "snapshot_v1.customer_vault_a01_ready(text,text,text,text,text,text)",
+      "snapshot_v1.customer_vault_a02_ready(text,text,text,text,text,text)",
+      "snapshot_v1.customer_vault_a14_ready(text,text,text,text,text,text)",
+      "snapshot_v1.customer_vault_gm_ready(text,text,text,text,text,text)"
+    ]
+  },
+  "expectedCatalogSHA256": null,
+  "expectedEffectiveACLSHA256": null,
+  "format": 1,
+  "full047Commit": "0f92cd848c7c4759207afa95d56160c172a057d3",
+  "pendingGates": [
+    "058 isolated producer/reviewer chain + final GM review + GA4 and GM status same customer browser and populated restore",
+    "independent isolated final GM reviewer process acceptance, canonical operator adoption and actual production startup (review preflight remains HOLD)",
+    "independent approval of fresh catalogue, effective ACL, release commit and source manifest",
+    "explicit release authorization after customer actual IdP/GA4/OpenAI API and budget prerequisites",
+    "060 independently compare fresh 058 prefix + 059 exact catalog/ACL, disposable ledger and startup/restore; production approval remains absent",
+    "065 exact integrated receipt and source status rehearsal, 064 independent PG acceptance and full exact 065 approval required; no live provider activation",
+    "069 exact source and function ACL, producer/expiry denial and same-artifact replay, actual dedicated process/container, independent combined 068 current evidence restore and 069 same-DB projection chain",
+    "Actual production GM final independent review orchestration and trusted post-accept dispatch, customer access and provider permission separate",
+    "No final approval until independently verified exact production manifest and external owner/customer authorizations"
+  ],
+  "review042Commit": "a5e283431252b5ee830323d58907b82df6f37c4a",
+  "roles": {
+    "a01_derived_approver": {
+      "functions": [
+        "snapshot_v1.a01_approve_derived(text,text,text,text,text,bigint,text,bigint,text,text,bigint,boolean)",
+        "snapshot_v1.a01_revoke_derived(text,text,text,text,bigint)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_derived_projector": {
+      "functions": [
+        "snapshot_v1.a01_project_public(text,text,text,bigint,text,bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "a01_derived_reader": {
+      "functions": [
+        "snapshot_v1.a01_read_derived(text,text,text,text,text,bigint,text,bigint,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_hold_writer": {
+      "functions": [
+        "snapshot_v1.reserve_a01_operating(text,text,text,text,bigint,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_plan_reader": {
+      "functions": [
+        "snapshot_v1.a01_plan_ready(text,text,text,text,bigint,text,bigint,text)",
+        "snapshot_v1.a01_read_planned_public(text,text,text,text,bigint,text,bigint,text,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_promotion_writer": {
+      "functions": [
+        "snapshot_v1.promote_a01_draft(text,text,text,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_review_source_reader": {
+      "functions": [
+        "snapshot_v1.a01_review_public_sources(text,text,text,bigint,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_source_approver": {
+      "functions": [
+        "snapshot_v1.a01_approve_public(text,text,text,text,text,bigint,text,bigint,text,text,text,bigint,boolean)",
+        "snapshot_v1.a01_revoke_public(text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a01_source_importer": {
+      "functions": [
+        "snapshot_v1.a01_import_public(text,text,text,text,text,bigint,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "a01_source_reader": {
+      "functions": [
+        "snapshot_v1.a01_read_public(text,text,text,text,text,bigint,text,bigint,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02_aggregate_approver": {
+      "functions": [
+        "snapshot_v1.a02_approve_source(text,text,text,text,text,bigint,text,bigint,text,text,text,bigint,boolean)",
+        "snapshot_v1.a02_revoke_source(text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02_aggregate_importer": {
+      "functions": [
+        "snapshot_v1.a02_import_aggregate(text,text,text,bigint,integer,text,integer,boolean,boolean)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "a02_hold_writer": {
+      "functions": [
+        "snapshot_v1.reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02_market_approver": {
+      "functions": [
+        "snapshot_v1.a02_approve_source(text,text,text,text,text,bigint,text,bigint,text,text,text,bigint,boolean)",
+        "snapshot_v1.a02_revoke_source(text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02_market_importer": {
+      "functions": [
+        "snapshot_v1.a02_import_market(text,text,text,bigint,text,text,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "a02_plan_reader": {
+      "functions": [
+        "snapshot_v1.a02_plan_ready(text,text,text,text,bigint,text,bigint,text)",
+        "snapshot_v1.a02_read_planned(text,text,text,text,bigint,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02_promotion_writer": {
+      "functions": [
+        "snapshot_v1.promote_a02_draft(text,text,text,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02_source_reader": {
+      "functions": [
+        "snapshot_v1.a02_read_source(text,text,text,text,text,bigint,text,bigint,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a02a14_review_reader": {
+      "functions": [
+        "snapshot_v1.read_a02_a14_accepted_status(text,text,text,bigint,text,text)",
+        "snapshot_v1.read_a02_a14_review_sources(text,text,text,bigint,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_aggregate_approver": {
+      "functions": [
+        "snapshot_v1.a14_aggregate_approve(text,text,text,text,text,bigint,timestamptz)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_aggregate_reader": {
+      "functions": [
+        "snapshot_v1.a14_aggregate_read(text,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_history_approver": {
+      "functions": [
+        "snapshot_v1.a14_approve_history(text,text,text,text,text,bigint,text,bigint,text,text,text,bigint,boolean)",
+        "snapshot_v1.a14_revoke_history(text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_history_importer": {
+      "functions": [
+        "snapshot_v1.a14_import_history(text,text,text,text,bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "a14_history_reader": {
+      "functions": [
+        "snapshot_v1.a14_history_read(text,text,text,text,text,bigint,text,bigint,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_hold_writer": {
+      "functions": [
+        "snapshot_v1.reserve_a14_operating(text,text,text,text,bigint,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_plan_approver": {
+      "functions": [
+        "snapshot_v1.a14_seal_sources(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_plan_reader": {
+      "functions": [
+        "snapshot_v1.a14_read_planned_sources(text,text,text,text,bigint,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_promotion_writer": {
+      "functions": [
+        "snapshot_v1.promote_a14_draft(text,text,text,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "a14_worker_reader": {
+      "functions": [
+        "snapshot_v1.a14_read_running_sources(text,text,text,text,bigint,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "apple_binding_approver": {
+      "functions": [
+        "snapshot_v1.apple_approve_binding(text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,bigint)",
+        "snapshot_v1.apple_revoke_binding(text,text,text,bigint,bigint,bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "apple_customer_reader": {
+      "functions": [
+        "snapshot_v1.read_customer_apple(bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "apple_observation_writer": {
+      "functions": [
+        "snapshot_v1.apple_source_allowed(text,text,text,bigint,bigint,bytea,text,text,text,text,text,text)",
+        "snapshot_v1.apple_append(text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,bytea,bytea,bytea,date,bigint,bigint)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "ga4_report_approver": {
+      "functions": [
+        "snapshot_v1.ga4_ext_approve(text,text,text,text,bigint,bigint,bigint,bytea,bytea,bigint,boolean)",
+        "snapshot_v1.ga4_ext_revoke(text,text,text,text,bigint)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "ga4_report_reader": {
+      "functions": [
+        "snapshot_v1.read_customer_ga4_report(bytea,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "ga4_report_writer": {
+      "functions": [
+        "snapshot_v1.ga4_ext_authority(text,text,text,text)",
+        "snapshot_v1.ga4_ext_append(text,text,text,text,bigint,bigint,date,bytea[],bytea[],bytea,bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_customer_draft_reader": {
+      "functions": [
+        "snapshot_v1.read_gm_customer_draft(bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_customer_draft_writer": {
+      "functions": [
+        "snapshot_v1.project_gm_customer_draft(text,text,text,bigint,text,text,text,bigint,bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "gm_evidence_approver": {
+      "functions": [
+        "snapshot_v1.seal_gm_evidence(text,text,text,text)"
+      ],
+      "tablePrivilegeException": true,
+      "zeroParameterLogging": false
+    },
+    "gm_final_review_writer": {
+      "functions": [
+        "snapshot_v1.read_gm_final_sources(text,text,text,bigint,text,text)",
+        "snapshot_v1.accept_gm_final(text,text,text,bigint,text,text)",
+        "snapshot_v1.gm_final_accepted_current(text,text,text,bigint,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_final_source_reader": {
+      "functions": [
+        "snapshot_v1.read_gm_final_sources(text,text,text,bigint,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_final_status_reader": {
+      "functions": [
+        "snapshot_v1.read_gm_final_customer_status(bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_hold_writer": {
+      "functions": [
+        "snapshot_v1.reserve_gm_operating(text,text,text,text,bigint,text,bigint,text,text,text,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_input_reader": {
+      "functions": [
+        "snapshot_v1.gm_scoped_input_proof(text,text,text,text,text,bigint,text)",
+        "snapshot_v1.resolve_gm_inputs(text,text,text,text,text,bigint)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "gm_promotion_writer": {
+      "functions": [
+        "snapshot_v1.promote_gm_draft(text,text,text,text,bigint,text)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": true
+    },
+    "gm_readiness_reader": {
+      "functions": [
+        "snapshot_v1.read_gm_evidence_readiness(bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "play_country_approver": {
+      "functions": [
+        "snapshot_v1.play_country_approve(text,text,text,bigint,bigint,text,text,text,date,text,bigint,bytea,bytea,bytea,boolean,boolean)",
+        "snapshot_v1.play_country_revoke(text,text,text,bigint)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "play_country_status_reader": {
+      "functions": [
+        "snapshot_v1.read_play_country_status(bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    },
+    "play_country_writer": {
+      "functions": [
+        "snapshot_v1.play_country_authority(text,text,text)",
+        "snapshot_v1.play_country_append(text,text,text,bigint,bigint,date,text,bigint,bigint,bytea,bytea,bytea,bytea,bytea)"
+      ],
+      "tablePrivilegeException": false,
+      "zeroParameterLogging": false
+    }
+  },
+  "sources": [
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "025_gm_evidence_readiness.proposal.sql",
+      "sha256": "89a8720739ae79e9747fbe5144397f16efcbeda438737b9a89296db2b1fcd0b6"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "026_a13_validated_aggregates.proposal.sql",
+      "sha256": "c595962740cd5ecb66de2d59773443c62d69ccb7d55736bf82138254c3408845"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "027_a01_public_evidence_intake.proposal.sql",
+      "sha256": "f2736687edab3c04d6ec6a9541aba5a6dbd89bccd33b47b1f99cc950e31bd4ee"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "028_gm_input_binding.proposal.sql",
+      "sha256": "1dea7cad8c59dceb2142d1f70bd08d7b9b8a6620d8096ea8597ca49d27d61be4"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "029_gm_evidence_hardening.proposal.sql",
+      "sha256": "e592d01c5f15b929ac977d089159c76704dd50cefef131d9d0c22980a980768b"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "030_a01_source_fenced_worker.proposal.sql",
+      "sha256": "0830b1fc8a7f9029ea64b390a384ec2267a18d8df3d672b161fd59566a5ac890"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "031_a01_public_derived_projection.proposal.sql",
+      "sha256": "53114969dca94d12095632e169cf1d585b1e844dddf02e9fe23e353caa181a87"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "032_gm_scoped_preclaim_proof.proposal.sql",
+      "sha256": "d194a93b1e168aca472dc63a2d5b7cfe3b404859356250aea89f0bb3eedd8d97"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "033_a02_typed_source_intake.proposal.sql",
+      "sha256": "589a4cfca5cdab2ffcd8245b2a7474e1b6a6280b391effa55f3eba283cc87e08"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "034_a14_historical_evidence.proposal.sql",
+      "sha256": "190a10aa787ec1c7227e17591cd2260fa436a6b3a0afe0d911e43ff4949ae96a"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "035_a01_atomic_hold.proposal.sql",
+      "sha256": "4ce735953df1091a3e82f79a157dad12d638e503606c58bfaefc1b77bbc5b0a3"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "037_a02_source_fenced_worker.proposal.sql",
+      "sha256": "f0f02b465d44620722580faaab8d45e942364b70acdc78c5c1810382c1613218"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "038_a14_exact_source_worker.proposal.sql",
+      "sha256": "a8f6af10ca51c30448b2b1bba2dca89fe051abf1307a658c22635f43e33adc24"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "039_gm_atomic_hold.proposal.sql",
+      "sha256": "d8ab9a79c4e60513f7648d09034bb53d4b64a49397b1258ceb2d553cb29b3c7d"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "041_a02_atomic_hold.proposal.sql",
+      "sha256": "be34f958d043c301145dc8c458da2657eaee72da257744eb69c7f5092c6703cc"
+    },
+    {
+      "commit": "03c2b437676332f67358f293543738b9353f5e86",
+      "file": "043_shared_role_authority_union.proposal.sql",
+      "sha256": "629901c736ce1eaf1b5dbf64fe14f29e05cf88fd0641a6306286856dd3429c8c"
+    },
+    {
+      "commit": "a5e283431252b5ee830323d58907b82df6f37c4a",
+      "file": "042_a02_review_sources.proposal.sql",
+      "sha256": "7ce6ccb7b78acc6de2cf379bee316d730d21e5c3752ccf7e515a1d11dadefd4a"
+    },
+    {
+      "commit": "a5e283431252b5ee830323d58907b82df6f37c4a",
+      "file": "042_a14_review_sources.proposal.sql",
+      "sha256": "00712188d05c791c6d46c5d095b66d1e09889e977f222e66501fcf68f9cc2843"
+    },
+    {
+      "commit": "a5e283431252b5ee830323d58907b82df6f37c4a",
+      "file": "042_a02_a14_review_lineage.proposal.sql",
+      "sha256": "dfa73fa05d4e48a4053e3455d705a689dc451bbca010ab9ff604a99c42dcd4f1"
+    },
+    {
+      "commit": "ec72fda56981cd8af74e63db876b79849fc4a492",
+      "file": "044_gm_exact_worker.proposal.sql",
+      "sha256": "f92bb968dcc676acecccd5305726ba93dfe948b236e64b25701537c28485bbf2"
+    },
+    {
+      "commit": "ec72fda56981cd8af74e63db876b79849fc4a492",
+      "file": "044_gm_shared_union.integration.sql",
+      "sha256": "061be765a670476db07a7c6e8c4de817b7af265518979f0ed60dc508a8c0035d"
+    },
+    {
+      "commit": "585b4c26369f4e1f58a8dfbbdee4abd25f6f6ace",
+      "file": "048_gm_strict_predecessor_gate.proposal.sql",
+      "sha256": "3fd59d09161a577fc8441866e3572fe9e577d3d157e1898966925d4e975026fa"
+    },
+    {
+      "commit": "f73199736f1b9a91ff00e4c2a3d7d825c9005c87",
+      "file": "046_ga4_extended_reports.proposal.sql",
+      "sha256": "13243131aa5962bcc9104fd59c3ba69180e27207b88a260dcc444b900cb4a45b"
+    },
+    {
+      "commit": "0b5cbe5f329d8bde3a15512941d9d917215c109b",
+      "file": "051_gm_final_review.proposal.sql",
+      "sha256": "b67cc09208c3f4505f5905badbcd50f95c04813e56d24ffa46af266fcb355e64"
+    },
+    {
+      "commit": "8f8f195eec6d5dd5d343ba61df0c7f5639f9317d",
+      "file": "054_gm_final_customer_status.proposal.sql",
+      "sha256": "d94a1ca301f1de3e3c2be6171ad2830223894818ad9ed59207c742b8d4d2f030"
+    },
+    {
+      "commit": "0620e41e590d419beececc274b81b624a7716cef",
+      "file": "059_gm_review_source_role.proposal.sql",
+      "sha256": "4ca9ffac8856ce73491dd76325f4a0a7df2c6df07fc98dc775f2d1fb6542fa89"
+    },
+    {
+      "commit": "1d8c99ff524cf250c1e1a3292815515b3edf1ec3",
+      "file": "061_play_country_receipt.proposal.sql",
+      "sha256": "5d52f3860a6427a1b2c6382f4d3e85058ec21236ba34633b599b95e8d00d4842"
+    },
+    {
+      "commit": "387378c8a6789c02300d7a4e009f9f886bd25ef9",
+      "file": "063_play_customer_status.proposal.sql",
+      "sha256": "406ee3a7026472ef14767c6be6e31ca7d12fa5c14aa615a3eab47606462c86a4"
+    },
+    {
+      "commit": "b8b481f375a19972d37770b74c08ea42605315da",
+      "file": "064_apple_live_receipt.proposal.sql",
+      "sha256": "d6c5dfde24eb47fd62fceffae815ae691573d4f17910f03d7a73ff68a75af44a"
+    },
+    {
+      "commit": "e9b1fee5a62098256eab25157084a59f00c3377a",
+      "file": "067_gm_customer_draft.proposal.sql",
+      "sha256": "ccfd0dcc76bd836166a7f4c3778eced288b61f652eb4ae2525a013dd0cded0e7"
+    },
+    {
+      "commit": "162b75bdba7df645f2a443558bad95ce45fe2b92",
+      "file": "069_gm_projector_producer.proposal.sql",
+      "sha256": "04c0810c74e4de56fcc3a1fb15fa3b34db40c73bb42aecfe1101692ec9a56336"
+    }
+  ],
+  "state": "REVIEW_ONLY_PENDING_FINAL",
+  "strict048Commit": "585b4c26369f4e1f58a8dfbbdee4abd25f6f6ace"
+}

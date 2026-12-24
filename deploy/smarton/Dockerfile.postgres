@@ -1,0 +1,4 @@
+# Official postgres:16-alpine (16.16) with exact fixed packages. The build fails if a pin is gone.
+# Fresh clusters only: a volume from the former Debian image needs dump and restore.
+FROM postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 krb5-libs=1.22.5-r0

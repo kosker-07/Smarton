@@ -1,0 +1,96 @@
+name: SMARTon 072 same-db 069 fixture + isolated review/projector + combined browser and populated restore
+on:
+  push:
+    branches: ['ops/roky-smarton-072*']
+permissions: {}
+jobs:
+  process-isolation:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and exact role preflight image
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/role057"
+          "$RUNNER_TEMP/role057/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/role057/bin/python" -m playwright install --with-deps chromium
+          docker build -q -f Dockerfile.role059-fixture -t role057-worker-fixture .
+          docker build -q -f Dockerfile.gm-review -t smarton071-review .
+          docker build -q -f Dockerfile.gm-projector -t smarton069-projector .
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t role057-pg16 deploy/smarton
+      - name: Separate disposable TLS DB and internal-only network
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role057.key" -out "$RUNNER_TEMP/role057.pem" -subj /CN=role057-pg16 -addext subjectAltName=IP:127.0.0.1,DNS:role057-pg16 >/dev/null 2>&1
+          docker network create --internal role057-internal >/dev/null
+          docker run -d --name role057-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role057-pg16 >/dev/null
+          docker network connect role057-internal role057-pg16
+          for i in $(seq 1 30); do docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/role057.key" role057-pg16:/tmp/role057.key
+          docker cp "$RUNNER_TEMP/role057.pem" role057-pg16:/tmp/role057.pem
+          docker exec -u root role057-pg16 sh -ec 'chown postgres:postgres /tmp/role057.key /tmp/role057.pem; chmod 600 /tmp/role057.key; chmod 644 /tmp/role057.pem'
+          docker exec -u postgres role057-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role057.pem'"
+          docker exec -u postgres role057-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role057.key'"
+          docker exec -u postgres role057-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart role057-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role057-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+      - name: Actual distinct disposable TLS restore target
+        run: |
+          set -euo pipefail
+          docker run -d --name role072-target -p 127.0.0.1:55433:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role057-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role072-target pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role072-target pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/role057.key" role072-target:/tmp/role057.key
+          docker cp "$RUNNER_TEMP/role057.pem" role072-target:/tmp/role057.pem
+          docker exec -u root role072-target sh -ec 'chown postgres:postgres /tmp/role057.key /tmp/role057.pem; chmod 600 /tmp/role057.key; chmod 644 /tmp/role057.pem'
+          docker exec -u postgres role072-target psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role057.pem'"
+          docker exec -u postgres role072-target psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role057.key'"
+          docker exec -u postgres role072-target psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart role072-target >/dev/null
+          for i in $(seq 1 30); do docker exec role072-target pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role072-target pg_isready -h 127.0.0.1 -U smarton_ci
+      - name: Actual isolated process mount and TLS startup
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 "$RUNNER_TEMP/role057-mounts"
+          export SMARTON_071_DISPOSABLE_ONLY=yes SMARTON_072_DISPOSABLE_ONLY=yes SMARTON_072_SAME_DB_DISPOSABLE_ONLY=yes SMARTON_070_SAME_DB_DISPOSABLE_ONLY=yes SMARTON_068_DISPOSABLE_ONLY=yes RESTORE_PGPORT=55433 PYTHONDONTWRITEBYTECODE=1 SMARTON_065_FULL_CHAIN_DISPOSABLE_ONLY=yes SMARTON_065_DISPOSABLE_LEDGER_ONLY=yes PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/role057.pem" SMARTON_045_DISPOSABLE_ONLY=yes SMARTON_057_DISPOSABLE_ONLY=yes SMARTON_059_DISPOSABLE_ONLY=yes SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE057_CA="$RUNNER_TEMP/role057.pem" ROLE052_TEST_CA="$RUNNER_TEMP/role057.pem" ROLE057_MOUNTS="$RUNNER_TEMP/role057-mounts"
+          "$RUNNER_TEMP/role057/bin/python" -B tests/postgres/full_chain_072_harness.py | tee "$RUNNER_TEMP/role057.jsonl"
+          python - "$RUNNER_TEMP/role057.jsonl" <<'PY'
+          import json,sys
+          result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
+          assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
+          assert result['gm_final_independent_isolated'] and result['release065_exact_fixture'] and result['release072_fixture_only']
+          checks=set(result['checks'])
+          assert {'065_exact_accepted_catalog_and_acl','065_exact_accepted_fixture_ledger','072_before_GM_observed_069_catalog_acl','072_before_independent_GM_observed_069_catalog_acl','072_after_revocations_observed_069_catalog_acl','065_actual_host_verified_tls','065_GM_secure_mount_prepared_without_grant','065_GM_exact_binding_before_first_execution','065_GM_warm_exact_tls_before_grant'}.issubset(checks)
+          assert all('071_GM_'+phase+'_actual_exact_mounts' in checks and '071_GM_'+phase+'_actual_proof_digest' in checks and '071_GM_'+phase+'_actual_nonroot_internal_readonly' in checks for phase in ('evidence','review','accept'))
+          assert {'071_GM_accept_exact_069_handoff','071_GM_accept_actual_identical_handoff_replay','071_GM_accept_handoff_after_actual_proof_verdict','071_GM_evidence_expired_authorization_actual_denied','071_GM_evidence_extra_secret_actual_denied','071_GM_evidence_tampered_parent_actual_denied','071_GM_accept_wrong_producer_actual_denied'}.issubset(checks)
+          assert {'070_rollback_rows_1','070_rollback_rows_2','072_rollback_rows_1','072_rollback_rows_2','072_exact_accepted_preview_commit','072_actual_draft_HTTP','072_actual_four_observed','072_TR_exact_draft','072_restored_all_table_digest_rows','072_restored_catalog_and_ACL','072_target_quarantine','072_target_sources_denied','072_target_gm_draft_denied','072_target_actual_https_denied_approved-draft','072_target_actual_https_empty_approved-draft','072_target_actual_https_denied_status','072_target_actual_https_empty_status','072_quarantine_preserves_all_other_rows','072_source_draft_still_current','072_revoked_draft_HTTP','072_unrelated_sources_remain','072_exact_actual_ACCEPT_descriptor','072_revoked_ticket_still_current','072_revoked_projection_cannot_recommit'}.issubset(checks)
+          assert '071_GM_current_stale_actual_review_phase' in checks
+          assert {'071_GM_accept_crash_before_commit_no_mutations','071_GM_accept_one_actual_accept_revision','071_GM_accept_crash_after_commit_no_handoff','071_GM_accept_accepted_missing_intent_actual_denied','071_GM_accept_accepted_tampered_intent_actual_denied','071_GM_accept_accepted_expired_authorization_actual_denied','071_GM_accept_actual_idempotent_no_db_mutations','071_GM_accept_canonical_A15_postaccept_read_denied','071_GM_accept_actual_exact_receipts_no_duplicate'}.issubset(checks)
+          assert {'072_current_actual_single_function_acl','072_current_old_direct_writer_denied','072_current_expired_direct_SQL_denied','072_current_wrong_producer_same_bytes_denied','072_current_expired_mount_denied','072_current_negative_processes_leave_projection_absent','072_current_accepted_actual_nonroot_internal_readonly','072_current_accepted_actual_exact_no_writable_mounts','072_current_accepted_exact_writer_only_secret_set','072_current_accepted_actual_no_ambient_provider','072_current_independent_process_replay','072_current_replay_no_duplicate','072_revoked_current_descriptor_not_expired','072_revoked_stale_exact_source_projection_denied','072_revoked_stale_no_duplicate_projection_row'}.issubset(checks)
+          assert all('057_'+r+'_exact_private_return' in checks and '057_'+r+'_exactly_one_callback' in checks for r in ('A01','A02','A14','GM'))
+          assert all('057_'+r+'_'+phase+'_container_actual_source_proof' in checks and '057_'+r+'_'+phase+'_container_exact_no_writable_mounts' in checks for r in ('A01','A02','A14') for phase in ('evidence','review','accept'))
+          PY
+      - name: Remove only disposable fixture
+        if: always()
+        run: |
+          for cid in $(docker ps -aq --filter label=smarton.fixture=065-warm); do docker rm -f "$cid" || true; done
+          docker rm -f role057-pg16 role072-target || true
+          docker network rm role057-internal || true
+          sudo rm -rf -- "$RUNNER_TEMP/role057-mounts"
+          rm -f "$RUNNER_TEMP/role057.key" "$RUNNER_TEMP/role057.pem" "$RUNNER_TEMP/role057-wrong.key" "$RUNNER_TEMP/role057-wrong.pem"

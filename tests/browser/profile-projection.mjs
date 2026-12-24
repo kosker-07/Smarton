@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {profileProjection,validProfileBinding} from "../../web/customer/profile.mjs";
+const p={kind:"brand",version:1,sourceKey:"fixture",payloadSha256:"a".repeat(64),validUntil:Math.floor(Date.now()/1000)+60,payload:{name:"Fixture"}};
+assert.equal(profileProjection("brand",{state:"AVAILABLE",profile:p}).payload.name,"Fixture");
+assert.equal(profileProjection("brand",{state:"AVAILABLE",profile:{...p,payload:{name:"Fixture",password:"secret"}}}),null);
+assert.equal(profileProjection("brand",{state:"AVAILABLE",profile:p},2),null);
+assert.equal(profileProjection("brand",{state:"AVAILABLE",profile:{...p,validUntil:1}}),null);
+assert.equal(profileProjection("product",{state:"AVAILABLE",profile:p}),null);
+assert.equal(profileProjection("brand",{state:"UNKNOWN"}),null);
+assert.equal(validProfileBinding("f".repeat(64)),true);
+assert.equal(validProfileBinding("bad"),false);
+console.log("PASS: 8 strict projection and binding checks");

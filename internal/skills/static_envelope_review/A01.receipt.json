@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "29a785da19c30370bc92b130dfd34d4ecad9e7179d3cc273397f27748f9bd0f2",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "e1db9917571e6bc312e05cd02a44ff1c329bbcae1682def73aa69392ec136853",
+  "roles": [
+    "A01"
+  ],
+  "skill": "marketing-competitor-profiling",
+  "source": {
+    "blob": "6685fb17dbc64bb31817d1723cb7690b857dd417",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-competitor-profiling/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

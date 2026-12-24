@@ -1,0 +1,243 @@
+name: SMARTon Ops patched images
+on:
+  push:
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer','ops/roky-ga4-integrated','ops/roky-strategy-integrated']
+permissions: {}
+jobs:
+  proxy:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+      BASE: d94e6d930276f43c5285aba39db0bd532e2129c9
+      SMARTON_SECRET_DIR: /opt/smarton-prod-ci
+      SMARTON_OIDC_ENABLE: "1"
+      SMARTON_BIND_ADDRESS: 127.0.0.1
+      SMARTON_PROXY_IMAGE: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    steps:
+      - name: Checkout exact commit
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+          python3 - <<'PY'
+          import os, subprocess
+          expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\t.github/workflows/smarton-profile-019.yml","M\tdeploy/smarton/Dockerfile.migrate","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/compose.profile-operator.yaml","A\tdeploy/smarton/compose.profile.yaml","M\tdeploy/smarton/entry.py","A\tdeploy/smarton/local-closed.sh","M\tdeploy/smarton/preflight.py","A\tdeploy/smarton/profile-prepare.py","A\tdocs/PROFILE_019_OPERATOR.md","A\tinternal/db/019_profile_up.sql","A\tinternal/db/profile_migration.py","M\tinternal/runtime/customer.py","M\tinternal/runtime/launch.py","A\tinternal/runtime/profile_repository.py","M\tinternal/runtime/public_oidc.py","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py","A\ttests/postgres/profile_019_harness.py","A\ttests/postgres/profile_operator_preflight_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-profile-browser.yml","A\ttests/postgres/profile-browser-requirements.txt","A\ttests/postgres/profile_browser_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["M\tweb/customer/api.mjs","A\ttests/customer/profile-client.test.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["M\tDockerfile.worker","A\tinternal/contracts/provider_response.py","M\tinternal/connectors/ga4_live.py","M\tinternal/skills/openai_transport.py","M\ttests/skills/test_openai_transport.py","A\ttests/session_http/test_provider_framing.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-profile-restore.yml","A\ttests/postgres/profile_restore_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\tweb/customer/profile.mjs","M\tweb/customer/panel.mjs","M\tweb/customer/locale.mjs","M\tweb/customer/panel.css","A\ttests/browser/profile-projection.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-ga4-customer-proposal.yml","A\tinternal/db/020_ga4_customer_up.sql","A\tinternal/db/ga4_customer_migration.py","A\tinternal/runtime/ga4_customer_repository.py","A\ttests/postgres/ga4_customer_observation_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-ga4-customer-restore.yml","A\t.github/workflows/smarton-ga4-rendered.yml","A\t.github/workflows/smarton-ga4-customer-operator.yml","A\ttests/postgres/ga4_customer_restore_harness.py","A\ttests/postgres/ga4_rendered_browser_harness.py","A\ttests/browser/ga4-projection.mjs","A\tweb/customer/ga4.mjs","A\tdeploy/smarton/compose.ga4-customer-operator.yaml","A\tdeploy/smarton/compose.ga4-customer.yaml","A\tdeploy/smarton/ga4-customer-prepare.py","A\tdocs/GA4_CUSTOMER_020_OPERATOR.md","A\ttests/deploy/test_ga4_customer_operator.py","A\ttests/launch/test_ga4_customer_launch.py"]
+          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-strategy-integrated":
+              expected += ["A\t.github/workflows/smarton-strategy-admission.yml","A\tweb/customer/strategy.mjs","A\ttests/browser/strategy-admission.mjs","A\ttests/postgres/strategy_admission_browser_harness.py","M\ttests/customer/cookie.test.mjs"]
+          actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
+          if sorted(actual) != sorted(expected):
+              raise SystemExit("unexpected exact integration diff: " + repr(actual))
+          print("Exact authorized integration diff verified")
+          PY
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
+          git diff --name-status "$BASE" HEAD
+          # Pinned P05 blobs read by tests/skills, fetched as in smarton-customer-runtime.yml.
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11cd3087b2640a27bccc4608ed41dab376896860
+          python3 -B -m unittest discover -s tests/deploy -v > /tmp/deploy-tests.txt 2>&1
+          cat /tmp/deploy-tests.txt
+          python3 - <<'PY'
+          import re
+          text=open("/tmp/deploy-tests.txt").read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", text)
+          if len(rows)!=1 or int(rows[0])<12 or [x.strip() for x in text.splitlines() if x.startswith(("OK","FAILED"))]!=["OK"]:
+              raise SystemExit("deployment test receipt incomplete")
+          PY
+      - name: Disposable CI identity and certificate (never used outside this job)
+        run: |
+          set -euo pipefail
+          sudo python3 deploy/smarton/local-prepare.py "$SMARTON_SECRET_DIR"
+          sudo bash -euo pipefail <<'S'
+          cd /opt/smarton-prod-ci
+          printf 'subjectAltName=DNS:smarton.4you-tech.com\nextendedKeyUsage=serverAuth\n' > ci.ext
+          openssl x509 -req -in web.csr -CA local-ca-cert.pem -CAkey local-ca-key -CAcreateserial -days 1 -extfile ci.ext -out web-cert 2>/dev/null
+          S
+          sudo python3 - <<'PY'
+          import json, os, secrets, subprocess
+          from pathlib import Path
+          d = Path("/opt/smarton-prod-ci/identity")
+          key = subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048"],check=True,capture_output=True).stdout
+          pub = subprocess.run(["openssl","pkey","-pubout"],input=key,check=True,capture_output=True).stdout.decode()
+          b = "https://idp.invalid"
+          policy = {"issuer":b,"authorization_endpoint":b+"/authorize","token_endpoint":b+"/token","jwks_endpoint":b+"/jwks",
+                    "client_id":"ci-disposable","provider_ref":"ci-disposable","keys":{"ci-key":pub},
+                    "bindings":{"ci-only":{"tenant":"ci-only","subject":"ci-only"}},"mfa_acr":["mfa"]}
+          for name, value in (("smarton-oidc-policy.json",json.dumps(policy).encode()),("smarton-oidc-client-secret",secrets.token_hex(32).encode()),
+                              ("smarton-oidc-cookie-key",secrets.token_bytes(32)),("smarton-session-view-key",secrets.token_bytes(32))):
+              (d/name).write_bytes(value); os.chown(d/name,65534,65534); os.chmod(d/name,0o400)
+          PY
+      - name: Production compose with real patched proxy
+        working-directory: deploy/smarton
+        run: |
+          set -euo pipefail
+          keep=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE,SMARTON_BIND_ADDRESS
+          sudo --preserve-env=$keep python3 preflight.py
+          c() { sudo --preserve-env=$keep docker compose -p smarton-ci -f "$F" "$@"; }
+          boot() { c up -d --wait smarton-db; c --profile bootstrap run --rm bootstrap; c up -d --wait customer; }
+          F=compose.yaml; boot
+          c --profile release up -d --wait proxy
+          docker inspect -f '{{.Name}} {{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}' smarton-ci-customer-1 smarton-ci-proxy-1
+          sudo cat "$SMARTON_SECRET_DIR/local-ca-cert.pem" > /tmp/ca.pem
+          code() { curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 "https://smarton.4you-tech.com$1"; }
+          r="$(code /customer/) $(code /ready) $(code /login/status)"
+          echo "AFTER shell/ready/login_status=$r"
+          test "$r" = '200 404 200'
+          c --profile release restart; sleep 5
+          c --profile release up -d --wait proxy
+          test "$(code /customer/)" = 200
+          echo 'AFTER restart shell=200'
+          both() { for i in $(seq 1 40); do [ "$(code /customer/ 2>/dev/null || true)" = 200 ] && return 0; sleep 3; done; return 1; }
+          addr() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' smarton-ci-customer-1 smarton-ci-proxy-1 | tr '\n' ' '; }
+          docker rm -f smarton-ci-proxy-1 smarton-ci-customer-1 >/dev/null
+          c --profile release up -d --no-deps proxy; sleep 3
+          c up -d --no-deps customer; both
+          echo "ORDER proxy-first shell=200 addresses=$(addr)"
+          docker rm -f smarton-ci-proxy-1 smarton-ci-customer-1 >/dev/null
+          c up -d --no-deps customer; sleep 3
+          c --profile release up -d --no-deps proxy; both
+          echo "ORDER customer-first shell=200 addresses=$(addr)"
+          wrong="$(curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 -H 'Host: other.invalid' https://smarton.4you-tech.com/customer/)"
+          spoof="$(docker run --rm --network smarton-ci_edge --entrypoint curl "$SMARTON_PROXY_IMAGE" -sS -o /dev/null -w '%{http_code}' -H 'Host: smarton.4you-tech.com' -H 'X-Forwarded-Proto: https' http://172.29.241.3:8080/login/status)"
+          ports="$(for n in smarton-db customer proxy; do docker port smarton-ci-$n-1; done)"
+          echo "BOUNDARY wrong_host=$wrong direct_spoof=$spoof ports=$ports"
+          test "$wrong $spoof" = '421 403'
+          test "$ports" = '8443/tcp -> 127.0.0.1:443'
+      - name: Tenant isolation on these exact images
+        run: |
+          set -euo pipefail
+          code() { curl -sS -o /dev/null -w '%{http_code}' --cacert /tmp/ca.pem --resolve smarton.4you-tech.com:443:127.0.0.1 "https://smarton.4you-tech.com$1"; }
+          docker exec -i smarton-ci-smarton-db-1 psql -q -U smarton_admin -d smarton < ops-probe/seed.sql
+          docker exec -i smarton-ci-customer-1 /usr/bin/python3 - < ops-probe/sessions.py > /tmp/sessions.json
+          python3 ops-probe/client.py
+          docker restart smarton-ci-customer-1 smarton-ci-proxy-1 >/dev/null
+          cd deploy/smarton; for i in $(seq 1 40); do [ "$(code /customer/ 2>/dev/null || true)" = 200 ] && break; sleep 3; done; cd ../..
+          python3 ops-probe/client.py after
+          for s in smarton-db customer proxy; do echo "TESTED $s $(docker inspect -f '{{.Image}}' smarton-ci-$s-1)"; done | tee /tmp/tested
+      - name: Regressions inside the exact customer image and patched PostgreSQL
+        run: |
+          set -euo pipefail
+          run() { docker run --rm --network host -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 -e PGHOST=127.0.0.1 -e PGPORT=55432 -e PGDATABASE=postgres -e PGUSER=smarton_ci -e PGPASSWORD=smarton_disposable_test_only -e PR_CANDIDATE="$GITHUB_SHA" --tmpfs /tmp --entrypoint /usr/bin/python3 smarton-ci-customer "$@"; }
+          run -c '
+          import importlib.metadata as m, jwt, pathlib, ssl, sys
+          import cryptography, psycopg, gunicorn
+          found=[str(p) for p in pathlib.Path("/").glob("usr/**/jwt/__init__.py")]
+          print("RUNTIME python",sys.version.split()[0],ssl.OPENSSL_VERSION,"jwt",jwt.__version__,jwt.__file__,"cryptography",cryptography.__version__,"psycopg",psycopg.__version__,"gunicorn",gunicorn.__version__)
+          assert jwt.__version__=="2.15.1" and found==[jwt.__file__]'
+          check_unit() {
+            python3 - "$1" "$2" <<'PY'
+          import re, sys
+          data=open(sys.argv[1]).read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", data)
+          terminal=[x.strip() for x in data.splitlines() if x.startswith(("OK","FAILED"))]
+          if len(rows)!=1 or int(rows[0])<int(sys.argv[2]) or terminal!=["OK"]:
+              raise SystemExit("missing, reduced, skipped, or non-passing unit suite")
+          print("STRICT-UNIT",rows[0])
+          PY
+          }
+          fail=0
+          for s in identity session_http runtime vault onboarding migrations budget connectors queue session http launch; do
+            case "$s" in identity) n=28;; session_http) n=17;; runtime|vault) n=5;; onboarding|migrations) n=7;; budget) n=10;; connectors) n=82;; queue) n=8;; session) n=3;; http) n=33;; launch) n=9;; esac
+            if [[ ( "$GITHUB_REF_NAME" == "ops/roky-provider-framing" || "$GITHUB_REF_NAME" == "ops/roky-profile-restore" || "$GITHUB_REF_NAME" == "ops/roky-rendered-profile" ) && "$s" == "session_http" ]]; then n=24; fi
+            test -d "tests/$s" || { echo "missing tests/$s"; exit 1; }
+            echo "SUITE $s"
+            if run -B -m unittest discover -s "tests/$s" >/tmp/s.txt 2>&1; then
+              check_unit /tmp/s.txt "$n" || { cat /tmp/s.txt; fail=1; }
+            else cat /tmp/s.txt; fail=1; fi
+          done
+          docker build -q -f Dockerfile.worker -t smarton-ci-worker .
+          # One skills test reads pinned blobs with git. Test-only layer; the scanned image is unchanged.
+          printf 'FROM smarton-ci-worker\nUSER 0\nRUN apk add --no-cache git\nUSER 65534:65534\n' | docker build -q -t smarton-ci-worker-test -
+          for s in worker artifacts skills; do
+            case "$s" in worker) n=6;; artifacts) n=4;; skills) n=90;; esac
+            test -d "tests/$s" || { echo "missing tests/$s"; exit 1; }
+            echo "SUITE worker-image/$s"
+            if docker run --rm --network none -v "$PWD:/src:ro" -w /src --tmpfs /tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src --entrypoint /usr/bin/python3 smarton-ci-worker-test -B -m unittest discover -s "tests/$s" >/tmp/s.txt 2>&1; then
+              check_unit /tmp/s.txt "$n" || { cat /tmp/s.txt; fail=1; }
+            else cat /tmp/s.txt; fail=1; fi
+          done
+          docker run --rm --network none --entrypoint /bin/sh smarton-ci-worker -c 'echo "WORKER uid=$(id -u) drafts=$(stat -c %u:%a /var/lib/smarton/private-drafts)"'
+          for h in session_http_harness customer_runtime_harness customer_api_vault_harness tenant_onboarding_harness; do
+            docker rm -f pgtest >/dev/null 2>&1 || true
+            docker run -d --name pgtest -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=smarton_disposable_test_only -e POSTGRES_DB=smarton_ci smarton-ci-smarton-db >/dev/null
+            for i in $(seq 1 30); do docker exec pgtest pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+            if run -B "tests/postgres/$h.py" > /tmp/h.txt 2>&1; then
+              case "$h" in session_http_harness) n=227;; customer_runtime_harness) n=72;; customer_api_vault_harness) n=43;; tenant_onboarding_harness) n=37;; esac
+              python3 - "$h" "$n" <<'PY' || fail=1
+          import json, sys
+          d=json.loads(open("/tmp/h.txt").read().strip().splitlines()[-1])
+          if type(d.get("passed")) is not int or d["passed"]<int(sys.argv[2]) or d.get("failed")!=[] or d.get("skipped",[]) not in (0,[]):
+              raise SystemExit("incomplete harness receipt: "+sys.argv[1])
+          print("HARNESS",sys.argv[1],"passed",d["passed"],"failed",d["failed"])
+          PY
+            else echo "HARNESS $h FAILED"; tail -25 /tmp/h.txt; fail=1; fi
+          done
+          # Profile harness must execute on the same scanned app and fresh DB images.
+          docker rm -f pgtest >/dev/null 2>&1 || true
+          docker run -d --name pgtest -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=smarton_disposable_test_only -e POSTGRES_DB=smarton_ci smarton-ci-smarton-db >/dev/null
+          for i in $(seq 1 30); do docker exec pgtest pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec pgtest pg_isready -h 127.0.0.1 -U smarton_ci
+          if run -B tests/postgres/profile_019_harness.py > /tmp/profile.txt 2>&1; then
+            python3 - <<'PY' || fail=1
+          import json
+          d=json.loads(open("/tmp/profile.txt").read().strip().splitlines()[-1])
+          if type(d.get("passed")) is not int or d["passed"]<75 or d.get("failed")!=0 or d.get("postgres")!=16 or d.get("actual_https") is not True or d.get("synthetic_identity") is not True:
+              raise SystemExit("incomplete actual profile receipt")
+          print("PROFILE-019",d["passed"],"failures",d["failed"])
+          PY
+          else tail -25 /tmp/profile.txt; fail=1; fi
+          docker rm -f pgtest >/dev/null
+          exit "${fail:-0}"
+      - name: Vulnerability scan of proxy, database and customer images
+        if: ${{ !cancelled() }}
+        run: |
+          set -uo pipefail
+          mkdir -p scan
+          docker pull -q "$GRYPE"
+          for pair in "proxy smarton-ci-proxy" "db smarton-ci-smarton-db" "customer smarton-ci-customer" "migrate smarton-ci-migrate" "worker smarton-ci-worker"; do
+            set -- $pair
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$GRYPE" "docker:$2" -q -o json > "scan/$1.json" || { echo "SCAN $1 failed"; exit 1; }
+            python3 - "$1" <<'PY'
+          import collections, json, sys
+          m = json.load(open(f"scan/{sys.argv[1]}.json"))["matches"]
+          c = collections.Counter(x["vulnerability"]["severity"] for x in m)
+          print("SCAN", sys.argv[1], dict(c))
+          seen = set()
+          for x in m:
+              v, a = x["vulnerability"], x["artifact"]
+              k = (v["id"], a["name"])
+              if k not in seen:
+                  seen.add(k); print("SCAN-ITEM", sys.argv[1], v["severity"], *k, a["version"], "fix=" + v["fix"]["state"], *v["fix"]["versions"])
+          sys.exit(bool(c["Critical"] or c["High"]))
+          PY
+            [ $? = 0 ] || bad=1
+            echo "IMAGE $1 $(docker image inspect -f '{{.Id}} {{.Size}}' "$2")"
+          done
+          while read -r _ s id; do
+            [ "$(docker image inspect -f '{{.Id}}' "smarton-ci-$s")" = "$id" ] && echo "SAME $s tested image equals scanned image" || { echo "SAME $s MISMATCH"; bad=1; }
+          done < /tmp/tested
+          [ "$(wc -l < /tmp/tested)" = 3 ] || bad=1
+          echo "SOURCE $(git rev-parse HEAD)"
+          exit "${bad:-0}"
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          docker ps -aq | xargs -r docker rm -f
+          sudo rm -rf "$SMARTON_SECRET_DIR"

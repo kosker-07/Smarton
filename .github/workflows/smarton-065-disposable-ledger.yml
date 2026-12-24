@@ -1,0 +1,86 @@
+name: SMARTon 065 disposable ledger advancement startup and restore
+on:
+  push:
+    branches: ['ops/roky-smarton-065*']
+permissions: {}
+jobs:
+  disposable-operator:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned fixture dependencies and PG16 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          python -m venv "$RUNNER_TEMP/role065"
+          "$RUNNER_TEMP/role065/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual separate disposable PG16 TLS source and target
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role065.key" -out "$RUNNER_TEMP/role065.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t role065-pg16 deploy/smarton
+          for spec in 'source:55432' 'target:55433'; do
+            name="role065-${spec%:*}"; port="${spec#*:}"
+            docker run -d --name "$name" -p "127.0.0.1:$port:5432" -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=review065_disposable_test_only -e POSTGRES_DB=postgres role065-pg16 >/dev/null
+            for i in $(seq 1 30); do docker exec "$name" pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+            docker exec "$name" pg_isready -h 127.0.0.1 -U smarton_ci
+            docker cp "$RUNNER_TEMP/role065.key" "$name:/tmp/role065.key"
+            docker cp "$RUNNER_TEMP/role065.pem" "$name:/tmp/role065.pem"
+            docker exec -u root "$name" sh -ec 'chown postgres:postgres /tmp/role065.key /tmp/role065.pem; chmod 600 /tmp/role065.key; chmod 644 /tmp/role065.pem'
+            docker exec -u postgres "$name" psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role065.pem'"
+            docker exec -u postgres "$name" psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role065.key'"
+            docker exec -u postgres "$name" psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+            docker restart "$name" >/dev/null
+            for i in $(seq 1 30); do docker exec "$name" pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+            docker exec "$name" pg_isready -h 127.0.0.1 -U smarton_ci
+          done
+      - name: Exact 060 prefix + 061 + 063 + 064, transactional fixture ledger and real HTTPS
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_045_DISPOSABLE_ONLY=yes SMARTON_065_DISPOSABLE_LEDGER_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=review065_disposable_test_only ROLE065_CA="$RUNNER_TEMP/role065.pem"
+          "$RUNNER_TEMP/role065/bin/python" -B tests/postgres/role_release_065_fixture_harness.py | tee "$RUNNER_TEMP/role065.jsonl"
+          python - "$RUNNER_TEMP/role065.jsonl" <<'PY'
+          import json,sys
+          r=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert r['actualPg16'] and r['actualVerifiedTLS'] and r['actualDistinctRestore'] and r['targetQuarantined'] and r['sourceReadySyntheticIdentityOnly'] and r['failed']==0
+          assert r['candidateCatalog']['roleCount']==46 and r['fixtureLedger']=='065_disposable_review_release'
+          assert not r['productionCanonicalAdopted'] and not r['releaseApproved'] and r['externalProviderCalls']==0
+          PY
+      - name: Remove only disposable fixture
+        if: always()
+        run: |
+          docker rm -f role065-source role065-target || true
+          rm -f "$RUNNER_TEMP/role065.key" "$RUNNER_TEMP/role065.pem"
+  package-isolation:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Exact separate nonroot customer and worker packages
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.customer -t smarton065-customer .
+          docker build -q -f Dockerfile.worker -t smarton065-worker .
+          docker run --rm --network none --read-only --cap-drop ALL --entrypoint /usr/bin/python3 smarton065-customer -B -c 'import os,importlib.util as u; from internal.runtime.launch import RuntimeConfiguration; from internal.runtime.apple_customer_repository import CustomerAppleRepository; from internal.runtime.play_country_status_repository import PlayCountryStatusRepository; assert os.geteuid()==65534; assert all(u.find_spec(n) is None for n in ("internal.connectors.apple_postgres","internal.connectors.apple_ads_live","internal.connectors.app_store_readiness","internal.connectors.play_store_performance","internal.runtime.play_country_repository","internal.runtime.gm_worker","internal.runtime.gm_final_review","internal.runtime.gm_review_skill_loader","internal.runtime.gm_final_review_launch","internal.runtime.gm_projector_launch","internal.runtime.worker_launch","internal.runtime.a13_projection_repository"))'
+          docker run --rm --network none --read-only --cap-drop ALL --entrypoint /usr/bin/python3 smarton065-worker -B -c 'import os; import internal.connectors.app_store_readiness,internal.connectors.apple_ads_live,internal.connectors.apple_postgres,internal.connectors.play_store_performance,internal.runtime.play_country_repository; import internal.runtime.gm_worker,internal.runtime.gm_final_review; from internal.runtime.gm_review_skill_loader import _reviewed; from internal.skills.role_execution import REVIEWED_MANIFEST; from hashlib import sha256; import importlib.util as u; manifest,content=_reviewed(); assert sha256(manifest).hexdigest()==REVIEWED_MANIFEST and content; assert os.geteuid()==65534; assert all(u.find_spec(n) is None for n in ("internal.runtime.gm_final_review_launch","internal.runtime.gm_projector_launch"))'

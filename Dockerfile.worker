@@ -1,0 +1,25 @@
+# Separate non-root worker process, no legacy demo or test fixtures.
+# Official python:3.13-alpine (3.13.18) with exact fixed packages; no distribution Python or JWT copy.
+FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 sqlite-libs=3.54.1-r1
+COPY deploy/smarton/requirements.worker.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+    && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip \
+    && ln -s /usr/local/bin/python3 /usr/bin/python3
+WORKDIR /app
+COPY internal/queue/postgres.py /app/internal/queue/
+COPY internal/vault/customer_keys.py /app/internal/vault/
+COPY internal/contracts/service.py internal/contracts/provider_response.py /app/internal/contracts/
+COPY internal/budget/report.py internal/budget/postgres.py /app/internal/budget/
+COPY internal/artifacts/postgres.py /app/internal/artifacts/
+COPY internal/connectors/*.py /app/internal/connectors/
+COPY internal/skills/*.py /app/internal/skills/
+COPY internal/skills/candidates/ /app/internal/skills/candidates/
+COPY internal/skills/static_envelope_review/ /app/internal/skills/static_envelope_review/
+COPY internal/runtime/worker*.py internal/runtime/a13_claim.py internal/runtime/a13_promotion.py internal/runtime/a13_draft_projection.py internal/runtime/a13_projection_repository.py internal/runtime/a13_customer_repository.py internal/runtime/a13_collect_launch.py internal/runtime/play_country_repository.py /app/internal/runtime/
+# Role-specific implementations; mounts and entrypoints remain separate and default-off.
+COPY internal/runtime/a01_worker.py internal/runtime/a01_claim.py internal/runtime/a01_promotion.py internal/runtime/a01_source_plan.py internal/runtime/a01_public_evidence.py internal/runtime/a01_public_derived.py internal/runtime/a01_atomic_hold.py internal/runtime/a02_worker.py internal/runtime/a02_claim.py internal/runtime/a02_promotion.py internal/runtime/a02_source_plan.py internal/runtime/a02_typed_evidence.py internal/runtime/a02_atomic_hold.py internal/runtime/a14_worker.py internal/runtime/a14_claim.py internal/runtime/a14_promotion.py internal/runtime/a14_source_plan.py internal/runtime/a14_aggregate_repository.py internal/runtime/a14_historical_evidence.py internal/runtime/a14_atomic_hold.py internal/runtime/gm_worker.py internal/runtime/gm_claim.py internal/runtime/gm_promotion.py internal/runtime/gm_preclaim.py internal/runtime/gm_input_repository.py internal/runtime/gm_input_bundle.py internal/runtime/gm_atomic_hold.py internal/runtime/a02_a14_review.py internal/runtime/gm_final_review.py internal/runtime/gm_review_skill_loader.py /app/internal/runtime/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+RUN install -d -o 65534 -g 65534 -m 0700 /var/lib/smarton/private-drafts
+USER 65534:65534
+CMD ["/usr/bin/python3","-B","-m","internal.runtime.worker_launch"]

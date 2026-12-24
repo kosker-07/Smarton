@@ -1,0 +1,4 @@
+# Exact fixed packages on the reviewed official nginx digest. The build fails if a pin is gone.
+ARG SMARTON_PROXY_IMAGE
+FROM ${SMARTON_PROXY_IMAGE}
+RUN apk add --no-cache busybox=1.37.0-r35 busybox-binsh=1.37.0-r35 ssl_client=1.37.0-r35 zlib=1.4-r0

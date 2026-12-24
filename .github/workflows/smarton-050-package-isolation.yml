@@ -1,0 +1,42 @@
+name: SMARTon 050 release package isolation and import startup
+on:
+  push:
+    branches: ['ops/roky-smarton-049-release*']
+permissions: {}
+jobs:
+  package:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned host test dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/release050"
+          "$RUNNER_TEMP/release050/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Exact package manifests and prior customer launch contracts
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. "$RUNNER_TEMP/release050/bin/python" -m unittest discover -s tests/deploy -p 'test_release050_package.py'
+          PYTHONPATH=. "$RUNNER_TEMP/release050/bin/python" -m unittest discover -s tests/launch -p 'test_*launch.py' 
+      - name: Build exact customer and worker images without production credentials
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.customer -t release050-customer .
+          docker build -q -f Dockerfile.worker -t release050-worker .
+      - name: Nonroot offline customer import and package boundary
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --entrypoint /usr/bin/python3 release050-customer -B -c 'import os,importlib.util; from internal.runtime.launch import RuntimeConfiguration; from internal.runtime.gm_readiness_repository import GMReadinessRepository; assert os.geteuid()==65534; assert importlib.util.find_spec("internal.runtime.gm_worker") is None; assert importlib.util.find_spec("internal.runtime.a13_projection_repository") is None; assert importlib.util.find_spec("internal.runtime.gm_input_repository") is None'
+      - name: Nonroot offline role implementations and strict gate imports
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --entrypoint /usr/bin/python3 release050-worker -B -c 'import os; from internal.runtime.a01_worker import build_a01_source_worker; from internal.runtime.a02_worker import build_a02_source_worker; from internal.runtime.a14_worker import build_a14_source_worker; from internal.runtime.gm_worker import build_gm_worker; from internal.runtime.gm_atomic_hold import GMAtomicHold; from internal.runtime.a02_a14_review import ReviewSources; assert os.geteuid()==65534'

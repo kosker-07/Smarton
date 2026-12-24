@@ -1,0 +1,117 @@
+name: SMARTon Ops closed profile on patched images
+on:
+  push:
+    branches: ['ops/roky-profile-ops-combined','ops/roky-profile-latest','ops/roky-profile-client','ops/roky-provider-framing','ops/roky-profile-restore','ops/roky-rendered-profile','ops/roky-ga4-customer','ops/roky-ga4-integrated','ops/roky-strategy-integrated']
+permissions: {}
+jobs:
+  closed:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE: d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+      GRYPE: anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+      SMARTON_SECRET_DIR: /opt/smarton-closed-patched-ci
+      SMARTON_CLOSED_DB_CIDR: 10.213.77.0/24
+    steps:
+      - name: Checkout exact candidate and prove additions only
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897
+          python3 - <<'PY'
+          import os, subprocess
+          expected = ["A\t.github/workflows/smarton-ops-closed-patched.yml","M\t.github/workflows/smarton-ops-patched-images.yml","A\t.github/workflows/smarton-ops-tenant-proxy.yml","A\t.github/workflows/smarton-profile-019.yml","M\tdeploy/smarton/Dockerfile.migrate","A\tdeploy/smarton/closed_preflight.py","A\tdeploy/smarton/compose.closed.yaml","A\tdeploy/smarton/compose.profile-operator.yaml","A\tdeploy/smarton/compose.profile.yaml","M\tdeploy/smarton/entry.py","A\tdeploy/smarton/local-closed.sh","M\tdeploy/smarton/preflight.py","A\tdeploy/smarton/profile-prepare.py","A\tdocs/PROFILE_019_OPERATOR.md","A\tinternal/db/019_profile_up.sql","A\tinternal/db/profile_migration.py","M\tinternal/runtime/customer.py","M\tinternal/runtime/launch.py","A\tinternal/runtime/profile_repository.py","M\tinternal/runtime/public_oidc.py","A\tops-probe/client.py","A\tops-probe/seed.sql","A\tops-probe/sessions.py","A\ttests/deploy/test_closed_profile.py","A\ttests/postgres/profile_019_harness.py","A\ttests/postgres/profile_operator_preflight_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-latest","ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-profile-browser.yml","A\ttests/postgres/profile-browser-requirements.txt","A\ttests/postgres/profile_browser_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-client","ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["M\tweb/customer/api.mjs","A\ttests/customer/profile-client.test.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-provider-framing","ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["M\tDockerfile.worker","A\tinternal/contracts/provider_response.py","M\tinternal/connectors/ga4_live.py","M\tinternal/skills/openai_transport.py","M\ttests/skills/test_openai_transport.py","A\ttests/session_http/test_provider_framing.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-profile-restore","ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-profile-restore.yml","A\ttests/postgres/profile_restore_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-rendered-profile","ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\tweb/customer/profile.mjs","M\tweb/customer/panel.mjs","M\tweb/customer/locale.mjs","M\tweb/customer/panel.css","A\ttests/browser/profile-projection.mjs"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-customer","ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-ga4-customer-proposal.yml","A\tinternal/db/020_ga4_customer_up.sql","A\tinternal/db/ga4_customer_migration.py","A\tinternal/runtime/ga4_customer_repository.py","A\ttests/postgres/ga4_customer_observation_harness.py"]
+          if os.environ.get("GITHUB_REF_NAME") in ("ops/roky-ga4-integrated","ops/roky-strategy-integrated"):
+              expected += ["A\t.github/workflows/smarton-ga4-customer-restore.yml","A\t.github/workflows/smarton-ga4-rendered.yml","A\t.github/workflows/smarton-ga4-customer-operator.yml","A\ttests/postgres/ga4_customer_restore_harness.py","A\ttests/postgres/ga4_rendered_browser_harness.py","A\ttests/browser/ga4-projection.mjs","A\tweb/customer/ga4.mjs","A\tdeploy/smarton/compose.ga4-customer-operator.yaml","A\tdeploy/smarton/compose.ga4-customer.yaml","A\tdeploy/smarton/ga4-customer-prepare.py","A\tdocs/GA4_CUSTOMER_020_OPERATOR.md","A\ttests/deploy/test_ga4_customer_operator.py","A\ttests/launch/test_ga4_customer_launch.py"]
+          if os.environ.get("GITHUB_REF_NAME") == "ops/roky-strategy-integrated":
+              expected += ["A\t.github/workflows/smarton-strategy-admission.yml","A\tweb/customer/strategy.mjs","A\ttests/browser/strategy-admission.mjs","A\ttests/postgres/strategy_admission_browser_harness.py","M\ttests/customer/cookie.test.mjs"]
+          actual = subprocess.check_output(["git","diff","--name-status","d8a8fb4e1e4a0a65153affaf5ba97edd5b7eb897","HEAD"], text=True).splitlines()
+          if sorted(actual) != sorted(expected):
+              raise SystemExit("unexpected exact integration diff: " + repr(actual))
+          print("Exact authorized integration diff verified")
+          PY
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$BASE"
+          git diff --name-status "$BASE" HEAD
+          echo 'Exact integration changes checked at candidate checkout'
+      - name: Deployment regressions
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml'
+          python3 -B -m unittest discover -s tests/deploy -v > /tmp/deploy-tests.txt 2>&1
+          cat /tmp/deploy-tests.txt
+          python3 - <<'PY'
+          import re
+          text=open("/tmp/deploy-tests.txt").read()
+          rows=re.findall(r"(?m)^Ran ([1-9][0-9]*) tests? in [0-9.]+s$", text)
+          if len(rows)!=1 or int(rows[0])<12 or [x.strip() for x in text.splitlines() if x.startswith(("OK","FAILED"))]!=["OK"]:
+              raise SystemExit("deployment test receipt incomplete")
+          PY
+      - name: Prepare, reject bad input, start, verify and persist
+        run: |
+          set -euo pipefail
+          run() { sudo SMARTON_SECRET_DIR="$SMARTON_SECRET_DIR" SMARTON_CLOSED_DB_CIDR="${CIDR:-$SMARTON_CLOSED_DB_CIDR}" deploy/smarton/local-closed.sh "$@"; }
+          docker compose version
+          run prepare
+          if run prepare; then echo 'secrets overwritten'; exit 1; fi
+          docker network create --subnet 10.213.0.0/16 smarton-ci-foreign >/dev/null
+          before="$(docker network inspect -f '{{.Id}}' smarton-ci-foreign)"
+          if run init; then echo 'overlap accepted'; exit 1; fi
+          test "$(docker network inspect -f '{{.Id}}' smarton-ci-foreign)" = "$before"
+          docker network rm smarton-ci-foreign >/dev/null
+          if CIDR=10.213.78.0/24 run init; then echo 'mismatched CIDR accepted'; exit 1; fi
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=smarton-closed-patched)"
+          run init
+          run check | tee /tmp/first
+          if run init; then echo 'second bootstrap accepted'; exit 1; fi
+          run stop
+          run start
+          run check | tee /tmp/second
+          diff /tmp/first /tmp/second
+          test "$(docker inspect -f '{{len .NetworkSettings.Networks}}' smarton-closed-patched-customer-1)" = 1
+          test -z "$(docker ps -a --format '{{.Names}}' | grep -i proxy || true)"
+          docker restart smarton-closed-patched-smarton-db-1 smarton-closed-patched-customer-1 >/dev/null
+          run check | tee /tmp/third
+          diff /tmp/first /tmp/third
+          echo 'persistence verified across stop/start and container restart'
+          docker exec smarton-closed-patched-customer-1 /usr/bin/python3 -c 'import jwt; assert jwt.__version__=="2.15.1"; print("RUNTIME jwt", jwt.__version__)'
+      - name: Scan the exact images used by this project
+        run: |
+          set -euo pipefail
+          docker pull -q "$GRYPE"
+          for s in smarton-db migrate customer; do
+            image="smarton-closed-patched-$s"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$GRYPE" "docker:$image" -q -o json > /tmp/scan.json
+            python3 - "$s" <<'PY'
+          import collections, json, sys
+          c = collections.Counter(x["vulnerability"]["severity"] for x in json.load(open("/tmp/scan.json"))["matches"])
+          print("SCAN", sys.argv[1], dict(c)); sys.exit(bool(c["Critical"] or c["High"]))
+          PY
+          done
+          for c in smarton-db customer; do
+            test "$(docker inspect -f '{{.Image}}' "smarton-closed-patched-$c-1")" = "$(docker image inspect -f '{{.Id}}' "smarton-closed-patched-$c")"
+            echo "IMAGE $c running image equals scanned image"
+          done
+      - name: Diagnose
+        if: failure()
+        run: docker ps -a; docker logs smarton-closed-patched-customer-1 2>&1 | tail -30 || true
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          docker ps -aq --filter label=com.docker.compose.project=smarton-closed-patched | xargs -r docker rm -f
+          sudo rm -rf "$SMARTON_SECRET_DIR"

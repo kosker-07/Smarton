@@ -1,0 +1,131 @@
+name: SMARTon customer runtime executable image
+on:
+  pull_request:
+    branches: [main, 'recovery/**']
+    paths:
+      - 'Dockerfile.customer'
+      - 'Dockerfile.customer.dockerignore'
+      - 'internal/runtime/**'
+      - 'internal/auth/**'
+      - 'internal/contracts/**'
+      - 'internal/budget/report.py'
+      - 'internal/budget/http_adapter.py'
+      - 'internal/connectors/**'
+      - 'internal/queue/**'
+      - 'web/customer/**'
+      - 'tests/launch/**'
+      - '.github/workflows/smarton-customer-launch.yml'
+permissions: {}
+jobs:
+  launch:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-jwt python3-cryptography
+          /usr/bin/python3 -B -m unittest discover -s tests/launch -v
+      - name: Build candidate image (no registry publication)
+        run: docker build --file Dockerfile.customer --tag smarton-launch:fixture .
+      - name: Exercise restricted actual Gunicorn process
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f smarton-launch-fixture >/dev/null 2>&1 || true' EXIT
+          args=(--env SMARTON_ORIGIN=https://example.invalid --env SMARTON_DATABASE=smarton)
+          for role in snapshot_reader queue_runtime queue_reviewer session_resolver session_issuer session_revoker connector_reader connector_audit; do
+            args+=(--env "SMARTON_DB_${role^^}=host=postgres.example.invalid dbname=smarton user=$role password=fixture-$role sslmode=verify-full sslrootcert=/etc/ssl/certs/ca-certificates.crt connect_timeout=2")
+          done
+          docker run --detach --name smarton-launch-fixture --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=32m --memory=256m --pids-limit=64 "${args[@]}" smarton-launch:fixture
+          docker exec -i smarton-launch-fixture /usr/bin/python3 - <<'PY'
+          import os,time,urllib.request,urllib.error, json
+          def request(path):
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:8080"+path,timeout=10) as r:
+                      return r.status,r.headers,r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code,e.headers,e.read()
+          for _ in range(40):
+              try:
+                  h=request("/health")
+                  break
+              except (OSError,urllib.error.URLError):
+                  time.sleep(.25)
+          else: raise AssertionError("runtime did not start")
+          assert os.getuid()==65534 and h[0]==200
+          assert request("/ready")[0]==503
+          code,headers,body=request("/customer/")
+          assert code==200 and b"customer-root" in body and headers["Cache-Control"]=="no-store"
+          assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+          assert request("/customer/../app.py")[0]==404
+          assert request("/v1/session")[0]==404
+          assert request("/v1/oidc/challenge")[0]==404
+          assert request("/v1/budget")[0]==404
+          assert request("/v1/jobs")[0]==503
+          assert request("/v1/admin/provider-key/status")[0]==503
+          assert request("/v1/snapshots/example/versions/1")[0]==503
+          print(json.dumps({"health":200,"ready_without_identity":503,"shell":200,"restricted":True,"no_public_session":True}))
+          PY
+          docker exec smarton-launch-fixture /sbin/apk info -v | tee "$RUNNER_TEMP/smarton-launch-apk.txt"
+          for pkg in busybox-1.38.0-r13 busybox-binsh-1.38.0-r13 ssl_client-1.38.0-r13 sqlite-libs-3.54.1-r1; do
+            grep -Fx -- "$pkg" "$RUNNER_TEMP/smarton-launch-apk.txt"
+          done
+          docker rm -f smarton-launch-fixture >/dev/null
+          if docker run --rm --network none smarton-launch:fixture; then
+            echo 'missing config unexpectedly accepted' >&2; exit 1
+          fi
+      - name: Cold customer image with synthetic identity and delivery vault configuration
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          trap 'docker rm -f smarton-launch-delivery >/dev/null 2>&1 || true; sudo rm -rf "$fixture"' EXIT
+          python3 - "$fixture" <<'PY'
+          import json,sys,pathlib,subprocess
+          f=pathlib.Path(sys.argv[1])
+          subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048","-out",str(f/"discard-private.pem")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          pem=subprocess.check_output(["openssl","pkey","-in",str(f/"discard-private.pem"),"-pubout"]).decode("ascii")
+          (f/"discard-private.pem").unlink()
+          issuer="https://issuer.example.invalid"
+          (f/"smarton-oidc-policy.json").write_text(json.dumps({"issuer":issuer,"authorization_endpoint":issuer+"/authorize",
+           "token_endpoint":issuer+"/token","jwks_endpoint":issuer+"/jwks","client_id":"fixture","provider_ref":"fixture",
+           "keys":{"fixture":pem},"bindings":{"fixture":{"tenant":"fixture","subject":"viewer"}},"mfa_acr":["mfa"]}))
+          (f/"smarton-oidc-client-secret").write_text("synthetic-never-sent")
+          (f/"smarton-oidc-cookie-key").write_bytes(b"c"*32)
+          (f/"smarton-session-view-key").write_bytes(b"v"*32)
+          (f/"smarton-vault-master-fixture").write_bytes(b"z"*32)
+          PY
+          chmod 0755 "$fixture"; chmod 0444 "$fixture"/*
+          sudo chown root:65534 "$fixture/smarton-vault-master-fixture"
+          sudo chmod 0440 "$fixture/smarton-vault-master-fixture"
+          args=(--env SMARTON_ORIGIN=https://example.invalid --env SMARTON_DATABASE=smarton --env SMARTON_OIDC_ENABLE=1
+            --env SMARTON_PROVIDER_MODE=customer_api_key --env SMARTON_DELIVERY_AUTHORIZED=1 --env SMARTON_VAULT_KEY_VERSION=fixture)
+          for role in snapshot_reader queue_runtime queue_reviewer session_resolver session_issuer session_revoker connector_reader connector_audit oidc_challenge_runtime browser_session_runtime vault_writer; do
+            args+=(--env "SMARTON_DB_${role^^}=host=postgres.example.invalid dbname=smarton user=$role password=fixture-$role sslmode=verify-full sslrootcert=/etc/ssl/certs/ca-certificates.crt connect_timeout=2")
+          done
+          docker run --detach --name smarton-launch-delivery --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=32m --memory=256m --pids-limit=64 --mount "type=bind,src=$fixture,dst=/run/secrets,readonly" "${args[@]}" smarton-launch:fixture
+          docker exec -i smarton-launch-delivery /usr/bin/python3 - <<'PY'
+          import os,time,urllib.request,urllib.error
+          def health():
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=2) as r:return r.status
+              except (OSError,urllib.error.URLError):return None
+          for _ in range(40):
+              if health()==200:break
+              time.sleep(.25)
+          else:raise AssertionError("delivery runtime failed cold start")
+          assert os.getuid()==65534
+          # No network/IdP/session available; cannot expose configured key or
+          # activate any provider call. Verify imports in the exact cold image.
+          from internal.vault.customer_keys import VaultCipher,load_master_key
+          assert len(load_master_key("fixture"))==32
+          PY

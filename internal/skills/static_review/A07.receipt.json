@@ -1,0 +1,26 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true
+  },
+  "dependencies": [],
+  "digest": "5ec0893f676e98ae4e877236d53b858b4bc385e5a65d01c7cfaafdb8b5521fba",
+  "reviewer": "roky-independent-w07",
+  "roles": [
+    "A07"
+  ],
+  "skill": "marketing-seo-audit",
+  "source": {
+    "blob": "fa379aabcb4a31cc319e233031a3f3e00beb558c",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-seo-audit/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

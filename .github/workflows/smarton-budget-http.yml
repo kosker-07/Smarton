@@ -1,0 +1,90 @@
+name: SMARTon W12 customer budget HTTP authority
+on:
+  pull_request:
+    branches: [main, 'recovery/**']
+    paths:
+      - 'internal/contracts/**'
+      - 'internal/runtime/**'
+      - 'tests/http/**'
+      - 'internal/db/**'
+      - 'tests/migrations/**'
+      - 'internal/auth/session.py'
+      - 'internal/connectors/**'
+      - 'internal/budget/**'
+      - 'tests/budget/**'
+      - 'tests/identity/**'
+      - 'internal/auth/**'
+      - 'internal/artifacts/**'
+      - 'internal/skills/**'
+      - 'tests/skills/**'
+      - 'tests/artifacts/**'
+      - 'tests/postgres/**'
+      - '.github/workflows/smarton-budget-http.yml'
+permissions: {}
+concurrency:
+  group: smarton-budget-http-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  migration:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          # Fetch every exact immutable commit in one shallow transaction. Repeated
+          # shallow mutations can lose the candidate and fail before SQL tests.
+          PINS=(38c85d66eeef68d08b53bc71107b5a5a52d61ece 92f6b8492c8b12e33b2d7583621b9bfaff2a89ea 6650b5ca1642d3ddfccf3bbaeb4aaa0803472a2c 069baf3ebc88982933f87009d41e3056d50be219 7bdf5a88f292ac5f328672d91acf6acff34ae046 7a5d5bd5a43f0f23510cdc140a46530be7200428 66170d7461d251bc2fd6d94834a8a49dc47e7d2e 63491eb000672bc8645cf7065a45b1426a8dffe9 11cd3087b2640a27bccc4608ed41dab376896860 e01aba0551f28c00955a31f29c61e13195033845)
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE" "${PINS[@]}"
+          test "$(git rev-parse "$CANDIDATE^{commit}")" = "$CANDIDATE"
+          for PIN in "${PINS[@]}"; do
+            test "$(git rev-parse "$PIN^{commit}")" = "$PIN"
+          done
+          git checkout -q --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+      - name: Install disposable PostgreSQL test driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          /usr/bin/python3 -c 'import psycopg, jwt, cryptography; print("psycopg",psycopg.__version__,"jwt",jwt.__version__,"cryptography",cryptography.__version__)'
+      - name: Verify local migration manifest and receipt contract
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -B -m unittest discover -s tests/migrations -v
+          /usr/bin/python3 -B -m unittest discover -s tests/budget -v
+          /usr/bin/python3 -B -m unittest discover -s tests/identity -v
+          /usr/bin/python3 -B -m unittest discover -s tests/artifacts -v
+          /usr/bin/python3 -B -m unittest discover -s tests/skills -v
+          /usr/bin/python3 -B -m unittest discover -s tests/http -v
+          /usr/bin/python3 -B -m unittest discover -s tests/runtime -v
+          /usr/bin/python3 -B -m unittest discover -s tests/session_http -v
+      - name: Actual authority upgrade, isolation, concurrency and ACL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -IB tests/postgres/budget_report_harness.py

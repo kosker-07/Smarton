@@ -1,0 +1,52 @@
+name: SMARTon proposed 020 GA4 customer actual two-cluster restore and quarantine
+on:
+  push:
+    branches: ['ops/roky-ga4-*','ops/roky-strategy-integrated']
+permissions: {}
+jobs:
+  restore:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned driver and PostgreSQL16 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          python -m venv "$RUNNER_TEMP/profile-restore"
+          "$RUNNER_TEMP/profile-restore/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual independent patched PG16 clusters and private fixture backup
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t profile-restore-pg16 deploy/smarton
+          for item in source:55432 target:55433; do
+            name="${item%:*}"; port="${item#*:}"
+            docker run -d --name "profile-restore-$name" -p "127.0.0.1:$port:5432" -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=smarton_disposable_test_only -e POSTGRES_DB=postgres profile-restore-pg16 >/dev/null
+            for i in $(seq 1 35); do docker exec "profile-restore-$name" pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+            docker exec "profile-restore-$name" pg_isready -h 127.0.0.1 -U smarton_ci
+          done
+          test "$(docker inspect -f '{{.Image}}' profile-restore-source)" = "$(docker inspect -f '{{.Image}}' profile-restore-target)"
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 RESTORE_PGPORT=55433 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=smarton_disposable_test_only
+          "$RUNNER_TEMP/profile-restore/bin/python" -B tests/postgres/ga4_customer_restore_harness.py | tee "$RUNNER_TEMP/profile-restore-evidence.json"
+          python - "$RUNNER_TEMP/profile-restore-evidence.json" <<'PY'
+          import json,sys
+          v=json.load(open(sys.argv[1]))
+          assert v["passed"]>=65 and v["failed"]==0 and len(v["checks"])==v["passed"]
+          assert all(v[k] is True for k in ("actual_pg_dump_restore","distinct_clusters","target_quarantined","archive_removed","synthetic_only"))
+          assert v["postgres"]==16 and v["ga4_proposal"] is True and v["provider_calls"]==0
+          PY
+      - name: Cleanup both disposable databases
+        if: always()
+        run: docker rm -f profile-restore-source profile-restore-target || true

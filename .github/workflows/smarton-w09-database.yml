@@ -1,0 +1,69 @@
+name: SMARTon W09 PostgreSQL connector aggregate authority
+on:
+  pull_request:
+    branches: [main, 'recovery/session-authority','recovery/w09-tool-broker']
+    paths:
+      - 'internal/db/**'
+      - 'tests/migrations/**'
+      - 'internal/auth/session.py'
+      - 'internal/connectors/**'
+      - 'tests/connectors/**'
+      - 'tests/postgres/**'
+      - '.github/workflows/smarton-w09-database.yml'
+permissions: {}
+concurrency:
+  group: smarton-connector-authority-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  migration:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout exact candidate without credentials
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 6650b5ca1642d3ddfccf3bbaeb4aaa0803472a2c
+          test "$(git rev-parse FETCH_HEAD)" = 6650b5ca1642d3ddfccf3bbaeb4aaa0803472a2c
+      - name: Verify local migration manifest and session contract
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests/migrations -v
+          python3 -B -m unittest discover -s tests/connectors -v
+      - name: Install disposable PostgreSQL test driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg
+          /usr/bin/python3 -c 'import psycopg; print("psycopg",psycopg.__version__)'
+      - name: Actual session authority, upgrade, isolation and ACL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -IB tests/postgres/w09_connector_harness.py

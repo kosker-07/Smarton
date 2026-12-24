@@ -1,0 +1,28 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true,
+    "role_envelope": true
+  },
+  "dependencies": [],
+  "digest": "afdf15204775c7c39ada0bfc6807b9f65d93b88c955a11a15765c3563b3eb8c0",
+  "reviewer": "roky-independent-w07",
+  "role_envelope_sha256": "d8d492684333b4df3c2b14c4e45ca4c5d0c0146dbd5a66cacb3786158b78df3c",
+  "roles": [
+    "A02"
+  ],
+  "skill": "marketing-customer-research",
+  "source": {
+    "blob": "0ef10b210a6633a7c1c87d70bca609614e6c9ee6",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-customer-research/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

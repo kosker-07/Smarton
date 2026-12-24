@@ -1,0 +1,5 @@
+# Explicit reviewed owner-local only. No issuer service is provisioned here.
+services:
+  customer:
+    environment:
+      SMARTON_PRIVATE_IDP_ROUTE_ENABLE: "1"

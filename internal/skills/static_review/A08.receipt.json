@@ -1,0 +1,26 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true
+  },
+  "dependencies": [],
+  "digest": "78862870da726c04bd5df37c1aa05c18c76ca62c2077f41489dad493ad65454d",
+  "reviewer": "roky-independent-w07",
+  "roles": [
+    "A08"
+  ],
+  "skill": "marketing-aso",
+  "source": {
+    "blob": "4d98aea3b8d97b66652e519c669a9a5b80b51804",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-aso/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

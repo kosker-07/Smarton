@@ -1,0 +1,28 @@
+# Closed local infrastructure check only (OIDC=0): no identity secrets, proxy,
+# published port or login. Not a delivery. Use through local-closed.sh.
+name: smarton-closed-patched
+services:
+  smarton-db:
+    volumes:
+      - "${SMARTON_SECRET_DIR:?}/closed-pg_hba.conf:/deployment/pg_hba.conf:ro"
+    restart: "no"
+  customer:
+    environment:
+      SMARTON_RUNTIME_PROFILE: local
+      SMARTON_PROVIDER_MODE: local_chatgpt
+      SMARTON_GA4_ENABLE: "0"
+      SMARTON_DELIVERY_AUTHORIZED: "0"
+      SMARTON_OIDC_ENABLE: "0"
+    networks: !override [database]
+    secrets: !override [smarton-db-ca.pem]
+    # /ready must stay 503 here, so container health follows liveness only.
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5).status == 200"]
+    restart: "no"
+  proxy: !reset null
+networks:
+  edge: !reset null
+  database:
+    ipam:
+      config: !override
+        - subnet: "${SMARTON_CLOSED_DB_CIDR:?verified unused private CIDR required}"

@@ -1,0 +1,26 @@
+{
+  "author": "roky-session-author",
+  "checks": {
+    "dependency_graph": true,
+    "injection": true,
+    "no_executables": true,
+    "privacy": true,
+    "rights": true
+  },
+  "dependencies": [],
+  "digest": "2016d068fcaed52bb876eacee72cbc0fba91b72d4832fc51e50d229175a1a7c7",
+  "reviewer": "roky-independent-w07",
+  "roles": [
+    "A14"
+  ],
+  "skill": "marketing-analytics",
+  "source": {
+    "blob": "70f1c2fe9bfb88fa20fa51b0d0140b71984ed9ea",
+    "commit": "11cd3087b2640a27bccc4608ed41dab376896860",
+    "license": "SMARTon-original",
+    "path": "prep/skill-library/skills/marketing-analytics/SKILL.md",
+    "repository": "kosker-07/Smarton"
+  },
+  "status": "CLEARED",
+  "version": "w10-v1"
+}

@@ -1,0 +1,10 @@
+# 076 hosted disposable OIDC protocol — not owner/customer identity acceptance
+
+Source-only companion to 075. Run only after successfully verified 075 private canonical bootstrap, fresh 069 operator, and protected verify-marker, before starting customer/proxy. In a separate hosted workflow with exact 075 image pins, set both `SMARTON_075_CI_DISPOSABLE=yes` and `SMARTON_076_CI_DISPOSABLE=yes`, then execute `bash tests/deploy/oidc_076_run.sh`. This script must NOT run on the owner's installation, nor publish a public listener. Existing 075 anonymous HTTPS workflow stays independent.
+
+- 076 replaces only the disposable CI identity policy with one locally generated RSA-pinned issuer. No actual owner identities or secrets.
+- Exact 074 local cluster marker/catalog and canonical onboarding approval/apply role SQL, with fixed private TLS endpoint. Creates one mapped viewer and does not grant queue, spend, or provider access.
+- Private issuer and driver run on existing internal edge network. Test-only Compose overlay adds only issuer public trust CA to customer outside protected secret inventory; no signing keys/customer secrets in driver and no role passwords in issuer.
+- Actual HTTPS authorization request / password+OTP fixture / one-use code / PKCE S256 / application HTTPS token exchange / RS256 signed JWT / MFA assertion / nonce / session issuance / current DB pointer. No mocked exchange, injected authentication cookies or bypass. Driver stores only server-issued cookies and respects Strict on cross-site callback.
+- Verifies unauthenticated denial, wrong fixture MFA, foreign signed subject, real protocol callback, authenticated session/read of strictly unverified source statuses, missing view tag, separate browser, replay, and logout. Real customer/owner OIDC account, provider permissions, GPT/GA4, public deployment remain unverified.
+- Cleanup test issuer on exit; normal 075 workflow cleanup handles only its disposable Compose project. 076 source syntax verified locally; Docker hosted run required.

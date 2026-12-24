@@ -1,0 +1,74 @@
+name: SMARTon A13 canonical 024 worker lineage and projection collector lifecycle Chromium HTTPS PostgreSQL
+on:
+  push:
+    branches: ['ops/roky-a13-canonical-024-integrated*']
+permissions: {}
+jobs:
+  browser:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [success, denied, ambiguous]
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser fixture dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/profile-browser"
+          "$RUNNER_TEMP/profile-browser/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/profile-browser/bin/python" -m playwright install --with-deps chromium
+      - name: Customer transport contracts including GA4
+        run: |
+          PYTHONPATH=. "$RUNNER_TEMP/profile-browser/bin/python" -m unittest discover -s tests/launch -p "test_*launch.py"
+          PYTHONPATH=. "$RUNNER_TEMP/profile-browser/bin/python" -m unittest discover -s tests/runtime -p "test_a13_collect_launch.py"
+          PYTHONPATH=. "$RUNNER_TEMP/profile-browser/bin/python" -m unittest discover -s tests/deploy -p "test_a13_collector_package.py"
+          PYTHONPATH=. "$RUNNER_TEMP/profile-browser/bin/python" -m unittest discover -s tests/deploy -p "test_a13_024_integrated.py"
+          node --test tests/customer/*.test.mjs
+          node --test tests/browser/profile-projection.mjs
+          node --test tests/browser/ga4-projection.mjs
+          node --test tests/browser/strategy-admission.mjs
+      - name: Actual browser, PostgreSQL16 and customer HTTPS
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t a13-collector-pg16 deploy/smarton
+          docker run -d --name a13-collector-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=a13_collector_disposable_test_only -e POSTGRES_DB=postgres a13-collector-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec a13-collector-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec a13-collector-pg pg_isready -h 127.0.0.1 -U smarton_ci
+          export A13_COLLECTION_FIXTURE="${{ matrix.scenario }}"
+          export SMARTON_A13_SCREENSHOTS="$RUNNER_TEMP/smarton-a13-screens" PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=a13_collector_disposable_test_only
+          "$RUNNER_TEMP/profile-browser/bin/python" -B tests/postgres/a13_canonical_024_collector_harness.py | tee "$RUNNER_TEMP/a13-canonical-024-collector.json"
+          python - "$RUNNER_TEMP/a13-canonical-024-collector.json" <<'PYEND'
+          import json,sys
+          d=json.load(open(sys.argv[1]))
+          assert d['failed']==0 and len(d['checks'])==d['passed'] and d['passed']>=95
+          assert d['canonical024_adopted'] is True and d['actual_pg16'] is True and d['actual_chromium'] is True and d['actual_https'] is True
+          assert d['external_provider_calls']==0 and d['production_shaped_synthetic_provider'] is True
+          PYEND
+      - name: Worker image exact imports without provider credentials
+        if: matrix.scenario == 'success'
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.worker -t a13-worker-import .
+          docker run --rm --network none a13-worker-import /usr/bin/python3 -B -c 'from internal.runtime.worker_authority import create_authorized_worker; from internal.runtime.a13_claim import A13Claim; from internal.runtime.a13_promotion import A13Promotion; from internal.runtime.a13_projection_repository import PrivateA13ProjectionCollector; from internal.runtime.a13_collect_launch import recollect_exact'
+      - name: Save synthetic A13 analysis screenshots
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: smarton-a13-collector-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/smarton-a13-screens/a13-*.png
+          if-no-files-found: error
+      - name: Cleanup disposable database
+        if: always()
+        run: docker rm -f a13-collector-pg || true

@@ -1,0 +1,32 @@
+{
+  "activated": false,
+  "author": "roky-session-author",
+  "candidate_commit": "757fdcca60f98270978e972ecff07ed8434d5b43",
+  "candidate_index_sha256": "b8b189c267848787840bdde3f3a8d22e0740f5e08dad610562de0ad9ddbe0e43",
+  "external_permissions_cleared": false,
+  "historical_v1_commit": "1351409c5130f909b7c77664476b022ee80694ad",
+  "job_artifacts_verified": false,
+  "manifest_sha256": "a63320d824449adb0dd7541e9dc50cf41d77a4304c7397ee51c480371587d590",
+  "production_release": false,
+  "provider_calls_authorized": false,
+  "reviewed_roles": [
+    "GM",
+    "A01",
+    "A02",
+    "A03",
+    "A04",
+    "A05",
+    "A06",
+    "A07",
+    "A08",
+    "A09",
+    "A10",
+    "A11",
+    "A12",
+    "A13",
+    "A14",
+    "A15"
+  ],
+  "reviewer": "roky-independent-w07",
+  "scope": "inert original contract and role envelope declaration only"
+}

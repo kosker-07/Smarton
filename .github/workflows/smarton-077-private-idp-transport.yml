@@ -1,0 +1,26 @@
+name: SMARTon 077 private owner issuer token transport
+on:
+  push:
+    branches: ['ops/roky-smarton-077*']
+permissions: {}
+jobs:
+  fixed-token-route:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual sterile loopback TLS and denied requests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python3 tests/unit/test_private_oidc_token_077.py
+          python3 tests/unit/test_verify_private_issuer_077.py
+          python3 -m py_compile internal/runtime/private_oidc_token.py internal/runtime/public_oidc.py deploy/smarton/entry-local-074.py
+          sh -n deploy/smarton/local-owner-075.sh
+

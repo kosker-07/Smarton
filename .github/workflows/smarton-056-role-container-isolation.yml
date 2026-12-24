@@ -1,0 +1,67 @@
+name: SMARTon 056 per-process real container TLS mount isolation
+on:
+  push:
+    branches: ['ops/roky-smarton-056*']
+permissions: {}
+jobs:
+  process-isolation:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and exact role preflight image
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/rolecontainer"
+          "$RUNNER_TEMP/rolecontainer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker build -q -f Dockerfile.role-preflight -t rolecontainer-preflight .
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t rolecontainer-pg16 deploy/smarton
+      - name: Separate disposable TLS DB and internal-only network
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/rolecontainer.key" -out "$RUNNER_TEMP/rolecontainer.pem" -subj /CN=rolecontainer-pg16 -addext subjectAltName=IP:127.0.0.1,DNS:rolecontainer-pg16 >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/rolecontainer-wrong.key" -out "$RUNNER_TEMP/rolecontainer-wrong.pem" -subj /CN=rolecontainer-pg16 -addext subjectAltName=IP:127.0.0.1,DNS:rolecontainer-pg16 >/dev/null 2>&1
+          docker network create --internal rolecontainer-internal >/dev/null
+          docker run -d --name rolecontainer-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=rolecontainer_disposable_test_only -e POSTGRES_DB=postgres rolecontainer-pg16 >/dev/null
+          docker network connect rolecontainer-internal rolecontainer-pg16
+          for i in $(seq 1 30); do docker exec rolecontainer-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec rolecontainer-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/rolecontainer.key" rolecontainer-pg16:/tmp/rolecontainer.key
+          docker cp "$RUNNER_TEMP/rolecontainer.pem" rolecontainer-pg16:/tmp/rolecontainer.pem
+          docker exec -u root rolecontainer-pg16 sh -ec 'chown postgres:postgres /tmp/rolecontainer.key /tmp/rolecontainer.pem; chmod 600 /tmp/rolecontainer.key; chmod 644 /tmp/rolecontainer.pem'
+          docker exec -u postgres rolecontainer-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/rolecontainer.pem'"
+          docker exec -u postgres rolecontainer-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/rolecontainer.key'"
+          docker exec -u postgres rolecontainer-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart rolecontainer-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec rolecontainer-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec rolecontainer-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+      - name: Actual isolated process mount and TLS startup
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 "$RUNNER_TEMP/rolecontainer-mounts"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_045_DISPOSABLE_ONLY=yes SMARTON_CONTAINER_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=rolecontainer_disposable_test_only ROLE_CONTAINER_CA="$RUNNER_TEMP/rolecontainer.pem" ROLE_CONTAINER_WRONG_CA="$RUNNER_TEMP/rolecontainer-wrong.pem" ROLE_CONTAINER_MOUNTS="$RUNNER_TEMP/rolecontainer-mounts"
+          "$RUNNER_TEMP/rolecontainer/bin/python" -B tests/postgres/role_process_container_harness.py | tee "$RUNNER_TEMP/rolecontainer.jsonl"
+          python - "$RUNNER_TEMP/rolecontainer.jsonl" <<'PY'
+          import json,sys
+          result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert result['actualPg16'] and result['actualVerifiedTLS'] and result['actualSeparateContainers']==15 and result['positivePreflights']==12 and result['negativePreflights']==3 and result['failed']==0
+          assert not result['workerClaimed'] and not result['canonicalAdopted'] and result['externalProviderCalls']==0
+          PY
+      - name: Remove only disposable fixture
+        if: always()
+        run: |
+          docker rm -f rolecontainer-pg16 || true
+          docker network rm rolecontainer-internal || true
+          sudo rm -rf -- "$RUNNER_TEMP/rolecontainer-mounts"
+          rm -f "$RUNNER_TEMP/rolecontainer.key" "$RUNNER_TEMP/rolecontainer.pem" "$RUNNER_TEMP/rolecontainer-wrong.key" "$RUNNER_TEMP/rolecontainer-wrong.pem"

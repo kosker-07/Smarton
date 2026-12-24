@@ -1,0 +1,5 @@
+# Explicit dedicated hosted 078 controlled fixture only. Never owner startup.
+services:
+  customer:
+    environment:
+      SMARTON_PRIVATE_IDP_ROUTE_ENABLE: "1"

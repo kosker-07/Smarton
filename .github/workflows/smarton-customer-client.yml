@@ -1,0 +1,31 @@
+name: SMARTon customer API transport
+on:
+  pull_request:
+    branches: [main, 'recovery/**', 'feature/**']
+    paths:
+      - 'web/customer/**'
+      - 'tests/customer/**'
+      - '.github/workflows/smarton-customer-client.yml'
+permissions: {}
+jobs:
+  client:
+    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact public candidate
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout -q --detach FETCH_HEAD
+      - name: Customer transport and localization contracts
+        run: |
+          set -euo pipefail
+          node --version
+          node --test tests/customer/*.test.mjs
