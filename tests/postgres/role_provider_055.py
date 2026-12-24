@@ -209,7 +209,7 @@ class A13Gates:
                 late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
             c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=NULL,lease_until=NULL '+job,(*was,*where));c.commit();put_back()
             self.programs(c,held,given,taken_back,put_back)
-    def process(self,step,plan_step=None,extra=None,**env):
+    def process(self,step,plan_step=None,extra=None,plan=None,count=1,during=None,**env):
         """The real program with root-owned mounts and a TLS database; nothing is imported from here."""
         import subprocess,sys,tempfile
         import w07_service_harness as pg
@@ -222,14 +222,23 @@ class A13Gates:
         with self.admin() as c:
             pg.ROLES[role]=_h(role+k.job_id+str(time.time()));c.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
         files={dsn_name(role):f"host=127.0.0.1 port={pg.PORT} dbname={self.database} user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem",'smarton-db-ca.pem':Path(os.environ['ROLE052_TEST_CA']).read_text(),
-            'smarton-a13-hold-plan':json.dumps({'step':plan_step or step,'tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha}),**(extra or {})}
+            'smarton-a13-hold-plan':json.dumps({'step':plan_step or step,'tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha,**(plan or {})}),**(extra or {})}
         try:
             sudo('install','-d','-o','root','-m','0755',str(root))
             for name,text in files.items():
                 with tempfile.NamedTemporaryFile('w') as f:f.write(text);f.flush();sudo('install','-o','root','-g',str(os.getgid()),'-m','0440',f.name,str(root/name))
-            child=subprocess.run([sys.executable,'-B','-m','internal.runtime.a13_hold_launch'],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','SMARTON_A13_HOLD_STEP':step,**env},capture_output=True,text=True,timeout=20)
-            if pg.ROLES[role] in child.stdout+child.stderr or 'password=' in child.stdout+child.stderr or child.stderr:raise AssertionError('process output')
-            return child.returncode,child.stdout.strip()
+            children=[subprocess.Popen([sys.executable,'-B','-m','internal.runtime.a13_hold_launch'],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','SMARTON_A13_HOLD_STEP':step,**env},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(count)]
+            said=[]
+            try:
+                if during:during(children[0])
+                for child in children:
+                    out,err=child.communicate(timeout=20)
+                    if pg.ROLES[role] in out+err or 'password=' in out+err or err:raise AssertionError('process output')
+                    said.append((child.returncode,out.strip()))
+            finally:
+                for child in children:
+                    if child.poll() is None:child.kill();child.wait()
+            return said[0] if count==1 else sorted(said)
         finally:sudo('rm','-r',str(root))
     def programs(self,c,held,given,taken_back,put_back):
         expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
@@ -239,8 +248,34 @@ class A13Gates:
         expect('a13_program_extra_mount_refused',self.process('release',extra={'smarton-vault-master-fixture-v1':'x'*32}),said(78,'HOLD (secret inventory)'))
         expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
         expect('a13_program_usable_hold_kept',(self.process('release'),self.money(c)),(said(78,'release stopped'),held));c.commit()
-        taken_back(c);expect('a13_program_release',(self.process('release'),self.money(c)),(said(0,'release released'),given));c.commit()
+        expect('a13_program_other_tenant_gets_nothing',(self.process('release',plan={'tenant':'other-tenant'}),self.money(c)),(said(78,'release missing'),held));c.commit()
+        hold='WHERE tenant_id=%s AND request_key=%s';where=(self.key.tenant,self.a.reservation_id)
+        taken_back(c);c.execute("UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' "+hold,where);c.commit()
+        expect('a13_program_unknown_send_kept',(self.process('release'),self.money(c)),(said(78,'release claimed'),held[:2]+('UNKNOWN_EXTERNAL',0,0)));c.commit();put_back()
+        # Killed while it waits for the job's lock: nothing is committed, and a new start finishes the work.
+        taken_back(c);mine="FROM pg_stat_activity WHERE usename='a13_hold_releaser' AND datname=current_database()"
+        def until(sql,want):
+            end=time.monotonic()+10
+            while c.execute('SELECT count(*) '+sql).fetchone()[0]!=want:
+                if time.monotonic()>end:raise AssertionError('process state')
+                time.sleep(.05)
+        before=c.execute('SELECT count(*) '+mine).fetchone()[0];c.commit()
+        def kill(child):
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(self.key.tenant+':'+self.key.subject+':'+self.key.job_id,))
+            # The program was started first; it either waits here or had not reached the lock yet.
+            with self.admin() as see:
+                see.autocommit=True;end=time.monotonic()+10
+                while not see.execute("SELECT EXISTS(SELECT 1 "+mine+" AND wait_event_type='Lock')").fetchone()[0]:
+                    if child.poll() is not None or time.monotonic()>end:raise AssertionError('program did not wait')
+                    time.sleep(.05)
+            child.kill();child.wait();c.commit();until(mine,before);c.commit()
+        expect('a13_program_killed_gave_nothing',(self.process('release',during=kill),self.money(c)),((-9,''),held));c.commit()
+        expect('a13_program_two_starts_release_once',(self.process('release',count=2),self.money(c)),([said(0,'release released'),said(0,'release replay')],given));c.commit()
+        expect('a13_program_restart_replay',(self.process('release'),self.money(c)),(said(0,'release replay'),given));c.commit()
         expect('a13_program_reserve_after_revocation',(self.process('reserve'),self.money(c)),(said(78,'reserve stopped'),given));c.commit();put_back()
+        lease=c.execute('SELECT lease_until FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=1');c.commit()
+        expect('a13_program_lease_over_released',(self.process('release'),self.money(c)),(said(0,'release released'),given));c.commit();put_back()
+        c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=%s',(lease,));c.commit()
     def after_claim(self,name,attempt=False):
         """The real claim is done: a consent taken back now stops the job but returns no money."""
         k=self.key
