@@ -68,6 +68,9 @@ class GMProcess:
         self.mount('smarton-queue-reviewer-dsn','x');self.expect('GM_process_reviewer_mount_refused',self.start(),hold('secret inventory'));self.sudo('rm',str(ROOT/'smarton-queue-reviewer-dsn'))
         self.expect('GM_process_refusals_sent_nothing',self.calls,[])
     def tick(self):
+        if not getattr(self,'measured',False):
+            self.measured=True
+            with pg.admin_connect() as conn:conn.execute('CREATE EXTENSION IF NOT EXISTS pg_stat_statements');conn.execute('SELECT pg_stat_statements_reset()')
         code,text=self.start()
         self.seconds=time.monotonic()-self.began
         if self.failure:raise AssertionError(self.failure)
