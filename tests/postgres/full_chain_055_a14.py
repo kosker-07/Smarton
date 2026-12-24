@@ -257,7 +257,7 @@ def produce_a13_a14(shared):
             expect('exact_recollection_idempotent',approve(),dh)
             rp.downstream(db,admin,expect,'a13_result_a14_approve',approve,None,True)
             rp.downstream(db,admin,expect,'a13_result_a14_read',read,[],True)
-            expect('a13_result_open_again',approve(),dh)
+            if rp.EARLY:expect('a13_result_open_again',approve(),dh)
             expect('changed_expiry_not_reauthorized',approve(args[:-1]+(until+timedelta(seconds=1),)),None)
             derived_repo=A14AggregateRepository(factory('a14_aggregate_reader'),expected_database=pg.DB)
             expect('actual_restricted_reader_ready',derived_repo.ready(),True)
