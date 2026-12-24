@@ -1,0 +1,68 @@
+name: SMARTon customer mTLS composition isolated review
+on:
+  push:
+    branches: ['review/roky-customer-mtls-1546','ops/integrated-mvp-1600']
+permissions: {}
+jobs:
+  customer-mtls:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact composition regressions
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/customer-mtls"
+          "$RUNNER_TEMP/customer-mtls/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_mtls_customer.py -v
+          PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_customer_gateway.py -v
+          PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_customer_package.py -v
+          "$RUNNER_TEMP/customer-mtls/bin/python" -m py_compile internal/runtime/launch.py internal/runtime/railway_mtls_customer.py tests/postgres/customer_mtls_role_harness.py
+      - name: Disposable mutual TLS PostgreSQL16 role proof
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$RUNNER_TEMP/customer-mtls-fixture"; mkdir "$fixture"; cd "$fixture"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -keyout ca.key -out ca.crt -subj /CN=smarton-disposable-ci-ca -addext basicConstraints=critical,CA:TRUE >/dev/null 2>&1
+          for role in server customer_a customer_b; do
+            openssl req -new -newkey rsa:2048 -nodes -keyout "$role.key" -out "$role.csr" -subj "/CN=$role" >/dev/null 2>&1
+            if [ "$role" = server ]; then printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$role.ext"; else printf 'extendedKeyUsage=clientAuth\n' > "$role.ext"; fi
+            openssl x509 -req -in "$role.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -out "$role.crt" -days 1 -sha256 -extfile "$role.ext" >/dev/null 2>&1
+          done
+          cd "$GITHUB_WORKSPACE"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t customer-mtls-pg16 deploy/smarton
+          docker run -d --name customer-mtls-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=fixture_admin -e POSTGRES_PASSWORD=disposable_fixture_only -e POSTGRES_DB=smarton_fixture customer-mtls-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec customer-mtls-pg16 pg_isready -h 127.0.0.1 -U fixture_admin >/dev/null 2>&1 && break; sleep 1; done
+          docker exec customer-mtls-pg16 pg_isready -h 127.0.0.1 -U fixture_admin
+          for f in ca.crt server.crt server.key; do docker cp "$fixture/$f" "customer-mtls-pg16:/tmp/$f"; done
+          printf '%s\n' 'local all all trust' 'hostssl smarton_fixture customer_a,customer_b 0.0.0.0/0 cert' 'hostssl smarton_fixture customer_a,customer_b ::/0 cert' > "$fixture/pg_hba.conf"
+          docker cp "$fixture/pg_hba.conf" customer-mtls-pg16:/tmp/customer_hba.conf
+          docker exec -u root customer-mtls-pg16 sh -ec 'chown postgres:postgres /tmp/ca.crt /tmp/server.crt /tmp/server.key /tmp/customer_hba.conf; chmod 600 /tmp/server.key; chmod 644 /tmp/ca.crt /tmp/server.crt /tmp/customer_hba.conf'
+          for sql in "CREATE ROLE customer_a LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS" "CREATE ROLE customer_b LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS" "ALTER SYSTEM SET ssl_cert_file='/tmp/server.crt'" "ALTER SYSTEM SET ssl_key_file='/tmp/server.key'" "ALTER SYSTEM SET ssl_ca_file='/tmp/ca.crt'" "ALTER SYSTEM SET ssl=on" "ALTER SYSTEM SET hba_file='/tmp/customer_hba.conf'"; do
+            docker exec -u postgres customer-mtls-pg16 psql -U fixture_admin -d smarton_fixture -v ON_ERROR_STOP=1 -c "$sql"
+          done
+          docker restart customer-mtls-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec customer-mtls-pg16 pg_isready -U fixture_admin -d smarton_fixture >/dev/null 2>&1 && break; sleep 1; done
+          docker exec customer-mtls-pg16 pg_isready -U fixture_admin -d smarton_fixture
+          SMARTON_CUSTOMER_MTLS_DISPOSABLE_ONLY=1 SMARTON_CUSTOMER_MTLS_FIXTURE="$fixture" PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" tests/postgres/customer_mtls_role_harness.py
+      - name: Build customer-only image and enforce default denial
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.railway-customer-mtls -t customer-mtls-review .
+          test "$(docker image inspect --format '{{.Config.User}}' customer-mtls-review)" = "65534:65534"
+          docker run --rm --entrypoint /usr/bin/python3 customer-mtls-review -I -c "import sys,pathlib;sys.path.insert(0,'/app');import internal.runtime.railway_customer_mtls_main;assert not list(pathlib.Path('/run/secrets').iterdir());assert not pathlib.Path('/deployment/railway-owner-password-entry.py').exists();print('CUSTOMER_IMAGE_IMPORT_OK')"
+          if docker run --rm customer-mtls-review; then echo 'unexpected startup' >&2; exit 1; fi
+          echo CUSTOMER_IMAGE_UNCONFIGURED_DENIED
+      - name: Cleanup
+        if: always()
+        run: docker rm -f customer-mtls-pg16 || true
