@@ -24,11 +24,18 @@ def install(shared,key,parent,case):
         c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,'gm-final-probe','artifact_evidence',true)",(tenant,));c.commit()
     api=GMFinalReview(factory('gm_final_review_writer'),expected_database=pg.DB);count=lambda:len(api.sources(key,parent,'gm-final-probe'))
     # A customer without an OpenAI key could never have the draft reviewed.
-    expect('final_before_addon',count(),0 if case=='deepseek-only' else 6)
+    expect('final_before_addon',count(),0 if case in ('deepseek-only','deepseek-fresh') else 6)
     with admin() as c:
         sig='snapshot_v1.gm_final_source_rows(text,text,text,bigint,text)'
         c.execute('GRANT EXECUTE ON FUNCTION '+sig+' TO queue_runtime');c.commit();refused('other_grant');c.execute('REVOKE EXECUTE ON FUNCTION '+sig+' FROM queue_runtime');c.commit()
         c.execute(addon,prepare=False);c.commit();refused('second_time')
+    if case=='deepseek-fresh':
+        # The A02 and A14 work of this customer was consented for DeepSeek.
+        expect('final_role_sources_still_closed',count(),0)
+        with admin() as c:
+            addon=read('role_deepseek_final_v1.proposal.sql');sig='snapshot_v1.gm_final_a14_review_source_rows'
+            c.execute('GRANT EXECUTE ON FUNCTION '+sig+' TO PUBLIC');c.commit();refused('role_public');c.execute('REVOKE EXECUTE ON FUNCTION '+sig+' FROM PUBLIC');c.commit()
+            c.execute(addon,prepare=False);c.commit();refused('role_second_time')
     expect('final_after_addon',count(),6)
     own,other=('deepseek_vault','customer_api_vault') if case.startswith('deepseek') else ('customer_api_vault','deepseek_vault')
     with admin() as c:

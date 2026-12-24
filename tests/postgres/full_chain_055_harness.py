@@ -518,7 +518,7 @@ def gm_fixture(shared,second,accepted,store):
     expect('GM_still_one_synthetic_callback',gm_calls,[gm_payload])
     # After GM review-pending promotion, revocations must be reflected
     # in both independent 042 proof and strict integrated GM readiness.
-    if os.getenv('GM_CASE','normal') in ('normal','deepseek','deepseek-only'):
+    if os.getenv('GM_CASE','normal') in ('normal','deepseek','deepseek-only','deepseek-fresh'):
         import gm_deepseek_final_case
         gm_deepseek_final_case.run(shared,gm_key,gm_digest,private_read,os.getenv('GM_CASE','normal'))
     else:shared['revoke_a02']()

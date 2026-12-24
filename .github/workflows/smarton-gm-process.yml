@@ -33,7 +33,7 @@ jobs:
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest discover -s tests/deploy -p 'test_role_queue_055.py'
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
       - name: Pinned Chromium for the final review screens
-        if: contains(fromJSON('["normal","deepseek","deepseek-only"]'), matrix.case)
+        if: contains(fromJSON('["normal","deepseek","deepseek-only","deepseek-fresh"]'), matrix.case)
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/role052/bin/python" -m playwright install --with-deps chromium
