@@ -74,10 +74,12 @@ def apply_roles(c,refused,state,expect):
     # A13: which provider the customer agreed to, for this exact job and input set.
     import secrets
     from psycopg import sql
-    pg.ROLES['a13_consent_approver']='fixture_'+secrets.token_hex(24)
-    c.execute(sql.SQL('CREATE ROLE a13_consent_approver LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Literal(pg.ROLES['a13_consent_approver'])))
-    c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO a13_consent_approver').format(sql.Identifier(pg.DB)));c.commit()
-    consent=read('a13_provider_consent_v1.proposal.sql');before=state();c.commit()
+    for role in ('a13_consent_approver','a13_hold_writer'):
+        pg.ROLES[role]='fixture_'+secrets.token_hex(24)
+        c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
+        c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
+    c.commit()
+    consent=read('a13_consent_hold_v1.proposal.sql');before=state();c.commit()
     sig='snapshot_v1.customer_vault_worker_ready(text,text,text,text,text,text)'
     c.execute('GRANT EXECUTE ON FUNCTION '+sig+' TO PUBLIC');c.commit();refused('a13_public_function',consent,'A13 schema differs from the reviewed one');c.execute('REVOKE EXECUTE ON FUNCTION '+sig+' FROM PUBLIC');c.commit()
     end=consent.rindex('COMMIT;');refused('a13_late_failure',consent[:end]+"DO $x$ BEGIN RAISE EXCEPTION 'late'; END $x$;\n"+consent[end:],'late')

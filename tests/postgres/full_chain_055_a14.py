@@ -101,7 +101,7 @@ def produce_a13_a14(shared):
     expect('queue_admission',queue.submit(ctx,jobid),Submission.COMMITTED)
     key=ExecutionKey(tenant,subject,jobid,worker,1)
     expect('preclaim_ga4_lease_denied',ga4_current(key),False)
-    expect('synthetic_operating_hold',budget.reserve(ctx,Request('fixture-a13-hold','operating',period,'USD',1),enabled=True).reason,'reserved')
+    if not rp.EARLY:expect('synthetic_operating_hold',budget.reserve(ctx,Request('fixture-a13-hold','operating',period,'USD',1),enabled=True).reason,'reserved')
     with admin() as c:
         deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM clock_timestamp()))::bigint+40 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone()
     evidence={}
@@ -121,8 +121,12 @@ def produce_a13_a14(shared):
       reserved_microusd=a.reserved_microusd,model=a.model,route=a.route,idempotency_key=a.idempotency_key,deadline=deadline,lease_until=lease_until,
       grant_expires_at=a.grant_expires_at,reservation_expires_at=a.reservation_expires_at,max_input_tokens=a.max_input_tokens,max_output_tokens=a.max_output_tokens,
       fixture_only=False,active=True,kill_switch_clear=True,inputs_reviewed=True)
-    with db('production_grant_issuer') as c:
-        pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals[k] for k in _COLUMNS))
+    def insert_a13_grant():
+        with db('production_grant_issuer') as c:
+            pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals[k] for k in _COLUMNS))
+    gates=rp.A13Gates(db,factory,admin,pg.bind,pg.DB,expect,key,a,_digest(job),h('fixture-config'),vref,period,account,ga4_sha) if rp.EARLY else None
+    if gates:gates.reserve(insert_a13_grant)
+    insert_a13_grant()
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode=rp.PROVIDER)
     manifest,content=_reviewed()
     def ev(_k,i):
@@ -146,7 +150,7 @@ def produce_a13_a14(shared):
         return A13Claim(factory('role_attempt_runtime'),**args)
     adapter=claim_adapter()
     expect('restricted_claim_adapter_ready',adapter.ready(),True)
-    a13_running=rp.a13_consent(db,factory,admin,expect,tenant,subject,jobid,worker,a.scope_grant_id,_digest(job),adapter.claim)
+    if gates:gates.each('a13_claim_stopped_',adapter.claim,None)
     for name,kw in [('wrong_scope',{'scope_grant_id':'wrong'}),('wrong_config',{'configuration_sha256':h('wrong')}),('wrong_vault_ref',{'credential_ref':'ref-wrong'})]:
         expect('preclaim_'+name,claim_adapter(**kw).claim(),None)
     with admin() as c:
@@ -177,11 +181,14 @@ def produce_a13_a14(shared):
                 expect('worker_claimed_expected_key',claimed_key,key)
                 expect('worker_exact_current_grant',repo.current(claimed_key),a)
                 expect('worker_ga4_current',ga4_current(claimed_key),True)
-                a13_running(lambda:repo.current(claimed_key))
+                if gates:gates.each('a13_running_stopped_',lambda:repo.current(claimed_key),None)
                 with admin() as c:
                     expect('worker_preapproved_lease_exact',c.execute("SELECT state,generation,floor(extract(epoch FROM lease_until))::bigint,lease_owner FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone(),('RUNNING',1,lease_until,worker))
                 return coordinator(finish=finish,transport=transport)
-            actual=QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,atomic_promote=promoter.promote,
+            def promote(k,digest):
+                if gates:gates.each('a13_promotion_stopped_',lambda:promoter.promote(k,digest),False)
+                return promoter.promote(k,digest)
+            actual=QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,atomic_promote=promote,
                 job_key=jobid,authorized_claim=adapter.claim)
             expect('actual_worker_ready',ready(),True)
             expect('actual_worker_tick_review_pending',actual.tick(),Tick.REVIEW_PENDING)
