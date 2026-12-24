@@ -1,10 +1,12 @@
 """Full GM schema (019-048, both GM speed proposals, owner password, gates) with
 real fixture rows: dump, fenced restore into a second cluster, exact comparison.
 Disposable CI only."""
-import json,os,secrets,subprocess,time
+import hmac,json,os,secrets,subprocess,sys,tempfile,time
+from concurrent.futures import ThreadPoolExecutor
 import w07_service_harness as pg
 from hashlib import sha256
 from internal.recovery.fenced_restore import fence_source,fenced_restore,gate_problems
+from internal.recovery.generation_record import GenerationRecord,GenerationError
 from internal.recovery.quarantine import RecoveryQuarantine
 from internal.recovery.backup_manifest import sign,verify,watermark,ManifestError
 
@@ -41,6 +43,27 @@ def inventory(db):
     tables=[r[0] for r in db.execute("SELECT c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='r' AND "+_USER.format(oid='c.oid')).fetchall()]
     out['rows']=sorted(repr((t,db.execute("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(x::text,E'\\n' ORDER BY x::text COLLATE \"C\"),''),'UTF8')),'hex') FROM "+t+" x").fetchone())) for t in tables)
     return out
+
+def record_checks(expect):
+    def refused(name,code,call):
+        try:call()
+        except GenerationError as exc:expect('recovery_generation_'+name+'_refused',str(exc),code)
+        else:raise AssertionError(name)
+    with tempfile.TemporaryDirectory() as root:
+        r=GenerationRecord(root);path=root+'/last-restored-generation'
+        refused('lost_record','record missing',lambda:r.take(7));r.create(6);refused('second_record','record exists',lambda:r.create(0))
+        def attempt(_):
+            try:GenerationRecord(root).take(7);return 'taken'
+            except GenerationError as exc:return str(exc)
+        with ThreadPoolExecutor(8) as pool:expect('recovery_generation_one_winner',sorted(pool.map(attempt,range(8))),['generation used']*7+['taken'])
+        # The process dies right after taking 8: a new process may not use it again.
+        code="import os,signal,sys\nfrom internal.recovery.generation_record import GenerationRecord\nGenerationRecord(sys.argv[1]).take(8)\nos.kill(os.getpid(),signal.SIGKILL)"
+        expect('recovery_generation_process_killed',subprocess.run([sys.executable,'-c',code,root],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT)},timeout=20).returncode,-9)
+        refused('after_crash','generation used',lambda:GenerationRecord(root).take(8));refused('older','generation used',lambda:r.take(3))
+        open(path+'.new','w').write('99');expect('recovery_generation_half_write_ignored',(r.last(),r.take(9),r.last()),(8,None,9))
+        open(path,'w').write('9 \n');refused('damaged_record','record damaged',lambda:r.take(10))
+        os.unlink(path);os.symlink('/etc/hostname',path);refused('linked_record','record missing',lambda:r.take(10))
+        os.unlink(path);os.chmod(root,0o755);refused('open_directory','record directory',lambda:GenerationRecord(root))
 
 def run(expect,*,start):
     def cli(command,port,*args,db=pg.DB,stdin=None,check=True):
@@ -96,8 +119,14 @@ def run(expect,*,start):
         ('key_name',manifest.replace(b'backup-1',b'backup-2',1),files,'manifest key'),('unsigned',manifest.rsplit(b'\n',1)[0],files,'manifest shape')]
     for name,raw,parts,code in changed:bad(name,code,lambda:verify(raw,parts,**good))
     for name,change,code in (('other_key',{'keys':{'backup-1':secrets.token_bytes(32)}},'manifest signature'),('other_source',{'source_system':1},'manifest source'),('other_database',{'database':'other'},'manifest source'),
-        ('expired',{'now':taken+3600},'manifest expired'),('from_future',{'now':taken-1},'manifest expired'),('replayed',{'last_generation':7},'manifest generation'),('older',{'last_generation':8},'manifest generation')):bad(name,code,lambda:verify(manifest,files,**{**good,**change}))
+        ('expired',{'now':taken+3600},'manifest expired'),('from_future',{'now':taken-1},'manifest expired'),('no_record',{'last_generation':None},'manifest generation'),('replayed',{'last_generation':7},'manifest generation'),('older',{'last_generation':8},'manifest generation')):bad(name,code,lambda:verify(manifest,files,**{**good,**change}))
     bad('before_fence','manifest order',lambda:sign(files,**{**fields,'fenced_at':taken+10}))
+    for name,change,code in (('inventory',{'inventory_sha256':'x'},'manifest inventory'),('watermark_missing',{'mark':{k:v for k,v in mark.items() if k!='heldCents'}},'manifest watermark'),
+        ('watermark_negative',{'mark':{**mark,'heldCents':-1}},'manifest watermark'),('watermark_text',{'mark':{**mark,'receipts':'5'}},'manifest watermark'),('watermark_true',{'mark':{**mark,'receipts':True}},'manifest watermark')):bad(name,code,lambda:sign(files,**{**fields,**change}))
+    # Even a correctly signed manifest with a wrong shape is refused on reading.
+    head,body,_=manifest.split(b'\n');forged=json.loads(body);forged['watermark']['heldCents']=-1;forged=json.dumps(forged,sort_keys=True,separators=(',',':')).encode()
+    bad('signed_wrong_shape','manifest watermark',lambda:verify(head+b'\n'+forged+b'\n'+hmac.new(key,head+b'\n'+forged,sha256).hexdigest().encode(),files,**good))
+    record_checks(expect)
     said=verify(manifest,files,**good)
     pg.PORT=target
     # The administrator already exists there; everything else must be new.

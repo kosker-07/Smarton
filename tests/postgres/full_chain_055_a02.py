@@ -130,6 +130,9 @@ def produce_a01_a02():
         # Recheck unchanged shared authority after loading independent source review.
         check_pins('after_review_',pins['after'])
         expect('review_only_027_030_035_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),ledger)
+    if os.getenv('GM_CASE','').endswith('first'):
+        from gm_union_overlay import apply_gm_union
+        with admin() as c:apply_gm_union(c,db,expect)
     worker='fixture-a01';tenant='Lale';subject='Okur';jobid='fixture-a01-draft'
     for t in (tenant,'Çam'):
         with db('snapshot_seed') as c:

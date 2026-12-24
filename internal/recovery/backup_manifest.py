@@ -26,6 +26,15 @@ def watermark(db):
         'settledCents':int(one('SELECT coalesce(sum(settled),0) FROM snapshot_v1.budget')[0]),
         'openHolds':{s:n for s,n in db.execute('SELECT state::text,count(*) FROM snapshot_v1.outbox GROUP BY state ORDER BY state').fetchall()}}
 
+_COUNTS={'dispatches','lastDispatchMicros','receipts','heldCents','settledCents'}
+def _mark(m):
+    count=lambda n:type(n) is int and n>=0
+    states=lambda d:type(d) is dict and all(type(k) is str and _ID.fullmatch(k) and count(n) for k,n in d.items())
+    if type(m) is not dict or set(m)!=_COUNTS|{'attempts','attemptsSHA256','openHolds'} or not all(count(m[k]) for k in _COUNTS) or not states(m['attempts']) or not states(m['openHolds']) or type(m['attemptsSHA256']) is not str or not _HEX.fullmatch(m['attemptsSHA256']):raise ManifestError('manifest watermark')
+    return m
+def _inventory(value):
+    if type(value) is not str or not _HEX.fullmatch(value):raise ManifestError('manifest inventory')
+    return value
 def _bytes(d):return json.dumps(d,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
 def _key(key):
     if type(key) is not bytes or not 32<=len(key)<=128:raise ManifestError('manifest key')
@@ -40,9 +49,8 @@ def sign(files,*,source_system,database,generation,fenced_at,captured_at,expires
     """Both parts, the archive and the roles, are taken after the fence."""
     if any(type(n) is not int for n in (generation,fenced_at,captured_at,expires_at)) or generation<1 or not 0<fenced_at<=captured_at<expires_at:raise ManifestError('manifest order')
     if type(key_id) is not str or not _ID.fullmatch(key_id):raise ManifestError('manifest key')
-    if type(inventory_sha256) is not str or not _HEX.fullmatch(inventory_sha256):raise ManifestError('manifest shape')
     body=_bytes({'version':2,'parts':_parts(files),'sourceSystem':str(source_system),'database':database,'generation':generation,
-        'fencedAt':fenced_at,'capturedAt':captured_at,'expiresAt':expires_at,'inventorySHA256':inventory_sha256,'watermark':mark})
+        'fencedAt':fenced_at,'capturedAt':captured_at,'expiresAt':expires_at,'inventorySHA256':_inventory(inventory_sha256),'watermark':_mark(mark)})
     return key_id.encode('ascii')+b'\n'+body+b'\n'+_mac(key_id,body,key)
 
 def verify(raw,files,*,source_system,database,keys,now,last_generation):
@@ -57,6 +65,7 @@ def verify(raw,files,*,source_system,database,keys,now,last_generation):
     if type(d) is not dict or set(d)!=_FIELDS or d['version']!=2 or _bytes(d)!=body:raise ManifestError('manifest shape')
     times=tuple(d[k] for k in ('generation','fencedAt','capturedAt','expiresAt'))
     if any(type(n) is not int for n in times) or times[0]<1 or not 0<times[1]<=times[2]<times[3]:raise ManifestError('manifest order')
+    _inventory(d['inventorySHA256']);_mark(d['watermark'])
     if (d['sourceSystem'],d['database'])!=(str(source_system),database):raise ManifestError('manifest source')
     if type(now) is not int or not d['capturedAt']<=now<d['expiresAt']:raise ManifestError('manifest expired')
     if type(last_generation) is not int or d['generation']<=last_generation:raise ManifestError('manifest generation')

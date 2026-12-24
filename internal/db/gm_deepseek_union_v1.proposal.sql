@@ -11,6 +11,20 @@ DO $check$
  BEGIN
  IF to_regclass('snapshot_v1.gm_hold_binding') IS NULL OR to_regprocedure('snapshot_v1.gm_bound_sources_current(text,text,text,text,bigint,text,bigint,text,text,text)') IS NULL
   OR to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL THEN RAISE EXCEPTION 'GM schema without DeepSeek required'; END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES
+  ('attempt_current_row','2c118096c070842abf54ff1f7d0bcb663689330a70383f24131d6bb56b14f396',false),
+  ('consume_production_dispatch','90771624e86d6ea39997a03eff6421da30f7c99302a82a0480eaea6a5933fe8e',true),
+  ('reverify_production_dispatch','1fd9dfb7aee699323fb873cf612729b5f7bb5e1bbbee613af9a405510aff6094',true),
+  ('reserve_gm_operating','221f1df1760ba3e9e043355b767a901616cfc78c724698f4403ffe239e58500c',true),
+  ('customer_vault_gm_ready','b345a54b33165f685d321cdb9d4d3c64e3de87967576a3eb585915c2ed7101fc',true),
+  ('claim_preapproved_gm','afe24fc3dac7ae74dbfa6b683a2a21d431320ad216ea9e38612e0c63e73de5ef',true),
+  ('vault_admin_write','45b12a9dbd804310e2a030d2b65e9605411ca4cf6a0b1a133f9eba755f686503',true),
+  ('resolve_customer_key_cipher','1426426e7b009b2da133fe33ad1c7b320e94b196a1613396f9cd4f0c79a61125',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
+   OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name
+    AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=w.body AND p.prosecdef=w.definer AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
+    AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+    AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0)))
+  THEN RAISE EXCEPTION 'GM schema differs from the reviewed one'; END IF;
  END;
 $check$;
 SET LOCAL search_path=pg_catalog,snapshot_v1;

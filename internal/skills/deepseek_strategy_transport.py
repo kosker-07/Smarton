@@ -41,6 +41,10 @@ class TokenCountEvidence:
     configuration_sha256:str
     tokenizer_sha256:str
     input_tokens:int
+    # TOKENIZER: counted with the pinned tokenizer. BYTE_BOUND: only the size of our
+    # own body; it says nothing about what the provider adds, so it is accepted only
+    # when the whole context window is approved and reserved.
+    basis:str='TOKENIZER'
 
 @dataclass(frozen=True,slots=True,repr=False)
 class DeepSeekResponseEvidence:
@@ -113,7 +117,7 @@ class DeepSeekStrategyTransport:
             permit=self.consume_permit(req,digest)
             if type(permit) is not DeepSeekDispatchPermit or permit.provider!='deepseek' or permit.model!=MODEL or permit.request_sha256!=req.request_sha256 or permit.payload_sha256!=digest or permit.rate_version!=RATE or not _hex(permit.configuration_sha256) or type(permit.credential_ref) is not str or not re.fullmatch(r'deepseek-ref-[A-Za-z0-9_-]{1,78}',permit.credential_ref) or not _int(permit.deadline,int(self.clock())+1,req.deadline) or not _int(permit.approved_input_tokens,1,req.max_input_tokens) or not _int(permit.owner_cap_microusd,1,100_000_000) or not _hex(permit.tokenizer_sha256) or not _hex(permit.pricing_sha256) or permit.approved_evidence_sha256!=tuple(e.sha256 for e in req.evidence):return TransportReply('NOT_SENT')
             count=self.token_count(body,MODEL,permit.configuration_sha256)
-            if type(count) is not TokenCountEvidence or (count.payload_sha256,count.configuration_sha256,count.tokenizer_sha256)!=(digest,permit.configuration_sha256,permit.tokenizer_sha256) or not _int(count.input_tokens,1,permit.approved_input_tokens):return TransportReply('NOT_SENT')
+            if type(count) is not TokenCountEvidence or (count.payload_sha256,count.configuration_sha256)!=(digest,permit.configuration_sha256) or not (count.basis=='TOKENIZER' and count.tokenizer_sha256==permit.tokenizer_sha256 or count.basis=='BYTE_BOUND' and count.tokenizer_sha256=='' and count.input_tokens==len(body) and permit.approved_input_tokens==CONTEXT_TOKENS) or not _int(count.input_tokens,1,permit.approved_input_tokens):return TransportReply('NOT_SENT')
             if count.input_tokens+req.max_output_tokens>SEND_CONTEXT_TOKENS:return TransportReply('NOT_SENT')
             maximum=(permit.approved_input_tokens*INPUT_RATE+req.max_output_tokens*OUTPUT_RATE+999999)//1000000
             if maximum>min(permit.owner_cap_microusd,req.max_cost_microusd):return TransportReply('NOT_SENT')

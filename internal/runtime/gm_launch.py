@@ -36,10 +36,11 @@ def _authorization(raw,plan,now):
     _need((d['job'],d['scopeGrant'],d['roleJobSHA256'])==(plan.job,plan.scope_grant,plan.role_job_sha),'authorization job')
     _need(all(type(d[k]) is str and re.fullmatch('[a-f0-9]{64}',d[k]) for k in ('authoritySHA256','payloadSHA256','configurationSHA256',*digests)),'authorization digest')
     _need(type(d['credentialRef']) is str and re.fullmatch(REFS[d['provider']],d['credentialRef']),'credential reference')
-    _need(all(type(d[k]) is int and 1<=d[k]<=hi for k,hi in (('approvedInputTokens',100000),('maxOutputTokens',100000),('inputRate',10**12),('outputRate',10**12),('capMicroUSD',10**12))),'limits')
+    _need(all(type(d[k]) is int and 1<=d[k]<=hi for k,hi in (('approvedInputTokens',1_048_576 if digests else 100000),('maxOutputTokens',100000),('inputRate',10**12),('outputRate',10**12),('capMicroUSD',10**12))),'limits')
     if digests:
-        from internal.skills.deepseek_strategy_transport import INPUT_RATE,OUTPUT_RATE
-        _need((d['inputRate'],d['outputRate'])==(INPUT_RATE,OUTPUT_RATE) and d['maxOutputTokens']<=4096,'limits')
+        from internal.skills.deepseek_strategy_transport import INPUT_RATE,OUTPUT_RATE,CONTEXT_TOKENS
+        # No tokenizer runs here, so the reservation covers all the provider can count.
+        _need((d['inputRate'],d['outputRate'])==(INPUT_RATE,OUTPUT_RATE) and d['maxOutputTokens']<=4096 and d['approvedInputTokens']==CONTEXT_TOKENS,'limits')
     _need(type(d['expiresAt']) is int and now<d['expiresAt'],'authorization expired')
     _need((d['approvedInputTokens']*d['inputRate']+d['maxOutputTokens']*d['outputRate']+999999)//1000000<=d['capMicroUSD'],'cost ceiling')
     return d
@@ -135,7 +136,7 @@ def create_gm_worker(stop):
         # This bounds what we send, not what the provider may add (hidden framing,
         # reasoning). A reported usage above the approval stays UNKNOWN, hold kept.
         _need((sha256(body).hexdigest(),model,configuration)==(d['payloadSHA256'],d['model'],d['configurationSHA256']),'payload')
-        return TokenCountEvidence(d['payloadSHA256'],configuration,d['tokenizerSHA256'],len(body)) if deepseek else len(body)
+        return TokenCountEvidence(d['payloadSHA256'],configuration,'',len(body),'BYTE_BOUND') if deepseek else len(body)
     def cost(e):
         if (e.configuration_sha256,e.payload_sha256,e.model)!=(d['configurationSHA256'],d['payloadSHA256'],d['model']):return None
         value=(e.input_tokens*d['inputRate']+e.output_tokens*d['outputRate']+999999)//1000000

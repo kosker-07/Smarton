@@ -77,7 +77,7 @@ class GMProcess:
         # The other provider's name on this job: refused before any key is read.
         other=('deepseek','deepseek-flash') if self.provider=='openai' else ('openai','gpt-approved-test')
         for name,change,code in ((other[0],{'provider':other[0],'model':other[1]},'authorization shape'),('unknown_provider',{'provider':'other'},'provider not composed'),
-            ('fixture_model',{'model':'gpt-fixture-1'},'model'),('other_job',{'job':'other-job'},'authorization job'),('expired',{'expiresAt':1},'authorization expired'),('low_cap',{'capMicroUSD':1},'cost ceiling')):
+            ('fixture_model',{'model':'gpt-fixture-1'},'model'),('other_job',{'job':'other-job'},'authorization job'),('expired',{'expiresAt':1},'authorization expired'),('low_cap',{'capMicroUSD':1},'cost ceiling'),*((('partial_context',{'approvedInputTokens':20000},'limits'),) if self.provider=='deepseek' else ())):
             self.mount('smarton-gm-authorization',json.dumps({**self.good,**change}))
             self.expect('GM_process_'+name+'_refused',self.start(),hold(code))
         self.mount('smarton-gm-authorization',json.dumps(self.good))

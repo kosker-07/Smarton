@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source]
+        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source, first, deepseek-first]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -76,7 +76,7 @@ jobs:
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
           assert all('055_'+r+'_actual_worker_ready' in checks and '055_'+r+'_queue_review_denied' in checks for r in ('A01','A02','A14'))
-          assert ('GM_process_openai_refused' if '${{ matrix.case }}'=='deepseek' else 'GM_process_deepseek_refused') in checks and 'GM_process_refusals_sent_nothing' in checks and 'GM_actual_worker_tick' in checks and 'GM_never_second_callback' in checks
+          assert ('GM_process_openai_refused' if '${{ matrix.case }}'.startswith('deepseek') else 'GM_process_deepseek_refused') in checks and 'GM_process_refusals_sent_nothing' in checks and 'GM_actual_worker_tick' in checks and 'GM_never_second_callback' in checks
           assert all('055_'+r+'_review_claim_denied' in checks and '055_'+r+'_review_queue_ready' in checks for r in ('A01','A02','A14'))
           PY
       - name: Cleanup only disposable fixture
