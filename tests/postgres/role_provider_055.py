@@ -5,6 +5,7 @@ import hashlib,json,os,time
 from internal.skills import deepseek_strategy_transport as ds
 from internal.skills.openai_transport import _payload as openai_payload
 from internal.skills.model_output import Usage
+REAL_SEND=ds._send
 FRESH=os.getenv('GM_CASE')=='deepseek-fresh'
 EARLY=os.getenv('GM_CASE','').endswith(('first','fresh'))
 PROVIDER='deepseek' if FRESH else 'openai';MODEL=ds.MODEL if FRESH else 'gpt-approved-test'
@@ -91,11 +92,52 @@ class A13Gates:
             c.commit();self.expect('a13_race_lost_while_waiting_no_hold',(late.result(10),after.result(10),self.nothing_held(c)),('stopped',True,before));c.commit()
             c.execute('SET session_replication_role=replica');c.execute('DELETE FROM snapshot_v1.a13_consent_revocation');c.execute('UPDATE '+consent+' t SET consent_until=k.consent_until FROM kept k WHERE (t.tenant_id,t.job_id)=(k.tenant_id,k.job_id)');c.execute('DROP TABLE kept');c.commit()
     def after_tls(self,check):
-        """The check between the open TLS connection and the body, with the consent just taken back."""
+        """The last check before the body, with the consent just taken back: first alone, then on an open TLS connection."""
         def reverify(request,payload_sha):
-            downstream(self.db,self.admin,self.expect,'a13_after_tls',lambda:check(request,payload_sha) is True,False)
+            permit=check(request,payload_sha);self.expect('a13_last_check_open',permit is not None,True)
+            downstream(self.db,self.admin,self.expect,'a13_last_check',lambda:check(request,payload_sha),None)
+            self.open_tls(request,permit,check)
             return check(request,payload_sha)
         return reverify
+    def open_tls(self,request,permit,check):
+        """The real transport against a local server with the provider's name: connected, then revoked, no body."""
+        import socket,ssl,threading
+        from http.server import BaseHTTPRequestHandler,HTTPServer
+        from internal.skills.openai_transport import OpenAIResponsesTransport
+        if os.getenv('GITHUB_ACTIONS')!='true' or any(socket.gethostbyname(n)!='127.0.0.1' for n in ('api.openai.com','api.deepseek.com')):raise AssertionError('provider name must be local')
+        seen={'handshakes':0,'bodies':0};context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(os.environ['GM_PROVIDER_CERT'],os.environ['GM_PROVIDER_KEY'])
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self,*_):pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']));seen['bodies']+=1
+                self.send_response(500);self.send_header('Content-Length','0');self.end_headers()
+        class Server(HTTPServer):
+            def get_request(self):
+                raw,address=self.socket.accept();raw.settimeout(10);secure=context.wrap_socket(raw,server_side=True);seen['handshakes']+=1;return secure,address
+            def handle_error(self,*_):pass
+        server=Server(('127.0.0.1',443),Provider);threading.Thread(target=server.serve_forever,daemon=True).start()
+        patched,ds._send=ds._send,REAL_SEND
+        def send(revoke):
+            seen.update(handshakes=0,bodies=0);asked=[]
+            def last(req,sha):
+                asked.append(sha)
+                if len(asked)==(1 if FRESH else 2):
+                    end=time.monotonic()+5
+                    while not seen['handshakes'] and time.monotonic()<end:time.sleep(.01)
+                    self.expect('a13_open_tls_'+('revoked' if revoke else 'kept')+'_connected_nothing_sent',dict(seen),{'handshakes':1,'bodies':0})
+                    if revoke:
+                        with self.db('a13_consent_approver') as c:self.expect('a13_open_tls_consent_taken_back',self.revoke(c),True)
+                return check(req,sha)
+            credential=lambda *_:'sk-synthetic-never-sent-a01'
+            def unused(*_):raise AssertionError('no answer can be used')
+            if FRESH:real=ds.DeepSeekStrategyTransport(lambda *_:permit,last,credential,unused,lambda body,model,config:ds.TokenCountEvidence(ds._sha(body),config,TOKENIZER,100),True,time.time)
+            else:real=OpenAIResponsesTransport(consume_permit=lambda *_:permit,reverify_permit=last,token_count=lambda *_:100,resolve_credential=credential,verify_usage=unused,allowed_models=frozenset({request.model}),enabled=True)
+            return real(request).status,seen['bodies']
+        try:
+            self.expect('a13_open_tls_revoked_no_body',send(True),('NOT_SENT',0))
+            with self.admin() as c:c.execute('DELETE FROM snapshot_v1.a13_consent_revocation')
+            self.expect('a13_open_tls_kept_consent_body_leaves',send(False),('UNKNOWN',1))
+        finally:ds._send=patched;server.shutdown();server.server_close()
     def reserve(self,insert_grant):
         from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest
         k,a=self.key,self.a;expect=self.expect
