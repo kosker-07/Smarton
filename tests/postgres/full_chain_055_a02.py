@@ -171,7 +171,9 @@ def produce_a01_a02():
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap) VALUES('Lale','operating',%s,'USD',100)",(period,))
     queue=PostgresQueue(factory('queue_runtime'),factory('queue_reviewer'))
     budget=BudgetAuthority(factory('budget_runtime'),factory('budget_receipt_issuer'),factory('budget_reconciler'),expected_database=pg.DB)
-    expect('queue_admission',queue.submit(ctx,jobid),Submission.COMMITTED)
+    import customer_run_case as run
+    run.begin(factory,admin,expect,tenant,subject,d);jobid=run.job('A01',jobid)
+    expect('queue_admission',run.submit(queue,ctx,jobid),Submission.COMMITTED)
     key=ExecutionKey(tenant,subject,jobid,worker,1)
     captured=int(time.time())-30
     inputs=(PublicSnapshot(WEB,'https://www.iana.org/domains/reserved',captured,'public_educational_content','public_web'),
@@ -352,9 +354,9 @@ def produce_a01_a02():
             # Real A02 production-shaped worker, using approved predecessor
             # handoff + the two independently approved 033 inputs. All source
             # data and both provider callbacks are synthetic fixture-only.
-            a02job='fixture-a02-consuming-job';a02scope='fixture-a02-source-scope'
+            a02job=run.job('A02','fixture-a02-consuming-job');a02scope='fixture-a02-source-scope'
             target_key=ExecutionKey(tenant,subject,a02job,a02worker,1)
-            expect('a02_predecessor_queue_admitted',queue.submit(ctx,a02job,predecessor=jobid),Submission.COMMITTED)
+            expect('a02_predecessor_queue_admitted',run.submit(queue,ctx,a02job,predecessor=jobid),Submission.COMMITTED)
             now=int(time.time());week=345600+(now-345600)//604800*604800-604800
             agg=AdultAggregate(week,100,'learning_support',30,False)
             pri=MarketPriorities(now-60,'TR','EU','adult_awareness','organic_search','high')

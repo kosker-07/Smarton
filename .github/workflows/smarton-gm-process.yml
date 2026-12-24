@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, deepseek]
+        case: [normal, deepseek, deepseek-run]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -34,7 +34,7 @@ jobs:
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/unit/test_a13_hold_desk.py
       - name: Pinned Chromium for the final review screens
-        if: contains(fromJSON('["normal","deepseek","deepseek-only","deepseek-fresh"]'), matrix.case)
+        if: contains(fromJSON('["normal","deepseek","deepseek-only","deepseek-fresh","deepseek-run"]'), matrix.case)
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/role052/bin/python" -m playwright install --with-deps chromium
@@ -78,7 +78,7 @@ jobs:
           sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts /var/lib/smarton/restore-record
-          export RESTORE_PGPORT=55433 GM_CASE=${{ matrix.case }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          export RESTORE_PGPORT=55433 GM_CASE=${{ matrix.case == 'deepseek-run' && 'deepseek-fresh' || matrix.case }} CUSTOMER_RUN=${{ matrix.case == 'deepseek-run' && 'yes' || 'no' }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
           export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
           "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
@@ -90,7 +90,7 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':712,'first':680,'deepseek':707,'deepseek-first':728,'deepseek-only':709,'deepseek-fresh':923,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':712,'first':680,'deepseek':707,'deepseek-first':728,'deepseek-only':709,'deepseek-fresh':923,'deepseek-run':0,'recovery':677}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
