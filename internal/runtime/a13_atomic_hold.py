@@ -50,6 +50,14 @@ class A13AtomicHold:
                     return Decision(*rows[0])
         except Exception:raise StorageError('A13 atomic hold transaction unconfirmed; reconcile exact key') from None
 
+@dataclass(frozen=True,slots=True)
+class HoldKey:
+    """What a release is about, and all that it is checked against."""
+    tenant:str
+    subject:str
+    job_id:str
+    lease_generation:int
+    def _args(self):return (self.tenant,self.subject,self.job_id,self.lease_generation)
 RELEASER='a13_hold_releaser'
 RELEASE_SIGNATURE='snapshot_v1.release_a13_unused(text,text,text,bigint)'
 class A13UnusedHold:
@@ -58,13 +66,13 @@ class A13UnusedHold:
         if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('A13 release configuration')
         self.connections=connections;self.database=expected_database
     def release(self,key,*,enabled):
-        if type(key)is not ExecutionKey or enabled is not True:return 'stopped'
+        if type(key)is not HoldKey or enabled is not True:return 'stopped'
         try:
             with closing(self.connections()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
                 with db.transaction():
                     _exact(db,self.database,RELEASER,RELEASE_SIGNATURE)
-                    rows=db.execute('SELECT snapshot_v1.release_a13_unused(%s,%s,%s,%s)',(key.tenant,key.subject,key.job_id,key.lease_generation)).fetchall()
+                    rows=db.execute('SELECT snapshot_v1.release_a13_unused(%s,%s,%s,%s)',key._args()).fetchall()
                     if len(rows)!=1 or rows[0][0] not in ('released','replay','claimed','missing','stopped'):raise ValueError()
                     return rows[0][0]
         except Exception:raise StorageError('A13 release unconfirmed; repeat the exact key') from None
@@ -77,13 +85,13 @@ class RoleUnusedHold:
         if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('role release configuration')
         self.connections=connections;self.database=expected_database
     def release(self,role,key,*,enabled):
-        if role not in ('A01','A02','A14','GM') or type(key)is not ExecutionKey or enabled is not True:return 'stopped'
+        if role not in ('A01','A02','A14','GM') or type(key)is not HoldKey or enabled is not True:return 'stopped'
         try:
             with closing(self.connections()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
                 with db.transaction():
                     _exact(db,self.database,ROLE_RELEASER,ROLE_RELEASE_SIGNATURE)
-                    rows=db.execute('SELECT snapshot_v1.release_role_unused(%s,%s,%s,%s,%s)',(role,key.tenant,key.subject,key.job_id,key.lease_generation)).fetchall()
+                    rows=db.execute('SELECT snapshot_v1.release_role_unused(%s,%s,%s,%s,%s)',(role,*key._args())).fetchall()
                     if len(rows)!=1 or rows[0][0] not in ('released','replay','claimed','missing','stopped'):raise ValueError()
                     return rows[0][0]
         except Exception:raise StorageError('role release unconfirmed; repeat the exact key') from None

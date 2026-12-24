@@ -30,9 +30,10 @@ def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
     """An unclaimed hold of this role: kept while it is usable, given back once when its lease is over, never after a claim or a send."""
     if not EARLY:return
     from concurrent.futures import ThreadPoolExecutor
-    from internal.runtime.a13_atomic_hold import RoleUnusedHold
+    from internal.runtime.a13_atomic_hold import RoleUnusedHold,HoldKey
+    key_only=HoldKey(key.tenant,key.subject,key.job_id,key.lease_generation)
     adapter=RoleUnusedHold(factory('role_hold_releaser'),expected_database=database);low=role.lower();name=low+'_unused_';approval='snapshot_v1.'+low+'_hold_approval'
-    release=lambda as_role=role:adapter.release(as_role,key,enabled=True);one='WHERE tenant_id=%s AND request_key=%s';row=(key.tenant,reservation)
+    release=lambda as_role=role:adapter.release(as_role,key_only,enabled=True);one='WHERE tenant_id=%s AND request_key=%s';row=(key.tenant,reservation)
     job='WHERE tenant_id=%s AND subject=%s AND request_key=%s';where=(key.tenant,key.subject,key.job_id);mine='WHERE tenant_id=%s AND subject=%s AND job_id=%s'
     with admin() as c:
         c.execute('SET session_replication_role=replica')
@@ -208,8 +209,8 @@ class A13Gates:
     def unused(self,reserve):
         """A hold that no worker claimed: given back once, and never after a claim."""
         from concurrent.futures import ThreadPoolExecutor
-        from internal.runtime.a13_atomic_hold import A13UnusedHold
-        k=self.key;expect=self.expect;adapter=A13UnusedHold(self.factory('a13_hold_releaser'),expected_database=self.database);self.release=lambda:adapter.release(k,enabled=True)
+        from internal.runtime.a13_atomic_hold import A13UnusedHold,HoldKey
+        k=self.key;expect=self.expect;adapter=A13UnusedHold(self.factory('a13_hold_releaser'),expected_database=self.database);only=HoldKey(k.tenant,k.subject,k.job_id,k.lease_generation);self.release=lambda:adapter.release(only,enabled=True)
         def taken_back(c):c.execute('INSERT INTO snapshot_v1.a13_consent_revocation SELECT tenant_id,subject,job_id,generation FROM snapshot_v1.a13_provider_consent');c.commit()
         with self.admin() as c:
             c.execute('SET session_replication_role=replica');held=self.money(c);amount=c.execute('SELECT amount FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.commit()
@@ -219,7 +220,7 @@ class A13Gates:
                 c.execute("UPDATE snapshot_v1.outbox SET state='HELD' WHERE tenant_id=%s AND request_key=%s",(k.tenant,self.a.reservation_id));c.execute("UPDATE snapshot_v1.budget SET held=%s,settled=%s WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(*held[:2],k.tenant,self.period));c.commit()
                 assert self.money(c)==held;c.commit()
             expect('a13_usable_hold_not_released',(self.release(),self.money(c)),('stopped',held));c.commit()
-            expect('a13_release_disabled',adapter.release(k,enabled=False),'stopped')
+            expect('a13_release_disabled',adapter.release(only,enabled=False),'stopped')
             with self.db('a13_hold_releaser') as r:
                 try:r.execute("SELECT * FROM snapshot_v1.budget_apply(%s,%s,%s,'operating',%s,'USD',%s,'settle',true,NULL,NULL)",(k.tenant,k.subject,self.a.reservation_id,self.period,amount));code=None
                 except Exception as exc:code=exc.sqlstate;r.rollback()
@@ -253,7 +254,7 @@ class A13Gates:
         with self.admin() as c:
             pg.ROLES[role]=_h(role+k.job_id+str(time.time()));c.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
         files={dsn_name(role):f"host=127.0.0.1 port={pg.PORT} dbname={self.database} user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem",'smarton-db-ca.pem':Path(os.environ['ROLE052_TEST_CA']).read_text(),
-            'smarton-a13-hold-plan':json.dumps({'step':plan_step or step,'tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha,**(plan or {})}),**(extra or {})}
+            'smarton-a13-hold-plan':json.dumps({'step':plan_step or step,'tenant':k.tenant,'subject':k.subject,'database':self.database,'job':k.job_id,'generation':1,**({'giveUpAt':1} if (plan_step or step)!='reserve' else {'actor':k.worker_actor,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha}),**(plan or {})}),**(extra or {})}
         try:
             sudo('install','-d','-o','root','-m','0755',str(root))
             for name,text in files.items():
@@ -275,9 +276,18 @@ class A13Gates:
         expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
         expect('a13_program_disabled_by_default',self.process('reserve',SMARTON_A13_HOLD_STEP=''),said(78,'HOLD (disabled)'))
         expect('a13_program_ambient_key_refused',self.process('reserve',OPENAI_API_KEY='x'),said(78,'HOLD (ambient authority)'))
-        expect('a13_program_other_step_plan_refused',self.process('release','reserve'),said(78,'HOLD (plan step)'))
+        expect('a13_program_other_step_plan_refused',self.process('release','reserve'),said(78,'HOLD (plan shape)'))
         expect('a13_program_extra_mount_refused',self.process('release',extra={'smarton-vault-master-fixture-v1':'x'*32}),said(78,'HOLD (secret inventory)'))
         expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
+        expect('a13_program_release_step_name_checked',self.process('release',plan={'step':'reserve'}),said(78,'HOLD (plan step)'))
+        expect('a13_program_release_refuses_unchecked_fields',self.process('release',plan={'actor':self.key.worker_actor}),said(78,'HOLD (plan shape)'))
+        for field,value in (('actor','other-worker'),('scopeGrant','other-grant'),('roleJobSHA256','0'*64)):
+            expect('a13_program_reserve_other_'+field,(self.process('reserve',plan={field:value}),self.money(c)),(said(78,'reserve stopped'),held));c.commit()
+        def revoked_later(child):
+            time.sleep(1.5)
+            if child.poll() is not None:raise AssertionError('program did not wait')
+            taken_back(c)
+        expect('a13_program_waits_for_the_revocation',(self.process('release',plan={'giveUpAt':int(time.time())+15},during=revoked_later),self.money(c)),(said(0,'release released'),given));c.commit();put_back()
         expect('a13_program_usable_hold_kept',(self.process('release'),self.money(c)),(said(78,'release stopped'),held));c.commit()
         expect('a13_program_other_tenant_gets_nothing',(self.process('release',plan={'tenant':'other-tenant'}),self.money(c)),(said(78,'release missing'),held));c.commit()
         expect('a13_program_role_step_needs_a_role',self.process('release_role'),said(78,'HOLD (plan shape)'))
