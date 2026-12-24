@@ -31,7 +31,7 @@ from internal.runtime.public_oidc import GenerationOIDC,PinnedTokenExchange,Prov
 from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary
 
 HOST='smarton.4you-tech.com';ORIGIN='https://'+HOST;IDP='fixture-idp.example.invalid';ISSUER='https://'+IDP
-CLIENT='fixture-customer-panel';ACR='fixture:mfa';AT={HOST:'127.0.0.3',IDP:'127.0.0.2'}
+CLIENT='fixture-customer-panel';ACR='fixture:mfa';AT={HOST:'127.41.7.3',IDP:'127.41.7.2'}
 VIEWS=('overview','strategy','agents','competitors','creative','connections','profiles','budget','reports','audit')
 TEXT={'tr':dict(pick='Türkçe',sign_in='Giriş yap',sign_out='Çıkış yap',verified='Doğrulanmış oturum',ga4='Gözlemi görüntüle',ga4_none='Doğrulanmış gözlem kullanılamıyor',draft='Onaylı taslağı oku',draft_none='Güncel onaylı strateji içeriği bulunmuyor.',
         views=('Genel bakış','Strateji','Ajanlar ve faaliyetler','Rakip analizi','İçerik stüdyosu','Bağlantılar','Pazarlama profilleri','Maliyetler ve bütçeler','Raporlar','Denetim ve istisnalar')),
@@ -40,7 +40,7 @@ TEXT={'tr':dict(pick='Türkçe',sign_in='Giriş yap',sign_out='Çıkış yap',ve
 
 # Every private answer the customer address lets through, and the panel's own reads it does not.
 PRIVATE=('/v1/customer/connections/status','/v1/customer/strategy/final-status','/v1/customer/strategy/approved-draft','/v1/observations/gm/readiness','/v1/observations/a13/latest','/v1/observations/ga4/latest',
-    '/v1/observations/ga4/reports/overview','/v1/observations/ga4/reports/channels','/v1/observations/ga4/reports/daily','/v1/profiles/brand/latest','/v1/profiles/competitor/latest')
+    '/v1/observations/ga4/reports/overview','/v1/observations/ga4/reports/channels','/v1/observations/ga4/reports/daily',*('/v1/profiles/'+k+'/latest' for k in ('product','brand','market','price','goal')))
 NOT_LET_THROUGH=('/v1/jobs/status','/v1/budgets/operating/2026-12-01/USD','/v1/snapshots/x/versions/1')
 class TestIdentityProvider:
     """A separate site: it asks who signs in, and gives one code for one exact token request."""
@@ -76,7 +76,7 @@ def served(name,app,cert,key):
         # Once a run found this port taken; who holds it is printed, and the start waits a little.
         try:server=make_server(AT[name],443,app,server_class=ConcurrentFixtureServer,handler_class=TLSQuiet);break
         except OSError:
-            if left in (20,0):print('STAT port taken',name,subprocess.run(['ss','-Htanp','( sport = :443 or dport = :443 )'],text=True,capture_output=True).stdout[-1500:],flush=True)
+            if left in (20,0):print('STAT port taken',name,subprocess.run('sudo ss -tanp | grep :443; grep -i :01BB /proc/net/tcp /proc/net/tcp6',shell=True,text=True,capture_output=True).stdout[-1500:],flush=True)
             if not left:raise
             time.sleep(.5)
     with server:

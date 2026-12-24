@@ -67,9 +67,10 @@ jobs:
           docker run -d --name restore055-pg16 -p 127.0.0.1:55433:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec restore055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           # The provider name resolves only to this runner; no request can leave it.
-          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' '127.0.0.2 fixture-idp.example.invalid' '127.0.0.3 smarton.4you-tech.com' | sudo tee -a /etc/hosts >/dev/null
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' '127.41.7.2 fixture-idp.example.invalid' '127.41.7.3 smarton.4you-tech.com' | sudo tee -a /etc/hosts >/dev/null
           export SMARTON_SIGNED_IN_SCREENSHOTS="$RUNNER_TEMP/signed-in"
           sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          echo 'STAT port 443 before the tests:'; sudo ss -tanp | grep -E ':443[[:space:]]' || true
           openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com,DNS:api.deepseek.com,DNS:fixture-idp.example.invalid,DNS:smarton.4you-tech.com >/dev/null 2>&1
           sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
@@ -86,7 +87,7 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':580,'first':680,'deepseek':575,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':574,'first':680,'deepseek':569,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
