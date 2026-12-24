@@ -43,7 +43,9 @@ async function boundedResult(fn,ms=8000){
 }
 async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
-export function mountCustomerPanel(root,{client=null,session=null}={}){
+export function mountCustomerPanel(root,{client=null,session=null,ownerMode=false,readOwner=null}={}){
+ if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;}
+ let ownerConnected=false,ownerChecked=false;
  if(!(root instanceof HTMLElement))throw new TypeError("panel root required");
  if(typeof session?.getAccount!=="function"||(session?.mode!=="cookie"&&typeof session?.getSessionToken!=="function")||typeof session?.subscribe!=="function")session=null;
  let saved;
@@ -73,6 +75,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  for(const code of ["tr","en"]){const b=el("button",null,code.toUpperCase());b.type="button";b.addEventListener("click",()=>setLocale(code));langButtons[code]=b;lang.append(b)}
  const refreshButton=el("button","action");refreshButton.type="button";refreshButton.addEventListener("click",refresh);
  const authButton=el("button","action primary");authButton.type="button";authButton.addEventListener("click",async()=>{
+   if(ownerMode){if(!loading&&!authBusy)location.assign(ownerConnected?"/owner/logout":"/owner/login");return;}
    const method=account||logoutPending?"signOut":"signIn";
    if(loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[method]!=="function"||(method==="signIn"&&session?.mode==="cookie"&&session.canSignIn!==true))return;
    authBusy=true;generation++;loading=false;
@@ -106,7 +109,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  sidebar.append(nav);
  const main=el("main");main.id="customer-main";main.tabIndex=-1;
  const strip=el("dl","glass status-strip"),status={};
- for(const name of ["service","readiness","connected_account"]){const wrap=el("div"),dt=el("dt"),dd=el("dd"),dot=el("span","state-dot"),value=el("span");dot.setAttribute("aria-hidden","true");dd.append(dot,value);wrap.append(dt,dd);strip.append(wrap);status[name]={dt,dd,value}}
+ for(const name of ["service","readiness","connected_account",...(ownerMode?["owner_assurance"]:[])]){const wrap=el("div"),dt=el("dt"),dd=el("dd"),dot=el("span","state-dot"),value=el("span");dot.setAttribute("aria-hidden","true");dd.append(dot,value);wrap.append(dt,dd);strip.append(wrap);status[name]={dt,dd,value}}
  strip.setAttribute("aria-live","polite");
  const content=el("section","glass content");content.setAttribute("aria-labelledby","view-title");
  const footer=el("footer");main.append(strip,content,footer);layout.append(sidebar,main);shell.append(skip,header,layout);root.append(shell);
@@ -468,6 +471,13 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
    for(const code of ["tr","en"]){langButtons[code].setAttribute("aria-pressed",String(locale===code));langButtons[code].setAttribute("aria-label",t("language."+code))}
    refreshButton.textContent=t("action.refresh");refreshButton.disabled=loading||authBusy;main.setAttribute("aria-busy",String(loading));
    authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[account||logoutPending?"signOut":"signIn"]!=="function"||(!account&&!logoutPending&&session?.mode==="cookie"&&session.canSignIn!==true);
+   if(ownerMode){
+     const tr=locale==="tr";subtitle.textContent=tr?"Sahip paneli":"Owner panel";
+     authButton.textContent=ownerConnected?(tr?"Sahip çıkışı":"Owner sign out"):(tr?"Sahip girişi":"Owner sign in");authButton.disabled=loading||authBusy;
+     const row=status.owner_assurance;row.dt.textContent=tr?"Sahip oturumu":"Owner session";row.dd.dataset.state=ownerConnected?"READY":"AUTH_REQUIRED";
+     row.value.textContent=!ownerChecked||loading?(tr?"Kontrol ediliyor":"Checking"):ownerConnected?(tr?"Kullanıcı adı ve şifre · Müşteri MFA değil":"Username and password · Not customer MFA"):(tr?"Sahip oturumu doğrulanamadı":"Owner session not verified");
+     const banner=document.getElementById("smarton-owner-assurance");if(banner){banner.textContent=ownerConnected?(tr?"Sahip girişi doğrulandı. Müşteri verisi, MFA ve sağlayıcılar kapalıdır.":"Owner sign-in verified. Customer data, MFA and providers are disabled."):(tr?"Sahip oturumu doğrulanmadı. Müşteri verisi ve işlemler kapalıdır.":"Owner session unverified. Customer data and actions are disabled.");}
+   }
    sidebar.setAttribute("aria-label",t("panel.navigation"));
    for(const name of VIEWS)navButtons[name].title.textContent=t("nav."+name);
    stateRow("service",loading?"LOADING":health.state,loading?t("state.loading"):label(health.state));
@@ -497,6 +507,7 @@ export function mountCustomerPanel(root,{client=null,session=null}={}){
  }
  async function refresh(){
    if(disposed||authBusy)return;
+   if(ownerMode){const ticket=++generation;loading=true;ownerConnected=false;render();const value=await bounded(()=>readOwner?.());if(disposed||ticket!==generation)return;ownerConnected=value===true;ownerChecked=true;loading=false;render();return;}
    if(logoutPending){await verifyLogout();return;}
    const ticket=++generation;suspendStrategy();loading=true;account=null;snapshot=null;queue=unknown();clearBudget();clearVault();clearProfile(true);clearGA4();clearA13();clearGM();clearSources();activeBinding=null;render();
    const [h,r,identity]=await Promise.all([bounded(()=>client?.health()),bounded(()=>client?.readiness()),bounded(accountBinding)]);

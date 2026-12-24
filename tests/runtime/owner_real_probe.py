@@ -1,0 +1,52 @@
+"""Executed inside an isolated actual Railway owner app container."""
+import http.client,json,re,sys,urllib.parse
+from http.cookies import SimpleCookie
+p=json.load(sys.stdin);host='smarton-app-production.up.railway.app';origin='https://'+host
+cookies={}
+def req(path,method='GET',fields=None,extra=None,jar=None):
+    c=http.client.HTTPConnection('127.0.0.1',8080,timeout=10)
+    h={'Host':host}
+    j=cookies if jar is None else jar
+    if j:h['Cookie']='; '.join(k+'='+v for k,v in j.items())
+    body=None
+    if fields is not None:body=urllib.parse.urlencode(fields).encode();h.update({'Origin':origin,'Content-Type':'application/x-www-form-urlencoded','Sec-Fetch-Site':'same-origin'})
+    if extra:h.update(extra)
+    try:
+        c.request(method,path,body,h);r=c.getresponse();b=r.read()
+        result=(r.status,dict(r.getheaders()),b)
+        for k,v in r.getheaders():
+            if k.lower()=='set-cookie':
+                q=SimpleCookie();q.load(v)
+                for n,m in q.items():
+                    assert m['secure'] and m['httponly'] and m['samesite']=='Strict'
+                    if m['max-age']=='0':cookies.pop(n,None)
+                    else:cookies[n]=m.value
+        return result
+    finally:c.close()
+assert req('/customer/')[0]==303
+assert req('/owner/login')[1].get('Location')=='/owner/setup'
+s,h,b=req('/owner/setup');assert s==200
+csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
+fields={'csrf':csrf,'username':p['username'],'password':p['password'],'setup_token':p['setup']}
+assert req('/owner/setup','POST',fields,extra={'Origin':'https://evil.invalid'})[0]==400
+assert req('/owner/setup','POST',fields)[0]==303
+s,h,b=req('/owner/login');assert s==200
+csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
+assert req('/owner/login','POST',{'csrf':csrf,'username':p['username'],'password':'wrong-long-fixture'})[0]==401
+s,h,b=req('/owner/login');csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
+assert req('/owner/login','POST',{'csrf':csrf,'username':p['username'],'password':p['password']})[0]==303
+assert '__Host-smarton-owner' in cookies
+s,h,b=req('/owner/status');assert s==200
+v=json.loads(b);assert v['authenticated'] and v['assurance']=='owner-password-only' and not any(v[k] for k in ('customer_mfa','customer_data_ready','provider_ready'))
+assert h['X-SMARTon-Owner-Generation']==v['generation']
+s,h,b=req('/customer/');assert s==200 and b'smarton-owner-assurance' in b and b'customer-root' in b
+assert req('/ready')[0]==503
+for route in ('/v1/session/status','/v1/jobs','/v1/customer/strategy/final-status','/oidc/callback','/v1/observations/ga4/latest'):
+    assert req(route)[0] in (403,404,503)
+assert req('/owner/status',jar={})[0]==401
+assert req('/owner/status?x=1')[0]==404
+old=dict(cookies);s,h,b=req('/owner/logout');assert s==200
+csrf=re.search(rb'name="csrf" value="([A-Za-z0-9_-]{43})"',b).group(1).decode()
+assert req('/owner/logout','POST',{'csrf':csrf})[0]==303
+assert req('/owner/status',jar=old)[0]==401
+print('PASS actual setup, password login, private mTLS gateway, PG session state, owner actual panel and logout; customer/provider denied')

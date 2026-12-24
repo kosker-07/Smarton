@@ -1,0 +1,33 @@
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.SMARTON_TEST_PLAYWRIGHT||'playwright-core');
+const base=resolve(process.env.SMARTON_OWNER_FIXTURE_WEB||'web/customer');
+const overlay=resolve(process.env.SMARTON_OWNER_OVERLAY_WEB||'web/customer');
+const generation='a'.repeat(64);const origin='https://owner-fixture.invalid';
+const browser=await chromium.launch({executablePath:process.env.SMARTON_TEST_CHROMIUM||'/usr/bin/chromium',headless:true});
+try{
+ const page=await browser.newPage();let stale=false,logout=false;const requests=[];
+ await page.route('**/*',async route=>{
+   const u=new URL(route.request().url());assert.equal(u.origin,origin);requests.push(u.pathname);
+   if(u.pathname==='/customer/')return route.fulfill({contentType:'text/html; charset=utf-8',body:`<html><body><aside id="smarton-owner-assurance" data-generation="${generation}"></aside><div id="customer-root"></div><script type="module" src="/customer/main.mjs"></script></body></html>`});
+   if(u.pathname==='/owner/status')return route.fulfill({contentType:'application/json',headers:{'X-SMARTon-Owner-Generation':stale?'b'.repeat(64):generation},body:JSON.stringify({authenticated:true,assurance:'owner-password-only',customer_mfa:false,customer_data_ready:false,provider_ready:false,generation})});
+   if(u.pathname==='/owner/logout'){logout=true;return route.fulfill({status:200,body:'logout form'})}
+   if(u.pathname.startsWith('/customer/')){
+     const n=u.pathname.split('/').at(-1);if(!/^[a-z-]+\.mjs$/.test(n))return route.abort();
+     return route.fulfill({contentType:'text/javascript; charset=utf-8',body:await readFile(resolve(['main.mjs','panel.mjs'].includes(n)?overlay:base,n))});
+   }
+   throw new Error(`Unexpected endpoint ${u.pathname}`);
+ });
+ await page.goto(origin+'/customer/');await page.getByRole('button',{name:'English',exact:true}).click();
+ await page.getByText('Username and password · Not customer MFA',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Owner sign out'}).isEnabled(),true);
+ assert.equal(await page.getByText('Owner sign-in verified. Customer data, MFA and providers are disabled.').isVisible(),true);
+ await page.getByRole('button',{name:'Türkçe',exact:true}).click();await page.getByText('Kullanıcı adı ve şifre · Müşteri MFA değil').waitFor();
+ stale=true;await page.getByRole('button',{name:'Yenile'}).click();await page.getByText('Sahip oturumu doğrulanamadı').waitFor();
+ stale=false;await page.getByRole('button',{name:'Yenile'}).click();await page.getByText('Kullanıcı adı ve şifre · Müşteri MFA değil').waitFor();
+ await page.getByRole('button',{name:'Sahip çıkışı'}).click();await page.waitForURL(origin+'/owner/logout');assert.equal(logout,true);
+ assert.equal(requests.some(x=>x.startsWith('/v1/')),false);console.log('owner_frontend=PASS; controlled intercepted endpoint, no provider, no actual DB');
+}finally{await browser.close()}
