@@ -399,15 +399,14 @@ def gm_fixture(shared,second,accepted,store):
         # case: first result, handshakes, request bodies, attempt state, receipts, draft
         first,shakes,sent,wanted,receipts,drafted={
             'revoke':(Tick.HOLD,1,0,'NOT_SENT',0,False),'mount':(Tick.HOLD,1,0,'NOT_SENT',0,False),'terminate':(Tick.HOLD,1,0,'NOT_SENT',0,False),
-            'expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'db-expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'nologin':(Tick.HOLD,1,0,'?',0,False),
-            'slow':(Tick.HOLD,1,1,'UNKNOWN_EXTERNAL',0,False),'kill':('KILLED',1,1,'?',0,False),
+            'expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'db-expiry':(Tick.HOLD,1,0,'NOT_SENT',0,False),'nologin':(Tick.HOLD,1,0,'PRESEND',0,False),
+            'slow':(Tick.HOLD,1,1,'UNKNOWN_EXTERNAL',0,False),'kill':('KILLED',1,1,'PRESEND',0,False),
             'idle':(Tick.HOLD,0,0,None,0,False),'overlap':([Tick.HOLD,Tick.REVIEW_PENDING],1,1,'REVIEW_PENDING',1,True)}[case]
         if case in ('expiry','idle'):
-            short=int(time.time())+14;gm_worker.mount('smarton-gm-authorization',json.dumps({**gm_worker.good,'expiresAt':short}))
-        if case=='idle':
-            with admin() as c:
-                c.execute("SET session_replication_role=replica")
-                expect('GM_idle_job_waits',c.execute("UPDATE snapshot_v1.queue_job SET retry_at=clock_timestamp()+interval '1 hour' WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).rowcount,1)
+            # idle: too late to claim (less than 15 s of lease left), so the job waits.
+            if case=='idle':time.sleep(max(0,expires-14-time.time()))
+            short=expires-5 if case=='idle' else int(time.time())+14
+            gm_worker.mount('smarton-gm-authorization',json.dumps({**gm_worker.good,'expiresAt':short}))
         if case=='overlap':
             with ThreadPoolExecutor(2) as pool:got=sorted((f.result() for f in [pool.submit(gm_worker.tick) for _ in range(2)]),key=lambda x:x.name)
         else:got=gm_worker.tick()

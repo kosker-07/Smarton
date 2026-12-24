@@ -61,8 +61,8 @@ class GMProcess:
         env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','PYTHON_VERSION':'as-in-image','SMARTON_GM_WORKER_ENABLE':'authorized',
             'SMARTON_PROVIDER_MODE':'customer_api_key','SMARTON_DELIVERY_AUTHORIZED':'1','SMARTON_VAULT_KEY_VERSION':'fixture-v1',**extra}
         self.began=time.monotonic()
-        self.child=subprocess.Popen([sys.executable,'-B','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        out,err=self.child.communicate(timeout=70);p=subprocess.CompletedProcess([],self.child.returncode,out,err)
+        child=self.child=subprocess.Popen([sys.executable,'-B','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        out,err=child.communicate(timeout=70);p=subprocess.CompletedProcess([],child.returncode,out,err)
         if any(x in p.stdout+p.stderr for x in ('synthetic-never-sent','password=',*(pg.ROLES[r] for r in PROCESS_ROLES['GM_WORKER']))):raise AssertionError('secret in process output')
         print('gm process: %.2fs'%(time.monotonic()-self.began),p.returncode,p.stdout.strip()[-160:],p.stderr.strip()[-600:],file=sys.stderr)
         return p.returncode,p.stdout.strip()
