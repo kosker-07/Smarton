@@ -16,6 +16,7 @@ from internal.budget.strategy_admission import (
     admit_reservation,
     hold_state,
     inputs_for_d10,
+    micro_usd_to_cents,
     peak_price_micro_usd,
     settle_from_usage,
 )
@@ -145,10 +146,9 @@ class AdmitReservationTests(unittest.TestCase):
             admit(input_tokens_estimate=-1)
         self.assertEqual(ctx.exception.args[0], 'invalid_tokens')
 
-    def test_admit_reservation_price_unknown_not_free(self):
-        with self.assertRaises(AdmissionError) as ctx:
+    def test_admit_reservation_zero_tokens_refused(self):
+        with self.assertRaises(ValueError):
             admit(input_tokens_estimate=0, output_tokens_estimate=0)
-        self.assertEqual(ctx.exception.args[0], 'price_unknown_not_free')
 
 
 class OutputTokenLimitTests(unittest.TestCase):
@@ -220,6 +220,24 @@ class InputsForD10Tests(unittest.TestCase):
             'known_request_ids', 'has_tenant_right', 'has_owner_right', 'usage_present',
         ):
             self.assertIn(key, inputs)
+
+
+class MicroUsdToCentsTests(unittest.TestCase):
+    """PILOT-DELIVERY 24 Dec 10:50 / 12:15: micro-USD rounded up to a cent once at
+    admission; bad values (non-int, bool, 0, negative) raise ValueError, never 0.
+    """
+
+    def test_micro_usd_to_cents_basic_rounding(self):
+        self.assertEqual(micro_usd_to_cents(1), 1)
+        self.assertEqual(micro_usd_to_cents(900), 1)
+        self.assertEqual(micro_usd_to_cents(9_999), 1)
+        self.assertEqual(micro_usd_to_cents(10_000), 1)
+        self.assertEqual(micro_usd_to_cents(10_001), 2)
+
+    def test_micro_usd_to_cents_refused_values_raise(self):
+        for bad in (0, -1, -100, True, False, 1.5, '1000', None, [1000]):
+            with self.assertRaises(ValueError):
+                micro_usd_to_cents(bad)
 
 
 class TypeFailClosedTests(unittest.TestCase):

@@ -121,9 +121,7 @@ def admit_reservation(
     if request_id in known_request_ids:
         raise AdmissionError('duplicate_request_id')
 
-    reserved_micro_usd = peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate)
-    if reserved_micro_usd <= 0:
-        raise AdmissionError('price_unknown_not_free')
+    reserved_micro_usd = micro_usd_to_cents(peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate))
 
     return Reservation(
         request_id=request_id,
@@ -204,6 +202,18 @@ def hold_state(request_id: str, held_micro_usd: int, settled: bool) -> HoldState
         settled=settled,
         missing_usage=(held_micro_usd > 0 and not settled),
     )
+
+
+def micro_usd_to_cents(micro_usd: int) -> int:
+    """Round a micro-USD amount up to cents (1 cent = 10_000 micro-USD).
+
+    Returns the ceiling of micro_usd / 10000, never zero for positive values.
+    Raises ValueError for non-int, bool, zero or negative amounts: returning 0
+    would mean "free" and silently admit a reservation.
+    """
+    if not isinstance(micro_usd, int) or isinstance(micro_usd, bool) or micro_usd <= 0:
+        raise ValueError('micro_usd must be a positive int')
+    return (micro_usd + 10_000 - 1) // 10_000
 
 
 def inputs_for_d10() -> dict:
