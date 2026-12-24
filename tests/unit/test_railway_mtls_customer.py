@@ -58,7 +58,7 @@ class StrategyRequestSwitch(unittest.TestCase):
     def test_closed_by_default(self):
         config=self.check(self.full());self.assertFalse(config.strategy_request_enabled);self.assertNotIn("customer_strategy_requester",config.connections)
     def test_open_only_when_complete(self):
-        self.assertFalse(config.accepted_display_enabled);self.assertTrue(self.check(self.full()|{"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"1"}).accepted_display_enabled)
+        self.assertFalse(self.check(self.full()).accepted_display_enabled);self.assertTrue(self.check(self.full()|{"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"1"}).accepted_display_enabled)
         for wrong in ({"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"yes"},{"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"1","SMARTON_GM_CUSTOMER_DRAFT_ENABLE":"0"}):
             with self.assertRaises(ValueError):self.check(self.full()|wrong)
         config=self.check(self.full()|self.ON);self.assertTrue(config.strategy_request_enabled);self.assertIn("customer_strategy_requester",config.connections)
