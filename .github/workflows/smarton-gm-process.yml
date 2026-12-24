@@ -1,7 +1,7 @@
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
-    branches: ['ops/deepseek-full-context-0610','ops/integrated-mvp-1600']
+    branches: ['ops/a13-finished-deadline-proposal','ops/deepseek-full-context-0610','ops/integrated-mvp-1600']
     paths: ['tests/unit/test_railway_customer_package.py','internal/runtime/gm_*','internal/db/*','internal/recovery/*','internal/skills/*','internal/runtime/a13_*','tools/build_gm_deepseek_union.py','tests/postgres/role_provider_055.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','tests/postgres/signed_in_customer_flow.py','internal/runtime/*','internal/auth/*','web/customer/*','Dockerfile.railway-customer-mtls*','Dockerfile.hold-desk*','deploy/smarton/railway-customer-mtls-entry.py','deploy/smarton/requirements.*','deploy/smarton/compose.hold-desk.yaml','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
@@ -90,7 +90,7 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':574,'first':680,'deepseek':569,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':577,'first':680,'deepseek':572,'deepseek-first':728,'deepseek-only':575,'deepseek-fresh':789,'recovery':677}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])

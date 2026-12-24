@@ -28,6 +28,7 @@ _PATH='/v1/customer/strategy/final-status'
 _DRAFT='/v1/customer/strategy/approved-draft'
 _COOKIE='__Host-smarton-browser-session'
 def body(state):return {'kind':'GM_FINAL_STATUS','state':state,'generationAuthorized':False,'executionAuthorized':False}
+FINISHED_RUN_TIME_OVER='ACCEPTED_STALE'
 def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     db,factory,admin,expect,tenant,subject=(shared[k] for k in ('db','factory','admin','expect','tenant','subject'))
     role='gm_final_status_reader'
@@ -58,6 +59,17 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
         return b,digest
     binding,digest=issue(tenant,subject);foreign,fd=issue('Çam',subject);other,od=issue(tenant,'Other')
     expect('054_actual_PG_accepted',repo.latest(digest).body,body('ACCEPTED_CURRENT'))
+    # Only one end is moved into the past, then put back: first the run time of the FINISHED A13 job, then the approval of its result.
+    with admin() as c:source=c.execute("SELECT source_job FROM snapshot_v1.gm_evidence_handoff WHERE tenant_id=%s AND subject=%s AND job_id=%s AND kind='A13_attribution_evidence'",(tenant,subject,key.job_id)).fetchone()[0]
+    for name,table,column,job,wanted in (('finished_a13_run_time_over','queue_job','deadline','request_key',FINISHED_RUN_TIME_OVER),('a13_result_approval_over','a14_aggregate_handoff','expires_at','source_job','ACCEPTED_STALE')):
+        where=f' WHERE tenant_id=%s AND subject=%s AND {job}=%s';ids=(tenant,subject,source)
+        with admin() as c:
+            old=c.execute(f'SELECT {column} FROM snapshot_v1.{table}'+where,ids).fetchone()[0]
+            if c.execute(f"UPDATE snapshot_v1.{table} SET {column}=clock_timestamp()-interval '1 second'"+where,ids).rowcount!=1:raise AssertionError(name)
+        try:expect('054_'+name,repo.latest(digest).body,body(wanted))
+        finally:
+            with admin() as c:c.execute(f'UPDATE snapshot_v1.{table} SET {column}=%s'+where,(old,*ids))
+    expect('054_current_again',repo.latest(digest).body,body('ACCEPTED_CURRENT'))
     expect('054_actual_PG_foreign_no_result',repo.latest(fd).body,body('NOT_AVAILABLE'))
     expect('054_actual_PG_other_denied',repo.latest(od).status,403)
     expect('054_actual_PG_bad_digest',repo.latest(b'x'*32).status,401)
