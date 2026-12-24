@@ -135,7 +135,8 @@ def load_configuration(environ, parse_conninfo):
         # Asking for a draft needs its own two switches and the reader that will show the result.
         strategy_request=environ.get("SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE","0")
         if (strategy_request not in ("0","1") or environ.get("SMARTON_CUSTOMER_STRATEGY_REQUEST_AUTHORIZED","0")!=strategy_request or
-            (strategy_request=="1" and gm_customer_draft!="1")):raise ValueError("strategy request configuration")
+            # A new request must not take the earlier approved draft away, so it needs the reader with the display approval.
+            (strategy_request=="1" and accepted_display!="1")):raise ValueError("strategy request configuration")
         if strategy_request=="1":roles=(*roles,"customer_strategy_requester")
         elif _PREFIX+"CUSTOMER_STRATEGY_REQUESTER" in environ:raise ValueError("unexpected strategy request connection")
         if gm_final_status=="1":roles=(*roles,"gm_final_status_reader")

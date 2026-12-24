@@ -25,17 +25,33 @@ export function admissionOutcome(reply){
  if(reply.state==="LIMITED")return "LIMITED";
  return "UNKNOWN";
 }
+// What the server says of the customer's latest own request. An open one, or one whose end nobody knows, keeps the button off.
+const OPEN=Object.freeze(["QUEUED","WORKING","REVIEW","UNKNOWN"]);
+export function requestIsOpen(request){return OPEN.includes(request);}
+export function shownAdmission(local,request,reading){
+ if(local==="PENDING")return local;
+ if(reading)return "CHECKING";
+ if(request===null)return local==="IDLE"?"UNREAD":local;
+ return requestIsOpen(request)&&!["QUEUED","LIMITED","DUPLICATE"].includes(local)?"OPEN":local;
+}
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
-export function renderStrategy(content,{t,state,enabled,onSubmit,narrow=false}){
+export function renderStrategy(content,{t,state,enabled,onSubmit,narrow=false,request=null,reading=false,readable=false,onRead=()=>{}}){
  const section=el("section","queue-block strategy-block"),header=el("div","queue-heading"),summary=el("div");
  summary.append(el("h2",null,t("strategy.title")),el("p","subline",t("strategy.scope")));
  const button=el("button","action",t("strategy.request"));button.type="button";button.addEventListener("click",onSubmit);
  header.append(summary,button);section.append(header);
+ // Only the narrow address can say what became of the request; it is read on opening and by this button, never on its own.
+ let last=null,again=null;
+ if(narrow){
+   const row=el("p","queue-note");last=el("strong");last.dataset.strategyRequestState="";row.append(t("strategy.request_state")+" ",last);
+   again=el("button","action",t("strategy.request_state.read"));again.type="button";again.addEventListener("click",onRead);section.append(row,again);
+ }
  const status=el("p","queue-note");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
  section.append(status,el("p","queue-note",t(narrow?"strategy.narrow_rule":"strategy.no_retry")),el("p","queue-note",t("strategy.not_draft")));content.append(section);
- function update({state,enabled}){
-   button.disabled=!enabled||state!=="IDLE";section.setAttribute("aria-busy",String(state==="PENDING"));
+ function update({state,enabled,request=null,reading=false,readable=false}){
+   if(narrow){last.textContent=t(reading?"state.loading":"strategy.request_state."+(request??"UNREAD"));last.dataset.strategyRequestState=request??"";again.disabled=!readable||reading;}
+   button.disabled=!enabled||state!=="IDLE";section.setAttribute("aria-busy",String(state==="PENDING"||reading));
    status.textContent=t("strategy.state."+state);
  }
- update({state,enabled});return {update};
+ update({state,enabled,request,reading,readable});return {update};
 }

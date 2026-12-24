@@ -216,11 +216,14 @@ def run_asking(shared):
     secret=secrets.token_urlsafe(32);idp=TestIdentityProvider(secret);bindings={'other-tenant':SubjectBinding(request.ASKER,subject)}
     pin=base64.b64encode(sha256(x509.load_pem_x509_certificate(Path(cert).read_bytes()).public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).digest()).decode()
     before=request.everybody_else(shared);request.install(shared,expect);request.database(shared,expect);request.dispatch(shared,expect);request.older(shared,0,48)
-    with customer_program(idp,secret,bindings,expect,True) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
+    import gm_accepted_display_flow as shown
+    with shared['admin']() as c:c.execute(shown.read(shown.UP),prepare=False);c.commit()
+    with customer_program(idp,secret,bindings,expect,True,True) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
         try:
             for lang in ('tr','en'):asking_visit(chrome,lang,TEXT[lang],expect,request,shared)
         finally:chrome.close()
+    with shared['admin']() as c:c.execute(shown.read(shown.DOWN),prepare=False);c.commit()
     expect('ask_clicks_only_planned',request.rows(shared)[-2:],[(request.ASKER,subject,'PLANNED',0,0,None,None,300,1)]*2)
     request.remove(shared,expect);expect('ask_other_customers_untouched',request.everybody_else(shared)==before,True)
     print(json.dumps({'customer_strategy_request':len(checks),'languages':['tr','en'],'provider_calls':0,'identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
@@ -338,9 +341,16 @@ def asking_visit(chrome,lang,text,expect,request,shared):
         ok('state_tells_queued',(before[0],before[1]!='{"state":"QUEUED"}',state()),(200,True,[200,'{"state":"QUEUED"}']))
         page.set_viewport_size({'width':390,'height':844});ok('mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'));page.set_viewport_size({'width':1440,'height':900})
         # A new sign-in of the same person is a new page, and still only one open request.
-        button(text['sign_out']).click();button(text['sign_in']).wait_for();enter('other-tenant');click('LIMITED',429)
+        # The page knows it before any click, and its button stays off; the same call by hand is refused by the database.
+        button(text['sign_out']).click();button(text['sign_in']).wait_for();enter('other-tenant');area=page.locator('.strategy-block')
+        area.get_by_text(say('strategy.state.OPEN'),exact=True).wait_for();told=lambda:page.locator('[data-strategy-request-state]').inner_text()
+        ok('new_page_knows_the_open_request',(told(),button(say('strategy.request')).is_disabled(),post(x_smarton_request_key=secrets.token_hex(24))),(say('strategy.request_state.QUEUED'),True,429))
+        request.older(shared,borrowed='smarton')
+        with page.expect_response(lambda r:urlsplit(r.url).path=='/v1/customer/strategy/request-status') as event:button(say('strategy.request_state.read')).click()
+        area.get_by_text(say('strategy.state.IDLE'),exact=True).wait_for();ok('expired_is_said_and_the_button_is_back',(event.value.status,told(),button(say('strategy.request')).is_disabled()),(200,say('strategy.request_state.EXPIRED'),False))
+        target=os.getenv('SMARTON_SIGNED_IN_SCREENSHOTS')
+        if target:page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-ask-expired.png')),full_page=True)
     finally:context.close()
-    request.older(shared,borrowed='smarton')
 
 # What this fixture holds for this person; everything else must say that it is missing.
 SIGNED_IN={**{x:200 for x in PRIVATE},'/v1/observations/a13/latest':404,**{'/v1/observations/ga4/reports/'+x:503 for x in ('overview','channels','daily')},**{'/v1/profiles/'+x+'/latest':404 for x in ('product','market','price')}}

@@ -1,5 +1,5 @@
 import {SOURCE_STATUS_KEYS,projectSourceStatus,projectGMCustomerDraft} from "./api.mjs";
-import {renderStrategy,recoveryHold,reserveAdmission,clearAdmissionHold,admissionOutcome} from "./strategy.mjs";
+import {renderStrategy,recoveryHold,reserveAdmission,clearAdmissionHold,admissionOutcome,requestIsOpen,shownAdmission} from "./strategy.mjs";
 import {renderGMFinalStatus,gmFinalStatusProjection} from "./gm-final-status.mjs";
 import {renderGMCustomerDraft} from "./gm-customer-draft.mjs";
 import {renderGMReadiness,gmReadinessProjection} from "./gm-readiness.mjs";
@@ -60,6 +60,7 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
  let budget=unknown(),budgetLoading=false,budgetRevision=0,budgetRender=null,activeBinding=null;
  let strategyStorage=null;try{strategyStorage=sessionStorage}catch{}
  let strategyState=recoveryHold(strategyStorage),strategyBinding=null,strategyRevision=0,strategyRender=null;
+ let asked=null,askedLoading=false,askedTried=false,askedRevision=0;
  let gm=null,gmLoading=false,gmRevision=0,gmRender=null;
  let sourceStatus=null,sourceLoading=false,sourceRevision=0,sourceRender=null;
  let finalGM=null,finalGMLoading=false,finalGMRevision=0,finalGMRender=null;
@@ -100,7 +101,7 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
    if(view==="connections"&&name!==view)clearSources();
    if(view==="profiles"&&name!==view)clearProfile();
    if(view==="reports"&&name!==view)clearGA4();
-   if(view==="strategy"&&name!==view){clearA13();clearGM();}
+   if(view==="strategy"&&name!==view){clearA13();clearGM();clearAsked();}
    view=name;renderContent();
    // At the single-column breakpoint navigation sits above the content.
    // Explicit activation moves focus to the selected section and its top;
@@ -143,33 +144,56 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
    budget=projected?{state:"AVAILABLE",report:projected}:unknown();budgetLoading=false;budgetRender?.();
  }
  function strategyEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.[readOnly?"askForStrategyDraft":"requestStrategyDraft"]==="function"&&(!readOnly||mayAsk);}
+ // The narrow address first reads what became of the last request; until then nothing can be asked.
+ function strategyView(){
+   const state=!account?"UNAVAILABLE":readOnly?shownAdmission(strategyState,asked,askedLoading):strategyState;
+   return {state,enabled:strategyEnabled(),request:asked,reading:askedLoading,readable:askedReadable()};
+ }
+ function showStrategy(){strategyRender?.update(strategyView());}
+ function askedReadable(){return readOnly&&mayAsk&&strategyEnabled()&&strategyState!=="PENDING"&&typeof client?.strategyRequestState==="function";}
+ function clearAsked(){askedRevision++;asked=null;askedLoading=false;askedTried=false;showStrategy();}
+ async function readAsked(){
+   if(disposed||view!=="strategy"||askedLoading||!askedReadable())return;
+   const binding=activeBinding,ticket=generation,revision=++askedRevision;
+   const current=()=>!disposed&&view==="strategy"&&ticket===generation&&revision===askedRevision&&activeBinding===binding&&strategyEnabled();
+   asked=null;askedLoading=true;askedTried=true;showStrategy();
+   const before=await bounded(()=>session.verifyViewTag(binding));let reply=null;
+   if(current()&&before===true)reply=await bounded(()=>client.strategyRequestState(binding));
+   const after=current()?await bounded(()=>session.verifyViewTag(binding)):false;
+   if(!current())return;
+   askedLoading=false;asked=before===true&&after===true&&reply?.state==="AVAILABLE"?reply.request:null;
+   // The server has settled the last request, so a doubt kept in this tab is over. Asking again stays the customer's own click.
+   if(asked!==null&&!requestIsOpen(asked)&&strategyState!=="PENDING")strategyState=clearAdmissionHold(strategyStorage)?"IDLE":"UNAVAILABLE";
+   showStrategy();
+ }
  function clearStrategy(confirmed){
    strategyRevision++;strategyBinding=null;
    strategyState=confirmed&&clearAdmissionHold(strategyStorage)?"IDLE":recoveryHold(strategyStorage);
-   strategyRender?.update({state:strategyState,enabled:false});
+   clearAsked();
  }
- function suspendStrategy(){strategyRevision++;if(strategyState==="PENDING")strategyState="UNKNOWN";}
+ function suspendStrategy(){clearAsked();strategyRevision++;if(strategyState==="PENDING")strategyState="UNKNOWN";}
  function bindStrategy(binding){
    if(!validProfileBinding(binding))return;
    if(strategyBinding&&strategyBinding!==binding)clearStrategy(true);
    strategyBinding=binding;
  }
  async function submitStrategy(){
-   if(disposed||view!=="strategy"||!strategyEnabled()||strategyState!=="IDLE")return;
+   if(disposed||view!=="strategy"||!strategyEnabled()||strategyView().state!=="IDLE")return;
    const binding=activeBinding,ticket=generation,revision=++strategyRevision;
    const current=()=>!disposed&&ticket===generation&&revision===strategyRevision&&activeBinding===binding&&strategyEnabled();
    // Lock immediately before asynchronous verification, preventing double clicks.
-   strategyState="PENDING";strategyRender?.update({state:strategyState,enabled:false});
+   strategyState="PENDING";showStrategy();
    const before=await bounded(()=>session.verifyViewTag(binding));
    if(!current())return;
-   if(before!==true){strategyState="DENIED";strategyRender?.update({state:strategyState,enabled:false});return;}
+   if(before!==true){strategyState="DENIED";showStrategy();return;}
    const key=reserveAdmission(strategyStorage);
-   if(key===null){strategyState="UNAVAILABLE";strategyRender?.update({state:strategyState,enabled:false});return;}
+   if(key===null){strategyState="UNAVAILABLE";showStrategy();return;}
    const reply=await bounded(()=>readOnly?client.askForStrategyDraft(key,binding):client.requestStrategyDraft(key,binding));
    const after=await bounded(()=>session.verifyViewTag(binding));
    if(!current())return;
    strategyState=after===true?admissionOutcome(reply):"UNKNOWN";
-   strategyRender?.update({state:strategyState,enabled:strategyEnabled()});
+   if(readOnly)asked=strategyState==="QUEUED"?"QUEUED":null;
+   showStrategy();
  }
  function sourceEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.sourceStatus==="function";}
  function clearSources(){sourceRevision++;sourceStatus=null;sourceLoading=false;sourceRender?.();}
@@ -464,7 +488,7 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(ownerMode&&(view==="overview"||view==="connections"))renderOwnerRegister();
    if(ownerMode&&(view==="overview"||view==="creative"))renderOwnerAssets();
-   if(view==="strategy"){if(readOnly&&!mayAsk)renderClosed("strategy.title","closed.strategy");else strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),narrow:readOnly,onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
+   if(view==="strategy"){if(readOnly&&!mayAsk)renderClosed("strategy.title","closed.strategy");else{strategyRender=renderStrategy(content,{t,...strategyView(),narrow:readOnly,onSubmit:()=>void submitStrategy(),onRead:()=>void readAsked()});if(!askedTried)void readAsked();}gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
    if(view==="connections"){renderSources();if(readOnly)renderClosed("vault.title","closed.vault");else renderVault();return;}
    if(view==="budget"){if(readOnly)renderClosed("budget.report_title","closed.budget");else renderBudget();return;}

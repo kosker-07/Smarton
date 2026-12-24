@@ -53,7 +53,7 @@ class StrategyRequestSwitch(unittest.TestCase):
             e["SMARTON_"+name+"_ENABLE"]="1";e["SMARTON_DB_"+role.upper()]=role
             if name!="PROFILE":e["SMARTON_"+name+"_READ_AUTHORIZED"]="1"
         return e
-    ON={"SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE":"1","SMARTON_CUSTOMER_STRATEGY_REQUEST_AUTHORIZED":"1","SMARTON_DB_CUSTOMER_STRATEGY_REQUESTER":"customer_strategy_requester"}
+    ON={"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"1","SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE":"1","SMARTON_CUSTOMER_STRATEGY_REQUEST_AUTHORIZED":"1","SMARTON_DB_CUSTOMER_STRATEGY_REQUESTER":"customer_strategy_requester"}
     def check(self,e):return validate_environment(e,load_configuration,parse)
     def test_closed_by_default(self):
         config=self.check(self.full());self.assertFalse(config.strategy_request_enabled);self.assertNotIn("customer_strategy_requester",config.connections)
