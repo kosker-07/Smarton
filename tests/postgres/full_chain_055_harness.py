@@ -82,7 +82,7 @@ def main():
     # Same genuine outputs, re-materialized from the hash-verified private
     # results of each actual QueueWorker; this is not seeded history.
     with TemporaryDirectory() as directory:
-        store=PrivateDraftStore(directory)
+        store=PrivateDraftStore('/var/lib/smarton/private-drafts' if os.getenv('GM_ACTUAL_PROCESS')=='yes' else directory)
         try:
             for kind,(source_job,generation,receipt,digest) in accepted.items():
                 key=ExecutionKey(tenant,subject,source_job,producers[kind],generation)
@@ -340,9 +340,15 @@ def gm_fixture(shared,second,accepted,store):
         return json.dumps({'id':'resp_fixture_gm','status':'completed','model':gm_authority.model,'output':[{'type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':json.dumps(reply_v2)}]}],'usage':{'input_tokens':10,'output_tokens':5}}).encode()
     transport_gm=OpenAIResponsesTransport(consume_permit=gm_repo.consume_dispatch,reverify_permit=gm_repo.reverify_dispatch,token_count=lambda *_:100,
         resolve_credential=resolver_gm,verify_usage=gm_review,allowed_models=frozenset({gm_authority.model}),enabled=True,send_once=send_gm)
-    gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
-        credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
-        gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
+    if os.getenv('GM_ACTUAL_PROCESS')=='yes':
+        from gm_actual_process import GMProcess
+        gm_worker=GMProcess(scope=gm_scope,planned=planned,send=send_gm,expect=expect,calls=gm_calls,authorization={'provider':'openai','model':gm_authority.model,
+            'roleJobSHA256':gm_job_hash,'authoritySHA256':gm_authority_hash,'payloadSHA256':gm_payload,'configurationSHA256':gm_config,'credentialRef':vref,
+            'approvedInputTokens':1000,'maxOutputTokens':1000,'inputRate':1000000,'outputRate':1000000,'capMicroUSD':10000,'expiresAt':expires})
+    else:
+        gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
+            credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
+            gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
     expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
     with admin() as c:
