@@ -22,7 +22,7 @@ from internal.runtime.worker import QueueWorker,WorkerScope,Tick
 from threading import Event
 
 def h(value):return sha256(value.encode()).hexdigest()
-def main(prior):
+def main(prior,late_send):
     pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review","budget_runtime",
       "budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime","artifact_writer","artifact_evidence_writer",
@@ -306,13 +306,14 @@ def main(prior):
             expect(n+"_no_presend",r.reverify_dispatch(rq,pay),None)
             expect(n+"_no_key",DeepSeekKeyResolver(r,cipher,enabled=True)(enc.ref,cfg),None)
             expect(n+"_hold_kept",hold_state(a),"HELD")
-        r,a,rq,pay=full("full-revoke-first");expect("full-revoke-first_revoked",revoke_ds("full-revoke-first"),1);closed(r,a,rq,pay)
-        expect("full-revoke-first_zero_dispatch",count("production_dispatch","full-revoke-first"),0)
-        r,a,rq,pay=full("full-race-dispatch");won=race("full-race-dispatch",lambda:r.consume_dispatch(rq,pay))
-        expect("full-race-dispatch_rows_match_winner",count("production_dispatch","full-race-dispatch"),int(won));closed(r,a,rq,pay)
-        r,a,rq,pay=full("full-race-presend");expect("full-race-presend_dispatched",r.consume_dispatch(rq,pay) is not None,True)
-        won=race("full-race-presend",lambda:r.reverify_dispatch(rq,pay))
-        expect("full-race-presend_rows_match_winner",count("deepseek_presend","full-race-presend"),int(won));closed(r,a,rq,pay)
+        if not late_send:
+            r,a,rq,pay=full("full-revoke-first");expect("full-revoke-first_revoked",revoke_ds("full-revoke-first"),1);closed(r,a,rq,pay)
+            expect("full-revoke-first_zero_dispatch",count("production_dispatch","full-revoke-first"),0)
+            r,a,rq,pay=full("full-race-dispatch");won=race("full-race-dispatch",lambda:r.consume_dispatch(rq,pay))
+            expect("full-race-dispatch_rows_match_winner",count("production_dispatch","full-race-dispatch"),int(won));closed(r,a,rq,pay)
+            r,a,rq,pay=full("full-race-presend");expect("full-race-presend_dispatched",r.consume_dispatch(rq,pay) is not None,True)
+            won=race("full-race-presend",lambda:r.reverify_dispatch(rq,pay))
+            expect("full-race-presend_rows_match_winner",count("deepseek_presend","full-race-presend"),int(won));closed(r,a,rq,pay)
     # Backup and restore into a second, separate PostgreSQL cluster.
     if prior:lr,la,lq,lp=hr,ha,hq,hp
     else:
@@ -324,7 +325,7 @@ def main(prior):
         expired_at=time.monotonic()+expires+2
         # Claimed before the backup, sent by the source only after it.
         late={}
-        for name in ("sent-after-backup-open","sent-after-backup-quarantined"):
+        for name in ("sent-after-backup-open","sent-after-backup-quarantined") if late_send else ():
             r,a,rq,pay,_=setup_job(name);claim_send(r,a,rq.request_sha256);late[name]=(r,rq,pay)
     source=state();source_port,target_port=pg.PORT,os.environ["RESTORE_PGPORT"]
     def system():
@@ -375,15 +376,16 @@ def main(prior):
             try:conn.execute("UPDATE snapshot_v1.production_dispatch SET provider='openai' WHERE job_id='full-restore'")
             except Exception as exc:expect("restored_marker_immutable",exc.sqlstate,"P0001")
             else:raise AssertionError("restored marker mutable")
-        # Known hazard, kept visible: a restored copy cannot know about a later send.
-        r,rq,pay=late["sent-after-backup-open"]
-        expect("HAZARD_unquarantined_copy_permits_second_send",r.consume_dispatch(rq,pay) is not None and r.reverify_dispatch(rq,pay) is not None,True)
-        expect("restored_copy_quarantined",RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB).quarantine(),True)
-        r,rq,pay=late["sent-after-backup-quarantined"]
-        expect("quarantined_copy_denies_dispatch",r.consume_dispatch(rq,pay),None)
-        expect("quarantined_copy_denies_presend",r.reverify_dispatch(rq,pay),None)
-        with pg.admin_connect(pg.DB) as conn:
-            expect("quarantine_checked_before_approval_expiry",conn.execute("SELECT expires_at>clock_timestamp() FROM snapshot_v1.production_provider_approval WHERE job_id='sent-after-backup-quarantined'").fetchone()[0],True)
+        if late_send:
+            # Known hazard, kept visible: a restored copy cannot know about a later send.
+            r,rq,pay=late["sent-after-backup-open"]
+            expect("HAZARD_unquarantined_copy_permits_second_send",r.consume_dispatch(rq,pay) is not None and r.reverify_dispatch(rq,pay) is not None,True)
+            expect("restored_copy_quarantined",RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB).quarantine(),True)
+            r,rq,pay=late["sent-after-backup-quarantined"]
+            expect("quarantined_copy_denies_dispatch",r.consume_dispatch(rq,pay),None)
+            expect("quarantined_copy_denies_presend",r.reverify_dispatch(rq,pay),None)
+            with pg.admin_connect(pg.DB) as conn:
+                expect("quarantine_checked_before_approval_expiry",conn.execute("SELECT expires_at>clock_timestamp() FROM snapshot_v1.production_provider_approval WHERE job_id='sent-after-backup-quarantined'").fetchone()[0],True)
         time.sleep(max(0,expired_at-time.monotonic()))
         receipt(la.key,lq.request_sha256,lp,cfg,"full-restore",150,"deepseek")
         checks.append("restored_receipt_after_approval_expiry")
@@ -392,4 +394,4 @@ def main(prior):
         conn.execute("REVOKE ALL ON snapshot_v1.production_usage_receipt FROM production_usage_reviewer")
     expect("removed_grant_is_detected",state()["table_acl"]!=source["table_acl"],True)
     print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True,"regroupedChecks":len(regrouped)}))
-if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"])
+if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"],sys.argv[1:]==["send-after-backup"])

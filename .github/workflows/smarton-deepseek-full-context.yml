@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        harness: ['deepseek_strategy_provider_harness.py', 'deepseek_full_context_harness.py', 'deepseek_full_context_upgrade_harness.py', 'deepseek_full_context_upgrade_harness.py prior-deepseek']
+        harness: ['deepseek_strategy_provider_harness.py', 'deepseek_full_context_harness.py', 'deepseek_full_context_upgrade_harness.py', 'deepseek_full_context_upgrade_harness.py prior-deepseek', 'deepseek_full_context_upgrade_harness.py send-after-backup']
     services:
       postgres:
         image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
