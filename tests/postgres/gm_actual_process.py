@@ -9,7 +9,7 @@ from internal.runtime.worker import Tick
 ROOT=Path('/run/secrets')
 
 class GMProcess:
-    def __init__(self,*,scope,planned,authorization,send,expect,calls,during_tls=None,slow=0):
+    def __init__(self,*,scope,planned,authorization,send,expect,calls,during_tls=None,after_body=None,slow=0):
         if os.getenv('GM_ACTUAL_PROCESS')!='yes' or os.getenv('GITHUB_ACTIONS')!='true' or pg.HOST!='127.0.0.1' or ROOT.exists():raise AssertionError('CI fixture only')
         if socket.gethostbyname('api.openai.com')!='127.0.0.1':raise AssertionError('provider name must be local')
         self.expect=expect;self.calls=calls;key=planned.key
@@ -36,6 +36,7 @@ class GMProcess:
                     if self.path!='/v1/responses' or self.headers['Host']!='api.openai.com':raise AssertionError('request')
                     reply=send(body,self.headers['Authorization'].removeprefix('Bearer '),30);status=200
                 except Exception as exc:owner.failure=repr(exc);reply=b'{}';status=500
+                if after_body:after_body(owner)
                 time.sleep(slow)
                 self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(reply)));self.end_headers();self.wfile.write(reply)
                 print('provider: answered in %.2fs'%(time.monotonic()-began),file=sys.stderr)
@@ -86,4 +87,5 @@ class GMProcess:
         code,text=self.start()
         self.seconds=time.monotonic()-self.began
         if self.failure:raise AssertionError(self.failure)
-        return {0:Tick.REVIEW_PENDING,78:Tick.HOLD}[code]
+        self.last=text
+        return {0:Tick.REVIEW_PENDING,78:Tick.HOLD,-9:'KILLED'}[code]

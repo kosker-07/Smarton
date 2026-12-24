@@ -70,7 +70,21 @@ def create_gm_worker(stop):
     def factory(role):
         def connect():
             db=kept.pop(role,None)
-            return db if db is not None and not db.closed else Kept.connect(**config[role],autocommit=False)
+            if db is None:return Kept.connect(**config[role],autocommit=False)
+            # A kept session proves nothing about today: same identity, role still
+            # allowed to log in and connect, no setting or temporary object left.
+            # A changed password is not visible here; the process lives one grant.
+            try:
+                db.execute('RESET ALL')
+                ok=db.execute("""SELECT session_user=%s AND current_user=%s AND current_database()=%s AND pg_my_temp_schema()=0 AND r.rolcanlogin
+                    AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>clock_timestamp()) AND NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
+                    AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
+                    AND has_database_privilege(r.oid,current_database(),'CONNECT') FROM pg_catalog.pg_roles r WHERE r.rolname=session_user""",(role,role,plan.database)).fetchone()==(True,)
+                db.commit()
+            except Exception:ok=False
+            if ok:return db
+            psycopg.Connection.close(db)
+            raise GMUnavailable('database session')
         return connect
     pre.verify_roles(plan,lambda role:factory(role)(),pre.manifest_roles(MANIFEST.read_bytes()))
     from internal.queue.postgres import PostgresQueue
