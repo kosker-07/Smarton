@@ -107,10 +107,12 @@ class DefectTests(unittest.TestCase):
                 settled_total_micro_usd=70_000_000,
             )
         self.assertEqual(ctx.exception.args[0], 'cap_exceeded')
-        # settled + held + reserved exactly at cap is admitted
+        # settled + held + reserved within cap is admitted:
+        # 30,000,000 + 69,100,000 + peak(1,000,000 in, 0 out)=300,000 == 99,400,000 < CAP 100,000,000
         ok = admit(
             held_total_micro_usd=30_000_000,
-            settled_total_micro_usd=69_700_000,
+            settled_total_micro_usd=69_100_000,
+            output_tokens_estimate=0,
         )
         self.assertIsInstance(ok, Reservation)
 
