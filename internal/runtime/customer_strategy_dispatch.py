@@ -9,9 +9,9 @@ import re
 _SIG="snapshot_v1.step_customer_strategy(text,text)"
 _ROLE="customer_strategy_dispatcher"
 # The reviewed text of that function; another body, or a right for anybody else, closes this door.
-_BODY="e9a9e781b5926ca7a88edabcf93e4672fa7614607390a4b05d620c44d077fa05"
+_BODY="d3adb7e937a36d740fcf6b535e5972a82f186d1835893d02b513425cd745a719"
 _KEY=re.compile(r"[a-f0-9]{48}")
-_NAMED={"NONE":False,"CLOSED":False,"EXPIRED":True,"RIGHT_ENDED":True,"WAITING":True,"STARTED":True,"READY":True,"WORKING":True,"UNKNOWN":True}
+_NAMED={"NONE":False,"CLOSED":False,"EXPIRED":True,"RIGHT_ENDED":True,"STAGE_FAILED":True,"WAITING":True,"STARTED":True,"READY":True,"WORKING":True,"UNKNOWN":True}
 class CustomerStrategyDispatch:
     _login=(_ROLE,_SIG,_BODY,"SELECT * FROM snapshot_v1.step_customer_strategy(%s,%s)")
     def __init__(self,factory,*,expected_database,tenant,subject):
@@ -49,13 +49,17 @@ class CustomerStrategyDispatch:
         return (result,key) if good else ("UNCLEAR",None)
 
 class CustomerStrategyStart(CustomerStrategyDispatch):
-    """For the operator's private login only; the customer program and the round never hold it."""
-    _login=("customer_strategy_starter","snapshot_v1.start_customer_strategy(text,text,text)",
-        "6772aca9e0b7f2b8e1cc013b1cc00e2b26fe5c2b5a650ff098508d6a66505ed5","SELECT snapshot_v1.start_customer_strategy(%s,%s,%s)")
+    """For the operator's private login only; the customer program and the round never hold it.
+    Customer and operator come from the enrollment in the database, never from here."""
+    _login=("customer_strategy_starter","snapshot_v1.start_customer_strategy(text,text,integer)",
+        "de343b87c50618191bf0505b6c93b09690000922dfcf87bc06fa55317f92d0f7","SELECT snapshot_v1.start_customer_strategy(%s,%s,%s)")
+    def __init__(self,factory,*,expected_database,subject):
+        super().__init__(factory,expected_database=expected_database,tenant="enrolled",subject=subject)
     def round(self):raise TypeError("start has no rounds")
-    def start(self,key):
-        """STARTED once, ALREADY, REFUSED or UNCLEAR; after UNCLEAR ask again with the same key, it cannot start twice."""
-        if type(key) is not str or not _KEY.fullmatch(key):return "REFUSED"
-        try:rows=self._call(*self._who,key)
+    def start(self,key,minutes=None):
+        """STARTED once, ALREADY, REFUSED or UNCLEAR; after UNCLEAR ask again with the same key and minutes, it cannot start twice.
+        Without minutes the usual five; with minutes only inside the owner's current run window."""
+        if type(key) is not str or not _KEY.fullmatch(key) or not (minutes is None or type(minutes) is int and 6<=minutes<=240):return "REFUSED"
+        try:rows=self._call(self._who[1],key,minutes)
         except Exception:return "UNCLEAR"
         return rows[0][0] if rows in ([("STARTED",)],[("ALREADY",)],[("REFUSED",)]) else "UNCLEAR"

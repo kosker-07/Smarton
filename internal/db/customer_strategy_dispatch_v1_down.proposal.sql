@@ -2,11 +2,25 @@
 BEGIN;
 DO $pre$ BEGIN
  IF to_regprocedure('snapshot_v1.step_customer_strategy(text,text)') IS NULL THEN RAISE EXCEPTION 'customer strategy dispatch is not installed';END IF;
- IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename IN ('customer_strategy_dispatcher','customer_strategy_starter')) THEN RAISE EXCEPTION 'customer strategy dispatcher still connected';END IF;
+ IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename IN ('customer_strategy_dispatcher','customer_strategy_starter','customer_strategy_limit_admin')) THEN RAISE EXCEPTION 'customer strategy dispatcher still connected';END IF;
 END $pre$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+LOCK TABLE snapshot_v1.customer_strategy_run_policy,snapshot_v1.customer_strategy_run,snapshot_v1.customer_strategy_run_job IN ACCESS EXCLUSIVE MODE;
+-- Row security hides the rows from their owner too; it is lifted inside this transaction only.
+ALTER TABLE snapshot_v1.customer_strategy_run_policy NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.customer_strategy_run NO FORCE ROW LEVEL SECURITY;
+DO $kept$ BEGIN
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run) THEN RAISE EXCEPTION 'customer strategy runs are recorded';END IF;
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_policy) THEN RAISE EXCEPTION 'customer strategy run windows are recorded';END IF;
+END $kept$;
+DROP TRIGGER customer_strategy_run_guard ON snapshot_v1.queue_job;DROP TRIGGER customer_strategy_run_guard ON snapshot_v1.production_dispatch;
 DROP FUNCTION snapshot_v1.step_customer_strategy(text,text);
-DROP FUNCTION snapshot_v1.start_customer_strategy(text,text,text);
+DROP FUNCTION snapshot_v1.start_customer_strategy(text,text,integer);
+DROP FUNCTION snapshot_v1.set_customer_strategy_run_window(integer,timestamptz);
+DROP FUNCTION snapshot_v1.customer_strategy_run_guard();DROP FUNCTION snapshot_v1.customer_strategy_run_open(text,text,text);DROP FUNCTION snapshot_v1.customer_strategy_stage_key(text,text);
+DROP TABLE snapshot_v1.customer_strategy_run_job;DROP TABLE snapshot_v1.customer_strategy_run;DROP TABLE snapshot_v1.customer_strategy_run_policy;
+DROP POLICY customer_start_count ON snapshot_v1.queue_job;DROP POLICY customer_start_count ON snapshot_v1.customer_strategy_request;DROP POLICY customer_start_count ON snapshot_v1.customer_strategy_end;
+DROP POLICY customer_dispatch_lock ON snapshot_v1.membership;
 DROP POLICY customer_start_insert ON snapshot_v1.queue_job;DROP POLICY customer_start_insert ON snapshot_v1.queue_event;
 DO $pol$ DECLARE tab text; BEGIN
  FOREACH tab IN ARRAY ARRAY['membership','queue_grant','queue_job','customer_strategy_request','customer_strategy_end','gm_hold_approval','gm_hold_binding'] LOOP
