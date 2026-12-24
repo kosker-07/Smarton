@@ -1,6 +1,7 @@
 -- Takes the customer's request path away. Queued work stays; it refuses while the record of who asked would be lost.
 BEGIN;
 DO $pre$ BEGIN
+ IF to_regprocedure('snapshot_v1.step_customer_strategy(text,text)') IS NOT NULL THEN RAISE EXCEPTION 'customer strategy dispatch is still installed';END IF;
  IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='customer_strategy_requester') THEN RAISE EXCEPTION 'customer strategy requester still connected';END IF;
 END $pre$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
@@ -11,6 +12,8 @@ DO $kept$ BEGIN
  IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_request) THEN RAISE EXCEPTION 'customer strategy requests are recorded';END IF;
 END $kept$;
 DROP FUNCTION snapshot_v1.request_customer_strategy(bytea,text);
+DROP FUNCTION snapshot_v1.read_customer_strategy_request(bytea);
+DROP TABLE snapshot_v1.customer_strategy_end;
 DROP TABLE snapshot_v1.customer_strategy_request;
 DROP POLICY customer_request_session_read ON snapshot_v1.customer_session;DROP POLICY customer_request_session_lock ON snapshot_v1.customer_session;
 DROP POLICY customer_request_read ON snapshot_v1.membership;DROP POLICY customer_request_lock ON snapshot_v1.membership;

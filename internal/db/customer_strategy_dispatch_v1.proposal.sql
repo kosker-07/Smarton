@@ -3,23 +3,13 @@
 -- It never claims, starts, retries or creates work, and holds no provider, budget or key right.
 BEGIN;
 DO $pre$ BEGIN
- IF to_regclass('snapshot_v1.customer_strategy_end') IS NOT NULL OR to_regprocedure('snapshot_v1.request_customer_strategy(bytea,text)') IS NULL
+ IF to_regprocedure('snapshot_v1.step_customer_strategy(text,text)') IS NOT NULL OR to_regclass('snapshot_v1.customer_strategy_end') IS NULL OR to_regprocedure('snapshot_v1.request_customer_strategy(bytea,text)') IS NULL
   OR to_regclass('snapshot_v1.gm_hold_approval') IS NULL OR to_regclass('snapshot_v1.gm_hold_binding') IS NULL
   OR NOT EXISTS(SELECT 1 FROM pg_roles r WHERE rolname='customer_strategy_dispatcher' AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication)
    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)) THEN
   RAISE EXCEPTION 'customer strategy dispatch prerequisites'; END IF;
 END $pre$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
--- Why a request ended before any work. The queue itself only knows FAILED.
-CREATE TABLE snapshot_v1.customer_strategy_end(
- tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,
- reason text NOT NULL CHECK(reason IN ('EXPIRED','RIGHT_ENDED')),ended_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY(tenant_id,subject,request_key),
- FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_request(tenant_id,subject,request_key)
-);
-ALTER TABLE snapshot_v1.customer_strategy_end ENABLE ROW LEVEL SECURITY;
-ALTER TABLE snapshot_v1.customer_strategy_end FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON snapshot_v1.customer_strategy_end FROM PUBLIC;
 DO $pol$ DECLARE tab text;mine constant text:='session_user=''customer_strategy_dispatcher'' AND tenant_id=nullif(current_setting(''smarton.tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''')'; BEGIN
  FOREACH tab IN ARRAY ARRAY['membership','queue_grant','queue_job','customer_strategy_request','customer_strategy_end','gm_hold_approval','gm_hold_binding'] LOOP
   EXECUTE format('CREATE POLICY customer_dispatch_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(%s)',tab,mine);

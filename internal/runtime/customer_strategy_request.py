@@ -1,16 +1,17 @@
-"""One customer click asks for one new strategy draft: queue admission only.
+"""One customer click asks for one new strategy draft, and one read says what became of it.
 
-The login may execute one database function and nothing else; tenant, subject and
+The login may execute two database functions and nothing else; tenant, subject and
 limits come from the session row there. No provider, budget, claim or publishing.
 """
 from contextlib import closing
 from internal.contracts.service import Response
 import re
 PATH="/v1/customer/strategy/request"
-_SIG="snapshot_v1.request_customer_strategy(bytea,text)"
 _ROLE="customer_strategy_requester"
-# The reviewed text of that function; another body, or a right for anybody else, closes this door.
-_BODY="109707a446a5298b335c16c3ae5ea8bde955ec3fbb5612957d198037ae13b8c7"
+# The reviewed text of both functions; another body, or a right for anybody else, closes this door.
+_BODIES={"snapshot_v1.request_customer_strategy(bytea,text)":"109707a446a5298b335c16c3ae5ea8bde955ec3fbb5612957d198037ae13b8c7",
+    "snapshot_v1.read_customer_strategy_request(bytea)":"2f36082290e1256a9d39e2e2a60fbb785db3497d032d9fea5320e83b32521e1f"}
+_STATES=frozenset(("NONE","QUEUED","WORKING","REVIEW","READY","EXPIRED","RIGHT_ENDED","FAILED","UNKNOWN"))
 _KEY=re.compile(r"[a-f0-9]{48}")
 class CustomerStrategyRequest:
     def __init__(self,factory,*,expected_database):self._factory=factory;self._db=expected_database
@@ -25,12 +26,13 @@ class CustomerStrategyRequest:
                     NOT has_database_privilege(current_user,current_database(),'CREATE,TEMPORARY')
                     FROM pg_roles r WHERE rolname=current_user""").fetchone()
                 if ident!=(self._db,_ROLE,_ROLE,True,True,True,True):raise ValueError()
-                acl=db.execute("""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure(%s) AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v' AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(current_user,p.oid,'EXECUTE') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s
-                      AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee NOT IN (p.proowner,(SELECT oid FROM pg_roles WHERE rolname=current_user)))),
-                    NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND p.oid<>to_regprocedure(%s) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
-                    NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(_SIG,_BODY,_SIG)).fetchone()
+                acl=db.execute("""SELECT (SELECT count(*) FROM pg_proc p JOIN unnest(%s::text[],%s::text[]) want(sig,body) ON p.oid=to_regprocedure(want.sig) WHERE p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v' AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(current_user,p.oid,'EXECUTE') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=want.body
+                      AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee NOT IN (p.proowner,(SELECT oid FROM pg_roles WHERE rolname=current_user))))=2,
+                    NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND p.oid<>ALL(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) x) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
+                    NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(list(_BODIES),list(_BODIES.values()),list(_BODIES))).fetchone()
                 if acl!=(True,True,True):raise ValueError()
                 if digest is None:return True
+                if key is None:return db.execute("SELECT * FROM snapshot_v1.read_customer_strategy_request(%s)",(digest,)).fetchall()
                 return db.execute("SELECT snapshot_v1.request_customer_strategy(%s,%s)",(digest,key)).fetchone()
     def ready(self):
         try:return self._call() is True
@@ -43,3 +45,11 @@ class CustomerStrategyRequest:
         except Exception:return Response(503,{})
         if row==(202,):return Response(202,{"status":"QUEUED"})
         return Response(row[0],{}) if row in ((401,),(403,),(409,),(429,)) else Response(503,{})
+    def status(self,digest):
+        """What became of the latest own request; anything unclear is 503, never a made-up state."""
+        if type(digest) is not bytes or len(digest)!=32:return Response(401,{})
+        try:rows=self._call(digest)
+        except Exception:return Response(503,{})
+        if rows==[(401,None)]:return Response(401,{})
+        if len(rows)==1 and rows[0][0]==200 and rows[0][1] in _STATES:return Response(200,{"state":rows[0][1]})
+        return Response(503,{})

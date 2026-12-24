@@ -92,7 +92,7 @@ class CustomerReadOnlyBoundary:
         self.runtime=runtime;self.host=origin.removeprefix("https://")
         self.assets=frozenset(assets);self.may_ask=may_ask is True
     def __call__(self,env,start):
-        from .railway_owner_ingress_081 import route_ok,STRATEGY_REQUEST
+        from .railway_owner_ingress_081 import route_ok,STRATEGY_REQUEST,STRATEGY_STATE
         def deny(status):
             start(status,[("Content-Length","0"),("Cache-Control","no-store")])
             return [b""]
@@ -103,7 +103,7 @@ class CustomerReadOnlyBoundary:
         path=env.get("PATH_INFO","");query=env.get("QUERY_STRING","");method=env.get("REQUEST_METHOD")
         if not isinstance(path,str) or not isinstance(query,str) or not route_ok(path+("?" +query if query else ""),method,self.assets,False):
             return deny("404 Not Found")
-        if path==STRATEGY_REQUEST and not self.may_ask:return deny("404 Not Found")
+        if path in (STRATEGY_REQUEST,STRATEGY_STATE) and not self.may_ask:return deny("404 Not Found")
         if path not in ("/customer/","/customer/index.html"):return self.runtime(env,start)
         said=[];page=b"".join(self.runtime(env,lambda status,headers,exc_info=None:said.append((status,headers))))
         status,headers=said[-1];marked=_MAY_ASK if self.may_ask else _READ_ONLY

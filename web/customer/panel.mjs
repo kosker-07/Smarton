@@ -232,7 +232,8 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
    const after=current()?await bounded(()=>session.verifyViewTag(binding)):false;
    if(!current())return;
    finalGM=before===true&&after===true?gmFinalStatusProjection(reply):null;
-   if(finalGM?.state!=="ACCEPTED_CURRENT")clearGMDraft();
+   // The status speaks of the latest work. Whether the shown draft may stay is for its own reader to say, so it is asked again.
+   if(finalGM?.state!=="ACCEPTED_CURRENT"){const shown=gmDraft!==null;clearGMDraft();if(shown&&finalGM)void readGMDraft();}
    finalGMLoading=false;finalGMRender?.update({loading:false,finalStatus:finalGM,enabled:finalGMEnabled()});
  }
  function gmEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.gmReadiness==="function";}

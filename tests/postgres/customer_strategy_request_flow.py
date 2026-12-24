@@ -47,7 +47,7 @@ def everybody_else(shared):
 def counts(shared):
     """Everything a click must never touch: claims, money, artifacts."""
     with shared['admin']() as c:
-        names=[x[0] for x in c.execute("SELECT relname FROM pg_class k JOIN pg_namespace n ON n.oid=k.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND relkind='r' AND relname NOT IN ('customer_strategy_request','queue_job','queue_event','customer_session','oidc_challenge') AND relname NOT LIKE 'browser%' ORDER BY 1").fetchall()]
+        names=[x[0] for x in c.execute("SELECT relname FROM pg_class k JOIN pg_namespace n ON n.oid=k.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND relkind='r' AND relname NOT IN ('customer_strategy_request','customer_strategy_end','queue_job','queue_event','customer_session','oidc_challenge') AND relname NOT LIKE 'browser%' ORDER BY 1").fetchall()]
         spaces={x[0]:x[1] for x in c.execute("SELECT relname,nspname FROM pg_class k JOIN pg_namespace n ON n.oid=k.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND relkind='r'").fetchall()}
         return {x:c.execute(sql.SQL('SELECT count(*) FROM {}.{}').format(sql.Identifier(spaces[x]),sql.Identifier(x))).fetchone()[0] for x in names}
 
@@ -124,7 +124,27 @@ def dispatch(shared,expect):
     authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
     api=CustomerStrategyRequest(factory(ROLE),expected_database=pg.DB);digest=_digest(authority.issue(VerifiedIdentity(ASKER,subject,True)))
     def click():k=fresh();return api.ask(digest,k).status,k
+    told=lambda d=digest:(lambda r:(r.status,r.body.get('state')))(api.status(d))
+    expect('state_after_the_step_closed_it',told(),(200,'EXPIRED'))
+    expect('state_is_only_for_the_person_who_asked',(told(_digest(authority.issue(VerifiedIdentity(tenant,subject,True)))),told(b'x'*32),told(None)),((200,'NONE'),(401,None),(401,None)))
     status,key=click();expect('dispatch_new_request_waits',(status,mine.round(),mine.round()),(202,('WAITING',key),('WAITING',key)))
+    with admin() as c:
+        c.execute('SET session_replication_role=replica');c.execute('CREATE TEMP TABLE kept AS SELECT * FROM snapshot_v1.queue_job WHERE request_key=%s',(key,))
+        now=",created_at=clock_timestamp()-interval '1 minute',deadline=clock_timestamp()+interval '4 minutes'";past=",created_at=clock_timestamp()-interval '9 minutes',deadline=clock_timestamp()-interval '4 minutes'"
+        for state,extra,wanted in (('PLANNED',now,'QUEUED'),('PLANNED',past,'EXPIRED'),('RUNNING',now+",generation=1,lease_owner='w',lease_until=clock_timestamp()+interval '1 minute'",'WORKING'),('RUNNING',past+",generation=1,lease_owner='w',lease_until=clock_timestamp()-interval '5 minutes'",'UNKNOWN'),
+            ('RETRY_WAIT',now+',generation=1,retry_at=deadline','WORKING'),('RETRY_WAIT',past+',generation=1,retry_at=deadline','UNKNOWN'),('REVIEW_PENDING',now+",generation=1,producer='w',draft_sha256=repeat('a',64)",'REVIEW'),('REVIEW_PENDING',past+",generation=1,producer='w',draft_sha256=repeat('a',64)",'EXPIRED'),
+            ('ACCEPTED',now+",generation=1,producer='w',reviewer='r',draft_sha256=repeat('a',64)",'READY'),('FAILED',now,'FAILED'),('UNKNOWN_EXTERNAL',now+',generation=1','UNKNOWN')):
+            c.execute('DELETE FROM snapshot_v1.queue_job WHERE request_key=%s',(key,));c.execute('INSERT INTO snapshot_v1.queue_job SELECT * FROM kept')
+            c.execute('UPDATE snapshot_v1.queue_job SET state=%s'+extra+' WHERE request_key=%s',(state,key));c.commit()
+            expect('state_'+state.lower()+('_over' if extra.startswith(past) else ''),told(),(200,wanted));c.commit()
+        c.execute('DELETE FROM snapshot_v1.queue_job WHERE request_key=%s',(key,));c.execute('INSERT INTO snapshot_v1.queue_job SELECT * FROM kept');c.execute('DROP TABLE kept')
+        for name,change,back in (('member_stopped','UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s','UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s'),('right_ended','UPDATE snapshot_v1.queue_grant SET active=false WHERE tenant_id=%s AND subject=%s','UPDATE snapshot_v1.queue_grant SET active=true WHERE tenant_id=%s AND subject=%s')):
+            c.execute(change,(ASKER,subject));c.commit()
+            try:expect('state_when_'+name,told(),(401,None) if name=='member_stopped' else (200,'QUEUED'))
+            finally:c.execute(back,(ASKER,subject));c.commit()
+        c.execute("UPDATE snapshot_v1.recovery_control SET state='QUARANTINED',quarantined_at=clock_timestamp()");c.commit()
+        try:expect('state_closed_during_recovery',told(),(401,None))
+        finally:c.execute("UPDATE snapshot_v1.recovery_control SET state='OPEN',quarantined_at=NULL");c.commit()
     with admin() as c:
         # A copied approval of the finished fixture draft, renamed to this request; only the test administrator can do this.
         c.execute('SET session_replication_role=replica');future=int(time.time())+300
@@ -139,11 +159,11 @@ def dispatch(shared,expect):
         expect('dispatch_unknown_blocks_a_new_click',click()[0],429)
         c.execute("UPDATE snapshot_v1.queue_job SET state='PLANNED',generation=0,lease_owner=NULL,lease_until=NULL WHERE request_key=%s",(key,));c.execute('DELETE FROM snapshot_v1.gm_hold_binding WHERE job_id=%s',(key,));c.execute('DELETE FROM snapshot_v1.gm_hold_approval WHERE job_id=%s',(key,))
         c.execute("UPDATE snapshot_v1.queue_grant SET active=false WHERE tenant_id=%s AND subject=%s",(ASKER,subject));c.commit()
-        try:expect('dispatch_right_taken_back_ends_it',(mine.round(),mine.round(),ends()[-1][3]),(('RIGHT_ENDED',key),('NONE',None),'RIGHT_ENDED'))
+        try:expect('dispatch_right_taken_back_ends_it',(mine.round(),mine.round(),ends()[-1][3]),(('RIGHT_ENDED',key),('NONE',None),'RIGHT_ENDED'));expect('state_right_ended',told(),(200,'RIGHT_ENDED'))
         finally:c.execute("UPDATE snapshot_v1.queue_grant SET active=true WHERE tenant_id=%s AND subject=%s",(ASKER,subject));c.commit()
         expect('dispatch_ended_request_makes_room_and_is_not_reused',(api.ask(digest,key).status,click()[0]),(409,202));expect('dispatch_new_one_is_seen',mine.round()[0],'WAITING')
         expect('dispatch_operator_work_untouched',c.execute("SELECT state,revision FROM snapshot_v1.queue_job WHERE request_key='operator-work'").fetchone(),('PLANNED',0));c.commit()
-    expect('dispatch_no_claim_money_or_artifact',{k:(quiet[k],v) for k,v in counts(shared).items() if v!=quiet[k] and k!='customer_strategy_end'},{});expect('dispatch_other_customers_same',everybody_else(shared)==others,True)
+    expect('dispatch_no_claim_money_or_artifact',{k:(quiet[k],v) for k,v in counts(shared).items() if v!=quiet[k]},{});expect('dispatch_other_customers_same',everybody_else(shared)==others,True)
     import psycopg
     for i,q in enumerate(('SELECT * FROM snapshot_v1.customer_strategy_end','SELECT * FROM snapshot_v1.customer_strategy_request',"UPDATE snapshot_v1.queue_job SET state='FAILED'","SELECT snapshot_v1.request_customer_strategy('x','y')")):
         with factory(DISPATCHER)() as c:
@@ -154,10 +174,10 @@ def dispatch(shared,expect):
         with admin() as c:left=c.execute('SELECT count(*) FROM pg_stat_activity WHERE usename=%s',(DISPATCHER,)).fetchone()[0]
         if not left:break
         time.sleep(.1)
-    refused('down_keeps_the_reasons',down,'ended customer requests are recorded')
+    refused('must_leave_first','customer_strategy_request_v1_down.proposal.sql','customer strategy dispatch is still installed')
     with admin() as c:
-        c.execute('SET session_replication_role=replica');c.execute('DELETE FROM snapshot_v1.customer_strategy_end');c.execute("DELETE FROM snapshot_v1.queue_event WHERE request_key='operator-work'");c.execute("DELETE FROM snapshot_v1.queue_job WHERE request_key='operator-work'")
-        c.execute('RESET session_replication_role');c.commit();c.execute(read(down),prepare=False);c.commit();expect('dispatch_down_same_shape',shape_of(c),was)
+        c.execute('SET session_replication_role=replica');c.execute("DELETE FROM snapshot_v1.queue_event WHERE request_key='operator-work'");c.execute("DELETE FROM snapshot_v1.queue_job WHERE request_key='operator-work'")
+        c.execute('RESET session_replication_role');c.commit();c.execute(read(down),prepare=False);c.commit();expect('dispatch_down_same_shape',shape_of(c),was);expect('dispatch_down_keeps_the_reasons',c.execute('SELECT count(*) FROM snapshot_v1.customer_strategy_end').fetchone(),(5,));c.commit()
     older(shared)
 
 def shape_of(c):
@@ -170,8 +190,8 @@ def database(shared,expect):
     authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
     issue=lambda t,s:_digest(authority.issue(VerifiedIdentity(t,s,True)))
     api=CustomerStrategyRequest(factory(ROLE),expected_database=pg.DB);ask=lambda d,k:api.ask(d,k).status
-    expect('request_login_has_one_function_only',api.ready(),True)
-    for grant,back in (('GRANT SELECT ON snapshot_v1.queue_job TO '+ROLE,'REVOKE SELECT ON snapshot_v1.queue_job FROM '+ROLE),('GRANT queue_runtime TO '+ROLE,'REVOKE queue_runtime FROM '+ROLE),('GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) FROM queue_runtime')):
+    expect('request_login_has_its_two_functions_only',api.ready(),True)
+    for grant,back in (('GRANT SELECT ON snapshot_v1.queue_job TO '+ROLE,'REVOKE SELECT ON snapshot_v1.queue_job FROM '+ROLE),('GRANT queue_runtime TO '+ROLE,'REVOKE queue_runtime FROM '+ROLE),('GRANT EXECUTE ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) FROM queue_runtime'),('GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) FROM queue_runtime')):
         with admin() as c:c.execute(grant);c.commit()
         expect('request_not_ready_after_'+grant[6:12].strip(),(api.ready(),ask(issue(ASKER,subject),fresh())),(False,503))
         with admin() as c:c.execute(back);c.commit()
@@ -234,6 +254,6 @@ def remove(shared,expect):
         c.execute('SET session_replication_role=replica')
         c.execute('DELETE FROM snapshot_v1.queue_event e USING snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(e.tenant_id,e.subject,e.request_key)')
         c.execute('DELETE FROM snapshot_v1.queue_job j USING snapshot_v1.customer_strategy_request r WHERE (r.tenant_id,r.subject,r.request_key)=(j.tenant_id,j.subject,j.request_key)')
-        c.execute('DELETE FROM snapshot_v1.customer_strategy_request');c.execute('RESET session_replication_role');c.commit()
+        c.execute('DELETE FROM snapshot_v1.customer_strategy_end');c.execute('DELETE FROM snapshot_v1.customer_strategy_request');c.execute('RESET session_replication_role');c.commit()
         c.execute(read('customer_strategy_request_v1_down.proposal.sql'),prepare=False);c.commit()
-        expect('request_down_leaves_nothing',c.execute("SELECT (SELECT count(*) FROM pg_policies WHERE policyname LIKE 'customer_request%'),to_regclass('snapshot_v1.customer_strategy_request'),to_regprocedure('snapshot_v1.request_customer_strategy(bytea,text)'),has_schema_privilege('customer_strategy_requester','snapshot_v1','USAGE')").fetchone(),(0,None,None,False))
+        expect('request_down_leaves_nothing',c.execute("SELECT (SELECT count(*) FROM pg_policies WHERE policyname LIKE 'customer_request%'),to_regclass('snapshot_v1.customer_strategy_request'),to_regprocedure('snapshot_v1.request_customer_strategy(bytea,text)'),to_regprocedure('snapshot_v1.read_customer_strategy_request(bytea)'),to_regclass('snapshot_v1.customer_strategy_end'),has_schema_privilege('customer_strategy_requester','snapshot_v1','USAGE')").fetchone(),(0,None,None,None,None,False))

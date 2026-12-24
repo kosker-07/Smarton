@@ -19,8 +19,18 @@ CREATE TABLE snapshot_v1.customer_strategy_request(
 ALTER TABLE snapshot_v1.customer_strategy_request ENABLE ROW LEVEL SECURITY;
 ALTER TABLE snapshot_v1.customer_strategy_request FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON snapshot_v1.customer_strategy_request FROM PUBLIC;
+-- Why a request ended before any work. The queue itself only knows FAILED.
+CREATE TABLE snapshot_v1.customer_strategy_end(
+ tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,
+ reason text NOT NULL CHECK(reason IN ('EXPIRED','RIGHT_ENDED')),ended_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,subject,request_key),
+ FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_request(tenant_id,subject,request_key)
+);
+ALTER TABLE snapshot_v1.customer_strategy_end ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.customer_strategy_end FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.customer_strategy_end FROM PUBLIC;
 DO $pol$ DECLARE tab text;mine constant text:='session_user=''customer_strategy_requester'' AND tenant_id=nullif(current_setting(''smarton.tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''')'; BEGIN
- FOREACH tab IN ARRAY ARRAY['membership','queue_grant','queue_job','customer_strategy_request'] LOOP
+ FOREACH tab IN ARRAY ARRAY['membership','queue_grant','queue_job','customer_strategy_request','customer_strategy_end'] LOOP
   EXECUTE format('CREATE POLICY customer_request_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(%s)',tab,mine);
  END LOOP;
  FOREACH tab IN ARRAY ARRAY['membership','queue_grant'] LOOP
@@ -66,7 +76,37 @@ BEGIN
  IF ss.expires_at<=clock_timestamp() OR q.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'customer request authority ended';END IF;
  RETURN 202;
 END;$f$;
+-- What became of the customer's latest own request. It changes nothing. 401 as above, otherwise 200 and one word:
+-- NONE, QUEUED, WORKING, REVIEW, READY (accepted; reading the draft has its own rule), EXPIRED, RIGHT_ENDED, FAILED, UNKNOWN.
+CREATE FUNCTION snapshot_v1.read_customer_strategy_request(digest_value bytea) RETURNS TABLE(status integer,state text)
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE ss snapshot_v1.customer_session%ROWTYPE;m snapshot_v1.membership%ROWTYPE;j snapshot_v1.queue_job%ROWTYPE;why text;said text:='NONE';
+BEGIN
+ IF session_user<>'customer_strategy_requester' OR octet_length(digest_value) IS DISTINCT FROM 32 OR NOT snapshot_v1.recovery_is_open() THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
+ PERFORM set_config('smarton.request_session',encode(digest_value,'hex'),true);
+ PERFORM set_config('smarton.tenant','',true);PERFORM set_config('smarton.request_subject','',true);
+ SELECT * INTO ss FROM snapshot_v1.customer_session x WHERE x.token_digest=digest_value;
+ IF NOT FOUND THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
+ PERFORM set_config('smarton.tenant',ss.tenant_id,true);PERFORM set_config('smarton.request_subject',ss.subject,true);
+ SELECT * INTO ss FROM snapshot_v1.customer_session x WHERE x.token_digest=digest_value FOR SHARE;
+ IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
+ SELECT * INTO m FROM snapshot_v1.membership x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject FOR SHARE;
+ IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
+ SELECT x.* INTO j FROM snapshot_v1.queue_job x JOIN snapshot_v1.customer_strategy_request r ON (r.tenant_id,r.subject,r.request_key)=(x.tenant_id,x.subject,x.request_key)
+  WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject ORDER BY r.requested_at DESC,x.request_key DESC LIMIT 1;
+ IF FOUND THEN
+  SELECT e.reason INTO why FROM snapshot_v1.customer_strategy_end e WHERE e.tenant_id=ss.tenant_id AND e.subject=ss.subject AND e.request_key=j.request_key;
+  -- Work whose time ran out while it ran has an unknown end; only untouched or unreviewed work has simply expired.
+  said:=CASE WHEN j.state='ACCEPTED' THEN 'READY' WHEN j.state='FAILED' THEN coalesce(why,'FAILED')
+   WHEN j.state='RUNNING' AND j.deadline>clock_timestamp() THEN 'WORKING' WHEN j.state='RETRY_WAIT' AND j.deadline>clock_timestamp() THEN 'WORKING'
+   WHEN j.state='PLANNED' THEN CASE WHEN j.deadline>clock_timestamp() THEN 'QUEUED' ELSE 'EXPIRED' END
+   WHEN j.state='REVIEW_PENDING' THEN CASE WHEN j.deadline>clock_timestamp() THEN 'REVIEW' ELSE 'EXPIRED' END ELSE 'UNKNOWN' END;
+ END IF;
+ IF ss.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
+ RETURN QUERY SELECT 200,said;
+END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO customer_strategy_requester;
-GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) TO customer_strategy_requester;
+GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text),snapshot_v1.read_customer_strategy_request(bytea) TO customer_strategy_requester;
 COMMIT;

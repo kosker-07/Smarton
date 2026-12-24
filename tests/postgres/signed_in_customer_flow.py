@@ -302,6 +302,7 @@ def late_visit(chrome,lang,text,draft,expect,display,state):
         path='/v1/customer/strategy/approved-draft';area=page.locator('[data-gm-customer-draft]');objective=draft['strategy']['objective'][lang]
         ok('draft_read',read(text['draft'],path),200);area.get_by_text(objective,exact=True).wait_for()
         ok('final_status_read',read(say('gm.final.read'),'/v1/customer/strategy/final-status'),200);page.locator('[data-gm-final-status]').get_by_text(say('gm.final.'+state),exact=True).wait_for()
+        ok('status_does_not_take_the_approved_draft_away',area.get_by_text(objective,exact=True).wait_for() is None)
         target=os.getenv('SMARTON_SIGNED_IN_SCREENSHOTS')
         if target:page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-late-draft.png')),full_page=True)
         if lang=='en':
@@ -330,8 +331,11 @@ def asking_visit(chrome,lang,text,expect,request,shared):
         page.goto(ORIGIN+'/customer/',wait_until='domcontentloaded');button(text['pick']).click();ok('nothing_without_sign_in',post(),401)
         enter('other-tenant');ok('page_says_what_it_does',(page.locator('.closed-block').count(),page.locator('.strategy-block').get_by_text(say('strategy.narrow_rule'),exact=True).count()),(0,1))
         ok('refused_when_something_is_missing',(post(drop=['x-smarton-csrf']),post(drop=['x-smarton-request-key']),post(x_smarton_request_key='F'*48),post(x_smarton_session_view='0'*64),post(method='GET')),(403,400,400,409,404))
+        state=lambda **more:page.evaluate("async more=>{const s=await fetch('/v1/session/status').then(r=>r.json());const r=await fetch('/v1/customer/strategy/request-status',{headers:{'x-smarton-session-view':s.viewTag,...more}});return [r.status,await r.text()]}",{k.replace('_','-'):v for k,v in more.items()})
+        ok('state_needs_the_view_mark_and_get',(state(x_smarton_session_view='0'*64)[0],post('/v1/customer/strategy/request-status')),(409,404));before=state()
         ok('general_paths_still_closed',(post('/v1/jobs'),post('/v1/jobs/status',method='GET'),post('/v1/admin/provider-key/rotate'),post('/owner/login'),post('/v1/budgets/operating/2026-12-01/USD',method='GET')),(404,)*5)
         sent.clear();click('QUEUED',202);ok('page_sent_one_request_without_a_body',sent,[('POST','/v1/customer/strategy/request',None)])
+        ok('state_tells_queued',(before[0],before[1]!='{"state":"QUEUED"}',state()),(200,True,[200,'{"state":"QUEUED"}']))
         page.set_viewport_size({'width':390,'height':844});ok('mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'));page.set_viewport_size({'width':1440,'height':900})
         # A new sign-in of the same person is a new page, and still only one open request.
         button(text['sign_out']).click();button(text['sign_in']).wait_for();enter('other-tenant');click('LIMITED',429)

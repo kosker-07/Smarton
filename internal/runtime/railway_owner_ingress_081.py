@@ -38,6 +38,7 @@ _ROUTES=frozenset({'/customer','/customer/','/login','/login/status','/oidc/call
     '/v1/observations/ga4/reports/daily'})
 # The one thing a customer may ask for. It carries a fresh key in a header and never a body.
 STRATEGY_REQUEST='/v1/customer/strategy/request'
+STRATEGY_STATE='/v1/customer/strategy/request-status'
 _MAX_BODY=2*1024*1024
 ASSET_DEADLINE_SECONDS=10
 ASSET_SLOTS=4
@@ -55,7 +56,7 @@ def route_ok(target,method,assets,owner_only=False):
     if u.path=='/oidc/callback':return method=='GET' and bool(_CB_QUERY.fullmatch(u.query))
     if '?' in target:return False
     if u.path in ('/v1/session/logout',STRATEGY_REQUEST):return method=='POST'
-    if u.path=='/':return method=='GET'
+    if u.path in ('/',STRATEGY_STATE):return method=='GET'
     if u.path in _ROUTES or u.path in assets:return method in ('GET','HEAD') and (method!='HEAD' or u.path in assets or u.path in ('/health','/ready'))
     return method=='GET' and bool(re.fullmatch(r'/v1/profiles/[a-z]+/(?:latest|versions/[1-9][0-9]{0,15})',u.path,re.ASCII))
 
