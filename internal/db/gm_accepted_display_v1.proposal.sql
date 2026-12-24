@@ -30,6 +30,35 @@ INSERT INTO shown_copy VALUES
 GRANT SELECT ON shown_copy TO snapshot_owner;
 GRANT EXECUTE ON FUNCTION pg_temp.swap(text,text,text,int) TO snapshot_owner;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+-- One private, independently provisioned approver DB login for this database.
+-- The role alone does not identify a tenant/person. An offline operator using
+-- snapshot_owner enrolls exactly one currently authorized independent person.
+-- No enrollment = no approval/display. The approver cannot change this row.
+CREATE TABLE snapshot_v1.gm_display_principal(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ tenant_id snapshot_v1.label NOT NULL,approver snapshot_v1.label NOT NULL,
+ active boolean NOT NULL DEFAULT true,
+ FOREIGN KEY(tenant_id,approver) REFERENCES snapshot_v1.membership(tenant_id,subject)
+);
+ALTER TABLE snapshot_v1.gm_display_principal ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.gm_display_principal FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.gm_display_principal FROM PUBLIC,gm_display_approver,gm_customer_draft_reader;
+CREATE POLICY gm_display_principal_read ON snapshot_v1.gm_display_principal FOR SELECT TO snapshot_owner
+ USING(session_user IN ('snapshot_owner','gm_display_approver')
+  OR (session_user='gm_customer_draft_reader' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')));
+CREATE POLICY gm_display_principal_enroll ON snapshot_v1.gm_display_principal FOR INSERT TO snapshot_owner
+ WITH CHECK(session_user='snapshot_owner' AND active
+  AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
+  AND EXISTS(SELECT 1 FROM snapshot_v1.membership m WHERE m.tenant_id=gm_display_principal.tenant_id
+   AND m.subject=gm_display_principal.approver AND m.active AND m.member_role='gm_display_approver'));
+-- A normal operator can disable this principal permanently; no online rebind
+-- or re-enable and no approver/reader writes. Rotation needs a reviewed migration.
+CREATE POLICY gm_display_principal_disable ON snapshot_v1.gm_display_principal FOR UPDATE TO snapshot_owner
+ USING(session_user='snapshot_owner' AND active) WITH CHECK(session_user='snapshot_owner' AND NOT active);
+CREATE POLICY gm_display_principal_lock ON snapshot_v1.gm_display_principal FOR UPDATE TO snapshot_owner
+ USING(active AND (session_user='gm_display_approver'
+  OR (session_user='gm_customer_draft_reader' AND tenant_id=nullif(current_setting('smarton.tenant',true),''))))
+ WITH CHECK(false);
 -- One separate decision per accepted draft: who may show exactly which content, to which program, until when.
 CREATE TABLE snapshot_v1.gm_accepted_display(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id text NOT NULL,generation bigint NOT NULL CHECK(generation IN (1,2)),
@@ -111,6 +140,7 @@ BEGIN
  SELECT * INTO d FROM snapshot_v1.gm_accepted_display WHERE tenant_id=t AND subject=s AND job_id=j AND generation=g FOR SHARE;
  IF NOT FOUND OR d.revoked_at IS NOT NULL OR d.consumer<>session_user OR d.artifact_sha256<>digest_value OR d.reviewer<>reviewer_value
   OR d.approved_at>clock_timestamp() OR d.expires_at<=clock_timestamp()
+  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.gm_display_principal p WHERE p.singleton AND p.active AND p.tenant_id=t AND p.approver=d.approver FOR SHARE)
   OR NOT EXISTS(SELECT 1 FROM snapshot_v1.membership m WHERE m.tenant_id=t AND m.subject=d.approver AND m.active AND m.member_role='gm_display_approver')
   OR NOT EXISTS(SELECT 1 FROM snapshot_v1.gm_customer_draft_projection p WHERE p.tenant_id=t AND p.subject=s AND p.job_id=j AND p.generation=g
    AND p.artifact_sha256=d.artifact_sha256 AND p.reviewer=d.reviewer AND p.projection_sha256=d.projection_sha256)
@@ -124,6 +154,8 @@ DECLARE q snapshot_v1.queue_job%ROWTYPE;v snapshot_v1.artifact_receipt%ROWTYPE;e
 BEGIN
  IF session_user<>'gm_display_approver' OR t IS NULL OR s IS NULL OR j IS NULL OR g IS NULL OR digest_value IS NULL OR projection_value IS NULL OR projection_value!~'^[a-f0-9]{64}$'
   OR approver_value IS NULL OR until_value IS NULL OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ PERFORM 1 FROM snapshot_v1.gm_display_principal p WHERE p.singleton AND p.active AND p.tenant_id=t AND p.approver=approver_value FOR SHARE;
+ IF NOT FOUND THEN RETURN false; END IF;
  PERFORM set_config('smarton.tenant',t,true);PERFORM set_config('smarton.gm_subject',s,true);
  SELECT * INTO q FROM snapshot_v1.queue_job WHERE tenant_id=t AND subject=s AND request_key=j;
  IF NOT FOUND OR q.state<>'ACCEPTED' OR q.generation<>g OR q.draft_sha256 IS DISTINCT FROM digest_value OR q.reviewer IS NULL
@@ -148,7 +180,9 @@ END;$f$;
 CREATE FUNCTION snapshot_v1.revoke_gm_display(t text,s text,j text,g bigint,approver_value text) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 BEGIN
- IF session_user<>'gm_display_approver' OR t IS NULL OR s IS NULL THEN RETURN false; END IF;
+ IF session_user<>'gm_display_approver' OR t IS NULL OR s IS NULL OR approver_value IS NULL THEN RETURN false; END IF;
+ PERFORM 1 FROM snapshot_v1.gm_display_principal p WHERE p.singleton AND p.active AND p.tenant_id=t AND p.approver=approver_value FOR SHARE;
+ IF NOT FOUND THEN RETURN false; END IF;
  PERFORM set_config('smarton.tenant',t,true);PERFORM set_config('smarton.gm_subject',s,true);
  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.membership m WHERE m.tenant_id=t AND m.subject=approver_value AND m.active AND m.member_role='gm_display_approver') THEN RETURN false; END IF;
  UPDATE snapshot_v1.gm_accepted_display SET revoked_at=clock_timestamp() WHERE tenant_id=t AND subject=s AND job_id=j AND generation=g AND revoked_at IS NULL;
