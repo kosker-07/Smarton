@@ -6,6 +6,8 @@ job. A release names the exact holds, at most LARGEST of them in one shared proc
 never asks the database which holds exist. It asks at the start, at the end of each lease
 and once every POLL seconds in between (a consent may be taken back earlier), over one
 connection per round. After the time in its plan it asks nothing more.
+A desk step runs until it is stopped and works on the entries of a13_hold_desk; a reserve
+writes its entry there first, and makes no hold when that fails.
 It has no provider key and no network use other than the database.
 """
 import os,re,sys,time
@@ -13,8 +15,8 @@ from pathlib import Path
 
 ROOT=Path('/run/secrets')
 PLAN='smarton-a13-hold-plan'
-STEPS={'reserve':'a13_hold_writer','release':'a13_hold_releaser','release_role':'role_hold_releaser'}
-_FIELDS={'step','tenant','subject','actor','database','job','generation','scopeGrant','scopeGeneration','roleJobSHA256'}
+STEPS={'reserve':'a13_hold_writer','release':'a13_hold_releaser','release_role':'role_hold_releaser','desk':'a13_hold_releaser','desk_role':'role_hold_releaser'}
+_FIELDS={'step','tenant','subject','actor','database','job','generation','scopeGrant','scopeGeneration','roleJobSHA256','leaseUntil'}
 _RELEASE={'step','database','giveUpAt','holds'}
 _HOLD={'tenant','subject','job','generation','leaseUntil'}
 POLL=60;AGAIN=5;LONGEST=86400;LARGEST=50
@@ -27,12 +29,13 @@ def _need(ok,code):
 def read_plan(raw,step):
     from internal.runtime.role_process_preflight import parse,DB_RE
     d=parse(raw)
-    _need(type(d) is dict and set(d)==(_FIELDS if step=='reserve' else _RELEASE),'plan shape')
+    _need(type(d) is dict and set(d)==(_FIELDS if step=='reserve' else {'step','database'} if step in ('desk','desk_role') else _RELEASE),'plan shape')
     # The mounted plan names its step: a reserve plan never releases, nor the other way round.
     _need(d['step']==step,'plan step')
     _need(type(d['database']) is str and DB_RE.fullmatch(d['database']),'plan database')
     name=lambda v:type(v) is str and bool(_ID.fullmatch(v))
     number=lambda v,most=2**53-1:type(v) is int and 1<=v<=most
+    if step in ('desk','desk_role'):return d,None
     if step!='reserve':
         from internal.runtime.a13_atomic_hold import HoldKey
         _need(number(d['giveUpAt']) and type(d['holds']) is list and 1<=len(d['holds'])<=LARGEST,'plan size')
@@ -47,7 +50,7 @@ def read_plan(raw,step):
     from internal.runtime.worker import WorkerScope
     from internal.skills.role_execution import ExecutionKey
     _need(name(d['job']) and name(d['scopeGrant']),'plan job')
-    _need(number(d['generation'],2) and number(d['scopeGeneration']),'plan generation')
+    _need(number(d['generation'],2) and number(d['scopeGeneration']) and number(d['leaseUntil']) and d['leaseUntil']>time.time(),'plan generation')
     _need(type(d['roleJobSHA256']) is str and re.fullmatch('[a-f0-9]{64}',d['roleJobSHA256']),'plan digest')
     _need(d['subject']!=d['actor'],'plan actor')
     scope=WorkerScope(d['tenant'],d['subject'],d['actor'])
@@ -91,8 +94,20 @@ def run():
     d,key=read_plan(read_secret(ROOT/PLAN,16384),step);read_secret(ROOT/pre.CA,65536)
     config=pre.parse_dsn(read_secret(ROOT/pre.dsn_name(role),4096),role,d['database'])
     import psycopg
-    from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest,A13UnusedHold,RoleUnusedHold
+    from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest,A13UnusedHold,RoleUnusedHold,HoldKey
     def connect():return psycopg.connect(**config,autocommit=False)
+    from internal.runtime.a13_hold_desk import DESK,Desk,DeskUnavailable,work,until_signal
+    try:
+        if step=='reserve':
+            desk=Desk(DESK/'a13','a13')
+            try:desk.enter({'tenant':key.tenant,'subject':key.subject,'job':key.job_id,'generation':key.lease_generation,'leaseUntil':d['leaseUntil']})
+            finally:desk.close()
+        elif step in ('desk','desk_role'):
+            kind='a13' if step=='desk' else 'role';desk=Desk(DESK/kind,kind);_need(desk.alone(),'another desk runs')
+            hold=(A13UnusedHold if step=='desk' else RoleUnusedHold)(connect,expected_database=d['database'])
+            total=work(desk,lambda some,left:hold.release_many([(role,HoldKey(*one)) for role,one in some],enabled=True,left=left),until_signal(),poll=POLL,again=AGAIN,largest=LARGEST)
+            return step,'stopped '+' '.join(k+'='+str(total[k]) for k in ('released','replay','claimed','missing'))
+    except DeskUnavailable as reason:raise HoldUnavailable(str(reason)) from None
     if step=='reserve':
         return step,A13AtomicHold(connect,expected_database=d['database']).reserve(A13HoldRequest(key,d['scopeGrant'],d['scopeGeneration'],d['roleJobSHA256']),enabled=True).reason
     hold=(A13UnusedHold if step=='release' else RoleUnusedHold)(connect,expected_database=d['database'])
@@ -108,6 +123,6 @@ def main():
         # database answers replay and never reserves or gives back twice.
         print('a13 hold: HOLD (unconfirmed, repeat the same plan)',flush=True);return 78
     print('a13 hold: '+step+' '+result,flush=True)
-    return 0 if result in ('reserved','replay') or step!='reserve' and not {x.split('=')[0] for x in result.split()}-{'released','replay'} else 78
+    return 0 if result in ('reserved','replay') or step in ('desk','desk_role') or step!='reserve' and not {x.split('=')[0] for x in result.split()}-{'released','replay'} else 78
 
 if __name__=='__main__':sys.exit(main())

@@ -45,6 +45,7 @@ def run_program(admin,database,step,plan,extra=None,count=1,during=None,env={}):
         'smarton-a13-hold-plan':json.dumps(plan),**(extra or {})}
     try:
         sudo('install','-d','-o','root','-m','0755',str(root))
+        for kind in ('a13','role'):sudo('install','-d','-o',str(os.getuid()),'-g',str(os.getgid()),'-m','0700','/var/lib/smarton-holds/'+kind)
         for name,text in files.items():
             with tempfile.NamedTemporaryFile('w') as f:f.write(text);f.flush();sudo('install','-o','root','-g',str(os.getgid()),'-m','0440',f.name,str(root/name))
         children=[subprocess.Popen([sys.executable,'-B','-m','internal.runtime.a13_hold_launch'],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','SMARTON_A13_HOLD_STEP':step,**env},stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(count)]
@@ -60,6 +61,24 @@ def run_program(admin,database,step,plan,extra=None,count=1,during=None,env={}):
                 if child.poll() is None:child.kill();child.wait()
         return said[0] if count==1 else sorted(said)
     finally:sudo('rm','-r',str(root))
+def desk_entries(kind):
+    from internal.runtime.a13_hold_desk import DESK,Desk
+    desk=Desk(DESK/kind,kind)
+    try:return sorted(desk.entries()[0].values())
+    finally:desk.close()
+def desk_until(kind,field,value,end):
+    """Wait until the running desk itself says so, then stop it in the given way."""
+    def during(child):
+        from internal.runtime.a13_hold_desk import DESK
+        limit=time.monotonic()+12
+        while True:
+            try:now=json.loads((DESK/kind/'metrics.json').read_text())
+            except (OSError,ValueError):now={}
+            if now.get(field)==value:break
+            if child.poll() is not None or time.monotonic()>limit:raise AssertionError('desk state '+json.dumps(now))
+            time.sleep(.05)
+        getattr(child,end)()
+    return during
 def race(connect,adapter,role,key):
     """Two calls of the database function itself: the program would let only one round run."""
     from concurrent.futures import ThreadPoolExecutor
@@ -98,6 +117,12 @@ def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
         c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=%s,lease_until=%s '+job,(*was,*where));c.commit()
         expect(name+'released_once',race(factory('role_hold_releaser'),adapter,role,key_only),['released','replay'])
         expect(name+'money_exact',money(),given);put_back()
+        # The desk of the roles finds the entry, gives the money back once and forgets the entry.
+        from internal.runtime.a13_hold_desk import DESK,Desk
+        run_program(admin,database,'desk_role',{'step':'desk_role'}) # only makes the directory; the plan is refused
+        desk=Desk(DESK/'role','role');desk.enter({'tenant':key.tenant,'subject':key.subject,'job':key.job_id,'generation':1,'leaseUntil':1,'role':role});before=desk.totals()['released'];desk.close()
+        code,text=run_program(admin,database,'desk_role',{'step':'desk_role','database':database},during=desk_until('role','released',before+1,'terminate'))
+        expect(name+'desk_released',(code,text.startswith('a13 hold: desk_role stopped released='),money(),desk_entries('role')),(0,True,given,[]));put_back()
         # The real program gives the same money back, and a second start finds it done.
         for word in ('released','replay'):expect(name+'program_'+word,(run_program(admin,database,'release_role',release_plan('release_role',database,key,1,{'role':role})),money()),((0,'a13 hold: release_role '+word+'=1'),given))
         lease_is(lease)
@@ -287,7 +312,7 @@ class A13Gates:
             self.programs(c,held,given,taken_back,put_back)
     def process(self,step,plan=None,hold=None,extra=None,count=1,during=None,**env):
         k=self.key;a=self.a
-        full={'step':'reserve','tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha} if step=='reserve' else release_plan(step,self.database,k,a.lease_until,hold)
+        full={'step':'reserve','tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha,'leaseUntil':a.lease_until} if step=='reserve' else release_plan(step,self.database,k,a.lease_until,hold)
         return run_program(self.admin,self.database,step,{**full,**(plan or {})},extra,count,during,env)
     def clocks(self):
         """The waiting itself, with clocks that move only here and no database."""
@@ -318,6 +343,12 @@ class A13Gates:
         expect('a13_program_other_step_plan_refused',self.process('release',plan={'step':'reserve','actor':'x'}),said(78,'HOLD (plan shape)'))
         expect('a13_program_extra_mount_refused',self.process('release',extra={'smarton-vault-master-fixture-v1':'x'*32}),said(78,'HOLD (secret inventory)'))
         expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
+        # The desk: the entry is older than the hold, survives a kill, and leaves only after the money is back.
+        k=self.key;entry=[(None,(k.tenant,k.subject,k.job_id,1),self.a.lease_until)];desk={'step':'desk','database':self.database}
+        expect('a13_desk_entry_written_by_reserve',desk_entries('a13'),entry)
+        expect('a13_no_other_lease_for_the_same_hold',self.process('reserve',plan={'leaseUntil':self.a.lease_until-1}),said(78,'HOLD (desk entry differs)'))
+        expect('a13_desk_killed_keeps_entry',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','waiting',1,'kill')),desk_entries('a13'),self.money(c)),((-9,''),entry,held));c.commit();taken_back(c)
+        expect('a13_desk_restart_released',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','released',1,'terminate')),desk_entries('a13'),self.money(c)),(said(0,'desk stopped released=1 replay=0 claimed=0 missing=0'),[],given));c.commit();put_back()
         expect('a13_program_release_step_name_checked',self.process('release',plan={'step':'reserve'}),said(78,'HOLD (plan step)'))
         expect('a13_program_release_refuses_unchecked_fields',self.process('release',hold={'actor':self.key.worker_actor}),said(78,'HOLD (plan shape)'))
         for field,value in (('actor','other-worker'),('scopeGrant','other-grant'),('roleJobSHA256','0'*64)):
