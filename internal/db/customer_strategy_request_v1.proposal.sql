@@ -65,7 +65,7 @@ BEGIN
  IF NOT FOUND OR NOT p.active THEN RETURN;END IF;
  PERFORM set_config('smarton.tenant',p.tenant_id,true);PERFORM set_config('smarton.strategy_actor',p.actor,true);
  SELECT * INTO m FROM snapshot_v1.membership x WHERE x.tenant_id=p.tenant_id AND x.subject=p.actor FOR SHARE;
- IF NOT FOUND OR NOT m.active OR m.member_role<>CASE duty_value WHEN 'POLICY' THEN 'customer_strategy_owner' ELSE 'customer_strategy_operator' END THEN RETURN;END IF;
+ IF NOT FOUND OR NOT m.active OR m.member_role<>(CASE duty_value WHEN 'POLICY' THEN 'customer_strategy_owner' ELSE 'customer_strategy_operator' END) THEN RETURN;END IF;
  RETURN NEXT p;
 END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.customer_strategy_actor(text) FROM PUBLIC;
