@@ -57,19 +57,23 @@ def give_back(holds,ask,give_up,wall=time.time,steady=time.monotonic,sleep=time.
     """One answer per hold. The limit is checked before every round, the first one too: by the
     wall clock of the plan and by a steady clock, so setting the wall clock back adds no time."""
     left=give_up-wall();_need(0<left<=LONGEST,'plan time')
-    end=steady()+left;due=dict.fromkeys(range(len(holds)),steady());said=['waiting']*len(holds)
+    end=steady()+left;rest=lambda:min(end-steady(),give_up-wall());tries=[0]*len(holds)
+    due=dict.fromkeys(range(len(holds)),steady());said=['waiting']*len(holds)
     while due:
         now=steady()
-        if now>=end or wall()>=give_up:break
+        if rest()<=0:break
         turn=[i for i,at in due.items() if at<=now]
         if turn:
-            for i,answer in zip(turn,ask([holds[i][:2] for i in turn]),strict=True):
-                # Only a hold that is still usable, or an unconfirmed answer, is asked about again.
-                if answer not in ('stopped','unconfirmed'):said[i]=answer;del due[i];continue
-                said[i]='waiting' if answer=='stopped' else answer
-                lease=holds[i][2]-wall();due[i]=steady()+max(AGAIN,min(POLL,lease+1))
+            for i,answer in zip(turn,ask([holds[i][:2] for i in turn],rest),strict=True):
+                # A usable hold waits for its lease. Any other answer that is not final is asked
+                # about again after 5, 10, 20, 40 and then every 60 seconds.
+                if answer not in ('stopped','unconfirmed','busy','late'):said[i]=answer;del due[i];continue
+                if answer!='late':said[i]='unconfirmed' if answer=='unconfirmed' else 'waiting'
+                lease=holds[i][2]-wall()
+                if answer=='stopped' and lease>0:tries[i]=0;due[i]=steady()+max(AGAIN,min(POLL,lease+1))
+                else:due[i]=steady()+min(POLL,AGAIN*2**min(tries[i],4));tries[i]+=1
             continue
-        sleep(max(0,min(min(due.values())-now,end-now,give_up-wall())))
+        sleep(max(0,min(min(due.values())-now,rest())))
     return said
 
 def run():
@@ -89,7 +93,7 @@ def run():
     if step=='reserve':
         return step,A13AtomicHold(connect,expected_database=d['database']).reserve(A13HoldRequest(key,d['scopeGrant'],d['scopeGeneration'],d['roleJobSHA256']),enabled=True).reason
     hold=(A13UnusedHold if step=='release' else RoleUnusedHold)(connect,expected_database=d['database'])
-    said=give_back(key,lambda some:hold.release_many(some,enabled=True),d['giveUpAt'])
+    said=give_back(key,lambda some,left:hold.release_many(some,enabled=True,left=left),d['giveUpAt'])
     return step,' '.join(k+'='+str(said.count(k)) for k in ('released','replay','claimed','missing','waiting','unconfirmed') if k in said)
 
 def main():

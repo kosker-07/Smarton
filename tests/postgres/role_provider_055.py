@@ -289,7 +289,7 @@ class A13Gates:
             at={'wall':1000.0,'steady':50.0,'jump':jump};asked=[]
             def sleep(s):
                 at['wall']+=s+at['jump'];at['steady']+=s;at['jump']=0
-            def ask(some):
+            def ask(some,left):
                 asked.append((round(at['steady']-50),len(some)));return [answers(i,at['steady']-50) for i,_ in some]
             try:return give_back([(i,None,x) for i,x in enumerate(leases)],ask,give_up,lambda:at['wall'],lambda:at['steady'],sleep),asked,round(at['steady']-50)
             except HoldUnavailable as code:return str(code),asked
@@ -299,8 +299,8 @@ class A13Gates:
         expect('a13_clock_set_back_adds_no_time',run(1150,jump=-3600),(['waiting'],polls,150))
         expect('a13_clock_set_forward_stops',run(1150,jump=86400),(['waiting'],polls[:1],60))
         expect('a13_clock_asks_when_the_lease_ends',run(1150,lambda i,at:'released' if at>10 else 'stopped',(1010,)),(['released'],[(0,1),(11,1)],11))
-        expect('a13_clock_never_faster_than_five_seconds',run(1021,leases=(1001,)),(['waiting'],[(0,1),(5,1),(10,1),(15,1),(20,1)],21))
-        expect('a13_clock_one_round_for_all_holds',run(1150,lambda i,at:'claimed' if i==0 else 'unconfirmed' if i==1 and at<60 else 'stopped',(10**6,)*3),(['claimed','waiting','waiting'],[(0,3),(60,2),(120,2)],150))
+        expect('a13_clock_never_faster_than_five_seconds',run(1021,leases=(1001,)),(['waiting'],[(0,1),(5,1),(10,1),(20,1)],21))
+        expect('a13_clock_one_round_for_all_holds',run(1150,lambda i,at:'claimed' if i==0 else 'unconfirmed' if i==1 and at<60 else 'stopped',(10**6,)*3),(['claimed','waiting','waiting'],[(0,3),(5,1),(15,1),(35,1),(60,1),(75,1),(120,1),(135,1)],150))
     def programs(self,c,held,given,taken_back,put_back):
         expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
         expect('a13_program_disabled_by_default',self.process('reserve',SMARTON_A13_HOLD_STEP=''),said(78,'HOLD (disabled)'))
@@ -329,6 +329,16 @@ class A13Gates:
         expect('a13_program_repeated_hold_refused',(self.process('release',plan={'holds':[whole,whole]}),self.money(c)),(said(78,'HOLD (plan repeats a hold)'),held));c.commit()
         expect('a13_program_too_many_holds_refused',self.process('release',plan={'holds':[{**whole,'job':'job-'+str(i)} for i in range(51)]}),said(78,'HOLD (plan size)'))
         expect('a13_program_one_round_for_two_holds',(self.process('release',plan={'holds':[{**whole,'tenant':'other-tenant'},whole]}),self.money(c)),(said(78,'release released=1 missing=1'),given));c.commit();put_back()
+        # The first hold is blocked until the time of the plan is over; the second one, which could be given back, is never begun.
+        with self.admin() as other:
+            taken_back(c);other.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(self.key.tenant+':'+self.key.subject+':blocked-job',))
+            began=time.monotonic();answer=self.process('release',plan={'giveUpAt':int(time.time())+3,'holds':[{**whole,'job':'blocked-job'},whole]})
+            expect('a13_program_nothing_begins_after_the_deadline',(answer,self.money(c),time.monotonic()-began<5),(said(78,'release waiting=1 unconfirmed=1'),held,True));c.commit();put_back()
+        # One round at a time in the whole database.
+        with self.db('a13_hold_releaser') as r:
+            taken_back(c);r.execute("SELECT pg_advisory_lock(hashtextextended('a13_hold_releaser',721205))");r.commit()
+            expect('a13_program_other_round_running_asks_nothing',(self.process('release',plan={'giveUpAt':int(time.time())+3}),self.money(c)),(said(78,'release waiting=1'),held));c.commit();put_back()
+            r.execute("SELECT pg_advisory_unlock_all()");r.commit()
         self.clocks()
         taken_back(c);c.execute("UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' "+hold,where);c.commit()
         expect('a13_program_unknown_send_kept',(self.process('release'),self.money(c)),(said(78,'release claimed=1'),held[:2]+('UNKNOWN_EXTERNAL',0,0)));c.commit();put_back()

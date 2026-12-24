@@ -6,11 +6,14 @@ from internal.skills.role_execution import ExecutionKey
 
 ROLE='a13_hold_writer'
 SIGNATURE='snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text)'
-def _exact(db,database,role,signature):
+def _within(db,rest):
+    """No statement of this transaction waits longer than 5 s, or than rest milliseconds."""
+    db.execute("SELECT pg_catalog.set_config('lock_timeout',%s,true),pg_catalog.set_config('statement_timeout',%s,true)",(str(min(3000,rest)),str(min(5000,rest))))
+def _exact(db,database,role,signature,rest=5000):
     """This login, this one function and nothing else, or no call."""
     db.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE')
     db.execute('SET LOCAL search_path=pg_catalog,pg_temp')
-    db.execute("SET LOCAL lock_timeout='3s'");db.execute("SET LOCAL statement_timeout='5s'")
+    _within(db,rest)
     row=db.execute("""SELECT current_database(),current_user,session_user,pg_my_temp_schema()=0,
       nullif(current_setting('smarton.tenant',true),''),nullif(current_setting('smarton.budget_subject',true),''),
       rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
@@ -64,19 +67,32 @@ class _Unused:
     def __init__(self,connections,*,expected_database):
         if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('release configuration')
         self.connections=connections;self.database=expected_database
-    def release_many(self,holds,*,enabled):
-        """One connection, one transaction for each exact hold; one answer for each. 'unconfirmed' may be repeated."""
+    def release_many(self,holds,*,enabled,left=lambda:60.0):
+        """One connection, one transaction for each exact hold; one answer for each. 'unconfirmed' may be repeated.
+
+        left() is what remains of the caller's time: nothing begins without it, and a statement may
+        not wait longer than it. 'late' was never begun. Only one round of this login runs at a
+        time in the whole database; another one gets 'busy' and has asked about nothing."""
         said=['stopped' if enabled is not True or type(key)is not HoldKey or not self._role(role) else 'unconfirmed' for role,key in holds]
         if 'unconfirmed' not in said:return said
+        other=lambda word:[word if x=='unconfirmed' else x for x in said]
+        if left()<=0:return other('late')
         try:
             with closing(self.connections()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
+                alone=db.execute('SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended(%s,721205))',(self.LOGIN,)).fetchone()==(True,);db.commit()
+                if not alone:return other('busy')
                 for i,(role,key) in enumerate(holds):
                     if said[i]!='unconfirmed':continue
+                    rest=int(left()*1000)
+                    if rest<=0:said[i]='late';continue
                     try:
                         with db.transaction():
-                            _exact(db,self.database,self.LOGIN,self.SIGNATURE)
+                            _exact(db,self.database,self.LOGIN,self.SIGNATURE,rest)
                             args=(*((role,) if self.ROLES else ()),*key._args())
+                            rest=int(left()*1000)
+                            if rest<=0:said[i]='late';continue
+                            _within(db,rest)
                             rows=db.execute('SELECT '+self.SIGNATURE.split('(')[0]+'('+','.join(['%s']*len(args))+')',args).fetchall()
                             if len(rows)!=1 or rows[0][0] not in _ANSWERS:raise ValueError()
                         said[i]=rows[0][0] # only after the commit
