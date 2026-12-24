@@ -1,0 +1,22 @@
+{
+  "exercise": "TRN-09",
+  "version": 1,
+  "note": "Synthetic offline exercise fixture. One made-up campaign only; no customer data, no model call, no external action, no publish.",
+  "campaign": {
+    "campaign_id": "trn09-synthetic-2026-02",
+    "tenant": "synthetic-tenant-trn09",
+    "name": "synthetic winter clearance",
+    "objective": "clear synthetic seasonal stock",
+    "channels": ["email", "web"],
+    "date_range": ["2026-02-01", "2026-02-28"],
+    "budget_cents": 0,
+    "audience": "synthetic placeholder audience",
+    "ga4_property": "synthetic-placeholder-pending-d10-w21"
+  },
+  "originator": "synthetic-gm",
+  "reviewer": "synthetic-a15",
+  "revision": {
+    "note": "synthetic revision: adjust channel mix",
+    "version": 2
+  }
+}

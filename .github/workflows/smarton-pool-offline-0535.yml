@@ -1,0 +1,20 @@
+name: SMARTon pool offline modules (synthetic only)
+on:
+  push:
+    branches: ['ops/pool-offline-0535']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [d06, d09, d10]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline unit tests, no provider calls
+        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -v -s tests/offline/${{ matrix.worker }} -t tests/offline/${{ matrix.worker }}
