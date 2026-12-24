@@ -7,7 +7,8 @@
 -- provider. One approved hold names the model, configuration and key; a key that is stored
 -- again gets a new reference, so the reference also fixes the key generation. Without both,
 -- A13 is not claimed, sent, finished or promoted, for OpenAI as well as for DeepSeek.
--- Not covered here: what happens to a finished result when the consent is revoked later.
+-- A finished result is closed for A14, GM, the review and the customer when the consent is
+-- revoked; the last review comes with role_deepseek_final_v1. Nothing sent is called back.
 BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog;
@@ -19,7 +20,12 @@ DO $check$
   ('attempt_current_row','09522b0d4120043fd06926d296aae1049da0f70defbc7c49c3bad09c916af69b',false),
   ('role_job_provider','17dedcfb0ff5c83bcc5da533222c1ccbbe78a04e28e545cac259cdaf8d3c2da1',false),
   ('budget_apply','4ce68e62db2f3f290f3e6a60f7880fce29056111210d3b9f4bb003c64c5714fc',true),
-  ('promote_a13_draft','be76944327fae053874fd1498020a7e1a25d8593f6454d71c418a83dca1a2436',true)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
+  ('promote_a13_draft','be76944327fae053874fd1498020a7e1a25d8593f6454d71c418a83dca1a2436',true),
+  ('a13_source_lineage_current','8a6e57c0f75d3b0b56769271ba8e330dae8344ea7490ca22efe5e1663bb91531',false),
+  ('a13_derived_source_lineage_current','b5a567192de343bc08e8391497f26cefd0a4b361e0b24cd83837f36a72e2cf80',false),
+  ('a14_review_ga4_current','3151d63e59cebf07fea0c89d01462fe1d58d5b31764c5c4dd5509a1cacfba6df',false),
+  ('a14_worker_ga4_current','c2ffa2faf0e3296610374b4e57af060cecd26f3ced32f5d676cf12b359cf9fe8',false),
+  ('gm_worker_a13_lineage_current','5fe10328f7567c186de5e89030c278fb487bb057843bff3ddc7fd80607a2e44d',false)) AS w(name,body,definer) WHERE (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name)<>1
    OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname=w.name
     AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=w.body AND p.prosecdef=w.definer AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
     AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
@@ -180,6 +186,15 @@ CREATE FUNCTION snapshot_v1.a13_grant_covered(t text,s text,j text,w text,g bigi
  IF NOT FOUND THEN RETURN false; END IF;
  RETURN coalesce(snapshot_v1.a13_sources_current(t,s,j,w,g,r.scope_grant_id,r.scope_generation,r.role_job_sha256)>=r.lease_until,false);
  END;$fn$;
+-- A finished A13 result under the consent it was made with. The role that receives the
+-- result has its own approval for its own provider; this is not that approval.
+CREATE FUNCTION snapshot_v1.a13_result_allowed(t text,s text,j text,w text,g bigint,account text,receipt bytea,sending boolean) RETURNS boolean
+ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ SELECT EXISTS(SELECT 1 FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation,c.worker_actor,c.ga4_account,c.ga4_receipt_sha256)=(t,s,j,g,w,account,receipt)
+  AND (NOT sending OR c.consent_until>extract(epoch FROM clock_timestamp()))
+  AND NOT EXISTS(SELECT 1 FROM snapshot_v1.a13_consent_revocation r WHERE (r.tenant_id,r.subject,r.job_id,r.generation)=(c.tenant_id,c.subject,c.job_id,c.generation)));
+ $fn$;
+REVOKE ALL ON FUNCTION snapshot_v1.a13_result_allowed(text,text,text,text,bigint,text,bytea,boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint,boolean),snapshot_v1.a13_revoke_provider(text,text,text,bigint),
  snapshot_v1.a13_sources_current(text,text,text,text,bigint,text,bigint,text),snapshot_v1.a13_grant_covered(text,text,text,text,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_consent_approver;
@@ -574,6 +589,191 @@ CREATE OR REPLACE FUNCTION snapshot_v1.promote_a13_draft(t text,sub text,jk text
  END;
  RETURN true;
  END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.a13_source_lineage_current(t text,sub text,jk text,worker text,gen bigint,digest text)
+ RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE l snapshot_v1.a13_ga4_lineage%ROWTYPE; b snapshot_v1.ga4_live_binding%ROWTYPE;
+ g snapshot_v1.connector_grant%ROWTYPE; o snapshot_v1.ga4_live_observation%ROWTYPE; instant timestamptz;
+ BEGIN
+ IF session_user NOT IN ('a13_projection_writer','a13_customer_reader')
+ OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ OR sub IS NULL OR sub IS DISTINCT FROM nullif(current_setting('smarton.draft_subject',true),'')
+ OR worker IS NULL OR worker IS DISTINCT FROM nullif(current_setting('smarton.draft_worker',true),'')
+ OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR gen IS NULL OR gen NOT BETWEEN 1 AND 2
+ OR digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ SELECT x.* INTO l FROM snapshot_v1.a13_ga4_lineage x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk
+ AND x.lease_generation=gen AND x.worker_actor=worker AND x.output_sha256=digest;
+ IF NOT FOUND OR snapshot_v1.a13_result_allowed(t,sub,jk,worker,gen,l.account,l.source_receipt_sha256,false) IS DISTINCT FROM true THEN RETURN false; END IF;
+ -- Same replacement insertion advisory lock as 015/022. Lock order:
+ -- exact source binding, then connector grant, then caller's membership/queue.
+ PERFORM snapshot_v1.ga4_scope_lock(t,sub,l.account);
+ SELECT x.* INTO b FROM snapshot_v1.ga4_live_binding x WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 FOR SHARE;
+ IF NOT FOUND OR NOT b.active THEN RETURN false; END IF;
+ SELECT x.* INTO g FROM snapshot_v1.connector_grant x WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase'
+ AND x.account=l.account AND x.generation=l.grant_generation FOR SHARE;
+ IF NOT FOUND OR NOT g.active OR g.scope<>'property:read:sessions' THEN RETURN false; END IF;
+ SELECT x.* INTO o FROM snapshot_v1.ga4_live_observation x JOIN snapshot_v1.ga4_live_ok ok
+ ON (ok.tenant_id,ok.subject,ok.receipt_sha256)=(x.tenant_id,x.subject,x.receipt_sha256)
+ WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.receipt_sha256=l.source_receipt_sha256
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 AND ok.decision='OK';
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name=b.time_zone) THEN RETURN false; END IF;
+ instant:=clock_timestamp();
+ RETURN b.expires_at>instant AND g.expires_at>extract(epoch FROM instant)
+ AND g.generation IS NOT DISTINCT FROM (SELECT max(x.generation) FROM snapshot_v1.connector_grant x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase' AND x.account=l.account)
+ AND b.binding_generation IS NOT DISTINCT FROM (SELECT max(x.binding_generation) FROM snapshot_v1.ga4_live_binding x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.grant_generation=g.generation)
+ AND o.as_of<=extract(epoch FROM instant) AND o.as_of>extract(epoch FROM instant)-172800
+ AND o.day IS NOT DISTINCT FROM ((to_timestamp(o.as_of) AT TIME ZONE b.time_zone)::date-1);
+ END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.a13_derived_source_lineage_current(t text,sub text,jk text,worker text,gen bigint,digest text)
+ RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE l snapshot_v1.a13_ga4_lineage%ROWTYPE; b snapshot_v1.ga4_live_binding%ROWTYPE;
+ g snapshot_v1.connector_grant%ROWTYPE; o snapshot_v1.ga4_live_observation%ROWTYPE; instant timestamptz;
+ BEGIN
+ IF session_user NOT IN ('gm_readiness_reader','a14_aggregate_approver','a14_aggregate_reader','gm_input_reader','gm_hold_writer','gm_evidence_approver')
+ OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ OR sub IS NULL OR sub IS DISTINCT FROM nullif(current_setting('smarton.draft_subject',true),'')
+ OR worker IS NULL OR worker IS DISTINCT FROM nullif(current_setting('smarton.draft_worker',true),'')
+ OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR gen IS NULL OR gen NOT BETWEEN 1 AND 2
+ OR digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ SELECT x.* INTO l FROM snapshot_v1.a13_ga4_lineage x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk
+ AND x.lease_generation=gen AND x.worker_actor=worker AND x.output_sha256=digest;
+ IF NOT FOUND OR snapshot_v1.a13_result_allowed(t,sub,jk,worker,gen,l.account,l.source_receipt_sha256,true) IS DISTINCT FROM true THEN RETURN false; END IF;
+ -- Same replacement insertion advisory lock as 015/022. Lock order:
+ -- exact source binding, then connector grant, then caller's membership/queue.
+ PERFORM snapshot_v1.ga4_scope_lock(t,sub,l.account);
+ SELECT x.* INTO b FROM snapshot_v1.ga4_live_binding x WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 FOR SHARE;
+ IF NOT FOUND OR NOT b.active THEN RETURN false; END IF;
+ SELECT x.* INTO g FROM snapshot_v1.connector_grant x WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase'
+ AND x.account=l.account AND x.generation=l.grant_generation FOR SHARE;
+ IF NOT FOUND OR NOT g.active OR g.scope<>'property:read:sessions' THEN RETURN false; END IF;
+ SELECT x.* INTO o FROM snapshot_v1.ga4_live_observation x JOIN snapshot_v1.ga4_live_ok ok
+ ON (ok.tenant_id,ok.subject,ok.receipt_sha256)=(x.tenant_id,x.subject,x.receipt_sha256)
+ WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.receipt_sha256=l.source_receipt_sha256
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 AND ok.decision='OK';
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name=b.time_zone) THEN RETURN false; END IF;
+ instant:=clock_timestamp();
+ RETURN b.expires_at>instant AND g.expires_at>extract(epoch FROM instant)
+ AND g.generation IS NOT DISTINCT FROM (SELECT max(x.generation) FROM snapshot_v1.connector_grant x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase' AND x.account=l.account)
+ AND b.binding_generation IS NOT DISTINCT FROM (SELECT max(x.binding_generation) FROM snapshot_v1.ga4_live_binding x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.grant_generation=g.generation)
+ AND o.as_of<=extract(epoch FROM instant) AND o.as_of>extract(epoch FROM instant)-172800
+ AND o.day IS NOT DISTINCT FROM ((to_timestamp(o.as_of) AT TIME ZONE b.time_zone)::date-1);
+ END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.a14_review_ga4_current(t text,sub text,jk text,worker text,gen bigint,digest text)
+ RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE l snapshot_v1.a13_ga4_lineage%ROWTYPE; b snapshot_v1.ga4_live_binding%ROWTYPE;
+ g snapshot_v1.connector_grant%ROWTYPE; o snapshot_v1.ga4_live_observation%ROWTYPE; instant timestamptz;
+ BEGIN
+ IF session_user NOT IN ('a02a14_review_reader','gm_readiness_reader','gm_input_reader','gm_hold_writer','role_attempt_runtime','gm_promotion_writer','gm_evidence_approver')
+ OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ OR sub IS NULL OR sub IS DISTINCT FROM nullif(current_setting('smarton.draft_subject',true),'')
+ OR worker IS NULL OR worker IS DISTINCT FROM nullif(current_setting('smarton.draft_worker',true),'')
+ OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR gen IS NULL OR gen NOT BETWEEN 1 AND 2
+ OR digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ SELECT x.* INTO l FROM snapshot_v1.a13_ga4_lineage x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk
+ AND x.lease_generation=gen AND x.worker_actor=worker AND x.output_sha256=digest;
+ IF NOT FOUND OR snapshot_v1.a13_result_allowed(t,sub,jk,worker,gen,l.account,l.source_receipt_sha256,false) IS DISTINCT FROM true THEN RETURN false; END IF;
+ -- Same replacement insertion advisory lock as 015/022. Lock order:
+ -- exact source binding, then connector grant, then caller's membership/queue.
+ PERFORM snapshot_v1.ga4_scope_lock(t,sub,l.account);
+ SELECT x.* INTO b FROM snapshot_v1.ga4_live_binding x WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 FOR SHARE;
+ IF NOT FOUND OR NOT b.active THEN RETURN false; END IF;
+ SELECT x.* INTO g FROM snapshot_v1.connector_grant x WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase'
+ AND x.account=l.account AND x.generation=l.grant_generation FOR SHARE;
+ IF NOT FOUND OR NOT g.active OR g.scope<>'property:read:sessions' THEN RETURN false; END IF;
+ SELECT x.* INTO o FROM snapshot_v1.ga4_live_observation x JOIN snapshot_v1.ga4_live_ok ok
+ ON (ok.tenant_id,ok.subject,ok.receipt_sha256)=(x.tenant_id,x.subject,x.receipt_sha256)
+ WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.receipt_sha256=l.source_receipt_sha256
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 AND ok.decision='OK';
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name=b.time_zone) THEN RETURN false; END IF;
+ instant:=clock_timestamp();
+ RETURN b.expires_at>instant AND g.expires_at>extract(epoch FROM instant)
+ AND g.generation IS NOT DISTINCT FROM (SELECT max(x.generation) FROM snapshot_v1.connector_grant x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase' AND x.account=l.account)
+ AND b.binding_generation IS NOT DISTINCT FROM (SELECT max(x.binding_generation) FROM snapshot_v1.ga4_live_binding x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.grant_generation=g.generation)
+ AND o.as_of<=extract(epoch FROM instant) AND o.as_of>extract(epoch FROM instant)-172800
+ AND o.day IS NOT DISTINCT FROM ((to_timestamp(o.as_of) AT TIME ZONE b.time_zone)::date-1);
+ END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.a14_worker_ga4_current(t text,sub text,jk text,worker text,gen bigint,digest text)
+ RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE l snapshot_v1.a13_ga4_lineage%ROWTYPE; b snapshot_v1.ga4_live_binding%ROWTYPE;
+ g snapshot_v1.connector_grant%ROWTYPE; o snapshot_v1.ga4_live_observation%ROWTYPE; instant timestamptz;
+ BEGIN
+ IF session_user NOT IN ('a14_plan_approver','a14_plan_reader','a14_worker_reader','a14_promotion_writer','a14_hold_writer','role_attempt_runtime')
+ OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ OR sub IS NULL OR sub IS DISTINCT FROM nullif(current_setting('smarton.draft_subject',true),'')
+ OR worker IS NULL OR worker IS DISTINCT FROM nullif(current_setting('smarton.draft_worker',true),'')
+ OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR gen IS NULL OR gen NOT BETWEEN 1 AND 2
+ OR digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ SELECT x.* INTO l FROM snapshot_v1.a13_ga4_lineage x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk
+ AND x.lease_generation=gen AND x.worker_actor=worker AND x.output_sha256=digest;
+ IF NOT FOUND OR snapshot_v1.a13_result_allowed(t,sub,jk,worker,gen,l.account,l.source_receipt_sha256,true) IS DISTINCT FROM true THEN RETURN false; END IF;
+ -- Same replacement insertion advisory lock as 015/022. Lock order:
+ -- exact source binding, then connector grant, then caller's membership/queue.
+ PERFORM snapshot_v1.ga4_scope_lock(t,sub,l.account);
+ SELECT x.* INTO b FROM snapshot_v1.ga4_live_binding x WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 FOR SHARE;
+ IF NOT FOUND OR NOT b.active THEN RETURN false; END IF;
+ SELECT x.* INTO g FROM snapshot_v1.connector_grant x WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase'
+ AND x.account=l.account AND x.generation=l.grant_generation FOR SHARE;
+ IF NOT FOUND OR NOT g.active OR g.scope<>'property:read:sessions' THEN RETURN false; END IF;
+ SELECT x.* INTO o FROM snapshot_v1.ga4_live_observation x JOIN snapshot_v1.ga4_live_ok ok
+ ON (ok.tenant_id,ok.subject,ok.receipt_sha256)=(x.tenant_id,x.subject,x.receipt_sha256)
+ WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.receipt_sha256=l.source_receipt_sha256
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 AND ok.decision='OK';
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name=b.time_zone) THEN RETURN false; END IF;
+ instant:=clock_timestamp();
+ RETURN b.expires_at>instant AND g.expires_at>extract(epoch FROM instant)
+ AND g.generation IS NOT DISTINCT FROM (SELECT max(x.generation) FROM snapshot_v1.connector_grant x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase' AND x.account=l.account)
+ AND b.binding_generation IS NOT DISTINCT FROM (SELECT max(x.binding_generation) FROM snapshot_v1.ga4_live_binding x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.grant_generation=g.generation)
+ AND o.as_of<=extract(epoch FROM instant) AND o.as_of>extract(epoch FROM instant)-172800
+ AND o.day IS NOT DISTINCT FROM ((to_timestamp(o.as_of) AT TIME ZONE b.time_zone)::date-1);
+ END; $fn$;
+CREATE OR REPLACE FUNCTION snapshot_v1.gm_worker_a13_lineage_current(t text,sub text,jk text,worker text,gen bigint,digest text)
+ RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE l snapshot_v1.a13_ga4_lineage%ROWTYPE; b snapshot_v1.ga4_live_binding%ROWTYPE;
+ g snapshot_v1.connector_grant%ROWTYPE; o snapshot_v1.ga4_live_observation%ROWTYPE; instant timestamptz;
+ BEGIN
+ IF session_user NOT IN ('role_attempt_runtime','gm_promotion_writer')
+ OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ OR sub IS NULL OR sub IS DISTINCT FROM nullif(current_setting('smarton.draft_subject',true),'')
+ OR worker IS NULL OR worker IS DISTINCT FROM nullif(current_setting('smarton.draft_worker',true),'')
+ OR jk IS NULL OR jk !~ '^[A-Za-z0-9_-]{1,64}$' OR gen IS NULL OR gen NOT BETWEEN 1 AND 2
+ OR digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ SELECT x.* INTO l FROM snapshot_v1.a13_ga4_lineage x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk
+ AND x.lease_generation=gen AND x.worker_actor=worker AND x.output_sha256=digest;
+ IF NOT FOUND OR snapshot_v1.a13_result_allowed(t,sub,jk,worker,gen,l.account,l.source_receipt_sha256,true) IS DISTINCT FROM true THEN RETURN false; END IF;
+ -- Same replacement insertion advisory lock as 015/022. Lock order:
+ -- exact source binding, then connector grant, then caller's membership/queue.
+ PERFORM snapshot_v1.ga4_scope_lock(t,sub,l.account);
+ SELECT x.* INTO b FROM snapshot_v1.ga4_live_binding x WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 FOR SHARE;
+ IF NOT FOUND OR NOT b.active THEN RETURN false; END IF;
+ SELECT x.* INTO g FROM snapshot_v1.connector_grant x WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase'
+ AND x.account=l.account AND x.generation=l.grant_generation FOR SHARE;
+ IF NOT FOUND OR NOT g.active OR g.scope<>'property:read:sessions' THEN RETURN false; END IF;
+ SELECT x.* INTO o FROM snapshot_v1.ga4_live_observation x JOIN snapshot_v1.ga4_live_ok ok
+ ON (ok.tenant_id,ok.subject,ok.receipt_sha256)=(x.tenant_id,x.subject,x.receipt_sha256)
+ WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.receipt_sha256=l.source_receipt_sha256
+ AND x.grant_generation=l.grant_generation AND x.binding_generation=l.binding_generation AND x.binding_sha256=l.binding_sha256 AND ok.decision='OK';
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name=b.time_zone) THEN RETURN false; END IF;
+ instant:=clock_timestamp();
+ RETURN b.expires_at>instant AND g.expires_at>extract(epoch FROM instant)
+ AND g.generation IS NOT DISTINCT FROM (SELECT max(x.generation) FROM snapshot_v1.connector_grant x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.source='ga4_firebase' AND x.account=l.account)
+ AND b.binding_generation IS NOT DISTINCT FROM (SELECT max(x.binding_generation) FROM snapshot_v1.ga4_live_binding x
+  WHERE x.tenant_id=t AND x.subject=sub AND x.account=l.account AND x.grant_generation=g.generation)
+ AND o.as_of<=extract(epoch FROM instant) AND o.as_of>extract(epoch FROM instant)-172800
+ AND o.day IS NOT DISTINCT FROM ((to_timestamp(o.as_of) AT TIME ZONE b.time_zone)::date-1);
+ END; $fn$;
 CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g bigint,scope_id text,scope_gen bigint,job_sha text)
  RETURNS TABLE(decision text,reservation_state text) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  DECLARE a snapshot_v1.a13_hold_approval%ROWTYPE; q snapshot_v1.queue_job%ROWTYPE; x snapshot_v1.queue_grant%ROWTYPE;
@@ -582,16 +782,22 @@ CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g 
  BEGIN
  IF session_user<>'a13_hold_writer' OR t IS NULL OR s IS NULL OR j IS NULL OR w IS NULL OR g IS NULL OR scope_id IS NULL OR scope_gen IS NULL OR job_sha IS NULL OR NOT snapshot_v1.recovery_is_open()
  THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
+ -- Claim, send, promotion and revocation of this job take the same first lock, then the
+ -- GA4 scope, sources, queue grant, job and budget in this order: a revocation is before
+ -- or after the hold, and a hold is never left behind by one that was already committed.
+ PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s||':'||j,721204));
+ PERFORM set_config('smarton.tenant',t,true);
+ PERFORM snapshot_v1.ga4_scope_lock(t,s,c.ga4_account) FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation)=(t,s,j,g);
  source_expiry:=snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha);
  IF source_expiry IS NULL THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  SELECT * INTO a FROM snapshot_v1.a13_hold_approval h WHERE h.tenant_id=t AND h.subject=s AND h.job_id=j AND h.generation=g;
  IF NOT FOUND OR (a.worker_actor,a.scope_id,a.scope_generation,a.job_sha) IS DISTINCT FROM (w,scope_id,scope_gen,job_sha)
  OR a.period_start<>date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
+ SELECT * INTO x FROM snapshot_v1.queue_grant h WHERE h.tenant_id=t AND h.subject=s FOR SHARE;
+ IF NOT FOUND OR NOT x.active OR x.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  SELECT * INTO q FROM snapshot_v1.queue_job h WHERE h.tenant_id=t AND h.subject=s AND h.request_key=j FOR SHARE;
  IF NOT FOUND OR q.state NOT IN ('PLANNED','RETRY_WAIT') OR q.generation+1<>g OR q.deadline<=clock_timestamp()
  OR to_timestamp(a.lease_until)>q.deadline THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
- SELECT * INTO x FROM snapshot_v1.queue_grant h WHERE h.tenant_id=t AND h.subject=s FOR SHARE;
- IF NOT FOUND OR NOT x.active OR x.expires_at<=clock_timestamp() THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  -- Match existing vault allocation lock order; budget_apply remains sole budget mutation.
  PERFORM pg_advisory_xact_lock(hashtextextended(t,172017));
  SELECT * INTO p FROM snapshot_v1.owner_monthly_spend_policy WHERE period_start=a.period_start FOR SHARE;
@@ -610,6 +816,9 @@ CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g 
  IF NOT FOUND OR v_active IS DISTINCT FROM true OR v_ref IS DISTINCT FROM a.credential_ref OR v_cap IS NULL OR b.cap>v_cap OR b.cap>allocated
  OR a.amount>v_cap OR least(a.grant_expiry,a.reservation_expiry,a.lease_until,source_expiry)<=extract(epoch FROM clock_timestamp())
  THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
+ -- Last look after every lock: what the claim will ask for has to outlive the lease now.
+ source_expiry:=coalesce(snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha),0);
+ IF least(a.grant_expiry,a.reservation_expiry,floor(extract(epoch FROM x.expires_at))::bigint,source_expiry)<a.lease_until OR a.lease_until<=extract(epoch FROM clock_timestamp()) OR q.deadline<=clock_timestamp() THEN RETURN QUERY SELECT 'stopped'::text,NULL::text; RETURN; END IF;
  SELECT EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_binding h WHERE h.tenant_id=t AND h.subject=s AND h.job_id=j AND h.generation=g AND h.reservation_id=a.reservation_id) INTO seen;
  IF NOT seen AND EXISTS(SELECT 1 FROM snapshot_v1.reservation h WHERE h.tenant_id=t AND h.request_key=a.reservation_id)
  THEN RETURN QUERY SELECT 'conflict'::text,NULL::text; RETURN; END IF;
@@ -620,9 +829,8 @@ CREATE FUNCTION snapshot_v1.reserve_a13_operating(t text,s text,j text,w text,g 
  ELSIF result.decision='replay' AND (NOT seen OR result.reservation_state<>'HELD') THEN
  RETURN QUERY SELECT 'conflict'::text,NULL::text; RETURN;
  END IF;
- IF least(a.grant_expiry,a.reservation_expiry,a.lease_until,source_expiry)<=extract(epoch FROM clock_timestamp())
- OR q.deadline<=clock_timestamp() OR x.expires_at<=clock_timestamp()
- OR snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha) IS NULL THEN RAISE EXCEPTION 'atomic hold authority expired'; END IF;
+ source_expiry:=coalesce(snapshot_v1.a13_sources_current(t,s,j,w,g,scope_id,scope_gen,job_sha),0);
+ IF least(a.grant_expiry,a.reservation_expiry,floor(extract(epoch FROM x.expires_at))::bigint,source_expiry)<a.lease_until OR a.lease_until<=extract(epoch FROM clock_timestamp()) OR q.deadline<=clock_timestamp() THEN RAISE EXCEPTION 'atomic hold authority expired'; END IF;
  RETURN QUERY SELECT result.decision,result.reservation_state;
  END;$fn$;
 REVOKE ALL ON FUNCTION snapshot_v1.reserve_a13_operating(text,text,text,text,bigint,text,bigint,text) FROM PUBLIC;

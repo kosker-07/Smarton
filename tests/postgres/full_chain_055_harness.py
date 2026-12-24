@@ -202,6 +202,8 @@ def gm_fixture(shared,second,accepted,store):
     for kind in ('A02_market_matrix','A14_performance_report'):
         sj,sg,rid,sd=accepted[kind]
         expect('strict042_current_before_gm_'+kind,strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),True)
+    import role_provider_055 as a13
+    a13.downstream(db,admin,expect,'a13_result_a14_review',lambda:strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),False)
     with admin() as c:
         expect('time_zone_names_identical',c.execute("SELECT count(*) FROM (SELECT DISTINCT name FROM pg_timezone_names) a FULL JOIN snapshot_v1.known_time_zone b USING(name) WHERE a.name IS NULL OR b.name IS NULL").fetchone(),(0,))
         expect('time_zone_table_no_login_role',c.execute("SELECT count(*) FROM pg_roles r WHERE rolcanlogin AND NOT rolsuper AND rolname<>'snapshot_owner' AND has_any_column_privilege(r.oid,'snapshot_v1.known_time_zone','SELECT,INSERT,UPDATE')").fetchone(),(0,))
@@ -344,6 +346,10 @@ def gm_fixture(shared,second,accepted,store):
     # competing revoker waits then rolls back in this controlled fixture
     # so the subsequent six-positive RUNNING test remains meaningful.
     from threading import Event
+    def gm_hold_open():
+        try:return hold_adapter.reserve(hold_intent,enabled=True).reason in ('reserved','replay')
+        except Exception:return False
+    a13.downstream(db,admin,expect,'a13_result_gm_hold',gm_hold_open,False,True)
     hold_started=Event()
     def hold_race_revoke():
         with db('production_provider_revoker') as c:
@@ -400,6 +406,7 @@ def gm_fixture(shared,second,accepted,store):
     expect('GM_exact_claim_ready',gm_claim.ready() and gm_claim.vault_ready(),True)
     wrong=GMClaim(factory('role_attempt_runtime'),scope=gm_scope,job_key=gm_job,scope_grant_id='wrong-scope',credential_ref=vref,configuration_sha256=gm_config,expected_database=pg.DB)
     expect('GM_wrong_scope_no_claim',wrong.claim(),None)
+    a13.downstream(db,admin,expect,'a13_result_gm_claim',gm_claim.claim,None,True)
     from role_worker_supervisor_055 import start_worker
     from internal.runtime.gm_input_bundle import bind_gm_sources
     from internal.runtime.gm_promotion import GMPromotion

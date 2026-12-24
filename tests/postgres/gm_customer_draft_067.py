@@ -157,6 +157,8 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
                     expect('067_query_denied',direct(_DRAFT+'?job=wrong')['status'],400)
                     expect('067_header_denied',direct(_DRAFT,extra={'X-Job-Id':'wrong'})['status'],400)
                     expect('067_method_denied',direct(_DRAFT,method='POST')['status'],405)
+                    import role_provider_055 as a13
+                    a13.downstream(shared['db'],shared['admin'],expect,'a13_result_customer_draft',lambda:(direct(_DRAFT)['status']==200,repo.latest(digest).body['state']),(False,'ACCEPTED_STALE'))
                     revoke()
                     expect('067_actual_stale_no_projection',content_repo.latest(digest).status,404)
                     expect('067_revoked_projection_write_denied',projector.project(key,parent,reviewer),False)

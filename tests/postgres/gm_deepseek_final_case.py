@@ -48,11 +48,16 @@ def install(shared,key,parent,case):
         without('own_cap_changed',own,'UPDATE snapshot_v1.'+own+' SET monthly_cap_minor=monthly_cap_minor+1',0)
         without('other_key_irrelevant',other,'DELETE FROM snapshot_v1.'+other,6)
     expect('final_rows_back',count(),6)
+    import role_provider_055 as a13
+    a13.downstream(shared['db'],admin,expect,'a13_result_final_sources',count,0)
     shared['final_installed']=True
 def run(shared,key,parent,private_read,case):
     expect=shared['expect'];install(shared,key,parent,case)
     from gm_final_review_051 import run_final_review
     from gm_customer_draft_067 import run_draft_browser
     review,actor=run_final_review(shared,key,parent,private_read(key,parent),private_read)
+    import role_provider_055 as a13
+    a13.downstream(shared['db'],shared['admin'],expect,'a13_result_final_review',lambda:review.accepted_current(key,parent,actor),False)
+    if a13.EARLY:expect('final_review_open_again',review.accepted_current(key,parent,actor),True)
     run_draft_browser(shared,key=key,parent=parent,reviewer=actor,private_read=private_read,revoke=shared['revoke_a02'])
     expect('final_stale_after_source_revoked',review.accepted_current(key,parent,actor),False)

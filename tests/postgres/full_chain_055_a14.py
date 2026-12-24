@@ -157,6 +157,7 @@ def produce_a13_a14(shared):
         expect('invalid_claims_leave_planned',c.execute("SELECT state,generation,lease_until FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone(),('PLANNED',0,None))
     resolver=TenantKeyResolver(repo,vcipher,key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
     review=ProductionUsageReviewer(factory('production_usage_reviewer'),key,lambda e:Usage(e.input_tokens,e.output_tokens,12),expected_database=pg.DB)
+    if gates:repo.reverify_dispatch=gates.after_tls(repo.reverify_dispatch)
     calls=[]
     reply={'result_schema_version':1,'status':'DRAFT','evidence_ids':list(evidence),'proposed_actions':[{'action':'draft_attribution_evidence','artifact_hash':None}],
            'artifact_hashes':[],'confidence':0.75,'blockers':[],'next_task_proposals':[]}
@@ -254,6 +255,9 @@ def produce_a13_a14(shared):
             dh=approve()
             expect('actual_derived_distinct_digest',bool(dh and dh!=digest and len(dh)==64),True)
             expect('exact_recollection_idempotent',approve(),dh)
+            rp.downstream(db,admin,expect,'a13_result_a14_approve',approve,None,True)
+            rp.downstream(db,admin,expect,'a13_result_a14_read',read,[],True)
+            expect('a13_result_open_again',approve(),dh)
             expect('changed_expiry_not_reauthorized',approve(args[:-1]+(until+timedelta(seconds=1),)),None)
             derived_repo=A14AggregateRepository(factory('a14_aggregate_reader'),expected_database=pg.DB)
             expect('actual_restricted_reader_ready',derived_repo.ready(),True)
@@ -385,6 +389,8 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
         assert_a14_early_stop()
         expect('generic_hold_receipt_outbox_unchanged',reservation_snapshot(),generic_before)
         report([]);return
+    rp.downstream(db,admin,expect,'a13_result_a14_hold',lambda:hold.reserve(plan,enabled=True).reason,'stopped',True)
+    rp.downstream(db,admin,expect,'a13_result_a14_plan',plan.ready,False,True)
     def reserve(_):
         ans=hold.reserve(plan,enabled=True);return ans.reason,ans.state
     rp.other_consent_stops(admin,expect,'a14_history_approval',jobid,lambda:hold.reserve(plan,enabled=True).reason)
@@ -409,6 +415,7 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
     scope=WorkerScope(tenant,subject,worker)
     adapter=A14Claim(factory('role_attempt_runtime'),scope=scope,job_key=jobid,scope_grant_id=sc,credential_ref=vref,configuration_sha256=config,expected_database=pg.DB)
     expect('a14_actual_claim_ready',adapter.ready(),True)
+    rp.downstream(db,admin,expect,'a13_result_a14_claim',adapter.claim,None,True)
     resolver=TenantKeyResolver(repo,vcipher,key,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
     review=ProductionUsageReviewer(factory('production_usage_reviewer'),key,lambda e:Usage(e.input_tokens,e.output_tokens,12),expected_database=pg.DB)
     calls=[]
