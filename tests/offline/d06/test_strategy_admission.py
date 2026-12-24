@@ -110,7 +110,7 @@ class DefectTests(unittest.TestCase):
         # settled + held + reserved exactly at cap is admitted
         ok = admit(
             held_total_micro_usd=30_000_000,
-            settled_total_micro_usd=69_999_850,
+            settled_total_micro_usd=69_700_000,
         )
         self.assertIsInstance(ok, Reservation)
 

@@ -73,6 +73,15 @@ def _is_hex(value):
     return type(value) is str and CONFIGURATION_SHA256_PATTERN.fullmatch(value) is not None
 
 
+def _no_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise RouteRejected("duplicate json key")
+        result[key] = value
+    return result
+
+
 def _verify_body(raw, declared, max_bytes):
     """provider_response.py framing: bounded body, optional declared length match."""
     if not isinstance(raw, (bytes, bytearray)) or type(max_bytes) is not int \
@@ -116,10 +125,11 @@ class StrategyProvider:
             raise RouteRejected("messages")
         normalized = []
         for message in messages:
-            if type(message) is not dict or message.get("role") not in \
-                    ("system", "developer", "user", "assistant"):
+            if type(message) is not dict or set(message) != {"role", "content"}:
+                raise RouteRejected("message keys")
+            if message["role"] not in ("system", "developer", "user", "assistant"):
                 raise RouteRejected("message role")
-            content = message.get("content")
+            content = message["content"]
             if type(content) is not str or not content:
                 raise RouteRejected("message content")
             normalized.append({"role": message["role"], "content": content})
@@ -136,7 +146,9 @@ class StrategyProvider:
             raise RouteRejected("status")
         raw = _verify_body(body, declared_length, MAX_RESPONSE)
         try:
-            reply = json.loads(raw.decode("utf-8"))
+            reply = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+        except RouteRejected:
+            raise
         except Exception:
             raise RouteRejected("body json")
         if type(reply) is not dict:

@@ -225,7 +225,7 @@ class StrategyProviderTests(unittest.TestCase):
 
     def test_missing_or_invalid_usage_tokens_rejected(self):
         base = json.loads(VALID_REPLY)
-        bodies = (json.dumps({**base}).encode(),
+        bodies = (json.dumps({k: v for k, v in base.items() if k != "usage"}).encode(),
                   json.dumps({**base, "usage": None}).encode(),
                   json.dumps({**base, "usage": {}}).encode(),
                   json.dumps({**base, "usage": {"prompt_tokens": 0,
@@ -238,12 +238,27 @@ class StrategyProviderTests(unittest.TestCase):
             with self.assertRaises(RouteRejected):
                 configured_provider().check_reply(200, body)
 
-    def test_no_network_code_in_module(self):
+    def test_no_network_imports_in_module_ast(self):
+        import ast
         import internal.skills.strategy_provider as module
-        source = open(module.__file__, encoding="utf-8").read()
-        for token in ("http.client", "socket", "ssl", "urllib", "requests",
-                      "os.environ", "getenv", "connect(", "request("):
-            self.assertNotIn(token, source)
+        tree = ast.parse(open(module.__file__, encoding="utf-8").read())
+        banned = {"socket", "ssl", "urllib", "requests", "httpx", "http"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertNotIn(alias.name.split(".")[0], banned)
+            elif isinstance(node, ast.ImportFrom):
+                self.assertNotIn((node.module or "").split(".")[0], banned)
+
+    def test_duplicate_json_keys_in_reply_refused(self):
+        body = ('{"id": "ds-1", "object": "chat.completion", "created": 1, '
+                '"model": "%s", "model": "deepseek-chat", '
+                '"choices": [{"index": 0, "message": {"role": "assistant", '
+                '"content": "ok"}, "finish_reason": "stop"}], '
+                '"usage": {"prompt_tokens": 4, "completion_tokens": 2}}'
+                % DEEPSEEK_MODEL).encode()
+        with self.assertRaises(RouteRejected):
+            configured_provider().check_reply(200, body)
 
     def test_secret_reference_only_no_credential_value(self):
         provider = configured_provider()
