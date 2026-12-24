@@ -13,6 +13,7 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qsl,urlencode,urlsplit
+import subprocess
 from wsgiref.simple_server import make_server
 import jwt
 from cryptography import x509
@@ -37,6 +38,10 @@ TEXT={'tr':dict(pick='Türkçe',sign_in='Giriş yap',sign_out='Çıkış yap',ve
       'en':dict(pick='English',sign_in='Sign in',sign_out='Sign out',verified='Verified session',ga4='View observation',ga4_none='No verified observation available',draft='Read approved draft',draft_none=None,
         views=('Overview','Strategy','Agents and activity','Competitor insights','Creative studio','Connections','Marketing profiles','Costs and budgets','Reports','Audit and exceptions'))}
 
+# Every private answer the customer address lets through, and the panel's own reads it does not.
+PRIVATE=('/v1/customer/connections/status','/v1/customer/strategy/final-status','/v1/customer/strategy/approved-draft','/v1/observations/gm/readiness','/v1/observations/a13/latest','/v1/observations/ga4/latest',
+    '/v1/observations/ga4/reports/overview','/v1/observations/ga4/reports/channels','/v1/observations/ga4/reports/daily','/v1/profiles/brand/latest','/v1/profiles/competitor/latest')
+NOT_LET_THROUGH=('/v1/jobs/status','/v1/budgets/operating/2026-12-01/USD','/v1/snapshots/x/versions/1')
 class TestIdentityProvider:
     """A separate site: it asks who signs in, and gives one code for one exact token request."""
     def __init__(self,secret):
@@ -67,7 +72,14 @@ class TestIdentityProvider:
 @contextmanager
 def served(name,app,cert,key):
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,key)
-    with make_server(AT[name],443,app,server_class=ConcurrentFixtureServer,handler_class=TLSQuiet) as server:
+    for left in range(20,-1,-1):
+        # Once a run found this port taken; who holds it is printed, and the start waits a little.
+        try:server=make_server(AT[name],443,app,server_class=ConcurrentFixtureServer,handler_class=TLSQuiet);break
+        except OSError:
+            if left in (20,0):print('STAT port taken',name,subprocess.run(['ss','-Htanp','( sport = :443 or dport = :443 )'],text=True,capture_output=True).stdout[-1500:],flush=True)
+            if not left:raise
+            time.sleep(.5)
+    with server:
         server.socket=tls.wrap_socket(server.socket,server_side=True);thread=Thread(target=server.serve_forever,daemon=True);thread.start()
         try:yield
         finally:server.shutdown();thread.join(timeout=5)
@@ -105,7 +117,7 @@ def visit(chrome,lang,text,idp,ga4,draft,expect):
         if target:Path(target).mkdir(parents=True,exist_ok=True);page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-'+name+'.png')),full_page=True)
     def signed_out(name):
         button(text['sign_in']).wait_for();ok(name+'_no_session',fetch('/v1/session/status')[0],401)
-        ok(name+'_no_private_data',[fetch(x)[0] for x in ('/v1/observations/ga4/latest','/v1/customer/strategy/approved-draft','/v1/customer/strategy/final-status')],[401]*3)
+        ok(name+'_no_private_data',{x:fetch(x)[0] for x in PRIVATE},{x:401 for x in PRIVATE})
     def sign_in(who):
         button(text['sign_in']).click();page.wait_for_url(ISSUER+'/authorize?**');ok(who+'_sees_the_other_site',page.get_by_role('heading',level=1).inner_text(),'Test identity provider, no real person')
         with page.expect_navigation(url=lambda u:u.startswith(ORIGIN+'/')):button(who).click()
@@ -128,13 +140,13 @@ def visit(chrome,lang,text,idp,ga4,draft,expect):
         # The customer's own numbers: what the page shows is what the database holds for this person.
         open_view('reports');ok('ga4_read',read(text['ga4'],'/v1/observations/ga4/latest'),200);body=json.loads(fetch('/v1/observations/ga4/latest')[1])
         shown=page.locator('[data-ga4-key="sessions"] dd');page.wait_for_function("document.querySelector('[data-ga4-key=day] dd').textContent.startsWith('20')")
-        ok('ga4_shown_is_recorded',(shown.inner_text(),page.locator('[data-ga4-key="day"] dd').inner_text()),(f"{body['sessions']:,}".replace(',','.' if lang=='tr' else ','),body['day']));shot('ga4')
+        print('STAT signed-in answers',lang,json.dumps({x:fetch(x)[0] for x in PRIVATE}),flush=True);ok('ga4_shown_is_recorded',(shown.inner_text(),page.locator('[data-ga4-key="day"] dd').inner_text()),(f"{body['sessions']:,}".replace(',','.' if lang=='tr' else ','),body['day']));shot('ga4')
         open_view('strategy');ok('draft_read',read(text['draft'],'/v1/customer/strategy/approved-draft'),200);area=page.locator('[data-gm-customer-draft]');strategy=draft['strategy']
         area.get_by_text(strategy['objective'][lang],exact=True).wait_for();ok('draft_body_exact',json.loads(fetch('/v1/customer/strategy/approved-draft')[1])==draft)
         other='en' if lang=='tr' else 'tr';ok('draft_every_recommendation_in_this_language',[(area.get_by_text(x['title'][lang],exact=True).count()>=1,x['title'][other]!=x['title'][lang] and area.get_by_text(x['title'][other],exact=True).count()>0) for x in strategy['recommendations']],[(True,False)]*len(strategy['recommendations']));shot('draft')
         page.set_viewport_size({'width':390,'height':844});ok('draft_mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'));shot('draft-mobile');page.set_viewport_size({'width':1440,'height':900})
         # A signed-in customer gets nothing of the owner, of the queue or of the key vault.
-        for path,method in (('/owner/login','GET'),('/owner/login','POST'),('/owner/setup','GET'),('/owner/status','GET'),('/owner/assets','GET'),('/owner/source-register','GET'),('/v1/admin/provider-key/status','GET'),('/v1/admin/provider-key/rotate','POST'),('/v1/jobs','POST')):
+        for path,method in (('/owner/login','GET'),('/owner/login','POST'),('/owner/setup','GET'),('/owner/status','GET'),('/owner/assets','GET'),('/owner/source-register','GET'),('/v1/admin/provider-key/status','GET'),('/v1/admin/provider-key/rotate','POST'),('/v1/jobs','POST'),*((x,'GET') for x in NOT_LET_THROUGH)):
             ok('closed_'+method+path.replace('/','_'),fetch(path,method),[404,''])
         def leave(name):
             button(text['sign_out']).click();signed_out(name);page.reload(wait_until='domcontentloaded');signed_out(name+'_after_reload')
