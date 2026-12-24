@@ -24,6 +24,11 @@ class Binding:
     inventory: MarketingBinding
     subject: str
     credential_ref: str
+    # Generation of the database approval of this reference. Without one nothing is read.
+    credential_generation: int|None = None
+
+    @property
+    def credential_sha256(self):return sha256(self.credential_ref.encode()).digest()
 
 
 @dataclass(frozen=True, repr=False)
@@ -46,6 +51,7 @@ class Observation:
     sessions: int
     # None: the old request form, whose answer names no stream. The report client never makes it.
     credential_sha256: bytes|None = None
+    credential_generation: int|None = None
 
 
 def _reject():
@@ -147,7 +153,7 @@ class GA4ReportClient:
         self.actual_transport=transport is None
 
     def read(self,binding,grant):
-        if not self.enabled or type(binding) is not Binding or type(binding.credential_ref) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",binding.credential_ref):_reject()
+        if not self.enabled or type(binding) is not Binding or type(binding.credential_ref) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",binding.credential_ref) or type(binding.credential_generation) is not int or not 1<=binding.credential_generation<=2**53-1:_reject()
         b=binding.inventory
         now=int(self._clock())
         if (not _binding_ok(b,b.tenant,GOOGLE,b.account,grant) or
@@ -165,7 +171,7 @@ class GA4ReportClient:
         count=_count(raw,b)
         end=int(self._clock())
         if end<now or end>=min(grant.expires_at,token.expires_at):_reject()
-        return Observation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(raw).digest(),day,end,count,sha256(binding.credential_ref.encode()).digest())
+        return Observation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(raw).digest(),day,end,count,binding.credential_sha256,binding.credential_generation)
 
 
 class GA4LiveBroker:
@@ -246,6 +252,10 @@ class PostgresObservationWriter:
                     db.execute("SELECT set_config('smarton.connector_subject',%s,true)",(context.subject,))
                     answer=db.execute("SELECT snapshot_v1.ga4_source_allowed(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                       (context.tenant,context.subject,b.account,grant.generation,b.generation,b.fingerprint,b.property_id,b.stream_id,b.platform,b.time_zone)).fetchone()
+                    # Before any credential is used: this reference, in this generation, is approved for this stream.
+                    if answer==(True,) and binding.credential_generation is not None:
+                        answer=db.execute("SELECT snapshot_v1.ga4_credential_allowed(%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (context.tenant,context.subject,b.account,grant.generation,b.generation,b.fingerprint,binding.credential_sha256,binding.credential_generation)).fetchone()
             return answer==(True,)
         except Exception:return False
 
@@ -255,9 +265,9 @@ class PostgresObservationWriter:
             b=binding.inventory
             if type(context) is not Context or context.mfa is not True or (context.tenant,context.subject)!=(b.tenant,binding.subject) or observation.binding_sha256!=b.fingerprint or observation.grant_generation!=grant.generation:return False
             cred=observation.credential_sha256
-            if cred is not None and cred!=sha256(binding.credential_ref.encode()).digest():return False
+            if cred is not None and (cred,observation.credential_generation)!=(binding.credential_sha256,binding.credential_generation):return False
             # Each request form has its own function. After the upgrade the old one is closed; there is no fallback.
-            name,extra=("ga4_append",()) if cred is None else ("ga4_append_stream",(cred,))
+            name,extra=("ga4_append",()) if cred is None else ("ga4_append_stream",(cred,observation.credential_generation))
             with closing(self._factory()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!="IDLE":return False
                 with db.transaction():
@@ -364,10 +374,10 @@ def load_live_ga4_factory(environ, parse_conninfo, connect, *, expected_database
     if environ.get("SMARTON_GA4_ENABLE")!="1":_reject()
     try:
         cfg=strict_json(bounded("/run/secrets/smarton-ga4-binding.json",16384))
-        if type(cfg) is not dict or set(cfg)!={"subject","inventory","credentialRef"} or cfg["credentialRef"]!="ga4-mvp-viewer":_reject()
+        if type(cfg) is not dict or set(cfg)!={"subject","inventory","credentialRef","credentialGeneration"} or type(cfg["credentialGeneration"]) is not int or cfg["credentialGeneration"]<1 or cfg["credentialRef"]!="ga4-mvp-viewer":_reject()
         if type(cfg["inventory"]) is not dict or set(cfg["inventory"])!=set(MarketingBinding.__dataclass_fields__):_reject()
         inventory=MarketingBinding(**cfg["inventory"])
-        binding=Binding(inventory,cfg["subject"],cfg["credentialRef"])
+        binding=Binding(inventory,cfg["subject"],cfg["credentialRef"],cfg["credentialGeneration"])
         if inventory.source!=GOOGLE or type(binding.subject) is not str or not binding.subject:_reject()
         dsn=parse_conninfo(bounded("/run/secrets/smarton-ga4-observation-dsn",4096))
         expected={"host","port","dbname","user","password","sslmode","sslrootcert","connect_timeout"}

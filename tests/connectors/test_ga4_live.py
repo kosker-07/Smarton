@@ -12,7 +12,7 @@ NOW=int(datetime(2026,12,22,15,tzinfo=timezone.utc).timestamp())
 class LiveGA4Tests(unittest.TestCase):
     def setUp(self):
         self.b=Binding(MarketingBinding("t",GOOGLE,"acct","111","com.fixture.app",None,"222","333",
-            "Android","1:111:android:af1200","Europe/Istanbul","EUR",3,8),"s","ga4-approved")
+            "Android","1:111:android:af1200","Europe/Istanbul","EUR",3,8),"s","ga4-approved",1)
         self.g=Grant("t","s",GOOGLE,"acct",frozenset({"property:read:sessions"}),True,True,NOW+120,8)
         self.token=ScopedToken("x"*24,SCOPE,NOW+3600,"ga4-approved")
         self.body={"kind":"analyticsData#runReport","dimensionHeaders":[{"name":"streamId"}],"metricHeaders":[{"name":"sessions","type":"TYPE_INTEGER"}],
@@ -41,6 +41,10 @@ class LiveGA4Tests(unittest.TestCase):
         self.assertEqual(body["dimensions"],[{"name":"streamId"}])
         self.assertEqual(body["dimensionFilter"]["andGroup"]["expressions"][0]["filter"]["stringFilter"]["value"],"333")
         self.assertEqual(len(result.binding_sha256),32)
+    def test_no_read_without_an_approval_generation(self):
+        for bad in (None,0,True,"1"):
+            with self.assertRaises(ValueError):self.client().read(replace(self.b,credential_generation=bad),self.g)
+        self.assertEqual(self.calls,[])
     def test_answer_must_name_the_bound_stream(self):
         row=self.body["rows"][0]
         for bad in ([{"value":"444"}],[{"value":333}],[],None,[{"value":"333"},{"value":"333"}]):
@@ -55,7 +59,7 @@ class LiveGA4Tests(unittest.TestCase):
         with self.assertRaises(ValueError):self.client(False).read(self.b,self.g)
         self.assertEqual(self.calls,[])
     def test_private_config_exact_db_and_no_duplicate_json(self):
-        cfg={"subject":"s","inventory":asdict(self.b.inventory),"credentialRef":"ga4-mvp-viewer"}
+        cfg={"subject":"s","inventory":asdict(self.b.inventory),"credentialRef":"ga4-mvp-viewer","credentialGeneration":1}
         config_path="/run/secrets/smarton-ga4-binding.json"
         dsn_path="/run/secrets/smarton-ga4-observation-dsn"
         reads=[]

@@ -49,13 +49,17 @@ def main():
             conn.execute("""INSERT INTO snapshot_v1.connector_grant(tenant_id,subject,source,account,scope,generation,expires_at)
                VALUES(%s,'Okur','ga4_firebase','acct','property:read:sessions',%s,floor(extract(epoch FROM clock_timestamp()))+%s)""",(t,generation,ttl))
     def binding(g,bg=1,ttl=3600):
-        b=Binding(MarketingBinding("Lale",GOOGLE,"acct","111","com.fixture.app",None,"222","333","Android","1:111:android:af1200","UTC","EUR",bg,g),"Okur","fixture")
+        b=Binding(MarketingBinding("Lale",GOOGLE,"acct","111","com.fixture.app",None,"222","333","Android","1:111:android:af1200","UTC","EUR",bg,g),"Okur","fixture",1)
         with db("ga4_binding_approver") as conn:
             bind(conn)
             conn.execute("""INSERT INTO snapshot_v1.ga4_live_binding
              (tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,platform,time_zone,binding_sha256,expires_at)
              VALUES('Lale','Okur','acct',%s,%s,'222','333','Android','UTC',%s,clock_timestamp()+%s*interval '1 second')""",(g,bg,b.inventory.fingerprint,ttl))
         return b
+    def approve(cg,ref="fixture",active=True,ttl=3600,stream="333",bg=1):
+        with db("ga4_binding_approver") as c:
+            bind(c);c.execute("""INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at)
+              VALUES('Lale','Okur','acct',1,%s,'222',%s,%s,%s,%s,clock_timestamp()+%s*interval '1 second')""",(bg,stream,cg,sha256(ref.encode()).digest(),active,ttl))
     grant("Lale");b=binding(1);ctx=Context("Lale","Okur",True,True)
     broker=PostgresReadBroker(factory("connector_reader"),factory("connector_audit"),expected_database=pg.DB)
     writer=PostgresObservationWriter(factory("ga4_observation_writer"),expected_database=pg.DB)
@@ -76,10 +80,21 @@ def main():
     rows="SELECT to_jsonb(o)::text FROM snapshot_v1.ga4_live_observation o ORDER BY recorded_at";kept=admin(rows);before=catalog()
     run("ga4_answer_stream_v1");expect("old_receipt_unchanged",admin(rows),kept)
     run("ga4_answer_stream_v1_down");expect("way_back_restores_every_function_and_right",catalog(),before)
-    run("ga4_answer_stream_v1")
+    run("ga4_answer_stream_v1");approve(1);refused("way_back_refused_with_approval",lambda:run("ga4_answer_stream_v1_down"),"P0001")
+    with pg.admin_connect(pg.DB) as c:c.execute("DELETE FROM snapshot_v1.ga4_live_credential") # disposable administrator, only to go on
     refused("second_upgrade_refused",lambda:run("ga4_answer_stream_v1"),"42P07")
     expect("old_form_closed_after_upgrade",writer(ctx,b,g,old("after")),False)
+    expect("not_approved_no_source",writer.authorize(ctx,b,g),False);expect("not_approved_no_receipt",writer(ctx,b,g,report()),False)
+    approve(1);expect("approved_source",writer.authorize(ctx,b,g),True)
     obs=report();path,body=asked[-1]
+    def direct(o,cred,cg):
+        """The writer login itself, past every check of the connector."""
+        i=b.inventory
+        with db("ga4_observation_writer") as c:
+            bind(c);return c.execute("SELECT snapshot_v1.ga4_append_stream(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::date,%s,%s,%s,%s)",("Lale","Okur","acct",1,1,i.fingerprint,"222","333","Android",o.request_sha256,o.response_sha256,o.day,o.as_of,o.sessions,cred,cg)).fetchone()[0]
+    good=sha256(b"fixture").digest()
+    expect("direct_wrong_hash",direct(obs,sha256(b"other").digest(),1),None);expect("direct_short_hash",direct(obs,b"x",1),None);expect("direct_no_hash",direct(obs,None,1),None)
+    expect("direct_future_generation",direct(obs,good,2),None);expect("direct_no_generation",direct(obs,good,None),None)
     expect("exact_property_path",path,"/v1beta/properties/222:runReport");expect("exact_request_form",body,_stream_request(b,obs.day));expect("request_names_stream",json.loads(body)["dimensions"],[{"name":"streamId"}])
     for name,change in (("other_stream",lambda o:{**o,"rows":[{**o["rows"][0],"dimensionValues":[{"value":"444"}]}]}),("no_stream",lambda o:{**o,"rows":[{"metricValues":[{"value":"7"}]}]}),
         ("old_answer_shape",lambda o:{k:v for k,v in o.items() if k!="dimensionHeaders"}),("absent_row_is_not_zero",lambda o:{**o,"rows":[],"rowCount":0})):
@@ -92,9 +107,9 @@ def main():
     expect("other_tenant_refused",writer(Context("Çam","Okur",True,True),b,g,obs),False)
     receipt=writer(ctx,b,g,obs);expect("new_form_receipt",type(receipt),bytes)
     expect("same_answer_not_stored_twice",writer(ctx,b,g,obs),False)
-    want=["ga4-stream-2","Lale","Okur","acct",1,1,b.inventory.fingerprint.hex(),"222","333","Android",obs.request_sha256.hex(),obs.response_sha256.hex(),obs.day,obs.as_of,7,sha256(b"fixture").hexdigest(),"OK"]
+    want=["ga4-stream-2","Lale","Okur","acct",1,1,b.inventory.fingerprint.hex(),"222","333","Android",obs.request_sha256.hex(),obs.response_sha256.hex(),obs.day,obs.as_of,7,sha256(b"fixture").hexdigest(),1,"OK"]
     expect("receipt_binds_every_field",sha256(json.dumps(want,ensure_ascii=False).encode()).digest(),receipt)
-    expect("form_and_credential_recorded",admin("SELECT form,receipt_sha256,credential_sha256 FROM snapshot_v1.ga4_live_request_form"),[(2,receipt,sha256(b"fixture").digest())])
+    expect("form_and_credential_recorded",admin("SELECT form,receipt_sha256,credential_sha256,credential_generation FROM snapshot_v1.ga4_live_request_form"),[(2,receipt,sha256(b"fixture").digest(),1)])
     with db("snapshot_seed") as conn:
         pg.bind(conn,"Lale");conn.execute("INSERT INTO snapshot_v1.membership VALUES('Lale','A13-worker','artifact_producer_A13',true)")
         conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES('Lale','Okur',true,statement_timestamp()+interval '1 hour')")
@@ -102,14 +117,33 @@ def main():
     lease=queue.claim("Lale","Okur","strategy","A13-worker",seconds=60);reader=GA4StrategyReader(factory("ga4_strategy_reader"),expected_database=pg.DB)
     read=lambda r,tenant="Lale":reader.read(tenant=tenant,subject="Okur",job_id="strategy",worker="A13-worker",generation=lease.generation,account="acct",receipt_sha=r.hex())
     expect("a13_reads_new_receipt",(read(receipt) or {}).get("sessions"),7);expect("a13_old_receipt_still_readable",(read(first) or {}).get("receiptSha"),first.hex());expect("a13_other_tenant",read(receipt,"Çam"),None)
+    # Every later approval replaces the older one; nothing is changed in place.
+    approve(2,ref="rotated");expect("stale_generation_direct",direct(report(),good,1),None);expect("old_reference_in_new_generation",direct(report(),good,2),None)
+    expect("stale_generation_no_source",writer.authorize(ctx,b,g),False);expect("stale_generation_no_receipt",writer(ctx,b,g,report()),False)
+    b=replace(b,credential_ref="rotated",credential_generation=2);expect("rotated_reference_works",(writer.authorize(ctx,b,g),type(writer(ctx,b,g,report(sessions="9")))),(True,bytes))
+    approve(3,ref="rotated",active=False);b=replace(b,credential_generation=3);expect("taken_back",(writer.authorize(ctx,b,g),writer(ctx,b,g,report(sessions="10"))),(False,False))
+    approve(4,ref="rotated",stream="999");b=replace(b,credential_generation=4);expect("approval_for_other_stream",(writer.authorize(ctx,b,g),writer(ctx,b,g,report(sessions="11"))),(False,False))
+    approve(5,ref="rotated",ttl=-1);b=replace(b,credential_generation=5);expect("approval_over",(writer.authorize(ctx,b,g),writer(ctx,b,g,report(sessions="12"))),(False,False))
+    expect("three_receipts_and_no_other",admin("SELECT count(*) FROM snapshot_v1.ga4_live_observation"),[(3,)])
+    for word,q in (("change","UPDATE snapshot_v1.ga4_live_credential SET active=true"),("delete","DELETE FROM snapshot_v1.ga4_live_credential")):
+        def edit():
+            with db("ga4_binding_approver") as c:bind(c);c.execute(q)
+        refused("approval_cannot_"+word,edit,"42501")
     for role in ("ga4_observation_writer","ga4_strategy_reader","connector_reader"):
+        def look():
+            with db(role) as c:c.execute("SELECT * FROM snapshot_v1.ga4_live_credential")
+        refused(role+"_cannot_read_approvals",look,"42501")
         for word,q in (("read","SELECT * FROM snapshot_v1.ga4_live_request_form"),("delete","DELETE FROM snapshot_v1.ga4_live_request_form")):
             def call():
                 with db(role) as c:c.execute(q)
             refused(role+"_cannot_"+word,call,"42501")
     refused("way_back_refused_with_new_receipts",lambda:run("ga4_answer_stream_v1_down"),"P0001")
-    expect("nothing_lost_after_refusal",(admin("SELECT count(*) FROM snapshot_v1.ga4_live_request_form"),admin(rows)[:1]),([(1,)],kept))
+    expect("nothing_lost_after_refusal",(admin("SELECT count(*) FROM snapshot_v1.ga4_live_request_form"),admin(rows)[:1]),([(2,)],kept))
+    approve(6);b=replace(b,credential_ref="fixture",credential_generation=6);expect("approved_again",writer.authorize(ctx,b,g),True)
+    # A receipt belongs to the binding generation it was made under, in both request forms.
+    b2=binding(1,2);expect("new_binding_ends_old_receipts",(read(first),read(receipt)),(None,None));expect("approval_is_not_inherited",writer.authorize(ctx,b2,g),False)
+    approve(1,bg=2);expect("new_binding_approved",writer.authorize(ctx,b2,g),True);b=b2
     with db("connector_revoker") as c:bind(c);c.execute("UPDATE snapshot_v1.connector_grant SET active=false WHERE account='acct' AND generation=1")
-    expect("revoked_grant_stops_new_form",writer(ctx,b,g,report(sessions="8")),False);expect("revoked_grant_stops_reading",read(receipt),None)
+    expect("revoked_grant_stops_new_form",writer(ctx,b,g,report(sessions="8")),False)
     print(json.dumps({"passed":len(checks),"failed":0,"checks":checks,"actual_pg16":True,"external_calls":0}))
 if __name__=="__main__":main()
