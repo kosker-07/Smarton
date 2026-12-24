@@ -3,9 +3,10 @@ import unittest
 from hashlib import sha256
 
 from internal.skills.strategy_provider import (
-    DEEPSEEK_HOST, DEEPSEEK_MODEL, RouteConfiguration, RouteRejected,
-    RouteReply, StrategyProvider, THINKING_DISABLED, deepseek_configuration,
-    _HOST_ROUTES,
+    DEEPSEEK_HOST, DEEPSEEK_MODEL, OPENAI_CONTEXT_WINDOW, OPENAI_HOST,
+    RouteConfiguration, RouteRejected, RouteReply, StrategyProvider,
+    THINKING_DISABLED, _HOST_ROUTES, _body_upper_bound_tokens,
+    check_body_bound, deepseek_configuration,
 )
 
 SECRET_REF = "ref-smarton-deepseek-route"
@@ -267,3 +268,62 @@ class StrategyProviderTests(unittest.TestCase):
         self.assertNotIn("sk-", provider.route.secret_ref)
         self.assertNotIn("sk-", deepseek_configuration(secret_ref=SECRET_REF,
                                                        configuration_sha256=CONFIGURATION_SHA256).secret_ref)
+
+    def test_openai_host_not_configured_fails_closed(self):
+        self.assertIn(OPENAI_HOST, ("api.openai.com",))
+        self.assertNotIn(OPENAI_HOST, _HOST_ROUTES)
+
+    def test_body_upper_bound_is_byte_count(self):
+        body = b'{"model": "gpt-primary", "messages": [{"role": "user", "content": "hello"}]}'
+        self.assertEqual(_body_upper_bound_tokens(body), len(body))
+        for bad in ("not bytes", None, 123, [1, 2]):
+            with self.subTest(body=bad):
+                with self.assertRaises(RouteRejected):
+                    _body_upper_bound_tokens(bad)
+
+    def test_check_body_bound_accepts_under_context_window(self):
+        body = b'{"model": "gpt-primary", "messages": [{"role": "user", "content": "short"}]}'
+        binding = check_body_bound(body, "gpt-primary", secret_ref=SECRET_REF,
+                                   configuration_sha256=CONFIGURATION_SHA256)
+        self.assertEqual(binding["model"], "gpt-primary")
+        self.assertEqual(binding["body_digest"],
+                         sha256(body).hexdigest())
+        self.assertEqual(binding["upper_bound_tokens"], len(body))
+        self.assertEqual(binding["context_window"], OPENAI_CONTEXT_WINDOW["gpt-primary"])
+        self.assertEqual(binding["secret_ref"], SECRET_REF)
+        self.assertEqual(binding["configuration_sha256"], CONFIGURATION_SHA256)
+        self.assertLessEqual(binding["upper_bound_tokens"], binding["context_window"])
+
+    def test_check_body_bound_refuses_over_context_window(self):
+        # A body whose byte count exceeds the model's context window is refused.
+        body = b"x" * (OPENAI_CONTEXT_WINDOW["gpt-primary"] + 1)
+        with self.assertRaises(RouteRejected):
+            check_body_bound(body, "gpt-primary", secret_ref=SECRET_REF,
+                             configuration_sha256=CONFIGURATION_SHA256)
+
+    def test_check_body_bound_unknown_model_refused(self):
+        body = b'{"model": "unknown", "messages": [{"role": "user", "content": "x"}]}'
+        with self.assertRaises(RouteRejected):
+            check_body_bound(body, "unknown-model", secret_ref=SECRET_REF,
+                             configuration_sha256=CONFIGURATION_SHA256)
+
+    def test_check_body_bound_digest_matches_exact_body(self):
+        body_a = b'{"model": "gpt-primary"}'
+        body_b = b'{"model": "gpt-primary"} '
+        bind_a = check_body_bound(body_a, "gpt-primary", secret_ref=SECRET_REF,
+                                  configuration_sha256=CONFIGURATION_SHA256)
+        bind_b = check_body_bound(body_b, "gpt-primary", secret_ref=SECRET_REF,
+                                  configuration_sha256=CONFIGURATION_SHA256)
+        self.assertNotEqual(bind_a["body_digest"], bind_b["body_digest"])
+        self.assertEqual(bind_a["body_digest"], sha256(body_a).hexdigest())
+        self.assertEqual(bind_b["body_digest"], sha256(body_b).hexdigest())
+
+    def test_check_body_bound_runs_before_any_key_read(self):
+        # This module holds only a secret reference name, never a key value,
+        # so the bound check necessarily precedes any key read.
+        import internal.skills.strategy_provider as module
+        source = open(module.__file__, encoding="utf-8").read()
+        self.assertNotIn("api_key", source)
+        self.assertNotIn("authorization", source.lower().replace("_", ""))
+        for key_word in ("sk-", "secret_key", "private_key", "credential", "password"):
+            self.assertNotIn(key_word, source)

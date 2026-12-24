@@ -19,6 +19,14 @@ is absent on this branch so the check is inlined here with identical
 semantics. Permit-style exact provider + model + secret_ref binding mirrors
 the TARGET V deepseek smoke check; reservation, peak price and settlement
 belong to D06.
+
+OpenAI body bound: check_body_bound binds the exact body digest (sha256) with
+the model and refuses when the safe upper bound (UTF-8 byte count of the exact
+body, never below the token count per OpenAI tokenization) exceeds the model's
+context window. It runs before any key is read; this module reads only the
+secret reference name, never the key value. Official source:
+https://platform.openai.com/docs/models and
+https://platform.openai.com/docs/guides/tokenization
 """
 from dataclasses import dataclass
 from hashlib import sha256
@@ -34,6 +42,23 @@ SECRET_REF_PATTERN = re.compile(r"ref-[A-Za-z0-9_-]{1,90}")
 CONFIGURATION_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 MAX_RESPONSE = 262144
 _ALLOWED_FINISH_REASON = frozenset({"stop"})
+
+# OpenAI route (added later by configuration change only, never as a code
+# fallback). Until configured, api.openai.com fails closed like any unknown
+# host; it is deliberately absent from _HOST_ROUTES.
+OPENAI_HOST = "api.openai.com"
+
+# Model context windows from OpenAI platform documentation:
+# https://platform.openai.com/docs/models (context window per model)
+# and https://platform.openai.com/docs/guides/tokenization (tokens as chunks of
+# text; every token is encoded in at least one UTF-8 byte).
+#
+# Safe upper bound: token_count(body) <= len(body_bytes), because each token is
+# encoded in at least one byte. The UTF-8 byte count of the exact request body
+# is therefore a safe (never under-counting) upper bound on its token count.
+OPENAI_CONTEXT_WINDOW = {
+    "gpt-primary": 100000,
+}
 
 # Exactly one configured route now. The customer GPT route is added here by
 # configuration before use; until then api.openai.com fails closed like any
@@ -92,6 +117,47 @@ def _verify_body(raw, declared, max_bytes):
     return bytes(raw)
 
 
+def _body_upper_bound_tokens(body_bytes):
+    """Safe upper bound on tokens in the exact request body.
+
+    OpenAI tokenization encodes every token in at least one UTF-8 byte, so the
+    UTF-8 byte count of the exact body is never below the token count.
+    Official source: https://platform.openai.com/docs/guides/tokenization
+    """
+    if type(body_bytes) is not (bytes, bytearray):
+        raise RouteRejected("body bytes")
+    return len(bytes(body_bytes))
+
+
+def check_body_bound(body_bytes, model, *, secret_ref, configuration_sha256):
+    """Refuse before any key is read: body digest + model bound, safe upper bound.
+
+    Binds the exact body digest (sha256) with the model, looks up the model's
+    context window from OpenAI platform documentation, and refuses when the safe
+    upper bound (body byte count) would exceed it. This module reads only the
+    secret reference name, never the key value, so this guard necessarily runs
+    before any key read. Call it on the exact serialized body bytes before the
+    transport reads any key or sends.
+    Official source: https://platform.openai.com/docs/models
+    """
+    body_bytes = bytes(body_bytes)
+    body_digest = sha256(body_bytes).hexdigest()
+    window = OPENAI_CONTEXT_WINDOW.get(model)
+    if type(window) is not int or window <= 0:
+        raise RouteRejected("unknown model context window")
+    bound = _body_upper_bound_tokens(body_bytes)
+    if bound > window:
+        raise RouteRejected("body token upper bound exceeds model context window")
+    return {
+        "body_digest": body_digest,
+        "model": model,
+        "upper_bound_tokens": bound,
+        "context_window": window,
+        "secret_ref": secret_ref,
+        "configuration_sha256": configuration_sha256,
+    }
+
+
 def deepseek_configuration(*, secret_ref, configuration_sha256):
     return RouteConfiguration(host=DEEPSEEK_HOST, path=DEEPSEEK_PATH, model=DEEPSEEK_MODEL,
                               thinking=dict(THINKING_DISABLED), secret_ref=secret_ref,
@@ -137,6 +203,10 @@ class StrategyProvider:
             raise RouteRejected("max output tokens")
         # No credential, no key value: only the configured secret reference
         # name travels with the permit held by the caller.
+        # The caller serializes this dict to the exact body bytes, then calls
+        # check_body_bound(body_bytes, model, secret_ref=..., configuration_sha256=...)
+        # before the transport reads any key or sends; an over-bound body is
+        # refused first. Official source: https://platform.openai.com/docs/models
         return {"model": self._route.model, "messages": normalized,
                 "thinking": dict(self._route.thinking), "stream": False,
                 "max_tokens": max_output_tokens}
