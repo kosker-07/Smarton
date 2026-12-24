@@ -3,10 +3,24 @@
 -- Only deepseek-flash + GM + gpt-primary may admit the full 1048576 token context.
 -- Every other model keeps the canonical 100000 limit.
 -- Worst case: ceil((1048576*300000 + 4096*1200000)/1000000) = 319488 micro-USD.
--- An earlier DeepSeek dispatch would default to 'openai'; the binding foreign key
--- then fails validation and the whole migration rolls back. It is never relabelled.
+-- An earlier DeepSeek dispatch would default to 'openai'. Forced row security hides
+-- such rows from the owner, so foreign key validation alone does not stop this.
+-- Force is lifted for these four locked tables inside this transaction only; the
+-- explicit check below refuses, and everything rolls back. Nothing is relabelled.
 BEGIN;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
+LOCK TABLE snapshot_v1.production_provider_approval,snapshot_v1.production_dispatch,snapshot_v1.production_usage_receipt,snapshot_v1.deepseek_dispatch_binding IN ACCESS EXCLUSIVE MODE;
+ALTER TABLE snapshot_v1.production_provider_approval NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.production_dispatch NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.production_usage_receipt NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.deepseek_dispatch_binding NO FORCE ROW LEVEL SECURITY;
+DO $check$
+ BEGIN
+ IF EXISTS(SELECT 1 FROM snapshot_v1.deepseek_dispatch_binding) OR EXISTS(
+  SELECT 1 FROM snapshot_v1.production_dispatch d JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id)
+  WHERE p.model='deepseek-flash') THEN RAISE EXCEPTION 'prior deepseek dispatch requires reviewed migration'; END IF;
+ END;
+$check$;
 ALTER TABLE snapshot_v1.role_attempt_grant DROP CONSTRAINT role_attempt_grant_max_input_tokens_check;
 ALTER TABLE snapshot_v1.role_attempt_grant ADD CONSTRAINT provider_context_limit CHECK(
  max_input_tokens BETWEEN 1 AND 100000
@@ -42,6 +56,10 @@ ALTER TABLE snapshot_v1.production_usage_receipt ADD CONSTRAINT provider_context
 ALTER TABLE snapshot_v1.production_usage_receipt ADD CONSTRAINT exact_provider_dispatch
  FOREIGN KEY(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,provider)
  REFERENCES snapshot_v1.production_dispatch(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,provider);
+ALTER TABLE snapshot_v1.production_provider_approval FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.production_dispatch FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.production_usage_receipt FORCE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.deepseek_dispatch_binding FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION snapshot_v1.provider_dispatch_guard() RETURNS trigger
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
  BEGIN

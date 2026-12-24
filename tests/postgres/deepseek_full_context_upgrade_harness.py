@@ -260,7 +260,7 @@ def main(prior):
         expect("history_deepseek_dispatched",hr.consume_dispatch(hq,hp) is not None,True)
         before=state()
         try:upgrade()
-        except Exception as exc:expect("upgrade_with_prior_deepseek_refused",(exc.sqlstate,exc.diag.constraint_name),("23503","exact_provider_dispatch"))
+        except Exception as exc:expect("upgrade_with_prior_deepseek_refused",(exc.sqlstate,exc.diag.message_primary),("P0001","prior deepseek dispatch requires reviewed migration"))
         else:raise AssertionError("prior deepseek relabelled")
         same("rolled_back",before,state(),before)
         expect("old_schema_presend_still_works",hr.reverify_dispatch(hq,hp) is not None,True)
