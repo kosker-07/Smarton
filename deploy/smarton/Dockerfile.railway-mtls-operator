@@ -10,6 +10,7 @@ WORKDIR /app
 COPY internal/db/migration_authority.py internal/db/profile_migration.py internal/db/ga4_customer_migration.py internal/db/a13_migration.py internal/db/a13_source_migration.py /app/internal/db/
 COPY internal/db/002_snapshot_v1_up.sql internal/db/003_snapshot_revocation_up.sql internal/db/004_snapshot_queue_up.sql internal/db/005_customer_session_up.sql internal/db/006_connector_aggregate_up.sql internal/db/007_budget_authority_up.sql internal/db/008_oidc_challenge_up.sql internal/db/009_artifact_receipts_up.sql internal/db/010_session_digest_revoke_up.sql internal/db/011_recovery_quarantine_up.sql internal/db/012_role_attempt_authority_up.sql internal/db/013_budget_read_authority_up.sql internal/db/014_production_provider_authority_up.sql internal/db/015_ga4_observation_up.sql internal/db/016_browser_session_generation_up.sql internal/db/017_customer_api_vault_up.sql internal/db/018_tenant_onboarding_up.sql /app/internal/db/
 COPY internal/db/021_a13_draft_projection.proposal.sql internal/db/022_a13_atomic_promotion.proposal.sql internal/db/023_a13_preapproved_claim.proposal.sql internal/db/024_a13_ga4_source_lineage.proposal.sql /app/internal/db/
+COPY internal/db/owner_password_v1.sql /app/internal/db/
 COPY deploy/smarton/entry.py deploy/smarton/roles.py /deployment/
 COPY deploy/smarton/railway_mtls_operator.py deploy/smarton/railway_private_network.py /deployment/
 RUN install -d -o 65534 -g 65534 -m 0700 /run/secrets /run/role-passwords

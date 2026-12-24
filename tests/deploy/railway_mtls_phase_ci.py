@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Dedicated Docker CI, no provider or production secrets. Requires prebuilt candidate images."""
 import base64,hashlib,json,os,pathlib,secrets,subprocess,sys,tempfile,time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 STAGE="start"
 DIAG="assertion"
@@ -76,7 +77,7 @@ extendedKeyUsage=clientAuth
             STAGE="ephemeral leaf "+name+" normalize"
             call("openssl","x509","-in",str(p/(name+".raw")),"-out",str(p/(name+".crt")))
         cert("server","smarton-db.railway.internal","server",True)
-        for role in ("smarton_admin",OWNER,*runtime_roles,"oidc_challenge_runtime","browser_session_runtime"): cert(role,role,"client")
+        for role in ("smarton_admin",OWNER,*runtime_roles,"oidc_challenge_runtime","browser_session_runtime","owner_password_runtime"): cert(role,role,"client")
         cert("wrong-cn","not_a_role","client"); cert("wrong-ca-leaf","snapshot_reader","wrong");cert("revoked","snapshot_reader","client")
         STAGE="ephemeral CRL revoke fixture leaf"
         call("openssl","ca","-batch","-config",str(conf),"-revoke",str(p/"revoked.crt"))
@@ -91,7 +92,7 @@ extendedKeyUsage=clientAuth
         # Test-only client mounts cannot read issuer keys, admin password file,
         # or operator environment. Only generated cert/key and test passfile.
         clients=p/"clients";clients.mkdir(mode=0o700)
-        for name in ("server-ca.pem","wrong-ca.pem","passfile","wrong-passfile",*tuple(n+e for n in ("smarton_admin",OWNER,"snapshot_reader","queue_runtime","oidc_challenge_runtime","wrong-cn","wrong-ca-leaf","revoked") for e in (".crt",".key"))):
+        for name in ("server-ca.pem","wrong-ca.pem","passfile","wrong-passfile",*tuple(n+e for n in ("smarton_admin",OWNER,"snapshot_reader","queue_runtime","oidc_challenge_runtime","owner_password_runtime","wrong-cn","wrong-ca-leaf","revoked") for e in (".crt",".key"))):
             f=clients/name;f.write_bytes((p/name).read_bytes());f.chmod(0o600)
         STAGE="isolated network, volume, two clients"
         call("docker","network","create","--internal",net);call("docker","volume","create",vol);call("docker","volume","create",freshvol)
@@ -150,7 +151,7 @@ extendedKeyUsage=clientAuth
             for r in (OWNER,*CANONICAL) if mode=="bootstrap" else (OWNER,):env["SMARTON_RAILWAY_ROLE_"+r.upper()]=passwords[r]
             if mode=="bootstrap":env["SMARTON_RAILWAY_DB_ADMIN_PASSWORD"]=passwords[role]
             f=write(p,"op.env","".join(k+"="+v+"\n" for k,v in env.items()))
-            try:out=call("docker","run","--pull=never","--rm","--network",net,"--env-file",str(f),operator_image,mode,timeout=240);ensure((b"Dedicated roles provisioned; no customer or grant seeded" if mode=="bootstrap" else b"Canonical schema ready: 018_tenant_onboarding") in out)
+            try:out=call("docker","run","--pull=never","--rm","--network",net,"--env-file",str(f),operator_image,mode,timeout=240);ensure((b"Dedicated roles provisioned; no customer or grant seeded" if mode=="bootstrap" else b"Canonical schema ready: 018_tenant_onboarding" if mode=="migrate" else b"Owner password schema installed: owner_password_v1; no owner enrolled") in out)
             finally:f.unlink(missing_ok=True)
         STAGE="fresh startup exact NUL override and legacy volume-root guards"
         for name in ("POSTGRES_PASSWORD","PGOPTIONS","PGPORT","POSTGRES_INITDB_WALDIR","DATABASE_URL","OPENAI_API_KEY","HIGGSFIELD_API_KEY"):
@@ -223,7 +224,15 @@ extendedKeyUsage=clientAuth
         stop();STAGE="migration owner only, same volume"
         start("migrate",later);query(c1,"smarton_admin","smarton_admin",ok=False,reason=reject)
         a=query(c1,OWNER,OWNER);b=query(c2,OWNER,OWNER);ensure(a.split("|")[:2]==[OWNER,OWNER] and b.split("|")[:2]==[OWNER,OWNER] and a.split("|")[2]!=b.split("|")[2] and a.endswith("|t") and b.endswith("|t"))
-        query(c1,"snapshot_reader","snapshot_reader",ok=False,reason=reject);op("migrate");ensure(query(c1,OWNER,OWNER,sql="SELECT version,sha256 FROM snapshot_v1.schema_migrations ORDER BY version").splitlines()==[v+"|"+h for v,_,h in migration._PLAN]);stop()
+        query(c1,"snapshot_reader","snapshot_reader",ok=False,reason=reject);op("migrate");ensure(query(c1,OWNER,OWNER,sql="SELECT version,sha256 FROM snapshot_v1.schema_migrations ORDER BY version").splitlines()==[v+"|"+h for v,_,h in migration._PLAN])
+        STAGE="explicit separate owner password migration and canonical ledger remains exact"
+        ensure(query(c1,OWNER,OWNER,sql="SELECT to_regnamespace('owner_password_v1') IS NULL")=='t')
+        op("owner-password-migrate")
+        ensure(query(c1,OWNER,OWNER,sql="SELECT version,sha256 FROM snapshot_v1.schema_migrations ORDER BY version").splitlines()==[v+"|"+h for v,_,h in migration._PLAN])
+        ensure(query(c1,OWNER,OWNER,sql="SELECT count(*) FROM owner_password_v1.credential")=='0')
+        # Disposable fixture only: seed an expired digest, not a credential.
+        query(c1,OWNER,OWNER,sql="UPDATE owner_password_v1.active_session SET digest=decode(repeat('ab',32),'hex'),expires_at=clock_timestamp()-interval '1 sec' WHERE id")
+        ensure(query(c1,OWNER,OWNER,sql="SELECT count(*) FROM owner_password_v1.credential")=='0');stop()
         STAGE="runtime exact role class and TLS identity"
         start("runtime",later);query(c1,OWNER,OWNER,ok=False,reason=reject);query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject);query(c1,"oidc_challenge_runtime","oidc_challenge_runtime",ok=False,reason=reject)
         for role in runtime_roles[:2]:
@@ -281,7 +290,39 @@ extendedKeyUsage=clientAuth
         start("runtime",later);ensure(query(c1,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
         STAGE="identity phase two explicit additional roles, persisted data"
         start("identity-runtime",later);ensure(query(c1,"oidc_challenge_runtime","oidc_challenge_runtime").endswith("|t"));query(c2,"smarton_admin","smarton_admin",ok=False,reason=reject)
-        stop();start("identity-runtime",later);ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"));stop()
+        stop();start("identity-runtime",later);ensure(query(c2,"snapshot_reader","snapshot_reader").endswith("|t"));query(c1,"owner_password_runtime","owner_password_runtime",ok=False,reason=reject);stop()
+        STAGE="owner runtime plus existing eight, actual password ledger isolation and CN"
+        owner='owner_password_runtime'; start('owner-runtime',later)
+        ensure(query(c1,owner,owner).startswith(owner+'|'+owner+'|'))
+        query(c1,OWNER,OWNER,ok=False,reason=reject);ensure(query(c2,'snapshot_reader','snapshot_reader').endswith('|t'));query(c2,'snapshot_reader','snapshot_reader',sql='SELECT owner_password_v1.read_verifier()',ok=False,reason=(b'permission denied',));query(c2,'smarton_admin','smarton_admin',ok=False,reason=reject);query(c2,'oidc_challenge_runtime','oidc_challenge_runtime',ok=False,reason=reject)
+        query(c1,owner,None,ok=False,reason=cert_reject);query(c1,owner,'snapshot_reader',ok=False,reason=(b'password authentication failed',),cn_mismatch=True)
+        def own(c,sql):return query(c,owner,owner,sql=sql)
+        ensure(own(c1,"SELECT count(*) FROM owner_password_v1.read_verifier()")=='0')
+        ensure(own(c1,"SELECT owner_password_v1.resolve_session(decode(repeat('ab',32),'hex'))")=='f')
+        ensure(own(c1,"SELECT owner_password_v1.issue_session(decode(repeat('cd',32),'hex'))")=='f')
+        STAGE="atomic concurrent owner enrollment exactly once"
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            tasks=[ex.submit(own,c,"SELECT owner_password_v1.enroll(decode(repeat('"+v+"',32),'hex'),decode(repeat('"+v+"',32),'hex'))") for c,v in ((c1,'11'),(c2,'22'))]
+            ensure(sorted(t.result() for t in tasks)==['f','t'])
+        ensure(own(c1,"SELECT count(*) FROM owner_password_v1.read_verifier()")=='1')
+        ensure(own(c1,"SELECT owner_password_v1.enroll(decode(repeat('33',32),'hex'),decode(repeat('33',32),'hex'))")=='f')
+        STAGE="rate gate concurrent atomic five claims, no sixth"
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            tasks=[ex.submit(own,c1 if k%2==0 else c2,"SELECT owner_password_v1.reserve_attempt()") for k in range(8)]
+            ensure(sorted(t.result() for t in tasks)==['f']*3+['t']*5)
+        ensure(own(c2,"SELECT owner_password_v1.reserve_attempt()")=='f')
+        STAGE="owner password session rotation/revocation and no direct tables"
+        d1="decode(repeat('34',32),'hex')"; d2="decode(repeat('35',32),'hex')"
+        ensure(own(c1,f"SELECT owner_password_v1.issue_session({d1})")=='t')
+        ensure(own(c2,f"SELECT owner_password_v1.resolve_session({d1})")=='t')
+        ensure(own(c2,f"SELECT owner_password_v1.issue_session({d2})")=='t')
+        ensure(own(c1,f"SELECT owner_password_v1.resolve_session({d1}),owner_password_v1.resolve_session({d2})")=='f|t')
+        ensure(own(c1,f"SELECT owner_password_v1.revoke_session({d2})")=='t')
+        ensure(own(c2,f"SELECT owner_password_v1.resolve_session({d2})")=='f')
+        for table in ('credential','attempt_gate','active_session'):
+            query(c1,owner,owner,sql='SELECT * FROM owner_password_v1.'+table,ok=False,reason=(b'permission denied',))
+        ensure(own(c1,"SELECT has_schema_privilege(current_user,'snapshot_v1','USAGE'),has_schema_privilege(current_user,'owner_password_v1','CREATE')")=='f|f')
+        stop();start('owner-runtime',later);ensure(own(c1,"SELECT count(*) FROM owner_password_v1.read_verifier()")=='1');stop()
         seed(vol,"test $(stat -c %u /v/lost+found) = $(id -u postgres); test $(stat -c %a /v/lost+found) = 700; test $(cat /v/lost+found/sentinel) = metadata-preserve")
         print("PASS actual PostgreSQL phase transitions, operator bootstrap/migrate, two private source addresses, mTLS/role/SCRAM/CA/CRL/cleartext deny; no provider")
     finally:

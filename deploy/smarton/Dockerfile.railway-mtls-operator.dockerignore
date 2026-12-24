@@ -35,3 +35,4 @@
 !internal/db/022_a13_atomic_promotion.proposal.sql
 !internal/db/023_a13_preapproved_claim.proposal.sql
 !internal/db/024_a13_ga4_source_lineage.proposal.sql
+!internal/db/owner_password_v1.sql

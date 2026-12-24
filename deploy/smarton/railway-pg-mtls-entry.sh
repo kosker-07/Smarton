@@ -11,6 +11,7 @@ case "$phase" in
  migrate) roles='snapshot_owner'; phase_id=2 ;;
  runtime) roles='snapshot_reader queue_runtime queue_reviewer session_resolver session_issuer session_revoker connector_reader connector_audit'; phase_id=3 ;;
  identity-runtime) roles='snapshot_reader queue_runtime queue_reviewer session_resolver session_issuer session_revoker connector_reader connector_audit oidc_challenge_runtime browser_session_runtime'; phase_id=4 ;;
+ owner-runtime) roles='snapshot_reader queue_runtime queue_reviewer session_resolver session_issuer session_revoker connector_reader connector_audit owner_password_runtime'; phase_id=5 ;;
  *) fail phase ;;
 esac
 [ "${SMARTON_RAILWAY_PG_ENABLE:-}" = 1 ] && [ "${SMARTON_RAILWAY_PG_FRESH_OR_REVIEWED:-}" = 1 ] || fail enable-reviewed
@@ -204,7 +205,7 @@ if [ ! -e "$data" ]; then [ "$phase" = bootstrap ] || fail volume-create-phase; 
 if [ -e "$marker" ]; then
  [ -f "$marker" ] && [ "$(stat -c '%u:%a' "$marker")" = 0:400 ] || fail marker-owner-mode
  old=$(cat "$marker")
- case "$old" in 1|2|3|4) ;; *) fail marker-value ;; esac
+ case "$old" in 1|2|3|4|5) ;; *) fail marker-value ;; esac
  [ "$phase_id" -eq "$old" ] || [ "$phase_id" -eq "$((old+1))" ] || fail marker-transition
  [ "$adopt" = 0 ] || { [ "$old" = 1 ] && [ "$phase" = bootstrap ] && [ -f "$data/PG_VERSION" ]; } || fail marker-adopt-repeat
 else

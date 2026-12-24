@@ -12,5 +12,6 @@ CANONICAL = tuple(sorted(set(RUNTIME + (
     "production_grant_issuer","production_provider_approver","production_provider_revoker",
     "production_usage_reviewer","ga4_binding_approver","ga4_observation_writer","ga4_strategy_reader",
     "vault_writer","vault_admin_issuer","vault_admin_revoker","vault_audit_reviewer","owner_spend_approver",
+    "owner_password_runtime",
     "tenant_onboarding_issuer","tenant_onboarding_revoker","tenant_onboarding_runtime","tenant_onboarding_auditor",
 ))))
