@@ -1,5 +1,7 @@
 name: SMARTon GA4 read-only live transport and proposed receipt authority
 on:
+  push:
+    branches: ['ops/integrated-mvp-1600']
   pull_request:
     branches: [main, 'recovery/**']
     paths:
@@ -12,7 +14,7 @@ on:
 permissions: {}
 jobs:
   ga4:
-    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'kosker-07/Smarton' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -28,7 +30,7 @@ jobs:
     steps:
       - name: Checkout exact candidate without credentials
         env:
-          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
@@ -47,8 +49,10 @@ jobs:
           PGPORT: ${{ job.services.postgres.ports[5432] }}
           PGUSER: smarton_ci
           PGPASSWORD: smarton_disposable_test_only
-          PR_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          PR_CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           /usr/bin/python3 -m unittest discover -s tests/connectors -q
           /usr/bin/python3 tests/postgres/ga4_observation_harness.py
+          docker exec "${{ job.services.postgres.id }}" psql -v ON_ERROR_STOP=1 -U smarton_ci -d postgres -c 'DROP DATABASE IF EXISTS smarton_w07_service WITH (FORCE)'
+          /usr/bin/python3 tests/postgres/ga4_answer_stream_harness.py

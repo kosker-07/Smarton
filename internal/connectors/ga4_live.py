@@ -44,6 +44,8 @@ class Observation:
     day: str
     as_of: int
     sessions: int
+    # None: the old request form, whose answer names no stream. The report client never makes it.
+    credential_sha256: bytes|None = None
 
 
 def _reject():
@@ -57,6 +59,13 @@ def _request(binding, day):
                   {"filter":{"fieldName":"streamId","stringFilter":{"matchType":"EXACT","value":b.stream_id,"caseSensitive":True}}},
                   {"filter":{"fieldName":"platform","stringFilter":{"matchType":"EXACT","value":b.platform,"caseSensitive":True}}}]}},
                   "limit":"1","offset":"0","keepEmptyRows":False})
+
+
+def _stream_request(binding, day):
+    """Request form 2. runReport does not repeat the property or the stream by itself, so the
+    stream is asked for as a dimension and the row must name it. The property is bound by the
+    request path and the receipt; no answer field proves it."""
+    return _json({**json.loads(_request(binding,day)),"dimensions":[{"name":"streamId"}]})
 
 
 def _fixed_post(host,path,body,headers,max_bytes):
@@ -109,7 +118,7 @@ def _count(raw,b):
     body=_body(raw)
     if (body.get("kind")!="analyticsData#runReport" or
         set(body)-{"kind","dimensionHeaders","metricHeaders","rows","rowCount","metadata"} or
-        body.get("dimensionHeaders",[])!=[] or body.get("metricHeaders")!=[{"name":"sessions","type":"TYPE_INTEGER"}] or
+        body.get("dimensionHeaders")!=[{"name":"streamId"}] or body.get("metricHeaders")!=[{"name":"sessions","type":"TYPE_INTEGER"}] or
         type(body.get("rowCount")) is not int or body["rowCount"]!=1 or
         type(body.get("rows")) is not list or len(body["rows"])!=1):_reject()
     meta=body.get("metadata")
@@ -119,7 +128,7 @@ def _count(raw,b):
         meta.get("samplingMetadatas",[])!=[] or
         meta.get("schemaRestrictionResponse",{}) not in ({},{"activeMetricRestrictions":[]})):_reject()
     row=body["rows"][0]
-    if type(row) is not dict or set(row)-{"dimensionValues","metricValues"} or row.get("dimensionValues",[])!=[]:_reject()
+    if type(row) is not dict or set(row)-{"dimensionValues","metricValues"} or row.get("dimensionValues")!=[{"value":b.stream_id}]:_reject()
     values=row.get("metricValues")
     if type(values) is not list or len(values)!=1 or type(values[0]) is not dict or set(values[0])!={"value"}:_reject()
     value=values[0]["value"]
@@ -151,12 +160,12 @@ class GA4ReportClient:
             not re.fullmatch(r"[A-Za-z0-9._~+/=-]{20,4096}",token.value)):_reject()
         day=(datetime.fromtimestamp(now,ZoneInfo(b.time_zone)).date()-timedelta(days=1)).isoformat()
         path="/v1beta/properties/"+b.property_id+":runReport"
-        body=_request(binding,day)
+        body=_stream_request(binding,day)
         raw=self._transport(path,body,token.value)
         count=_count(raw,b)
         end=int(self._clock())
         if end<now or end>=min(grant.expires_at,token.expires_at):_reject()
-        return Observation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(raw).digest(),day,end,count)
+        return Observation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(raw).digest(),day,end,count,sha256(binding.credential_ref.encode()).digest())
 
 
 class GA4LiveBroker:
@@ -245,6 +254,10 @@ class PostgresObservationWriter:
         try:
             b=binding.inventory
             if type(context) is not Context or context.mfa is not True or (context.tenant,context.subject)!=(b.tenant,binding.subject) or observation.binding_sha256!=b.fingerprint or observation.grant_generation!=grant.generation:return False
+            cred=observation.credential_sha256
+            if cred is not None and cred!=sha256(binding.credential_ref.encode()).digest():return False
+            # Each request form has its own function. After the upgrade the old one is closed; there is no fallback.
+            name,extra=("ga4_append",()) if cred is None else ("ga4_append_stream",(cred,))
             with closing(self._factory()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!="IDLE":return False
                 with db.transaction():
@@ -260,10 +273,10 @@ class PostgresObservationWriter:
                     if row!=(self._database,"ga4_observation_writer","ga4_observation_writer",True,None,None,True,True):raise ValueError()
                     db.execute("SELECT set_config('smarton.tenant',%s,true)",(context.tenant,))
                     db.execute("SELECT set_config('smarton.connector_subject',%s,true)",(context.subject,))
-                    saved=db.execute("""SELECT snapshot_v1.ga4_append(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::date,%s,%s)""",
+                    saved=db.execute("SELECT snapshot_v1."+name+"(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::date,%s,%s"+",%s"*len(extra)+")",
                       (context.tenant,context.subject,b.account,grant.generation,b.generation,observation.binding_sha256,
                        b.property_id,b.stream_id,b.platform,observation.request_sha256,observation.response_sha256,
-                       observation.day,observation.as_of,observation.sessions)).fetchone()
+                       observation.day,observation.as_of,observation.sessions,*extra)).fetchone()
                     if saved is None or type(saved[0]) is not bytes or len(saved[0])!=32:raise ValueError()
             return saved[0]
         except Exception:return False
