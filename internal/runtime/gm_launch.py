@@ -74,10 +74,16 @@ def create_gm_worker():
     inputs=GMInputRepository(factory('gm_input_reader'),expected_database=plan.database)
     planned=inputs.proof(key,plan.scope_grant,'PLANNED')
     _need(planned is not None,'no planned GM job')
+    job=[]
     def role_job(k):
-        # Built from the six current authorized sources; never cached.
-        bound=bind_gm_sources(k,plan.scope_grant,inputs.resolve,private,clock=time.time) if k==key else None
-        return bound.role_job if bound is not None and _digest(bound.role_job)==plan.role_job_sha else None
+        # Metadata only, pinned by the approved digest, so one build is enough.
+        # build_gm_worker still re-reads all six sources before every step.
+        if k!=key:return None
+        if not job:
+            bound=bind_gm_sources(k,plan.scope_grant,inputs.resolve,private,clock=time.time)
+            if bound is None or _digest(bound.role_job)!=plan.role_job_sha:return None
+            job.append(bound.role_job)
+        return job[0]
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,role_job,expected_database=plan.database,production_mode=True)
     def current():return time.time()<d['expiresAt'] and read_secret(ROOT/AUTHORIZATION,16384)==raw
     def exact(permit):

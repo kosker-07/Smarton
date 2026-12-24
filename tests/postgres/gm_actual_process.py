@@ -69,5 +69,6 @@ class GMProcess:
         self.expect('GM_process_refusals_sent_nothing',self.calls,[])
     def tick(self):
         code,text=self.start()
+        self.seconds=time.monotonic()-self.began
         if self.failure:raise AssertionError(self.failure)
         return {0:Tick.REVIEW_PENDING,78:Tick.HOLD}[code]
