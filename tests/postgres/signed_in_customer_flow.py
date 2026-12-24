@@ -221,7 +221,7 @@ def visit(chrome,lang,text,draft,expect):
     def sign_in(who):
         button(text['sign_in']).click();page.wait_for_url(ISSUER+'/authorize?**');ok(who+'_sees_the_other_site',page.get_by_role('heading',level=1).inner_text(),'Test identity provider, no real person')
         with page.expect_navigation(url=lambda u:u.startswith(ORIGIN+'/')):button(who).click()
-    def open_view(name):button(text['views'][VIEWS.index(name)]).click()
+    def open_view(name):page.get_by_role('navigation').get_by_role('button',name=text['views'][VIEWS.index(name)],exact=True).click()
     def read(label,path):
         with page.expect_response(lambda r:urlsplit(r.url).path==path) as event:button(label).click()
         return event.value.status
