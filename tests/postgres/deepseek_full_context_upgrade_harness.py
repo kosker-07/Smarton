@@ -32,7 +32,7 @@ def main(prior):
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
-        if a!=b:raise AssertionError(name)
+        if a!=b:raise AssertionError(name+" "+repr(a)[:300]+" != "+repr(b)[:300])
         checks.append(name)
     def db(role):return pg.connect(role,pg.ROLES[role])
     def factory(role):return lambda:db(role)
@@ -339,7 +339,15 @@ def main(prior):
         cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
     expect("archive_removed",os.path.exists(archive),False)
     restored=state()
+    # Re-parsing "x BETWEEN a AND b AND c" flattens nested ANDs, so only the
+    # parentheses of CHECK text may differ; name, table, validity and terms may not.
+    flat=lambda rows:sorted((*r[:3],r[3].replace("(","").replace(")","")) if r[3].startswith("CHECK ") else r for r in rows)
+    regrouped=sorted(set(source["constraints"])-set(restored["constraints"]))
+    if regrouped:
+        expect("restored_constraints_same_except_check_parentheses",flat(restored["constraints"]),flat(source["constraints"]))
+        expect("regrouped_checks_contain_no_or",[r[1] for r in regrouped if " OR " in r[3]],[])
     for k in source:
+        if k=="constraints" and regrouped:continue
         if source[k]!=restored[k]:
             a,b=set(source[k]),set(restored[k])
             raise AssertionError("restored_"+k+" only source "+repr(sorted(a-b)[:4])+" only target "+repr(sorted(b-a)[:4]))
@@ -359,5 +367,5 @@ def main(prior):
     with pg.admin_connect(pg.DB) as conn:
         conn.execute("REVOKE ALL ON snapshot_v1.production_usage_receipt FROM production_usage_reviewer")
     expect("removed_grant_is_detected",state()["table_acl"]!=source["table_acl"],True)
-    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True}))
+    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True,"regroupedChecks":[r[1] for r in regrouped]}))
 if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"])
