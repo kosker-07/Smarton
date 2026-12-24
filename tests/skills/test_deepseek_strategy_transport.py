@@ -70,6 +70,23 @@ class T(unittest.TestCase):
     def test_tokenizer_assertion_is_exact_payload_and_pin(self):
         self.count.side_effect=None;self.count.return_value=500
         self.assertEqual(self.execute().state,State.NOT_SENT);self.resolve.assert_not_called()
+    def test_own_body_size_is_not_token_evidence(self):
+        # Bytes say nothing about what the provider adds: partial approval, no key.
+        bound=lambda body,model,config,**k:d.TokenCountEvidence(**{**dict(payload_sha256=d._sha(body),configuration_sha256=config,tokenizer_sha256='',input_tokens=len(body),basis='BYTE_BOUND'),**k})
+        for approved,change in ((500,{}),(100000,{}),(d.CONTEXT_TOKENS,{'tokenizer_sha256':'b'*64}),(d.CONTEXT_TOKENS,{'input_tokens':1}),(d.CONTEXT_TOKENS,{'basis':'GUESS'}),(d.CONTEXT_TOKENS,{'basis':'TOKENIZER'})):
+            with self.subTest(approved=approved,change=change):
+                self.setUp()
+                self.s.auth=replace(self.s.auth,max_input_tokens=d.CONTEXT_TOKENS,reserved_microusd=320000)
+                self.consume.side_effect=lambda *args:self.widen(approved,*args)
+                self.count.side_effect=lambda body,model,config:bound(body,model,config,**change)
+                self.assertEqual(self.execute().state,State.NOT_SENT);self.resolve.assert_not_called();self.assertEqual(self.calls,[])
+    def widen(self,approved,*args):
+        self.permit=replace(self.admit(*args),approved_input_tokens=approved,owner_cap_microusd=320000);return self.permit
+    def test_own_body_size_with_whole_context_reserved(self):
+        self.s.auth=replace(self.s.auth,max_input_tokens=d.CONTEXT_TOKENS,reserved_microusd=320000)
+        self.consume.side_effect=lambda *args:self.widen(d.CONTEXT_TOKENS,*args)
+        self.count.side_effect=lambda body,model,config:d.TokenCountEvidence(d._sha(body),config,'',len(body),'BYTE_BOUND')
+        self.assertEqual(self.execute().state,State.REVIEW_PENDING);self.assertEqual(len(self.calls),1)
     def test_no_automatic_provider_config(self):
         self.assertEqual(self.execute(provider='openai',model_routes={'gpt-primary':frozenset({'gpt-fixture'})}).state,State.DENIED)
         self.consume.assert_not_called()

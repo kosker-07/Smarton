@@ -92,6 +92,8 @@ def main():
             gm_fixture(shared,second,accepted,store)
         finally:store.close()
 
+# Failure cases that run for both providers.
+SHARED=('revoke','mount','terminate','slow','expiry','db-expiry','nologin','kill','idle','overlap')
 def gm_fixture(shared,second,accepted,store):
     db,factory,admin,expect,checks,tenant,subject,d,foreign,other,ctx,queue,budget,period,vcipher,vref=(
         shared[k] for k in ('db','factory','admin','expect','checks','tenant','subject','d','foreign','other','ctx','queue','budget','period','vcipher','vref'))
@@ -411,6 +413,7 @@ def gm_fixture(shared,second,accepted,store):
     if os.getenv('GM_ACTUAL_PROCESS')=='yes':
         from gm_actual_process import GMProcess
         case=os.getenv('GM_CASE','normal')
+        if case.removeprefix('deepseek-') in SHARED:case=case.removeprefix('deepseek-')
         def during_tls(process):
             if case=='revoke':
                 with db('production_provider_revoker') as c:
@@ -445,6 +448,7 @@ def gm_fixture(shared,second,accepted,store):
             gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
     if os.getenv('GM_CASE','normal') not in ('normal','recovery','deepseek','first','deepseek-first'):
         case=os.environ['GM_CASE']
+        if case.removeprefix('deepseek-') in SHARED:case=case.removeprefix('deepseek-')
         # case: first result, handshakes, request bodies, attempt state, receipts, draft
         first,shakes,sent,wanted,receipts,drafted={
             'revoke':(Tick.HOLD,1,0,'NOT_SENT',0,False),'mount':(Tick.HOLD,1,0,'NOT_SENT',0,False),'terminate':(Tick.HOLD,1,0,'NOT_SENT',0,False),
@@ -474,7 +478,7 @@ def gm_fixture(shared,second,accepted,store):
             expect('GM_'+case+'_draft',c.execute("SELECT draft_sha256 IS NOT NULL FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,gm_job)).fetchone(),(drafted,))
         expect('GM_'+case+'_second_start_holds',gm_worker.tick(),Tick.HOLD)
         expect('GM_'+case+'_no_second_connection',(gm_worker.handshakes,gm_worker.bodies),(shakes,sent))
-        print(json.dumps({'case':case,'passed':len(checks),'failed':0,'attempt_state':state,'request_bodies':sent,'external_provider_calls':0}))
+        print(json.dumps({'case':os.environ['GM_CASE'],'passed':len(checks),'failed':0,'attempt_state':state,'request_bodies':sent,'external_provider_calls':0}))
         return
     expect('GM_actual_worker_tick',gm_worker.tick(),Tick.REVIEW_PENDING)
     expect('GM_only_one_synthetic_provider_callback',gm_calls,[gm_payload])
