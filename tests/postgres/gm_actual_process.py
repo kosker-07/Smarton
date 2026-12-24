@@ -51,7 +51,7 @@ class GMProcess:
         env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT),'PYTHONDONTWRITEBYTECODE':'1','SSL_CERT_FILE':os.environ['GM_PROVIDER_CERT'],'SMARTON_GM_WORKER_ENABLE':'authorized',
             'SMARTON_PROVIDER_MODE':'customer_api_key','SMARTON_DELIVERY_AUTHORIZED':'1','SMARTON_VAULT_KEY_VERSION':'fixture-v1',**extra}
         self.began=time.monotonic()
-        p=subprocess.run([sys.executable,'-B','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},capture_output=True,text=True,timeout=60)
+        p=subprocess.run([sys.executable,'-B','-m','cProfile','-o',os.environ['RUNNER_TEMP']+'/gm.prof','-m','internal.runtime.gm_launch'],cwd=pg.ROOT,env={k:v for k,v in env.items() if v is not None},capture_output=True,text=True,timeout=60)
         if any(x in p.stdout+p.stderr for x in ('synthetic-never-sent','password=',*(pg.ROLES[r] for r in PROCESS_ROLES['GM_WORKER']))):raise AssertionError('secret in process output')
         print('gm process: %.2fs'%(time.monotonic()-self.began),p.returncode,p.stdout.strip()[-160:],p.stderr.strip()[-600:],file=sys.stderr)
         return p.returncode,p.stdout.strip()
@@ -69,6 +69,9 @@ class GMProcess:
         self.expect('GM_process_refusals_sent_nothing',self.calls,[])
     def tick(self):
         code,text=self.start()
+        if not getattr(self,'seen',False):
+            import pstats
+            self.seen=True;pstats.Stats(os.environ['RUNNER_TEMP']+'/gm.prof',stream=sys.stderr).sort_stats('cumtime').print_stats(45)
         self.seconds=time.monotonic()-self.began
         if self.failure:raise AssertionError(self.failure)
         return {0:Tick.REVIEW_PENDING,78:Tick.HOLD}[code]
