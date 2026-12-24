@@ -335,6 +335,33 @@ def main(mode):
         if fenced:
             with db("snapshot_owner") as conn:
                 conn.execute((pg.ROOT/"internal/db/owner_recovery_gate_v1.proposal.sql").read_text(),prepare=False)
+            def write_matrix():
+                """Every login role, every table, every verb it was granted; zero rows, so only the gate can refuse."""
+                out={}
+                with pg.admin_connect(pg.DB) as conn:
+                    cells=conn.execute("""SELECT r.rolname,n.nspname,c.relname,v.verb,
+                        ARRAY(SELECT quote_ident(a.attname) FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated=''
+                          AND v.verb IN ('INSERT','UPDATE') AND has_column_privilege(r.oid,c.oid,a.attnum,v.verb) ORDER BY a.attnum)
+                        FROM pg_roles r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE')) v(verb)
+                        WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','owner_password_v1') AND c.relkind='r' AND has_schema_privilege(r.oid,n.oid,'USAGE')
+                          AND CASE WHEN v.verb IN ('INSERT','UPDATE') THEN has_any_column_privilege(r.oid,c.oid,v.verb) ELSE has_table_privilege(r.oid,c.oid,v.verb) END
+                        ORDER BY 1,2,3,4""",(sorted(pg.ROLES),)).fetchall()
+                for role,schema,table,verb,cols in cells:
+                    name=schema+"."+table
+                    if verb=="TRUNCATE" and not matrix_truncate:continue
+                    statement={"INSERT":"INSERT INTO "+name+"("+",".join(cols[:1])+") SELECT NULL WHERE false","UPDATE":"UPDATE "+name+" SET "+(cols or [""])[0]+"=DEFAULT WHERE false",
+                      "DELETE":"DELETE FROM "+name+" WHERE false","TRUNCATE":"TRUNCATE "+name+" CASCADE"}[verb]
+                    if verb=="INSERT":
+                        with pg.admin_connect(pg.DB) as conn:kind=conn.execute("SELECT format_type(atttypid,atttypmod) FROM pg_attribute WHERE attrelid=%s::regclass AND quote_ident(attname)=%s",(name,cols[0])).fetchone()[0]
+                        statement=statement.replace("SELECT NULL","SELECT NULL::"+kind)
+                    with db(role) as conn:
+                        try:conn.execute(statement);out[(role,name,verb)]="allowed"
+                        except Exception as exc:out[(role,name,verb)]=str(exc).splitlines()[0]
+                        conn.rollback()
+                return out
+            matrix_truncate=False
+            open_cells=write_matrix()
+            expect("matrix_open_database_allows_all_granted_writes",{k:v for k,v in open_cells.items() if v!="allowed"},{})
             br,ba,bq,bp,_=setup_job("between-dispatch-and-send");claim_send(br,ba,bq.request_sha256)
             expect("between_dispatched",br.consume_dispatch(bq,bp) is not None,True)
             token=secrets.token_urlsafe(32)
@@ -417,10 +444,51 @@ def main(mode):
         try:db("queue_runtime").close()
         except Exception:checks.append("quarantined_target_still_closed_to_apps")
         else:raise AssertionError("target opened")
+        # A failing or hostile step must leave the target closed, data kept.
+        def closed_after(name,load_step,quarantine_step,error):
+            opened=[]
+            def grant_and_connect():
+                with pg.admin_connect() as conn:conn.execute('GRANT CONNECT ON DATABASE "'+name+'" TO PUBLIC')
+                opened.append(pg.connect("queue_runtime",pg.ROLES["queue_runtime"],db=name))
+                opened.append(pg.admin_connect(name))
+            try:fenced_restore(pg.admin_connect,name,"snapshot_owner",lambda:load_step(grant_and_connect),lambda:quarantine_step(grant_and_connect))
+            except Exception as exc:expect(name+"_error",str(exc),error)
+            else:raise AssertionError(name+" accepted")
+            with pg.admin_connect() as conn:
+                expect(name+"_closed",conn.execute("SELECT datallowconn FROM pg_database WHERE datname=%s",(name,)).fetchone(),(False,))
+                expect(name+"_no_connect_no_session",fence_violations(conn,name),([],[]))
+            for c in opened:
+                try:c.execute("SELECT 1")
+                except Exception:continue
+                raise AssertionError(name+" session survived")
+            checks.append(name+"_"+str(len(opened))+"_sessions_ended")
+            try:pg.connect("queue_runtime",pg.ROLES["queue_runtime"],db=name).close()
+            except Exception:checks.append(name+"_refuses_connection")
+            else:raise AssertionError(name+" reachable")
+        def hostile(grant):grant();raise RuntimeError("restore failed")
+        def hostile_quarantine(grant):grant();raise RuntimeError("quarantine failed")
+        closed_after("fence_restore_raises",hostile,lambda g:True,"restore failed")
+        closed_after("fence_restore_grants",lambda g:g(),lambda g:True,"target fence changed by restore")
+        closed_after("fence_quarantine_raises",lambda g:None,hostile_quarantine,"quarantine failed")
+        closed_after("fence_quarantine_false",lambda g:None,lambda g:False,"quarantine unconfirmed")
         # Test only, never an operator step: open CONNECT to prove the inner gates hold too.
         with pg.admin_connect() as conn:
             conn.execute('GRANT CONNECT ON DATABASE "'+pg.DB+'" TO PUBLIC')
             expect("reopened_connect_is_detected",fence_violations(conn,pg.DB,("recovery_operator",))[0]!=[],True)
+        matrix_truncate=True;shut=write_matrix()
+        logout={(t,"UPDATE") for t in ("owner_password_v1.active_session","snapshot_v1.customer_session")}
+        expect("matrix_same_cells",sorted(k for k in shut if k[2]!="TRUNCATE"),sorted(open_cells))
+        expect("matrix_quarantine_refuses_every_write",{k:v for k,v in shut.items() if v!="recovery quarantine" and k[1:] not in logout and k[0]!="recovery_operator"},{})
+        expect("matrix_recovery_operator_has_no_table_write",[k for k in shut if k[0]=="recovery_operator"],[])
+        with db("snapshot_owner") as conn:
+            try:conn.execute("UPDATE owner_password_v1.active_session SET digest=%s,expires_at=clock_timestamp()+interval '5 min' WHERE id",(b"q"*32,))
+            except Exception as exc:expect("logout_exception_cannot_log_in",str(exc).splitlines()[0],"recovery quarantine")
+            else:raise AssertionError("owner session written")
+            conn.rollback()
+        expect("owner_attempt_refused",owner("reserve_attempt"),False)
+        try:owner("read_verifier")
+        except Exception as exc:expect("owner_verifier_refused",str(exc).splitlines()[0],"recovery quarantine")
+        else:raise AssertionError("verifier returned")
         r,rq,pay=late["sent-after-backup"]
         for n,x,q,y in (("sent_after_backup",r,rq,pay),("between_dispatch_and_send",br,bq,bp),("already_sent",lr,lq,lp)):
             expect(n+"_no_dispatch",x.consume_dispatch(q,y),None)
@@ -454,7 +522,7 @@ def main(mode):
             conn.execute("SET session_replication_role=replica")
             conn.execute("UPDATE snapshot_v1.production_dispatch SET provider='openai' WHERE job_id='full-restore'")
         expect("tampered_marker_is_detected",state()["rows_with_marker"]!=now["rows_with_marker"],True)
-        print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"fencedRestore":True,"outcomes":outcomes,"regroupedChecks":len(regrouped)}))
+        print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"fencedRestore":True,"matrixCells":len(shut),"matrixRoles":len({k[0] for k in shut}),"matrixTables":len({k[1] for k in shut}),"outcomes":outcomes,"regroupedChecks":len(regrouped)}))
         return
     expect("restored_no_second_dispatch",lr.consume_dispatch(lq,lp),None)
     expect("restored_no_second_presend",lr.reverify_dispatch(lq,lp),None)

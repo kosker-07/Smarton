@@ -37,23 +37,60 @@ def fence_source(admin,database):
         if fence_violations(db,database)!=([],[]):raise FenceError('source fence unconfirmed')
     return True
 
+def _emergency_close(admin,database):
+    """Leave the target unreachable, keep its data for review. Every step is tried."""
+    failed=False
+    def step(run):
+        nonlocal failed
+        try:
+            with closing(admin('postgres')) as db:run(db)
+        except Exception:failed=True
+    name=sql.Identifier(database)
+    step(lambda db:db.execute(sql.SQL('ALTER DATABASE {} ALLOW_CONNECTIONS false').format(name)))
+    step(lambda db:_close(db,database))
+    # Every session of this one database, administrator sessions included.
+    step(lambda db:db.execute('SELECT pg_terminate_backend(pid,5000) FROM pg_catalog.pg_stat_activity WHERE datname=%s',(database,)).fetchall())
+    def confirm(db):
+        if (db.execute('SELECT datallowconn FROM pg_catalog.pg_database WHERE datname=%s',(database,)).fetchone()!=(False,)
+            or fence_violations(db,database)!=([],[])
+            or db.execute('SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname=%s',(database,)).fetchone()!=(0,)):raise FenceError('open')
+    step(confirm)
+    return not failed
+
+def ungated_tables(db):
+    """Tables outside the system schemas without the enabled write gate."""
+    return [r[0] for r in db.execute("""SELECT c.oid::regclass::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_%%'
+        AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid JOIN pg_catalog.pg_namespace f ON f.oid=p.pronamespace
+          WHERE t.tgrelid=c.oid AND t.tgname='a_recovery_gate' AND t.tgenabled='O' AND f.nspname='snapshot_v1' AND p.proname='write_recovery_gate')
+        ORDER BY 1""",()).fetchall()]
+
 def fenced_restore(admin,database,owner,restore,quarantine):
     """admin(dbname) opens an autocommit operator connection. restore() loads the
-    archive. quarantine() is RecoveryQuarantine.quarantine on this database."""
+    archive. quarantine() is RecoveryQuarantine.quarantine on this database.
+    Any failure after creation closes the target again and never drops it.
+    This cannot recall a request a source worker has already been allowed to
+    send: stop the source workers and their network first."""
     name=sql.Identifier(database)
     with closing(admin('postgres')) as db:
         if db.execute('SELECT count(*) FROM pg_catalog.pg_database WHERE datname=%s',(database,)).fetchone()!=(0,):raise FenceError('target exists')
         # Closed from its first moment: PUBLIC normally receives CONNECT on creation.
         db.execute(sql.SQL('CREATE DATABASE {} OWNER {} ALLOW_CONNECTIONS false').format(name,sql.Identifier(owner)))
-        _close(db,database)
-        if fence_violations(db,database)!=([],[]):raise FenceError('target fence unconfirmed')
-        db.execute(sql.SQL('ALTER DATABASE {} ALLOW_CONNECTIONS true').format(name))
-        restore()
-        if fence_violations(db,database)!=([],[]):raise FenceError('target fence changed by restore')
-        db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(name,sql.Identifier(OPERATOR)))
-        if quarantine() is not True or fence_violations(db,database,(OPERATOR,))!=([],[]):raise FenceError('quarantine unconfirmed')
-    with closing(admin(database)) as db:
-        if db.execute("""SELECT (SELECT state FROM snapshot_v1.recovery_control),
-            (SELECT count(*) FROM snapshot_v1.customer_session WHERE revoked_at IS NULL),
-            (SELECT count(*) FROM owner_password_v1.active_session WHERE digest IS NOT NULL)""").fetchone()!=('QUARANTINED',0,0):raise FenceError('quarantine unconfirmed')
+    try:
+        with closing(admin('postgres')) as db:
+            _close(db,database)
+            if fence_violations(db,database)!=([],[]):raise FenceError('target fence unconfirmed')
+            db.execute(sql.SQL('ALTER DATABASE {} ALLOW_CONNECTIONS true').format(name))
+            restore()
+            if fence_violations(db,database)!=([],[]):raise FenceError('target fence changed by restore')
+            db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(name,sql.Identifier(OPERATOR)))
+            if quarantine() is not True or fence_violations(db,database,(OPERATOR,))!=([],[]):raise FenceError('quarantine unconfirmed')
+        with closing(admin(database)) as db:
+            if db.execute("""SELECT (SELECT state FROM snapshot_v1.recovery_control),
+                (SELECT count(*) FROM snapshot_v1.customer_session WHERE revoked_at IS NULL),
+                (SELECT count(*) FROM owner_password_v1.active_session WHERE digest IS NOT NULL)""").fetchone()!=('QUARANTINED',0,0):raise FenceError('quarantine unconfirmed')
+            if ungated_tables(db):raise FenceError('ungated table')
+    except BaseException:
+        if not _emergency_close(admin,database):raise FenceError('EMERGENCY CLOSE UNCONFIRMED') from None
+        raise
     return True
