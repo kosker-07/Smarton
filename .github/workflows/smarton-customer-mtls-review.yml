@@ -25,6 +25,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/customer-mtls"
           "$RUNNER_TEMP/customer-mtls/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
           PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_mtls_customer.py -v
+          PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_customer_gateway.py -v
           "$RUNNER_TEMP/customer-mtls/bin/python" -m py_compile internal/runtime/launch.py internal/runtime/railway_mtls_customer.py tests/postgres/customer_mtls_role_harness.py
       - name: Disposable mutual TLS PostgreSQL16 role proof
         run: |

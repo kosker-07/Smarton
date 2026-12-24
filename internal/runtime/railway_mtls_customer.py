@@ -73,6 +73,31 @@ def verified_mtls_factory(config, params_for, connect):
             pass
     return factory
 
+class CustomerReadOnlyBoundary:
+    """Only the verified gateway can enter a configured customer origin.
+
+    No owner, queue submission, vault write, provider or advertising endpoint
+    is routed here; customer logout remains an explicit supported write.
+    """
+    def __init__(self,runtime,origin,assets):
+        if origin not in ORIGINS or not callable(runtime):
+            raise ValueError("customer ingress origin")
+        self.runtime=runtime;self.host=origin.removeprefix("https://")
+        self.assets=frozenset(assets)
+    def __call__(self,env,start):
+        from .railway_owner_ingress_081 import route_ok
+        def deny(status):
+            start(status,[("Content-Length","0"),("Cache-Control","no-store")])
+            return [b""]
+        if (env.get("smarton.gateway.peer_verified") is not True or env.get("wsgi.url_scheme")!="https"
+            or env.get("HTTP_HOST")!=self.host or any(k.startswith("HTTP_X_FORWARDED_") for k in env)
+            or any(k in env for k in ("HTTP_FORWARDED","HTTP_AUTHORIZATION","HTTP_X_SMARTON_GATEWAY"))):
+            return deny("403 Forbidden")
+        path=env.get("PATH_INFO","");query=env.get("QUERY_STRING","");method=env.get("REQUEST_METHOD")
+        if not isinstance(path,str) or not isinstance(query,str) or not route_ok(path+("?" +query if query else ""),method,self.assets,False):
+            return deny("404 Not Found")
+        return self.runtime(env,start)
+
 def create_application():
     try:
         import os,psycopg
@@ -80,11 +105,12 @@ def create_application():
         from .launch import load_configuration,compose_application
         from .railway_mtls_closed_db import params_for
         from .public_oidc import GenerationOIDC
+        from .customer import _ASSETS
         config=validate_environment(dict(os.environ),load_configuration,conninfo_to_dict)
         factory=verified_mtls_factory(config,params_for,psycopg.connect)
         runtime=compose_application(config,factory,None)
         if type(runtime) is not GenerationOIDC:
             raise ValueError("customer identity composition")
-        return runtime
+        return CustomerReadOnlyBoundary(runtime,config.origin,_ASSETS)
     except Exception:
         raise RuntimeError("SMARTon customer mTLS runtime rejected") from None

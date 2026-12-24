@@ -100,4 +100,37 @@ class OriginalComposition(unittest.TestCase):
         self.assertIsNone(app._runtime._ga4_live)
         self.assertEqual(app._runtime._origin,"https://smarton.4you-tech.com")
 
+
+class ReadOnlyBoundary(unittest.TestCase):
+    def setUp(self):
+        from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary
+        self.seen=[]
+        def app(e,start):
+            self.seen.append(e["PATH_INFO"])
+            start("200 OK",[("Content-Length","0")]);return [b""]
+        self.boundary=CustomerReadOnlyBoundary(app,"https://smarton.4you-tech.com",{"/customer/main.mjs"})
+    def request(self,path,method="GET",**extra):
+        status=[]
+        env={"smarton.gateway.peer_verified":True,"wsgi.url_scheme":"https","HTTP_HOST":"smarton.4you-tech.com",
+             "PATH_INFO":path,"QUERY_STRING":"","REQUEST_METHOD":method}|extra
+        self.boundary(env,lambda code,headers:status.append(code))
+        return status[0]
+    def test_only_customer_reads_and_logout(self):
+        for path in ("/login","/login/status","/customer/","/customer/main.mjs","/v1/customer/strategy/approved-draft"):
+            self.assertEqual(self.request(path),"200 OK")
+        self.assertEqual(self.request("/v1/session/logout","POST"),"200 OK")
+        before=len(self.seen)
+        for path in ("/owner/login","/owner/assets","/v1/jobs","/v1/admin/provider-key/status","/v1/customer/strategy/approved-draft"):
+            self.assertEqual(self.request(path,"POST"),"404 Not Found")
+        self.assertEqual(len(self.seen),before)
+    def test_direct_spoof_or_wrong_origin_never_reaches_customer(self):
+        for extra in ({"smarton.gateway.peer_verified":False},{"wsgi.url_scheme":"http"},
+            {"HTTP_HOST":"smarton-app-production.up.railway.app"},{"HTTP_X_FORWARDED_PROTO":"https"},
+            {"HTTP_X_SMARTON_GATEWAY":"true"},{"HTTP_AUTHORIZATION":"forged"}):
+            self.assertEqual(self.request("/login",**extra),"403 Forbidden")
+        self.assertEqual(self.seen,[])
+    def test_callback_only_query_and_validated_shape(self):
+        self.assertEqual(self.request("/oidc/callback",QUERY_STRING="code=fixture&state=fixture"),"200 OK")
+        self.assertEqual(self.request("/v1/session/status",QUERY_STRING="tenant=foreign"),"404 Not Found")
+
 if __name__=="__main__":unittest.main()
