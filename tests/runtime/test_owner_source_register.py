@@ -27,6 +27,12 @@ class Test(unittest.TestCase):
         rr=response_rows(parse_register(raw([price,market])));self.assertEqual(rr[0]['plans'],plans);self.assertEqual(rr[1]['markets'],['UA']);self.assertEqual(rr[1]['links'][0]['url'],'https://smarton.biz/en/')
         for bad in (dict(price,plans=plans[:2]),dict(price,plans=[dict(plans[0],amount_cents=True),*plans[1:]]),dict(price,plans=[dict(plans[0],currency='EUR'),*plans[1:]]),dict(price,plans=[dict(plans[0],months=6),*plans[1:]]),dict(price,evidence='reported'),dict(market,markets=['UA','UA']),dict(market,markets=['INVALID']),dict(market,links=['https://evil.invalid/']),dict(market,links=['website','website']),dict(market,evidence='reported'),dict(row(),plans=plans)):
             with self.subTest(bad=bad),self.assertRaises(ValueError):parse_register(raw([bad]))
+    def test_an_account_that_can_be_opened_is_not_a_connection(self):
+        def one(source,facts,**k):return row(source=source,facts=facts,information='received',evidence='source_verified',**k)
+        seen=[one('firebase',['interactive_viewer','ga4_link_seen_no_apps','no_google_ads_link'],interactive='verified'),one('ga4',['api_not_verified','interactive_viewer_no_stream_seen'],interactive='verified'),
+            one('google_play_console',['interactive_access_no_api_grant'],interactive='verified'),row(source='apple_developer',facts=['invite_renewed_sign_in_needed'],interactive='pending'),row(source='apple_ads',facts=['invite_opened_password_needed'],interactive='pending')]
+        out=response_rows(parse_register(raw(seen)));self.assertEqual([(r['interactive'],r['api']) for r in out],[('verified','not_verified')]*3+[('pending','not_verified')]*2)
+        self.assertNotRegex(json.dumps(out),r'\d{6,}|com\.');self.assertTrue(all(f['tr'] and f['en'] for r in out for f in r['facts']))
     def test_owner_gates(self):
         self.assertEqual(self.request()[0],'401 Unauthorized');self.assertEqual(self.request(secrets.token_urlsafe(32))[0],'401 Unauthorized');self.assertEqual(self.request(self.auth.token,tls=False)[0],'403 Forbidden')
         status,h,b=self.request(self.auth.token);r=json.loads(b);self.assertEqual(status,'200 OK');self.assertEqual(r['generation'],h['X-SMARTon-Owner-Generation']);self.assertFalse(r['provider_data_live']);self.assertEqual(r['rows'][0]['api'],'not_verified');self.assertEqual(h['Cache-Control'],'no-store')
