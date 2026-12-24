@@ -19,7 +19,7 @@ DEEPSEEK_PRICE_DEN = 10
 ALLOWED_MODELS = frozenset({'deepseek-flash'})
 ALLOWED_CURRENCIES = frozenset({'USD'})
 CAP_MICRO_USD = 100_000_000     # USD 100.00 in micro-USD
-MAX_CONTEXT_TOKENS = 2_000_000  # input_tokens_estimate + output_tokens_estimate must fit context
+MAX_CONTEXT_TOKENS = 1_000_000  # input_tokens_estimate + output_tokens_estimate must fit context (matches SEND_CONTEXT_TOKENS=1_000_000 in F5 deepseek_strategy_transport.py:20)
 
 
 class AdmissionError(Exception):

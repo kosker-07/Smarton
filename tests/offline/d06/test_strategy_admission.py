@@ -30,8 +30,8 @@ def admit(**overrides):
         tenant_id='tenant1',
         request_id='req-1',
         model='deepseek-flash',
-        input_tokens_estimate=1_000_000,
-        output_tokens_estimate=500_000,
+        input_tokens_estimate=500_000,
+        output_tokens_estimate=0,
         period_start=PERIOD,
         currency='USD',
         held_total_micro_usd=0,
@@ -111,9 +111,10 @@ class DefectTests(unittest.TestCase):
         # settled + held + reserved within cap is admitted:
         # 30,000,000 + 69,100,000 + peak(1,000,000 in, 0 out)=300,000 == 99,400,000 < CAP 100,000,000
         ok = admit(
+            input_tokens_estimate=1_000_000,
+            output_tokens_estimate=0,
             held_total_micro_usd=30_000_000,
             settled_total_micro_usd=69_100_000,
-            output_tokens_estimate=0,
         )
         self.assertIsInstance(ok, Reservation)
 
@@ -154,9 +155,9 @@ class PeakPriceTests(unittest.TestCase):
 
 class AdmitReservationTests(unittest.TestCase):
     def test_admit_reservation_approved_within_cap(self):
-        result = admit()
+        result = admit(input_tokens_estimate=1_000_000, output_tokens_estimate=0)
         self.assertIsInstance(result, Reservation)
-        self.assertEqual(result.reserved_micro_usd, 300_000 + 600_000)
+        self.assertEqual(result.reserved_micro_usd, 300_000)
         self.assertEqual(result.request_id, 'req-1')
         self.assertEqual(result.currency, 'USD')
 
@@ -169,10 +170,13 @@ class AdmitReservationTests(unittest.TestCase):
         self.assertEqual(ctx.exception.args[0], 'no_right')
 
     def test_admit_reservation_cap_exceeded(self):
+        # valid token counts (1,000,000 in + 0 out == context limit; context check uses >)
+        # and held money at the cap: reserved 300,000 pushes settled+held+reserved over CAP
         with self.assertRaises(AdmissionError) as ctx:
             admit(
-                input_tokens_estimate=1_000_000_000,
-                settled_total_micro_usd=CAP_MICRO_USD,
+                input_tokens_estimate=1_000_000,
+                output_tokens_estimate=0,
+                held_total_micro_usd=CAP_MICRO_USD,
             )
         self.assertEqual(ctx.exception.args[0], 'cap_exceeded')
 
@@ -311,8 +315,8 @@ class TypeFailClosedTests(unittest.TestCase):
         self.assertEqual(ctx.exception.args[0], 'context_exceeded')
         # input + output at limit is admitted (context check is > MAX_CONTEXT_TOKENS)
         ok = admit(
-            input_tokens_estimate=1_000_000,
-            output_tokens_estimate=1_000_000,
+            input_tokens_estimate=500_000,
+            output_tokens_estimate=500_000,
             held_total_micro_usd=0,
             settled_total_micro_usd=0,
         )
