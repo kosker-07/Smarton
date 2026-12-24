@@ -208,6 +208,39 @@ class A13Gates:
                 c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(k.tenant+':'+k.subject+':'+k.job_id,));c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1,lease_owner=%s,lease_until=clock_timestamp()+interval '1 minute' "+job,(k.worker_actor,*where))
                 late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
             c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=NULL,lease_until=NULL '+job,(*was,*where));c.commit();put_back()
+            self.programs(c,held,given,taken_back,put_back)
+    def process(self,step,plan_step=None,extra=None,**env):
+        """The real program with root-owned mounts and a TLS database; nothing is imported from here."""
+        import subprocess,sys,tempfile
+        import w07_service_harness as pg
+        from pathlib import Path
+        from internal.runtime.a13_hold_launch import STEPS
+        from internal.runtime.role_process_preflight import dsn_name
+        root=Path('/run/secrets');k=self.key;a=self.a;role=STEPS[step]
+        if os.getenv('GITHUB_ACTIONS')!='true' or pg.HOST!='127.0.0.1' or root.exists():raise AssertionError('CI fixture only')
+        sudo=lambda *x:subprocess.run(['sudo','-n',*x],check=True,timeout=20)
+        with self.admin() as c:
+            pg.ROLES[role]=_h(role+k.job_id+str(time.time()));c.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
+        files={dsn_name(role):f"host=127.0.0.1 port={pg.PORT} dbname={self.database} user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem",'smarton-db-ca.pem':Path(os.environ['ROLE052_TEST_CA']).read_text(),
+            'smarton-a13-hold-plan':json.dumps({'step':plan_step or step,'tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha}),**(extra or {})}
+        try:
+            sudo('install','-d','-o','root','-m','0755',str(root))
+            for name,text in files.items():
+                with tempfile.NamedTemporaryFile('w') as f:f.write(text);f.flush();sudo('install','-o','root','-g',str(os.getgid()),'-m','0440',f.name,str(root/name))
+            child=subprocess.run([sys.executable,'-B','-m','internal.runtime.a13_hold_launch'],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONDONTWRITEBYTECODE':'1','PYTHONNOUSERSITE':'1','SMARTON_A13_HOLD_STEP':step,**env},capture_output=True,text=True,timeout=20)
+            if pg.ROLES[role] in child.stdout+child.stderr or 'password=' in child.stdout+child.stderr or child.stderr:raise AssertionError('process output')
+            return child.returncode,child.stdout.strip()
+        finally:sudo('rm','-r',str(root))
+    def programs(self,c,held,given,taken_back,put_back):
+        expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
+        expect('a13_program_disabled_by_default',self.process('reserve',SMARTON_A13_HOLD_STEP=''),said(78,'HOLD (disabled)'))
+        expect('a13_program_ambient_key_refused',self.process('reserve',OPENAI_API_KEY='x'),said(78,'HOLD (ambient authority)'))
+        expect('a13_program_other_step_plan_refused',self.process('release','reserve'),said(78,'HOLD (plan step)'))
+        expect('a13_program_extra_mount_refused',self.process('release',extra={'smarton-vault-master-fixture-v1':'x'*32}),said(78,'HOLD (secret inventory)'))
+        expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
+        expect('a13_program_usable_hold_kept',(self.process('release'),self.money(c)),(said(78,'release stopped'),held));c.commit()
+        taken_back(c);expect('a13_program_release',(self.process('release'),self.money(c)),(said(0,'release released'),given));c.commit()
+        expect('a13_program_reserve_after_revocation',(self.process('reserve'),self.money(c)),(said(78,'reserve stopped'),given));c.commit();put_back()
     def after_claim(self,name,attempt=False):
         """The real claim is done: a consent taken back now stops the job but returns no money."""
         k=self.key
