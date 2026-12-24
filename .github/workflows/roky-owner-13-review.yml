@@ -1,0 +1,28 @@
+name: SMARTon owner thirteen-source review
+on:
+  push:
+    branches: ["review/roky-owner-register-13-0009"]
+permissions:
+  contents: read
+jobs:
+  owner-13:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned browser dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/owner-browser"
+          "$RUNNER_TEMP/owner-browser/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/owner-browser/bin/python" -m playwright install --with-deps chromium
+      - name: Authenticated HTTP and actual Chromium
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.
+          export SMARTON_REGISTER_PYTHON="$RUNNER_TEMP/owner-browser/bin/python"
+          "$SMARTON_REGISTER_PYTHON" -m unittest discover -s tests/runtime -p test_owner_source_register.py -v
+          export SMARTON_TEST_PLAYWRIGHT="$("$SMARTON_REGISTER_PYTHON" -c 'from pathlib import Path;import playwright;print(Path(playwright.__file__).parent/"driver"/"package")')"
+          export SMARTON_TEST_CHROMIUM="$("$SMARTON_REGISTER_PYTHON" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          node tests/runtime/owner_source_register_browser.mjs
+          node tests/runtime/owner_assets_browser.mjs
