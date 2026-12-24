@@ -57,13 +57,42 @@ def _emergency_close(admin,database):
     step(confirm)
     return not failed
 
-def ungated_tables(db):
-    """Tables outside the system schemas without the enabled write gate."""
-    return [r[0] for r in db.execute("""SELECT c.oid::regclass::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_%%'
-        AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid JOIN pg_catalog.pg_namespace f ON f.oid=p.pronamespace
-          WHERE t.tgrelid=c.oid AND t.tgname='a_recovery_gate' AND t.tgenabled='O' AND f.nspname='snapshot_v1' AND p.proname='write_recovery_gate')
-        ORDER BY 1""",()).fetchall()]
+# SHA256 of the reviewed function bodies (pg_proc.prosrc).
+_GATE_SOURCE={
+    'end_owner_session_on_quarantine':'1476412f5cf4a6e0f6e0bbf8e21d68bf8b44947a7fd49c1b8b912ef39d76ba06',
+    'recovery_is_open':'596d913c57d263f4449d615ca277fe5cab0b9897f97bf994c713c693fdebce4e',
+    'write_recovery_gate':'8f3ff7b72e96beaf4f0928d6415752c85f0168aa0e6e83f3ea63b7f060ef13c0',
+}
+# pg_trigger.tgtype: 62 = BEFORE INSERT/UPDATE/DELETE/TRUNCATE STATEMENT, 46 = the
+# same without UPDATE, 19 = BEFORE UPDATE ROW, 17 = AFTER UPDATE ROW.
+_GATE={('a_recovery_gate',62,'write_recovery_gate',True)}
+_LOGOUT_GATE={('a_recovery_gate',46,'write_recovery_gate',True),('a_recovery_gate_update',19,'write_recovery_gate',True)}
+_LOGOUT_TABLES={('owner_password_v1','active_session'),('snapshot_v1','customer_session')}
+_CONTROL=('snapshot_v1','recovery_control')
+
+def gate_problems(db):
+    """Every table must carry exactly the reviewed gate triggers: event mask,
+    enabled, no WHEN, no column list, no argument, reviewed function body."""
+    bad=[]
+    functions={r[0]:r[1:] for r in db.execute("""SELECT p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.prosecdef,l.lanname,
+        pg_get_userbyid(p.proowner)::text,replace(array_to_string(p.proconfig,';'),' ','')
+        FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN pg_catalog.pg_language l ON l.oid=p.prolang
+        WHERE n.nspname='snapshot_v1' AND p.proname=ANY(%s) AND p.pronargs=0""",(list(_GATE_SOURCE),)).fetchall()}
+    for name,digest in _GATE_SOURCE.items():
+        if functions.get(name)!=(digest,True,'plpgsql','snapshot_owner','search_path=pg_catalog,pg_temp'):bad.append('function '+name)
+    tables={(s,t):set() for s,t in db.execute("""SELECT n.nspname::text,c.relname::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','p','f') AND n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_'""",()).fetchall()}
+    for s,t,name,kind,function,exact in db.execute("""SELECT n.nspname::text,c.relname::text,t.tgname::text,t.tgtype::int,p.proname::text,
+        t.tgenabled='O' AND t.tgqual IS NULL AND t.tgattr::text='' AND t.tgnargs=0 AND t.tgconstraint=0 AND t.tgparentid=0 AND f.nspname='snapshot_v1'
+        FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid JOIN pg_catalog.pg_namespace f ON f.oid=p.pronamespace
+        WHERE NOT t.tgisinternal AND (left(t.tgname,15)='a_recovery_gate' OR p.proname=ANY(%s))""",(list(_GATE_SOURCE),)).fetchall():
+        tables.setdefault((s,t),set()).add((name,kind,function,exact))
+    for table,found in tables.items():
+        expected=set(_LOGOUT_GATE if table in _LOGOUT_TABLES else _GATE)
+        if table==_CONTROL:expected.add(('end_owner_session_on_quarantine',17,'end_owner_session_on_quarantine',True))
+        if found!=expected:bad.append('.'.join(table))
+    return sorted(bad)
 
 def fenced_restore(admin,database,owner,restore,quarantine):
     """admin(dbname) opens an autocommit operator connection. restore() loads the
@@ -89,7 +118,7 @@ def fenced_restore(admin,database,owner,restore,quarantine):
             if db.execute("""SELECT (SELECT state FROM snapshot_v1.recovery_control),
                 (SELECT count(*) FROM snapshot_v1.customer_session WHERE revoked_at IS NULL),
                 (SELECT count(*) FROM owner_password_v1.active_session WHERE digest IS NOT NULL)""").fetchone()!=('QUARANTINED',0,0):raise FenceError('quarantine unconfirmed')
-            if ungated_tables(db):raise FenceError('ungated table')
+            if gate_problems(db):raise FenceError('write gate inventory')
     except BaseException:
         if not _emergency_close(admin,database):raise FenceError('EMERGENCY CLOSE UNCONFIRMED') from None
         raise

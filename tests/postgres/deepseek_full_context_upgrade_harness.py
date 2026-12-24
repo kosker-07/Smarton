@@ -18,7 +18,7 @@ from internal.budget.authority import BudgetAuthority
 from internal.budget.postgres import Request
 from internal.contracts.service import Context,Submission
 from internal.recovery.quarantine import RecoveryQuarantine
-from internal.recovery.fenced_restore import fence_source,fenced_restore,fence_violations,FenceError
+from internal.recovery.fenced_restore import fence_source,fenced_restore,fence_violations,gate_problems,FenceError
 from internal.auth.owner_password_session import digest as owner_digest
 from internal.runtime.worker import QueueWorker,WorkerScope,Tick
 from threading import Event
@@ -474,6 +474,29 @@ def main(mode):
         closed_after("fence_restore_grants",lambda g:g(),lambda g:True,"target fence changed by restore")
         closed_after("fence_quarantine_raises",lambda g:None,hostile_quarantine,"quarantine failed")
         closed_after("fence_quarantine_false",lambda g:None,lambda g:False,"quarantine unconfirmed")
+        # The real archive and the real quarantine, with one damaged gate each.
+        def damaged(name,statement,problem):
+            seen_problems=[]
+            def load(grant):
+                keep,pg.DB=pg.DB,name
+                try:cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
+                finally:pg.DB=keep
+                with pg.admin_connect(name) as conn:
+                    conn.execute(statement);seen_problems.extend(gate_problems(conn))
+            real=RecoveryQuarantine(lambda:pg.connect("recovery_operator",pg.ROLES["recovery_operator"],db=name),expected_database=name)
+            closed_after(name,load,lambda g:real.quarantine(),"write gate inventory" if problem else None)
+            expect(name+"_named",seen_problems,[problem] if problem else [])
+        q="snapshot_v1.queue_job";cs="snapshot_v1.customer_session";fn=" EXECUTE FUNCTION snapshot_v1.write_recovery_gate()"
+        every="BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON "+q
+        for name,statement,problem in (
+            ("gate_second_trigger_missing","DROP TRIGGER a_recovery_gate_update ON "+cs,cs),
+            ("gate_owner_second_trigger_missing","DROP TRIGGER a_recovery_gate_update ON owner_password_v1.active_session","owner_password_v1.active_session"),
+            ("gate_insert_only","DROP TRIGGER a_recovery_gate ON "+q+";CREATE TRIGGER a_recovery_gate BEFORE INSERT ON "+q+" FOR EACH STATEMENT"+fn,q),
+            ("gate_when_false","DROP TRIGGER a_recovery_gate ON "+q+";CREATE TRIGGER a_recovery_gate "+every+" FOR EACH STATEMENT WHEN (false)"+fn,q),
+            ("gate_disabled","ALTER TABLE "+q+" DISABLE TRIGGER a_recovery_gate",q),
+            ("gate_other_body","CREATE OR REPLACE FUNCTION snapshot_v1.write_recovery_gate() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS 'BEGIN RETURN NEW; END'","function write_recovery_gate"),
+            ("gate_new_table","CREATE TABLE snapshot_v1.added_later(id int)","snapshot_v1.added_later")):damaged(name,statement,problem)
+        with pg.admin_connect(pg.DB) as conn:expect("gate_inventory_exact",gate_problems(conn),[])
         # Test only, never an operator step: open CONNECT to prove the inner gates hold too.
         with pg.admin_connect() as conn:
             conn.execute('GRANT CONNECT ON DATABASE "'+pg.DB+'" TO PUBLIC')
@@ -493,6 +516,44 @@ def main(mode):
         try:owner("read_verifier")
         except Exception as exc:expect("owner_verifier_refused",str(exc).splitlines()[0],"recovery quarantine")
         else:raise AssertionError("verifier returned")
+        # Populated logout rows. Only the CI administrator can place them here.
+        customer,owner_token=b"c"*32,b"o"*32
+        with pg.admin_connect(pg.DB) as conn:
+            conn.execute("SET session_replication_role=replica")
+            tenant_id,subject=conn.execute("SELECT tenant_id,subject FROM snapshot_v1.membership ORDER BY 1,2 LIMIT 1").fetchone()
+            conn.execute("INSERT INTO snapshot_v1.customer_session(token_digest,tenant_id,subject,issued_at,expires_at,mfa) VALUES(%s,%s,%s,clock_timestamp()-interval '1 min',clock_timestamp()+interval '5 min',true)",(customer,tenant_id,subject))
+            conn.execute("UPDATE owner_password_v1.active_session SET digest=%s,expires_at=clock_timestamp()+interval '5 min' WHERE id",(owner_token,))
+        def direct(statement,args=()):
+            with pg.admin_connect(pg.DB) as conn:
+                try:return conn.execute(statement,args).rowcount
+                except Exception as exc:return str(exc).splitlines()[0]
+        row=lambda:tuple(pg_row("SELECT to_jsonb(s)-'revoked_at',s.revoked_at IS NOT NULL FROM snapshot_v1.customer_session s WHERE token_digest=%s",(customer,)))
+        def pg_row(statement,args=()):
+            with pg.admin_connect(pg.DB) as conn:return conn.execute(statement,args).fetchone()
+        before=row()
+        for n,change in (("other_column","mfa=mfa,expires_at=expires_at+interval '1 second'"),("revoke_plus_other","revoked_at=clock_timestamp(),expires_at=expires_at+interval '1 second'"),("subject","subject='other'")):
+            expect("customer_session_"+n+"_refused",direct("UPDATE snapshot_v1.customer_session SET "+change+" WHERE token_digest=%s",(customer,)),"recovery quarantine")
+        expect("customer_session_unchanged",row(),before)
+        with db("session_revoker") as conn:
+            conn.execute("SELECT set_config('smarton.tenant',%s,true)",(tenant_id,))
+            expect("customer_logout_works",conn.execute("SELECT snapshot_v1.revoke_customer_session(%s,%s,%s)",(customer,tenant_id,subject)).fetchone()[0],True)
+        expect("customer_logout_changed_only_revoked_at",row(),(before[0],True))
+        for n,change in (("reactivation","revoked_at=NULL"),("second_revocation","revoked_at=clock_timestamp()")):
+            expect("customer_session_"+n+"_refused",direct("UPDATE snapshot_v1.customer_session SET "+change+" WHERE token_digest=%s",(customer,)),"recovery quarantine")
+        expect("owner_session_extension_refused",direct("UPDATE owner_password_v1.active_session SET expires_at=expires_at+interval '1 min' WHERE id"),"recovery quarantine")
+        expect("populated_owner_logout_works",owner("revoke_session",owner_token),True)
+        expect("owner_row_cleared",pg_row("SELECT id,digest,expires_at FROM owner_password_v1.active_session"),(True,None,None))
+        # No login role can switch triggers off; only the migration owner can alter tables.
+        can_set,can_alter=[],[]
+        for role in sorted(pg.ROLES):
+            for statement,able in (("SET session_replication_role=replica",can_set),("ALTER TABLE snapshot_v1.queue_job DISABLE TRIGGER a_recovery_gate",can_alter),("DROP TRIGGER a_recovery_gate ON snapshot_v1.queue_job",can_alter)):
+                with db(role) as conn:
+                    try:conn.execute(statement);able.append(role)
+                    except Exception as exc:
+                        if exc.sqlstate!="42501":raise
+                    conn.rollback()
+        expect("no_role_can_set_replication_role",can_set,[])
+        expect("only_migration_owner_alters_triggers",sorted(set(can_alter)),["snapshot_owner"])
         r,rq,pay=late["sent-after-backup"]
         for n,x,q,y in (("sent_after_backup",r,rq,pay),("between_dispatch_and_send",br,bq,bp),("already_sent",lr,lq,lp)):
             expect(n+"_no_dispatch",x.consume_dispatch(q,y),None)

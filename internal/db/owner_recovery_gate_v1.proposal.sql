@@ -4,7 +4,8 @@
 -- In a quarantined (restored) database every write is refused, for every role,
 -- directly or through a function. Explicit exceptions, and nothing else:
 --   1. recovery_operator, whose only grant is quarantine_restored_database();
---   2. logout: owner active_session -> NULL, customer_session.revoked_at set.
+--   2. logout: owner active_session -> NULL, customer_session.revoked_at
+--      set once; no other column may change with either of them.
 -- Names, arguments and grants of the six owner functions are unchanged.
 BEGIN;
 SET LOCAL search_path=pg_catalog,pg_temp;
@@ -18,8 +19,8 @@ CREATE FUNCTION snapshot_v1.write_recovery_gate() RETURNS trigger LANGUAGE plpgs
   RETURN NULL;
  END IF;
  IF TG_LEVEL='ROW' AND TG_OP='UPDATE' THEN
-  IF TG_TABLE_SCHEMA='owner_password_v1' AND TG_TABLE_NAME='active_session' AND to_jsonb(NEW)->>'digest' IS NULL THEN RETURN NEW; END IF;
-  IF TG_TABLE_SCHEMA='snapshot_v1' AND TG_TABLE_NAME='customer_session' AND to_jsonb(NEW)->>'revoked_at' IS NOT NULL
+  IF TG_TABLE_SCHEMA='owner_password_v1' AND TG_TABLE_NAME='active_session' AND to_jsonb(NEW)=to_jsonb(OLD)||'{"digest":null,"expires_at":null}'::jsonb THEN RETURN NEW; END IF;
+  IF TG_TABLE_SCHEMA='snapshot_v1' AND TG_TABLE_NAME='customer_session' AND to_jsonb(OLD)->>'revoked_at' IS NULL AND to_jsonb(NEW)->>'revoked_at' IS NOT NULL
      AND to_jsonb(NEW)-'revoked_at'=to_jsonb(OLD)-'revoked_at' THEN RETURN NEW; END IF;
  END IF;
  RAISE EXCEPTION 'recovery quarantine';
