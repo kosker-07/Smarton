@@ -7,6 +7,7 @@ from hashlib import sha256
 from tempfile import TemporaryDirectory
 import sys,os,json,time,secrets
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+import role_provider_055 as rp
 import w07_service_harness as pg
 from internal.runtime.a02_a14_review import ReviewSources,verify_content,pass_digest
 from internal.db.migration_authority import migrate
@@ -130,7 +131,7 @@ def produce_a01_a02():
         # Recheck unchanged shared authority after loading independent source review.
         check_pins('after_review_',pins['after'])
         expect('review_only_027_030_035_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),ledger)
-    if os.getenv('GM_CASE','').endswith('first'):
+    if rp.EARLY:
         from gm_union_overlay import apply_gm_union
         with admin() as c:apply_gm_union(c,db,expect)
     worker='fixture-a01';tenant='Lale';subject='Okur';jobid='fixture-a01-draft'
@@ -154,11 +155,17 @@ def produce_a01_a02():
     vault=VaultAdminRepository(factory('vault_writer'),vcipher,expected_database=pg.DB,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
     vb=VaultSessionBinding(session_digest(browser),ptr.generation,d);ctx=Context(tenant,subject,True,True)
     vctx=Context(tenant,subject,True)
-    expect('fixture_encrypted_key',vault.handle(vctx,'rotate',{'apiKey':'sk-synthetic-never-sent-a01','monthlyCapMinor':None},vb),Response(200,{'configured':True}))
+    if not rp.FRESH:expect('fixture_encrypted_key',vault.handle(vctx,'rotate',{'apiKey':'sk-synthetic-never-sent-a01','monthlyCapMinor':None},vb),Response(200,{'configured':True}))
     with admin() as c:period=c.execute("SELECT date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()[0]
     with db('owner_spend_approver') as c:c.execute("INSERT INTO snapshot_v1.owner_monthly_spend_policy(period_start,server_charge_minor,server_receipt_sha256) VALUES (%s,1000,%s)",(period,h('fixture server')))
-    expect('fixture_cap',vault.handle(vctx,'cap',{'monthlyCapMinor':100},vb),Response(200,{'configured':True}))
-    with admin() as c:vref=c.execute("SELECT key_ref FROM snapshot_v1.customer_api_vault WHERE tenant_id='Lale'").fetchone()[0]
+    if rp.FRESH:
+        rp.store_key(db,factory,pg.bind,pg.DB,vctx,vb,expect)
+        with admin() as c:
+            expect('fresh_no_openai_key_ever',c.execute('SELECT count(*) FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s',(tenant,)).fetchone(),(0,))
+            vref=c.execute('SELECT key_ref FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(tenant,)).fetchone()[0]
+    else:
+        expect('fixture_cap',vault.handle(vctx,'cap',{'monthlyCapMinor':100},vb),Response(200,{'configured':True}))
+        with admin() as c:vref=c.execute("SELECT key_ref FROM snapshot_v1.customer_api_vault WHERE tenant_id='Lale'").fetchone()[0]
     if period!=date(2026,12,1):
         with db('snapshot_seed') as c:
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap) VALUES('Lale','operating',%s,'USD',100)",(period,))
@@ -171,11 +178,11 @@ def produce_a01_a02():
             PublicSnapshot(ADS,'https://adstransparency.google.com/',captured,'public_ad_observed','google_ads_transparency'))
     refs=tuple(ArtifactInput('a01-'+str(i)*32,tenant,doc.kind,doc.digest,'PUBLIC_EVIDENCE',None,True) for i,doc in enumerate(inputs,1))
     job=RoleJob(tenant,refs,(),worker)
-    plan=A01SourcePlan(key=key,job=job,scope_id='fixture-grant',scope_generation=1,planned_connections=factory('a01_plan_reader'),running_connections=factory('a01_source_reader'),expected_database=pg.DB)
+    plan=A01SourcePlan(key=key,job=job,scope_id='fixture-grant',scope_generation=1,planned_connections=factory('a01_plan_reader'),running_connections=factory('a01_source_reader'),expected_database=pg.DB,provider=rp.PROVIDER)
     expect('plan_without_sources_denied',plan.ready(),False)
     def add_source(ref,doc):
         with db('a01_source_approver') as c:
-            expect('exact_source_approval_'+doc.kind,c.execute('SELECT snapshot_v1.a01_approve_public(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,jobid,worker,1,'fixture-grant',1,_digest(job),doc.kind,doc.digest,int(time.time())+600,True)).fetchone(),(True,))
+            expect('exact_source_approval_'+doc.kind,c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_public(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,jobid,worker,1,'fixture-grant',1,_digest(job),doc.kind,doc.digest,int(time.time())+600,True))).fetchone(),(True,))
         with db('a01_source_importer') as c:
             expect('exact_source_import_'+doc.kind,c.execute('SELECT snapshot_v1.a01_import_public(%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,ref.id,doc.kind,doc.source_url,doc.captured_at_utc_epoch,doc.observation,doc.channel)).fetchone(),(True,))
     def revoke_source():
@@ -196,7 +203,7 @@ def produce_a01_a02():
         deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM clock_timestamp()))::bigint+45 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone()
     now=int(time.time())
     a=Authority(key,'A01',SKILL,'w10-v1',SKILL_SHA,ENVELOPE_SHA,REVIEWED_MANIFEST,job,'role-artifact-v2','fixture-grant',1,
-     'fixture-hold',1,'operating','USD',10000,'gpt-approved-test','gpt-primary','openai','fixture-idem',deadline,lease_until,now+50,now+50,
+     'fixture-hold',1,'operating','USD',10000,rp.MODEL,'gpt-primary',rp.PROVIDER,'fixture-idem',deadline,lease_until,now+50,now+50,
      1000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     vals=dict(tenant_id=tenant,subject=subject,job_id=jobid,worker_actor=worker,lease_generation=key.lease_generation,
       role=a.role,skill=a.skill,version=a.version,skill_sha256=a.skill_sha256,envelope_sha256=a.envelope_sha256,
@@ -210,22 +217,24 @@ def produce_a01_a02():
     with db('production_grant_issuer') as c:
         pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.a01_hold_approval VALUES("+",".join(["%s"]*18)+")",
            (tenant,subject,jobid,worker,1,a.scope_grant_id,a.scope_generation,_digest(job),_digest(a),a.reservation_id,1,period,a.model,h('fixture-config'),vref,a.grant_expires_at,a.reservation_expires_at,a.lease_until))
+    rp.other_consent_stops(admin,expect,'a01_public_approval',jobid,lambda:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True).reason)
     expect('existing_a01_bound_hold_preserved',A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True).reason,'reserved')
     with db('production_grant_issuer') as c:
         pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals[k] for k in _COLUMNS))
-    repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True)
+    repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode=rp.PROVIDER)
     manifest,content=_reviewed()
     def coordinator(**kwargs):
         opts=dict(expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda k:repo.current(k),evidence=plan.current,
-                  claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,enable_role_artifact_v2=True)
+                  claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,enable_role_artifact_v2=True,provider=rp.PROVIDER)
         opts.update(kwargs);return RoleExecutionCoordinator(manifest,content,**opts)
     _,request=coordinator(audit=lambda _:True,evidence=plan.planned)._prepare(key,a)
-    payload=h(_payload(request));config=h('fixture-config')
+    payload=h(rp._payload(request));config=h('fixture-config')
     with db('production_provider_approver') as c:
-        pg.bind(c,tenant);c.execute("""INSERT INTO snapshot_v1.production_provider_approval
+        pg.bind(c,tenant);c.execute(rp.rates("""INSERT INTO snapshot_v1.production_provider_approval
           (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
-          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '45 seconds')""",
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '45 seconds')"""),
           (tenant,subject,jobid,key.lease_generation,_digest(a),a.model,request.request_sha256,payload,config,vref))
+        rp.approve(c,tenant,subject,jobid,request,config)
     expect('preclaim_attempt_authority_denied',repo.current(key),None)
     scope=WorkerScope(tenant,subject,worker)
     def claim_adapter(**kw):
@@ -353,26 +362,23 @@ def produce_a01_a02():
             derived_ref=ArtifactInput(derived[0],tenant,'A01_public_competitor_profile',derived[1],'AGENT_ARTIFACT','A01',True,producer_id=worker)
             refs2=(*typed,derived_ref);role_plan=RoleJob(tenant,refs2,(),a02worker);role_plan_sha=_digest(role_plan)
             plan2=A02SourcePlan(key=target_key,job=role_plan,scope_id=a02scope,scope_generation=1,
-              planned_connections=factory('a02_plan_reader'),typed_connections=factory('a02_source_reader'),derived_connections=factory('a01_derived_reader'),expected_database=pg.DB)
+              planned_connections=factory('a02_plan_reader'),typed_connections=factory('a02_source_reader'),derived_connections=factory('a01_derived_reader'),expected_database=pg.DB,provider=rp.PROVIDER)
             expect('a02_partial_preclaim_denied',plan2.ready(),False)
             expect('a02_partial_planned_disclosure_denied',plan2.planned_set(target_key),None)
             with db('a02_market_approver') as c:
-                expect('a02_exact_market_approval',c.execute('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                   (tenant,subject,typed[0].id,a02job,a02worker,1,a02scope,1,role_plan_sha,MARKET,pri.digest,int(time.time())+600,True)).fetchone(),(True,))
+                expect('a02_exact_market_approval',c.execute(*rp.consent('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,typed[0].id,a02job,a02worker,1,a02scope,1,role_plan_sha,MARKET,pri.digest,int(time.time())+600,True))).fetchone(),(True,))
             with db('a02_market_importer') as c:
                 expect('a02_exact_market_import',c.execute('SELECT snapshot_v1.a02_import_market(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                   (tenant,subject,typed[0].id,pri.effective_at_utc_epoch,pri.primary_market,pri.secondary_market,pri.objective,pri.channel,pri.priority)).fetchone(),(True,))
             expect('a02_one_source_plan_denied',plan2.ready(),False)
             with db('a02_aggregate_approver') as c:
-                expect('a02_exact_aggregate_approval',c.execute('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                   (tenant,subject,typed[1].id,a02job,a02worker,1,a02scope,1,role_plan_sha,AGGREGATE,agg.digest,int(time.time())+600,True)).fetchone(),(True,))
+                expect('a02_exact_aggregate_approval',c.execute(*rp.consent('SELECT snapshot_v1.a02_approve_source(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,typed[1].id,a02job,a02worker,1,a02scope,1,role_plan_sha,AGGREGATE,agg.digest,int(time.time())+600,True))).fetchone(),(True,))
             with db('a02_aggregate_importer') as c:
                 expect('a02_exact_aggregate_import',c.execute('SELECT snapshot_v1.a02_import_aggregate(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                   (tenant,subject,typed[1].id,agg.period_start_utc_epoch,agg.adult_sample_count,agg.need_category,agg.need_count,agg.suppressed,True)).fetchone(),(True,))
             expect('a02_two_sources_no_derived_consent_denied',plan2.ready(),False)
             with db('a01_derived_approver') as c:
-                expect('a02_exact_derived_consent',c.execute('SELECT snapshot_v1.a01_approve_derived(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                    (tenant,subject,derived[0],a02job,a02worker,1,a02scope,1,role_plan_sha,derived[1],int(time.time())+300,True)).fetchone(),(True,))
+                expect('a02_exact_derived_consent',c.execute(*rp.consent('SELECT snapshot_v1.a01_approve_derived(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,derived[0],a02job,a02worker,1,a02scope,1,role_plan_sha,derived[1],int(time.time())+300,True))).fetchone(),(True,))
             expect('a02_all_three_exact_preclaim',plan2.ready(),True)
             planned=plan2.planned_set(target_key)
             expect('a02_all_exact_planned_bytes',{k:v.content for k,v in planned.items()},
@@ -396,7 +402,7 @@ def produce_a01_a02():
                 ddl,lease=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM clock_timestamp()))::bigint+45 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,a02job)).fetchone()
             now=int(time.time())
             a2=Authority(target_key,'A02','marketing-customer-research','w10-v1','afdf15204775c7c39ada0bfc6807b9f65d93b88c955a11a15765c3563b3eb8c0','d8d492684333b4df3c2b14c4e45ca4c5d0c0146dbd5a66cacb3786158b78df3c',REVIEWED_MANIFEST,role_plan,'role-artifact-v2',a02scope,1,
-              'fixture-a02-hold',1,'operating','USD',10000,'gpt-approved-test','gpt-primary','openai','fixture-a02-idem',ddl,lease,now+50,now+50,
+              'fixture-a02-hold',1,'operating','USD',10000,rp.MODEL,'gpt-primary',rp.PROVIDER,'fixture-a02-idem',ddl,lease,now+50,now+50,
               1000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
             vals2=dict(vals,job_id=a02job,worker_actor=a02worker,role=a2.role,skill=a2.skill,skill_sha256=a2.skill_sha256,envelope_sha256=a2.envelope_sha256,
                 role_job_sha256=role_plan_sha,authority_sha256=_digest(a2),scope_grant_id=a02scope,reservation_id=a2.reservation_id,idempotency_key=a2.idempotency_key,
@@ -456,20 +462,22 @@ def produce_a01_a02():
                 expect('a02_hold_winner_no_replay_after_revoke',reserve2(),('stopped',None))
                 with admin() as c:expect('a02_authorized_hold_retained_no_dispatch',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key='fixture-a02-hold'),(SELECT count(*) FROM snapshot_v1.a02_hold_binding),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)",(a02job,)).fetchone(),(1,1,0))
                 report(calls,[]);return
+            for table in ('a02_source_approval','a01_public_derived_consent'):rp.other_consent_stops(admin,expect,table,a02job,lambda:reserve2()[0])
             with ThreadPoolExecutor(max_workers=2) as pool:
                 expect('a02_concurrent_hold_exact_once',sorted(pool.map(reserve2,range(2))),[('replay','HELD'),('reserved','HELD')])
             with admin() as c:expect('a02_one_hold_one_binding',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key='fixture-a02-hold'),(SELECT count(*) FROM snapshot_v1.a02_hold_binding)").fetchone(),(1,1))
             with db('production_grant_issuer') as c:
                 pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals2[k] for k in _COLUMNS))
-            repo2=RoleAttemptRepository(factory('role_attempt_runtime'),target_key,lambda _:role_plan,expected_database=pg.DB,production_mode=True)
+            repo2=RoleAttemptRepository(factory('role_attempt_runtime'),target_key,lambda _:role_plan,expected_database=pg.DB,production_mode=True,provider_mode=rp.PROVIDER)
             _,request2=RoleExecutionCoordinator(manifest,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a2.model})},
-                  current=lambda _:None,evidence=plan2.planned,claim=repo2.claim,finish=repo2.finish,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True)._prepare(target_key,a2)
-            payload2=h(_payload(request2));config2=h('fixture-a02-config')
+                  current=lambda _:None,evidence=plan2.planned,claim=repo2.claim,finish=repo2.finish,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(target_key,a2)
+            payload2=h(rp._payload(request2));config2=h('fixture-a02-config')
             with db('production_provider_approver') as c:
-                pg.bind(c,tenant);c.execute("""INSERT INTO snapshot_v1.production_provider_approval
+                pg.bind(c,tenant);c.execute(rp.rates("""INSERT INTO snapshot_v1.production_provider_approval
                    (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
-                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '45 seconds')""",
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1000,1000000,1000000,10000,clock_timestamp()+interval '45 seconds')"""),
                    (tenant,subject,a02job,1,_digest(a2),a2.model,request2.request_sha256,payload2,config2,vref))
+                rp.approve(c,tenant,subject,a02job,request2,config2)
             expect('a02_preclaim_attempt_denied',repo2.current(target_key),None)
             scope2=WorkerScope(tenant,subject,a02worker)
             def claim2(**kw):

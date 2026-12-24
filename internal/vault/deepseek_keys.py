@@ -55,6 +55,13 @@ class DeepSeekKeyResolver:
     def __init__(self,repo,cipher,*,enabled=False):
         if type(repo) is not RoleAttemptRepository or not repo._production_mode or repo._provider_mode!='deepseek' or type(cipher) is not DeepSeekCipher or type(enabled) is not bool:raise ValueError('vault unavailable')
         self._repo=repo;self._cipher=cipher;self._enabled=enabled
+    def ready(self,ref,config):
+        """A13 only, as in TenantKeyResolver; the other roles have their own check."""
+        try:
+            if not self._enabled or type(ref) is not str or not _REF.fullmatch(ref) or not _hex(config):return False
+            k=self._repo._key
+            return self._repo._run('SELECT snapshot_v1.customer_vault_worker_ready(%s,%s,%s,%s,%s,%s)',(k.tenant,k.subject,k.job_id,k.worker_actor,ref,config))==[(True,)]
+        except Exception:return False
     def __call__(self,ref,config):
         try:
             if not self._enabled or type(ref) is not str or not _REF.fullmatch(ref) or not _hex(config):return None

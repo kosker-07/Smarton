@@ -49,7 +49,7 @@ def apply_gm_union(c,db,expect):
     c.execute(union,prepare=False);c.commit()
     refused('second_time',union,'GM schema without DeepSeek required')
     with db('snapshot_owner') as o:o.execute(read('gm_timezone_lookup_v1.proposal.sql'),prepare=False)
-    if os.getenv('GM_CASE','').endswith('first'):apply_roles(c,refused,state,expect)
+    if os.getenv('GM_CASE','').endswith(('first','fresh')):apply_roles(c,refused,state,expect)
 def apply_roles(c,refused,state,expect):
     """A01/A02/A14 with a named provider, before any role job of the fixture runs."""
     roles=read('role_deepseek_v1.proposal.sql');before=state();c.commit()

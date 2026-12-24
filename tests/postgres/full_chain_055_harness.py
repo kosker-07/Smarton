@@ -104,7 +104,7 @@ def gm_fixture(shared,second,accepted,store):
         with admin() as c:
             # No history is fabricated: overlay applies after four real
             # accepted role jobs, exactly as a review-only integration.
-            if os.getenv('GM_CASE','').endswith('first'):expect('GM_union_before_the_role_jobs',c.execute("SELECT to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL").fetchone(),(True,))
+            if os.getenv('GM_CASE','').endswith(('first','fresh')):expect('GM_union_before_the_role_jobs',c.execute("SELECT to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL").fetchone(),(True,))
             else:apply_gm_union(c,db,expect)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
     gm_job='fixture-gm-draft'
@@ -261,7 +261,7 @@ def gm_fixture(shared,second,accepted,store):
     expires=int(time.time())+55
     cents=32 if deepseek else 1;micro=cents*10000
     gm_tokens=1048576 if deepseek else 1000 if os.getenv('GM_CASE')=='undercount' else 20000;gm_rate=300000 if deepseek else 400000;gm_out_rate=1200000 if deepseek else 1000000
-    only=os.getenv('GM_CASE')=='deepseek-only';gone=os.getenv('GM_CASE')=='openai-key-gone'
+    fresh=os.getenv('GM_CASE')=='deepseek-fresh';only=os.getenv('GM_CASE')=='deepseek-only';gone=os.getenv('GM_CASE')=='openai-key-gone'
     def openai_key_removed():expect('GM_openai_key_removed',shared['vault'].handle(shared['vctx'],'revoke',{},shared['vb']),Response(200,{'configured':False}))
     if only:
         # The accepted A01/A02/A14 work stays; the customer's OpenAI key does not.
@@ -270,15 +270,16 @@ def gm_fixture(shared,second,accepted,store):
         from internal.vault.deepseek_keys import DeepSeekVaultAdminRepository,DeepSeekCipher
         from internal.skills import deepseek_strategy_transport as ds
         ds_writer=DeepSeekVaultAdminRepository(factory('vault_writer'),DeepSeekCipher(lambda _:b'd'*32,'fixture-v1'),expected_database=pg.DB,enabled=True)
-        with db('vault_admin_issuer') as c:
+        if not fresh:
+         with db('vault_admin_issuer') as c:
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.deepseek_vault_admin_grant VALUES(%s,%s,clock_timestamp()+interval '1 hour',true)",(tenant,subject))
         if only:
             # Without an OpenAI key there is no other cap to match, so it is stored,
             # but it is not the cap the customer approved for these sources.
             expect('GM_deepseek_other_cap_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(200,{'configured':True}))
             expect('GM_deepseek_other_cap_no_sources',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),None)
-        else:expect('GM_deepseek_other_cap_refused',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(403))
-        expect('GM_deepseek_key_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':100},shared['vb']),Response(200,{'configured':True}))
+        elif not fresh:expect('GM_deepseek_other_cap_refused',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':101},shared['vb']),Response(403))
+        if not fresh:expect('GM_deepseek_key_stored',ds_writer.handle(shared['vctx'],'rotate',{'apiKey':'ds-synthetic-never-sent-gm','monthlyCapMinor':100},shared['vb']),Response(200,{'configured':True}))
     if only:expect('GM_sources_current_with_deepseek_key_only',binding.proof(gm_key,'fixture-gm-grant','PLANNED'),planned)
     if deepseek:
         with admin() as c:openai_ref=vref;vref,ds_generation=c.execute('SELECT key_ref,generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(tenant,)).fetchone()
@@ -459,7 +460,7 @@ def gm_fixture(shared,second,accepted,store):
         gm_worker=start_worker('GM',scope=gm_scope,plan=planned,store=store,manifest=manifest,content=content,model=gm_authority.model,
             credential_ref=vref,configuration_sha256=gm_config,cipher=vcipher,synthetic_send=send_gm,expect=expect,gm_private_resolver=private_read,
             gm_approved_job_sha=gm_job_hash,gm_approved_authority_sha=gm_authority_hash,gm_role_job=gm_job_typed)
-    if os.getenv('GM_CASE','normal') not in ('normal','recovery','deepseek','first','deepseek-first','deepseek-only'):
+    if os.getenv('GM_CASE','normal') not in ('normal','recovery','deepseek','first','deepseek-first','deepseek-only','deepseek-fresh'):
         case=os.environ['GM_CASE']
         if case.removeprefix('deepseek-') in SHARED:case=case.removeprefix('deepseek-')
         # case: first result, handshakes, request bodies, attempt state, receipts, draft
@@ -499,7 +500,7 @@ def gm_fixture(shared,second,accepted,store):
         with admin() as c:
             where=" WHERE tenant_id=%s AND subject=%s AND job_id=%s"
             expect('GM_deepseek_dispatch_and_receipt_provider',[c.execute('SELECT provider FROM snapshot_v1.'+n+where,(tenant,subject,gm_job)).fetchall() for n in ('production_dispatch','production_usage_receipt','deepseek_dispatch_binding')],[[('deepseek',)]]*3)
-            expect('GM_deepseek_other_jobs_stay_openai',c.execute("SELECT provider,count(*)>=4 FROM snapshot_v1.production_dispatch WHERE job_id<>%s GROUP BY provider",(gm_job,)).fetchall(),[('openai',True)])
+            expect('GM_deepseek_other_jobs_stay_openai',c.execute("SELECT provider,count(*)>=4 FROM snapshot_v1.production_dispatch WHERE job_id<>%s GROUP BY provider",(gm_job,)).fetchall(),[('deepseek' if fresh else 'openai',True)])
         with db('role_attempt_runtime') as c:
             pg.bind(c,tenant);c.execute("SELECT set_config('smarton.attempt_worker','gm-worker',true)")
             expect('GM_deepseek_job_not_on_openai_path',[c.execute('SELECT * FROM snapshot_v1.'+n+'_production_dispatch(%s,%s,%s,%s,1,%s,%s,%s)',(tenant,subject,gm_job,'gm-worker',gm_request.request_sha256,gm_payload,m)).fetchall() for n in ('consume','reverify') for m in (model,'gpt-approved-test')],[[]]*4)

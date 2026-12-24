@@ -9,7 +9,7 @@ from .role_execution import TransportRequest,TransportReply,Usage,ApprovedEviden
 from .openai_transport import _parse
 from .loader import _hex
 
-ROLES=('GM','A01','A02','A14')
+ROLES=('GM','A01','A02','A13','A14')
 HOST='api.deepseek.com';PATH='/chat/completions';MODEL='deepseek-flash'
 INPUT_RATE=300_000;OUTPUT_RATE=1_200_000;RATE='deepseek-peak-2026-12-24'
 MAX_RESPONSE=262144

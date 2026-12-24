@@ -195,7 +195,7 @@ class RoleExecutionCoordinator:
             or not all(map(callable,(current,evidence,claim,finish,transport,audit,clock)))
             or type(model_routes) is not dict or not model_routes or type(enable_gm_strategy_v2) is not bool or type(enable_role_artifact_v2) is not bool or (enable_gm_strategy_v2 and enable_role_artifact_v2)):
             raise ValueError("execution configuration")
-        if provider not in ("openai","deepseek") or (provider=="deepseek" and not (enable_gm_strategy_v2 or enable_role_artifact_v2)):raise ValueError("execution configuration")
+        if provider not in ("openai","deepseek"):raise ValueError("execution configuration")
         self._provider=provider
         routes={}
         for route,models in model_routes.items():
@@ -247,6 +247,8 @@ class RoleExecutionCoordinator:
         artifact=a.policy_version==ROLE_ARTIFACT_POLICY
         if gm != self._gm_strategy_v2 or artifact != self._role_artifact_v2 or (gm and a.role!="GM") or (artifact and a.role not in ("A01","A02","A14")):
             raise ContractDenied("role_output_authority")
+        # The plain draft contract has one DeepSeek role: A13.
+        if a.provider=="deepseek" and not gm and not artifact and a.role!="A13":raise ContractDenied("role_output_authority")
         return "gm" if gm else "artifact" if artifact else "v1"
     def _prepare(self,key,a):
         variant=self._output_contract(a)
