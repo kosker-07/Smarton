@@ -56,7 +56,7 @@ def make_anchor(name):
     host,port,password=pg.HOST,pg.PORT,pg.ROLES['restore_anchor_writer']
     return PgAnchor(lambda:pg.psycopg.connect(host=host,port=port,dbname=name,user='restore_anchor_writer',password=password),name)
 
-def ledger_checks(expect,said):
+def ledger_checks(expect,said,anchor,anchor_port):
     """Real files, threads, a killed process and a real anchor database."""
     def refused(name,code,call):
         try:call()
@@ -66,7 +66,7 @@ def ledger_checks(expect,said):
         return {**said,'generation':generation,'capturedAt':said['capturedAt']+at,'watermark':{**said['watermark'],**mark},
             'parts':{**said['parts'],'archive':{'bytes':1,'sha256':sha256((archive or 'archive %d'%generation).encode()).hexdigest()}}}
     base='/var/lib/smarton/restore-record';root=base+'/one';path=root+'/restore-ledger';os.mkdir(root,0o700)
-    key,checker=secrets.token_bytes(32),secrets.token_bytes(32);anchor=make_anchor('anchor_one')
+    key,checker=secrets.token_bytes(32),secrets.token_bytes(32);target_port=pg.PORT
     with pg.admin_connect() as c:here=c.execute('SELECT system_identifier::text FROM pg_control_system()').fetchone()[0]
     place={'system':here,'database':'not_there'};other={'system':here,'database':'postgres'}
     said={**said,'sourceSystem':'1'}
@@ -131,6 +131,7 @@ def ledger_checks(expect,said):
     os.unlink(path);os.symlink('/etc/hostname',path);refused('linked_file','ledger missing',lambda:book.floor())
     # The anchor itself: one step at a time, never back, no table access.
     expect('recovery_anchor_wrong_step',(anchor.advance(7,'0'*64,'c'*64),anchor.advance(8,'0'*64,'c'*64),anchor.read()[0]),(False,False,8))
+    pg.PORT=anchor_port
     for user,statement in (('restore_anchor_writer','SELECT * FROM restore_anchor_v1.step'),('restore_anchor_writer',"INSERT INTO restore_anchor_v1.step VALUES(9,repeat('d',64))"),
         ('restore_anchor_owner','DELETE FROM restore_anchor_v1.step WHERE seq=8'),('restore_anchor_owner',"UPDATE restore_anchor_v1.step SET digest=repeat('d',64) WHERE seq=8"),('restore_anchor_owner','TRUNCATE restore_anchor_v1.step')):
         with pg.admin_connect('anchor_one') as c:
@@ -138,6 +139,7 @@ def ledger_checks(expect,said):
             try:c.execute(statement)
             except Exception as exc:expect('recovery_anchor_'+user+'_'+statement.split()[0]+'_refused',exc.sqlstate,'42501' if user.endswith('writer') else 'P0001')
             else:raise AssertionError(statement)
+    pg.PORT=target_port
 
 def run(expect,*,start):
     def cli(command,port,*args,db=pg.DB,stdin=None,check=True):
@@ -201,7 +203,8 @@ def run(expect,*,start):
     head,body,_=manifest.split(b'\n');forged=json.loads(body);forged['watermark']['heldCents']=-1;forged=json.dumps(forged,sort_keys=True,separators=(',',':')).encode()
     bad('signed_wrong_shape','manifest watermark',lambda:verify(head+b'\n'+forged+b'\n'+hmac.new(key,head+b'\n'+forged,sha256).hexdigest().encode(),files,**good))
     vault='/var/lib/smarton/restore-record/real';os.mkdir(vault,0o700)
-    pg.PORT=target;ledger_checks(expect,verify(manifest,files,**good))
+    # The anchors live on the other server; the target gets no extra role.
+    pg.PORT=source;trial=make_anchor('anchor_one');pg.PORT=target;ledger_checks(expect,verify(manifest,files,**good),trial,source)
     ledger_key,checker=secrets.token_bytes(32),secrets.token_bytes(32);pg.PORT=source;anchor=make_anchor('anchor_real');ident=enroll(vault,anchor);pg.PORT=target
     book=RestoreLedger(vault,ident,anchor,ledger_key);seen={}
     with pg.admin_connect() as c:target_system=c.execute('SELECT system_identifier::text FROM pg_control_system()').fetchone()[0]
