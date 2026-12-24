@@ -28,7 +28,7 @@ _PATH='/v1/customer/strategy/final-status'
 _DRAFT='/v1/customer/strategy/approved-draft'
 _COOKIE='__Host-smarton-browser-session'
 def body(state):return {'kind':'GM_FINAL_STATUS','state':state,'generationAuthorized':False,'executionAuthorized':False}
-FINISHED_RUN_TIME_OVER='ACCEPTED_STALE'
+FINISHED_RUN_TIME_OVER='ACCEPTED_CURRENT' # a finished job has no run time left to lose
 def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     db,factory,admin,expect,tenant,subject=(shared[k] for k in ('db','factory','admin','expect','tenant','subject'))
     role='gm_final_status_reader'

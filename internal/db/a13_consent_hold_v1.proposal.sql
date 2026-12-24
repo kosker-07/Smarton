@@ -884,7 +884,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.a14_worker_source_rows(t text,s text,j te
  IF NOT FOUND THEN RETURN; END IF;
  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.queue_job z WHERE z.tenant_id=t AND z.subject=s AND z.request_key=j AND z.predecessor=h.source_job FOR SHARE) THEN RETURN; END IF;
  expiry:=least(a.consent_until,x.consent_until,floor(extract(epoch FROM h.expires_at))::bigint,
- floor(extract(epoch FROM q.deadline))::bigint,floor(extract(epoch FROM qq.expires_at))::bigint,
+ floor(extract(epoch FROM qq.expires_at))::bigint,
  floor(extract(epoch FROM sr.issued_at+interval '24 hours'))::bigint,
  floor(extract(epoch FROM b.expires_at))::bigint,cg.expires_at,obs.as_of+172800);
  IF expiry<=extract(epoch FROM clock_timestamp()) OR h.digest IN (a.normalized_sha256,x.normalized_sha256) OR a.normalized_sha256=x.normalized_sha256 THEN RETURN; END IF;
