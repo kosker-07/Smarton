@@ -205,9 +205,9 @@ class A13Gates:
             # A claim that holds the job's lock and commits first wins; the release waits and gives nothing back.
             job='WHERE tenant_id=%s AND subject=%s AND request_key=%s';where=(k.tenant,k.subject,k.job_id);was=c.execute('SELECT state,generation FROM snapshot_v1.queue_job '+job,where).fetchone();c.commit()
             with ThreadPoolExecutor(max_workers=1) as pool:
-                c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(k.tenant+':'+k.subject+':'+k.job_id,));c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1 "+job,where)
+                c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(k.tenant+':'+k.subject+':'+k.job_id,));c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1,lease_owner=%s,lease_until=clock_timestamp()+interval '1 minute' "+job,(k.worker_actor,*where))
                 late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
-            c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s '+job,(*was,*where));c.commit();put_back()
+            c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=NULL,lease_until=NULL '+job,(*was,*where));c.commit();put_back()
     def after_claim(self,name,attempt=False):
         """The real claim is done: a consent taken back now stops the job but returns no money."""
         k=self.key
