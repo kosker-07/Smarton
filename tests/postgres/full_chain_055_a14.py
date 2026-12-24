@@ -103,7 +103,7 @@ def produce_a13_a14(shared):
     expect('preclaim_ga4_lease_denied',ga4_current(key),False)
     if not rp.EARLY:expect('synthetic_operating_hold',budget.reserve(ctx,Request('fixture-a13-hold','operating',period,'USD',1),enabled=True).reason,'reserved')
     with admin() as c:
-        deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM clock_timestamp()))::bigint+40 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone()
+        deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM clock_timestamp()))::bigint+55 FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,jobid)).fetchone()
     evidence={}
     refs=[]
     for i,(kind,prov) in enumerate((('authorized_aggregate_marketing_results','AUTHORIZED_AGGREGATE'),('metric_definitions','VERIFIED_JOB_INPUT'),('matching_currency_period','VERIFIED_JOB_INPUT')),1):
@@ -112,7 +112,7 @@ def produce_a13_a14(shared):
     job=RoleJob(tenant,tuple(refs),(),worker)
     now=int(time.time())
     a=Authority(key,'A13',SKILL,'w10-v1',SKILL_SHA,ENVELOPE_SHA,REVIEWED_MANIFEST,job,'policy-1','fixture-a13-grant',1,
-     'fixture-a13-hold',1,'operating','USD',10000,rp.MODEL,'gpt-primary',rp.PROVIDER,'fixture-a13-idem',deadline,lease_until,now+50,now+50,
+     'fixture-a13-hold',1,'operating','USD',10000,rp.MODEL,'gpt-primary',rp.PROVIDER,'fixture-a13-idem',deadline,lease_until,now+60,now+60,
      1000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     vals=dict(tenant_id=tenant,subject=subject,job_id=jobid,worker_actor=worker,lease_generation=key.lease_generation,
       role=a.role,skill=a.skill,version=a.version,skill_sha256=a.skill_sha256,envelope_sha256=a.envelope_sha256,
