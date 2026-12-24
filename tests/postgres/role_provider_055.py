@@ -479,7 +479,7 @@ class A13Gates:
             expect('container_restarts_itself_and_gives_back_once',(json.loads(sh('docker','inspect',box).stdout)[0]['RestartCount'],count(),self.money(c)),(1,0,given));c.commit()
             compose('stop','hold-desk');expect('container_stops_cleanly',(json.loads(sh('docker','inspect',box).stdout)[0]['State']['ExitCode'],compose('logs','--no-log-prefix','hold-desk').stdout.strip()),(0,'a13 hold: desk stopped released=1 replay=0 settled=0 closed=0'))
             # The old copy is put back into an empty volume: the money was already given back and stays so.
-            compose('rm','-f','hold-desk');sh('docker','volume','rm',volume);compose('up','--no-start','hold-desk');sh('sudo','tar','-C',place,'-xpf',str(root/'copy.tar'));compose('start','hold-desk')
+            compose('rm','-f','hold-desk','hold-reserve');sh('docker','volume','rm',volume);compose('up','--no-start','hold-desk');sh('sudo','tar','-C',place,'-xpf',str(root/'copy.tar'));compose('start','hold-desk')
             until(replay=1,released=0,waiting=0);expect('container_old_copy_changes_no_money',(count(),self.money(c)),(0,given));c.commit()
         finally:
             sh('docker','network','disconnect','-f','smarton-hold-desk_database','role055-pg16',ok=False);compose('down','-v','--timeout','3',ok=False);sh('sudo','rm','-r',str(root))
