@@ -1,0 +1,7 @@
+# Dedicated private one-shot verification only; no customer runtime.
+FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+WORKDIR /app
+COPY internal/contracts/provider_response.py /app/internal/contracts/provider_response.py
+COPY internal/skills/deepseek_synthetic_smoke.py internal/skills/deepseek_smoke_operator.py /app/internal/skills/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENTRYPOINT ["python","-B","-m","internal.skills.deepseek_smoke_operator"]

@@ -1,0 +1,21 @@
+name: SMARTon temporary DeepSeek one-shot offline review
+on:
+  push:
+    branches: ['ops/roky-temporary-deepseek-verification']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact one-shot private operator
+        run: docker build -f deploy/smarton/Dockerfile.railway-model-verification -t smarton-model-verification-test .
+      - name: Root volume preparation and process concurrency, network disabled
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --mount "type=bind,source=$PWD/tests/model-verification,target=/tests,readonly" -e PYTHONPATH=/app --entrypoint python smarton-model-verification-test -B -m unittest discover -s /tests -v
