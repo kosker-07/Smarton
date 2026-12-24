@@ -15,9 +15,10 @@ class Test(unittest.TestCase):
         self.assertEqual(r['facts'][0],{'code':'tested_once_not_connected','tr':'Bir kez başarıyla test edildi; uygulamaya henüz bağlı değil.','en':'Tested once successfully; not yet connected to the app.'})
     def test_nvidia_not_marked_tested(self):
         with self.assertRaises(ValueError):parse_register(raw([row(source='nvidia',facts=['tested_once_not_connected'])]))
-    def test_nvidia_no_facts_accepted(self):
-        r=response_rows(parse_register(raw([row(source='nvidia',facts=[])])))[0]
-        self.assertEqual(r['facts'],[])
+    def test_nvidia_old_smoke_row_accepted(self):
+        r=response_rows(parse_register(raw([row(source='nvidia',api='pending_smoke',facts=['pc_key_authorized_pending_smoke'])])))[0]
+        self.assertEqual(r['facts'][0]['code'],'pc_key_authorized_pending_smoke')
+        self.assertEqual(r['api'],'pending_smoke')
     def test_pending_smoke_old_fact_accepted(self):
         r=response_rows(parse_register(raw([row(source='deepseek',api='pending_smoke',facts=['pc_key_authorized_pending_smoke'])])))[0]
         self.assertEqual(r['facts'][0]['code'],'pc_key_authorized_pending_smoke')

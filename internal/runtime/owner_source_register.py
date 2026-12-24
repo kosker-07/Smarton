@@ -50,7 +50,7 @@ FACTS=MappingProxyType({
  'openai':{'api_requested':('OpenAI API erişimi istendi; gerçek bağlantı doğrulanmadı.','OpenAI API access requested; real connectivity not verified.')},
  'higgsfield':{'api_requested':('Higgsfield API erişimi istendi; gerçek bağlantı doğrulanmadı.','Higgsfield API access requested; real connectivity not verified.')},
  'deepseek':{'tested_once_not_connected':('Bir kez başarıyla test edildi; uygulamaya henüz bağlı değil.','Tested once successfully; not yet connected to the app.'),'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
- 'nvidia':{},
+ 'nvidia':{'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
 })
 INFO=frozenset(('received','requested','pending','not_received','not_applicable'))
 INTERACTIVE=frozenset(('verified','pending','invite_expired','sign_in_rejected','not_verified','not_applicable'))
