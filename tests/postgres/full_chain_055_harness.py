@@ -201,15 +201,18 @@ def gm_fixture(shared,second,accepted,store):
         expect('strict042_current_before_gm_'+kind,strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),True)
     # A changed output source link of A14 must still be refused, then accepted again.
     sj,sg,rid,sd=accepted['A14_performance_report'];a14_key=ExecutionKey(tenant,subject,sj,shared['producers']['A14_performance_report'],sg)
-    for column,value in (('source_sha256',"repeat('0',64)"),('source_receipt_id',"'other-receipt'"),('artifact_receipt_id',"'draft-'||repeat('0',64)")):
+    for change,column,value in (('digest','source_sha256',"repeat('0',64)"),('source_id','source_receipt_id,history_receipt_id',"'other-receipt','other-receipt'"),
+        ('parent','artifact_receipt_id',"'draft-'||repeat('0',64)"),('missing','job_id',"'moved-away'")):
+        where=" WHERE tenant_id=%s AND subject=%s AND source_kind='campaign_receipts' AND job_id=%s"
         with admin() as c:
             c.execute("SET session_replication_role=replica")
-            row,old=c.execute("SELECT ctid,"+column+" FROM snapshot_v1.a14_output_source WHERE tenant_id=%s AND subject=%s AND job_id=%s ORDER BY source_kind LIMIT 1",(tenant,subject,sj)).fetchone()
-            now=c.execute("UPDATE snapshot_v1.a14_output_source SET "+column+"="+value+" WHERE ctid=%s RETURNING ctid",(row,)).fetchone()[0]
-        expect('a14_changed_'+column+'_refused',strict_review.accepted(a14_key,'A14_performance_report',sd),False)
+            old=c.execute("SELECT "+column+" FROM snapshot_v1.a14_output_source"+where,(tenant,subject,sj)).fetchone()
+            expect('a14_change_'+change,c.execute("UPDATE snapshot_v1.a14_output_source SET ("+column+")=ROW("+value+")"+where,(tenant,subject,sj)).rowcount,1)
+        expect('a14_changed_'+change+'_refused',strict_review.accepted(a14_key,'A14_performance_report',sd),False)
         with admin() as c:
-            c.execute("SET session_replication_role=replica");c.execute("UPDATE snapshot_v1.a14_output_source SET "+column+"=%s WHERE ctid=%s",(old,now))
-        expect('a14_restored_'+column+'_accepted',strict_review.accepted(a14_key,'A14_performance_report',sd),True)
+            c.execute("SET session_replication_role=replica")
+            c.execute("UPDATE snapshot_v1.a14_output_source SET ("+column+")=ROW("+",".join(['%s']*len(old))+")"+where,(*old,tenant,subject,'moved-away' if change=='missing' else sj))
+        expect('a14_restored_'+change+'_accepted',strict_review.accepted(a14_key,'A14_performance_report',sd),True)
     if os.getenv('FULL_CHAIN_GM_DISPATCH','0')!='1':
         # No GM role grant or hold/dispatch: verify strict source
         # revocations independently from any future 048 integration.
