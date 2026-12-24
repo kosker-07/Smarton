@@ -517,7 +517,10 @@ def gm_fixture(shared,second,accepted,store):
     expect('GM_still_one_synthetic_callback',gm_calls,[gm_payload])
     # After GM review-pending promotion, revocations must be reflected
     # in both independent 042 proof and strict integrated GM readiness.
-    shared['revoke_a02']()
+    if os.getenv('GM_CASE','normal') in ('normal','deepseek','deepseek-only'):
+        import gm_deepseek_final_case
+        gm_deepseek_final_case.run(shared,gm_key,gm_digest,private_read,os.getenv('GM_CASE','normal'))
+    else:shared['revoke_a02']()
     sj,sg,rid,sd=accepted['A02_market_matrix']
     expect('strict042_a02_revoked_post_gm',strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers']['A02_market_matrix'],sg),'A02_market_matrix',sd),False)
     expect('strict_gm_a02_not_ready_after_revocation',repo.latest(d).body['inputs']['A02_market_matrix']!='READY',True)

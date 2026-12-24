@@ -32,6 +32,12 @@ jobs:
           python -I tools/build_gm_deepseek_union.py --check
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest discover -s tests/deploy -p 'test_role_queue_055.py'
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
+      - name: Pinned Chromium for the final review screens
+        if: contains(fromJSON('["normal","deepseek","deepseek-only"]'), matrix.case)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/role052/bin/python" -m playwright install --with-deps chromium
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Disposable real TLS PostgreSQL16
         run: |
           set -euo pipefail
