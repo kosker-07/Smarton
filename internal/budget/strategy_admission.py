@@ -18,8 +18,9 @@ DEEPSEEK_OUTPUT_NUM = 12        # tenths of a micro-USD per output token
 DEEPSEEK_PRICE_DEN = 10
 ALLOWED_MODELS = frozenset({'deepseek-flash'})
 ALLOWED_CURRENCIES = frozenset({'USD'})
-CAP_MICRO_USD = 100_000_000     # USD 100.00 in micro-USD
+CAP_MICRO_USD = 100_000_000     # USD 100.00 in micro-USD; fallback only when no DB row
 MAX_CONTEXT_TOKENS = 1_000_000  # input_tokens_estimate + output_tokens_estimate must fit context (matches SEND_CONTEXT_TOKENS=1_000_000 in F5 deepseek_strategy_transport.py:20)
+MAX_OUTPUT_TOKENS = 4096        # output_tokens_estimate must not exceed 4096 (PILOT-DELIVERY)
 
 
 class AdmissionError(Exception):
@@ -88,8 +89,6 @@ def admit_reservation(
     output_tokens_estimate: int,
     period_start: date,
     currency: str,
-    held_total_micro_usd: int,
-    settled_total_micro_usd: int,
     known_request_ids: set[str],
     *,
     has_tenant_right: bool,
@@ -99,8 +98,8 @@ def admit_reservation(
 
     Raises AdmissionError on any refusal: no right, disallowed model or
     currency, invalid token counts, duplicate request ID, unknown price, or
-    cap exceeded. The cap counts settled cost plus held amounts plus the new
-    reservation — held amounts alone are not enough.
+    output token limit exceeded. Cap/settled/held are read from the locked
+    snapshot_v1.budget row via postgres.py, not from caller-supplied totals.
     """
     if has_tenant_right is not True or has_owner_right is not True:
         raise AdmissionError('no_right')
@@ -117,21 +116,15 @@ def admit_reservation(
     if input_tokens_estimate + output_tokens_estimate > MAX_CONTEXT_TOKENS:
         raise AdmissionError('context_exceeded')
 
+    if output_tokens_estimate > MAX_OUTPUT_TOKENS:
+        raise AdmissionError('output_tokens_exceeded')
+
     if request_id in known_request_ids:
         raise AdmissionError('duplicate_request_id')
 
     reserved_micro_usd = peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate)
     if reserved_micro_usd <= 0:
         raise AdmissionError('price_unknown_not_free')
-
-    if type(held_total_micro_usd) is not int or type(settled_total_micro_usd) is not int:
-        raise AdmissionError('invalid_amount')
-
-    if held_total_micro_usd < 0 or settled_total_micro_usd < 0:
-        raise AdmissionError('invalid_amount')
-
-    if settled_total_micro_usd + held_total_micro_usd + reserved_micro_usd > CAP_MICRO_USD:
-        raise AdmissionError('cap_exceeded')
 
     return Reservation(
         request_id=request_id,
@@ -227,8 +220,6 @@ def inputs_for_d10() -> dict:
         'output_tokens_estimate': 'int >= 0 — estimated completion tokens (bool rejected)',
         'period_start': 'date — first of month, >= 2000',
         'currency': "str — must be 'USD'",
-        'held_total_micro_usd': 'int >= 0 — current held total in micro-USD',
-        'settled_total_micro_usd': 'int >= 0 — settled cost total in micro-USD, counts against the cap',
         'known_request_ids': 'set[str] — request IDs already admitted; duplicates refused',
         'has_tenant_right': 'bool — verified tenant binding',
         'has_owner_right': 'bool — verified owner authorization',
