@@ -22,16 +22,17 @@ export function admissionOutcome(reply){
  if(reply.state==="QUEUED")return "QUEUED";
  if(["DENIED","AUTH_REQUIRED","INVALID_REQUEST"].includes(reply.state))return "DENIED";
  if(reply.state==="EXISTING_REQUEST")return "DUPLICATE";
+ if(reply.state==="LIMITED")return "LIMITED";
  return "UNKNOWN";
 }
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
-export function renderStrategy(content,{t,state,enabled,onSubmit}){
+export function renderStrategy(content,{t,state,enabled,onSubmit,narrow=false}){
  const section=el("section","queue-block strategy-block"),header=el("div","queue-heading"),summary=el("div");
  summary.append(el("h2",null,t("strategy.title")),el("p","subline",t("strategy.scope")));
  const button=el("button","action",t("strategy.request"));button.type="button";button.addEventListener("click",onSubmit);
  header.append(summary,button);section.append(header);
  const status=el("p","queue-note");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
- section.append(status,el("p","queue-note",t("strategy.no_retry")),el("p","queue-note",t("strategy.not_draft")));content.append(section);
+ section.append(status,el("p","queue-note",t(narrow?"strategy.narrow_rule":"strategy.no_retry")),el("p","queue-note",t("strategy.not_draft")));content.append(section);
  function update({state,enabled}){
    button.disabled=!enabled||state!=="IDLE";section.setAttribute("aria-busy",String(state==="PENDING"));
    status.textContent=t("strategy.state."+state);

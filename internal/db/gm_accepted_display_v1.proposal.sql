@@ -58,7 +58,8 @@ END $pol$;
 -- The existing rules, copied from the installed and pinned functions under new names, with these differences only:
 --   * the run time of finished work is not asked again (two places: the 009 check and the A14 expiry list);
 --   * only ACCEPTED work counts, where the originals also allow RUNNING or REVIEW_PENDING;
---   * only the customer draft reader may use them.
+--   * only the customer draft reader may use them;
+--   * the reader takes the newest draft with a display approval instead of the newest work of any kind.
 -- Every other expiry, revocation, generation, hash, role and reviewer check is the original text.
 DO $copy$
 DECLARE r record;o record;d text;pins text;
@@ -69,7 +70,13 @@ BEGIN
    AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.prosecdef=(r.old='read_gm_customer_draft') AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp') THEN
    RAISE EXCEPTION 'final draft rules differ from the reviewed ones' USING DETAIL=r.old; END IF;
   d:=pg_get_functiondef(to_regprocedure('snapshot_v1.'||r.old||'('||r.args||')'));
-  IF r.old='read_gm_customer_draft' THEN d:=pg_temp.swap(d,'snapshot_v1.gm_final_receipts_current(','snapshot_v1.gm_shown_current(',2); END IF;
+  IF r.old='read_gm_customer_draft' THEN d:=pg_temp.swap(d,'snapshot_v1.gm_final_receipts_current(','snapshot_v1.gm_shown_current(',2);
+   -- The newest draft with a display approval, not the newest work: a new request does not hide it. If that approval is over
+   -- or taken back nothing older comes back.
+   d:=pg_temp.swap(d,'FROM snapshot_v1.queue_job WHERE tenant_id=ss.tenant_id AND subject=ss.subject AND kind=''strategy_draft'' ORDER BY created_at DESC,request_key DESC LIMIT 1 FOR SHARE',
+    'FROM snapshot_v1.queue_job x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject AND x.kind=''strategy_draft'' AND EXISTS(SELECT 1 FROM snapshot_v1.gm_accepted_display d WHERE d.tenant_id=x.tenant_id AND d.subject=x.subject AND d.job_id=x.request_key) ORDER BY x.created_at DESC,x.request_key DESC LIMIT 1 FOR SHARE OF x',1);
+   d:=pg_temp.swap(d,' OR EXISTS(SELECT 1 FROM snapshot_v1.queue_job x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject AND x.kind=''strategy_draft'' AND (x.created_at>j.created_at OR (x.created_at=j.created_at AND x.request_key<>j.request_key)))','',1);
+  END IF;
   IF r.old='artifact_admitted' THEN
    d:=pg_temp.swap(d,' AND j.deadline>instant AND ',' AND ',1);
    d:=pg_temp.swap(d,'j.state IN (''RUNNING'',''REVIEW_PENDING'',''ACCEPTED'')','j.state=''ACCEPTED''',1);

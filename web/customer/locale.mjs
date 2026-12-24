@@ -95,6 +95,8 @@ const copy = {
     "strategy.state.DUPLICATE":"Existing request; do not resubmit",
     "strategy.state.UNKNOWN":"Request outcome unknown; do not resubmit",
     "strategy.state.DENIED":"Request denied",
+    "strategy.state.LIMITED":"Not queued: an earlier request is still open, or three were made in the last 24 hours",
+    "strategy.narrow_rule":"One request at a time, at most three in 24 hours. While a new request is the latest one, the earlier approved draft below cannot be read. Nothing is sent again on its own.",
     "strategy.state.UNAVAILABLE":"Request unavailable",
 
     "ga4ext.title":"GA4 performance reports",
@@ -344,6 +346,8 @@ const copy = {
     "strategy.state.DUPLICATE":"Mevcut istek; tekrar göndermeyin",
     "strategy.state.UNKNOWN":"İstek sonucu belirsiz; tekrar göndermeyin",
     "strategy.state.DENIED":"İstek reddedildi",
+    "strategy.state.LIMITED":"Kuyruğa alınmadı: önceki istek hâlâ açık ya da son 24 saatte üç istek yapıldı",
+    "strategy.narrow_rule":"Aynı anda bir istek, 24 saatte en çok üç istek. En son istek yeni istek olduğu sürece aşağıdaki önceki onaylı taslak okunamaz. Hiçbir istek kendiliğinden yeniden gönderilmez.",
     "strategy.state.UNAVAILABLE":"İstek kullanılamıyor",
 
     "ga4ext.title":"GA4 performans raporları",

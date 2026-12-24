@@ -43,7 +43,7 @@ async function boundedResult(fn,ms=8000){
 }
 async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
-export function mountCustomerPanel(root,{readOnly=false,client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
+export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
  if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;readOwnerRegister=null;readOwnerAssets=null;}
  let ownerConnected=false,ownerChecked=false,ownerRegister=null,ownerAssets=null,ownerFirebase=null,ownerTimer=null;
  const ownerVisible=()=>document.visibilityState!=="hidden";
@@ -142,7 +142,7 @@ export function mountCustomerPanel(root,{readOnly=false,client=null,session=null
    const projected=after===binding&&activeBinding===binding&&reply?.state==="AVAILABLE"?projectBudgetReport(scope,reply.report):null;
    budget=projected?{state:"AVAILABLE",report:projected}:unknown();budgetLoading=false;budgetRender?.();
  }
- function strategyEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.requestStrategyDraft==="function";}
+ function strategyEnabled(){return !!account&&!loading&&!authBusy&&!logoutPending&&session?.mode==="cookie"&&validProfileBinding(activeBinding)&&typeof session.verifyViewTag==="function"&&typeof client?.[readOnly?"askForStrategyDraft":"requestStrategyDraft"]==="function"&&(!readOnly||mayAsk);}
  function clearStrategy(confirmed){
    strategyRevision++;strategyBinding=null;
    strategyState=confirmed&&clearAdmissionHold(strategyStorage)?"IDLE":recoveryHold(strategyStorage);
@@ -165,7 +165,7 @@ export function mountCustomerPanel(root,{readOnly=false,client=null,session=null
    if(before!==true){strategyState="DENIED";strategyRender?.update({state:strategyState,enabled:false});return;}
    const key=reserveAdmission(strategyStorage);
    if(key===null){strategyState="UNAVAILABLE";strategyRender?.update({state:strategyState,enabled:false});return;}
-   const reply=await bounded(()=>client.requestStrategyDraft(key,binding));
+   const reply=await bounded(()=>readOnly?client.askForStrategyDraft(key,binding):client.requestStrategyDraft(key,binding));
    const after=await bounded(()=>session.verifyViewTag(binding));
    if(!current())return;
    strategyState=after===true?admissionOutcome(reply):"UNKNOWN";
@@ -463,7 +463,7 @@ export function mountCustomerPanel(root,{readOnly=false,client=null,session=null
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(ownerMode&&(view==="overview"||view==="connections"))renderOwnerRegister();
    if(ownerMode&&(view==="overview"||view==="creative"))renderOwnerAssets();
-   if(view==="strategy"){if(readOnly)renderClosed("strategy.title","closed.strategy");else strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
+   if(view==="strategy"){if(readOnly&&!mayAsk)renderClosed("strategy.title","closed.strategy");else strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),narrow:readOnly,onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
    if(view==="connections"){renderSources();if(readOnly)renderClosed("vault.title","closed.vault");else renderVault();return;}
    if(view==="budget"){if(readOnly)renderClosed("budget.report_title","closed.budget");else renderBudget();return;}

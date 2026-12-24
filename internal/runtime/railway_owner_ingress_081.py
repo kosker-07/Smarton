@@ -36,6 +36,8 @@ _ROUTES=frozenset({'/customer','/customer/','/login','/login/status','/oidc/call
     '/v1/observations/gm/readiness','/v1/observations/a13/latest','/v1/observations/ga4/latest',
     '/v1/observations/ga4/reports/overview','/v1/observations/ga4/reports/channels',
     '/v1/observations/ga4/reports/daily'})
+# The one thing a customer may ask for. It carries a fresh key in a header and never a body.
+STRATEGY_REQUEST='/v1/customer/strategy/request'
 _MAX_BODY=2*1024*1024
 ASSET_DEADLINE_SECONDS=10
 ASSET_SLOTS=4
@@ -52,7 +54,7 @@ def route_ok(target,method,assets,owner_only=False):
     if owner_only:return '?' not in target and ((u.path in OWNER_FORMS and method=='POST') or (method in ('GET','HEAD') and (u.path in OWNER_READS or SHARE.fullmatch(u.path) or u.path in assets or (u.path=='/' and method=='GET'))))
     if u.path=='/oidc/callback':return method=='GET' and bool(_CB_QUERY.fullmatch(u.query))
     if '?' in target:return False
-    if u.path=='/v1/session/logout':return method=='POST'
+    if u.path in ('/v1/session/logout',STRATEGY_REQUEST):return method=='POST'
     if u.path=='/':return method=='GET'
     if u.path in _ROUTES or u.path in assets:return method in ('GET','HEAD') and (method!='HEAD' or u.path in assets or u.path in ('/health','/ready'))
     return method=='GET' and bool(re.fullmatch(r'/v1/profiles/[a-z]+/(?:latest|versions/[1-9][0-9]{0,15})',u.path,re.ASCII))
@@ -87,7 +89,7 @@ def _extract_headers(headers,method='GET',target='',owner_only=False,healthcheck
     if ranges:
         if not(owner_only and method in ('GET','HEAD') and SHARE.fullmatch(target) and len(ranges)==1 and RANGE.fullmatch(ranges[0])):raise ValueError('range')
         out['Range']=ranges[0]
-    for name in _PUBLIC_HEADERS:
+    for name in (_PUBLIC_HEADERS|{'x-smarton-request-key'} if target==STRATEGY_REQUEST and not owner_only else _PUBLIC_HEADERS):
         vals=headers.get_all(name) or []
         if len(vals)>1 or (vals and (len(vals[0])>8192 or any(ord(c)<32 for c in vals[0]))):raise ValueError('header')
         if vals:out[name]=vals[0]
@@ -118,7 +120,7 @@ class AuthenticatedPrivateRequest(WSGIRequestHandler):
         env['smarton.gateway.peer_verified']=auth
         if auth:env['HTTPS']='on';env['wsgi.url_scheme']='https'
         else:env.pop('HTTPS',None);env['wsgi.url_scheme']='http'
-        admitted={'HTTP_HOST','HTTP_CONNECTION'}|({'HTTP_RANGE'} if self.server.owner_only and SHARE.fullmatch(self.path) else set())|{'HTTP_'+k.upper().replace('-','_') for k in _PUBLIC_HEADERS}
+        admitted={'HTTP_HOST','HTTP_CONNECTION'}|({'HTTP_RANGE'} if self.server.owner_only and SHARE.fullmatch(self.path) else set())|({'HTTP_X_SMARTON_REQUEST_KEY'} if self.path==STRATEGY_REQUEST and not self.server.owner_only else set())|{'HTTP_'+k.upper().replace('-','_') for k in _PUBLIC_HEADERS}
         for key in list(env):
             if key.startswith('HTTP_') and key not in admitted:env.pop(key,None)
         if not _host_ok(self.headers):env['HTTP_HOST']=''

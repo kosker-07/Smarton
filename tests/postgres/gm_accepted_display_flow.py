@@ -8,7 +8,7 @@ PAST="clock_timestamp()-interval '1 second'"
 def read(name):return (pg.ROOT/'internal/db'/(name+'.proposal.sql')).read_text()
 def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,draft):
     db,factory,admin,expect,tenant,subject=(shared[k] for k in ('db','factory','admin','expect','tenant','subject'))
-    job,gen=key.job_id,key.lease_generation;started=time.monotonic()
+    job,gen=key.job_id,key.lease_generation
     new=GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB,accepted_display=True)
     def rows(q,v=()):
         with admin() as c:return c.execute(q,v).fetchall()
@@ -129,9 +129,12 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
         c.execute('SET session_replication_role=replica')
         for name,put,away in (
             ('source_revoked',"INSERT INTO snapshot_v1.a02_source_revocation(tenant_id,subject,receipt_id,kind) SELECT tenant_id,subject,receipt_id,kind FROM snapshot_v1.a02_source_approval WHERE tenant_id=%(t)s AND subject=%(s)s AND job_id=%(a02)s AND kind='approved_market_priorities'",'DELETE FROM snapshot_v1.a02_source_revocation WHERE tenant_id=%(t)s AND subject=%(s)s'),
-            ('newer_job',"INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,deadline) VALUES(%(t)s,%(s)s,'display-newer-job',clock_timestamp()+interval '5 minutes')","DELETE FROM snapshot_v1.queue_job WHERE tenant_id=%(t)s AND subject=%(s)s AND request_key='display-newer-job'")):
+('newer_draft_without_right',"WITH j AS (INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,deadline) VALUES(%(t)s,%(s)s,'display-newer-job',clock_timestamp()+interval '5 minutes') RETURNING 1) INSERT INTO snapshot_v1.gm_accepted_display SELECT tenant_id,subject,'display-newer-job',generation,artifact_sha256,projection_sha256,reviewer,approver,consumer,approved_at,expires_at,clock_timestamp() FROM snapshot_v1.gm_accepted_display","DELETE FROM snapshot_v1.gm_accepted_display WHERE job_id='display-newer-job' AND tenant_id=%(t)s;")):
             if name=='source_revoked':expect('display_no_revocation_yet',c.execute('SELECT count(*) FROM snapshot_v1.a02_source_revocation WHERE tenant_id=%(t)s AND subject=%(s)s',v).fetchone(),(0,))
             expect('display_'+name+'_row',c.execute(put,v).rowcount,1);c.commit();expect('display_closed_'+name,shown(),(404,False));c.execute(away,v);c.commit();expect('display_open_after_'+name,shown(),(200,True))
+        # A new request of the customer is queued: the earlier approved draft stays. The row left by the check above becomes that request.
+        c.execute("UPDATE snapshot_v1.queue_job SET created_at=clock_timestamp(),deadline=clock_timestamp()+interval '5 minutes' WHERE request_key='display-newer-job'");c.commit()
+        expect('display_new_request_does_not_hide_it',(shown(),old()),((200,True),404));c.execute("DELETE FROM snapshot_v1.queue_job WHERE request_key='display-newer-job'");c.commit()
         c.execute(text.replace('RETURN false','RETURN  false'),prepare=False);c.commit();expect('display_closed_original_rule_changed',shown(),(404,False))
         c.execute(text,prepare=False);c.commit();expect('display_open_after_original_rule_back',shown(),(200,True))
     # Neither login reaches a table or the other one's function.
@@ -147,12 +150,34 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
         with db('gm_display_approver') as c:return c.execute('SELECT snapshot_v1.revoke_gm_display(%s,%s,%s,%s,%s)',(tenant,subject,job,gen,who)).fetchone()[0]
     expect('display_revoke_wrong_person',(revoke('display-stopped'),revoke(reviewer),shown()),(False,False,(200,True)))
     expect('display_revoked_for_good',(revoke('display-approver'),shown(),revoke('display-approver'),approve(),shown()),(True,(404,False),False,False,(404,False)))
-    for _ in range(50):
-        if not rows("SELECT 1 FROM pg_stat_activity WHERE usename='gm_display_approver'"):break
-        time.sleep(.1)
-    # Back to the state before: the fixture gets back the time these checks took, nothing else.
-    with admin() as c:
-        c.execute('DELETE FROM snapshot_v1.gm_accepted_display');c.execute(read(DOWN),prepare=False)
-        c.execute("DELETE FROM snapshot_v1.membership WHERE tenant_id=%s AND subject LIKE 'display-%%'",(tenant,))
-        for name,deadline in kept:c.execute('UPDATE snapshot_v1.queue_job SET deadline=%s::timestamptz+make_interval(secs=>%s) WHERE tenant_id=%s AND subject=%s AND request_key=%s',(deadline,time.monotonic()-started,tenant,subject,name))
-    expect('display_end_same_schema',schema(),before);expect('display_end_old_reader_works',old_reader.latest(digest).status,200)
+    def where(): # while the customer program runs, the same database has the deployed name
+        class Name:
+            def __enter__(self):
+                self.usual=pg.DB
+                with pg.admin_connect() as c:pg.DB=c.execute("SELECT datname FROM pg_database WHERE datname IN (%s,'smarton')",(self.usual,)).fetchone()[0]
+            def __exit__(self,*_):pg.DB=self.usual
+        return Name()
+    class Display:
+        """The approved draft while the real customer program is asked for it."""
+        def times(self,value):
+            with where(),admin() as c:c.execute('UPDATE snapshot_v1.queue_job SET deadline='+value+' WHERE tenant_id=%s AND subject=%s AND request_key=ANY(%s)',(tenant,subject,jobs))
+        def renew(self):self.times("clock_timestamp()+interval '5 minutes'") # the other views still use the run time; this keeps a slow runner out of it
+        def over(self):self.times("greatest(created_at+interval '1 millisecond',"+PAST+')')
+        def approve(self):
+            with admin() as c:c.execute('DELETE FROM snapshot_v1.gm_accepted_display')
+            expect('display_approved_for_the_program',(approve(u='14 minutes'),shown()),(True,(200,True)))
+        def asked(self):
+            with where(),admin() as c:c.execute('SET session_replication_role=replica');c.execute("INSERT INTO snapshot_v1.queue_job(tenant_id,subject,request_key,deadline) VALUES(%s,%s,'display-newer-job',clock_timestamp()+interval '5 minutes')",(tenant,subject))
+        def revoke(self):
+            with where():return revoke('display-approver')
+        def close(self):
+            with admin() as c:c.execute('SET session_replication_role=replica');c.execute("DELETE FROM snapshot_v1.queue_job WHERE request_key='display-newer-job'")
+            for _ in range(50):
+                if not rows("SELECT 1 FROM pg_stat_activity WHERE usename='gm_display_approver'"):break
+                time.sleep(.1)
+            # Back to the state before.
+            with admin() as c:
+                c.execute('DELETE FROM snapshot_v1.gm_accepted_display');c.execute(read(DOWN),prepare=False)
+                c.execute("DELETE FROM snapshot_v1.membership WHERE tenant_id=%s AND subject LIKE 'display-%%'",(tenant,))
+            self.renew();expect('display_end_same_schema',schema(),before);expect('display_end_old_reader_works',old_reader.latest(digest).status,200)
+    return Display()

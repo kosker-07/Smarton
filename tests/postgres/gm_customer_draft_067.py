@@ -82,11 +82,12 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
         expect('067_projection_no_raw_artifact_column',c.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='snapshot_v1' AND table_name='gm_customer_draft_projection' AND column_name IN ('raw','raw_bytes','private_content','provider_reply')").fetchone(),(0,))
 
     import gm_accepted_display_flow
-    gm_accepted_display_flow.run(shared,key=key,parent=parent,reviewer=reviewer,digest=digest,foreign=fd,other=od,old_reader=content_repo,projector=projector,draft=draft_body)
+    display=gm_accepted_display_flow.run(shared,key=key,parent=parent,reviewer=reviewer,digest=digest,foreign=fd,other=od,old_reader=content_repo,projector=projector,draft=draft_body)
     if os.getenv('GM_CASE') in ('normal','deepseek'):
         import signed_in_customer_flow
-        signed_in_customer_flow.run(shared,draft=draft_body)
+        display.renew();display.approve();signed_in_customer_flow.run(shared,draft=draft_body,display=display)
         expect('signed_in_customer_flow_tr_and_en',True,True)
+    display.close()
     with TemporaryDirectory() as directory:
         cert,tls_key=pem_files(directory);tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,tls_key)
         apps=[]
@@ -182,4 +183,5 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
                     expect('067_revoked_session_no_content',direct(_DRAFT)['status'],401)
                     context.close();chrome.close()
             finally:server.shutdown();thread.join(timeout=5)
+    if os.getenv('GM_CASE') in ('normal','deepseek'):signed_in_customer_flow.run_asking(shared)
     return repo

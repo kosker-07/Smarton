@@ -1,7 +1,7 @@
 name: SMARTon private owner assets and Firebase receipt review
 on:
   push:
-    branches: ['review/roky-smarton-owner-assets-firebase-0510','ops/owner-brand-host-0630','ops/integrated-mvp-1600']
+    branches: ['review/roky-smarton-owner-assets-firebase-0510','ops/owner-brand-host-0630','ops/integrated-mvp-1600','ops/customer-strategy-request','ops/technical-complete-1800']
 permissions:
   contents: read
 jobs:

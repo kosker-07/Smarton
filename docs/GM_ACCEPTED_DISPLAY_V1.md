@@ -25,12 +25,13 @@ its own run time and lease.
 
 **Limits asked at every read.** Session, membership, queue grant, evidence approval, each source consent and revocation,
 A13 handoff, GA4 binding, grant, generation and age, receipts not older than 24 hours, exact hashes, independent test and
-PASS, newest job. The display approval ends after at most 24 hours, never later than 24 hours after the draft and never
+PASS. The reader takes the newest draft that has a display approval: a newer request does not hide it, and when that
+approval is over or taken back no older draft comes back. The display approval ends after at most 24 hours, never later than 24 hours after the draft and never
 after the queue grant. It is not renewed; a revoked one is final.
 
-**Off by default.** No login is created and `GMCustomerDraftRepository(accepted_display=True)` is not set by any program.
+**Off by default.** No login is created. The customer program uses the new reader only with
+`SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1=1`; without it, on a database with this version, the program is not ready.
 
-**Not solved here.** The status line of 054 still says "accepted, stale" after the run time. A newer request hides the
-earlier accepted draft. Who gives the approval in daily work is not decided.
+**Not solved here.** The status line of 054 still says "accepted, stale" after the run time. Who gives the approval in daily work is not decided.
 
 **Back.** The down file restores the reader's old right and refuses while display decisions are recorded.

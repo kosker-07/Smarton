@@ -317,7 +317,7 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
   const getBinding=cookie?()=>cookieSession.getViewTag():getSessionToken;
   const bindingCurrent=async binding=>cookie?cookieSession.verifyViewTag(binding):(await getSessionToken())===binding;
 
-  async function request(path,{method="GET",auth=true,body=null,project,expectedBinding,requireNoStore=false}={}){
+  async function request(path,{method="GET",auth=true,body=null,project,expectedBinding,requireNoStore=false,requestKey=null}={}){
     const write=method==="POST";
     let token;
     let sent=false;
@@ -332,7 +332,8 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     const headers={Accept:"application/json"};
     if(auth){if(cookie)headers["X-SMARTON-Session-View"]=token;else headers.Authorization="Bearer "+token;}
     if(write&&cookie)headers["X-SMARTON-CSRF"]="1";
-    if(write)headers["Content-Type"]="application/json";
+    if(requestKey!==null)headers["X-SMARTON-Request-Key"]=requestKey;
+    if(write&&requestKey===null)headers["Content-Type"]="application/json";
       // Path is constructed internally only; do not accept arbitrary URLs.
       sent=true;
       const response=await bounded(fetchImpl(origin+path,{method,headers,body,
@@ -348,6 +349,8 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
         if(auth && !await bounded(bindingCurrent(token),controller.signal))
           return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
         if(auth&&cookie&&response.headers.get("x-smarton-session-view")!==token)return result(write?"UNKNOWN_EXTERNAL":"AUTH_REQUIRED");
+        // Only the narrow request has a definite "one is open or the daily number is reached".
+        if(requestKey!==null&&response.status===429)return result("LIMITED");
         return result(statusFor(response.status,write));
       }
       const value=await bounded(jsonBounded(response),controller.signal);
@@ -503,6 +506,12 @@ export function createCustomerClient({origin,getSessionToken,cookieSession=null,
     },
     // Caller must use the same key for resolving an uncertain/duplicate
     // admission. No automatic retries, key regeneration or external actions.
+    askForStrategyDraft:(requestKey,expectedBinding)=>{
+      if(typeof requestKey!=="string"||!/^[a-f0-9]{48}$/.test(requestKey))return Promise.resolve(result("INVALID_REQUEST"));
+      if(!cookie||typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding))return Promise.resolve(result("AUTH_REQUIRED"));
+      return request("/v1/customer/strategy/request",{method:"POST",expectedBinding,requireNoStore:true,requestKey,
+        project:(v,status)=>status===202&&exact(v,["status"])&&v.status==="QUEUED"?{state:"QUEUED"}:null});
+    },
     requestStrategyDraft:(requestKey,expectedBinding)=>{
       if(typeof requestKey!=="string"||!KEY.test(requestKey))return Promise.resolve(result("INVALID_REQUEST"));
       if(cookie&&(typeof expectedBinding!=="string"||!VIEW_TAG.test(expectedBinding)))return Promise.resolve(result("AUTH_REQUIRED"));

@@ -110,11 +110,11 @@ class Authority:
 
 TOOK={}
 @contextmanager
-def customer_program(idp,secret,bindings,expect):
+def customer_program(idp,secret,bindings,expect,asking=False,display=False):
     """The deployed program, reached the way its host would reach it. Nothing in it is patched."""
     import w07_service_harness as pg
     from internal.runtime.launch import _ROLES
-    b64=lambda b:base64.b64encode(b).decode();roles=(*_ROLES,*READERS);authority=Authority();usual=pg.DB
+    b64=lambda b:base64.b64encode(b).decode();roles=(*_ROLES,*READERS,*(('customer_strategy_requester',) if asking else ()));authority=Authority();usual=pg.DB
     psql=lambda command:sh('docker','exec','-u','postgres','role055-pg16','psql','-U',pg.ADMIN_USER,'-d','postgres','-v','ON_ERROR_STOP=1','-Atc',command).stdout.strip()
     def rename(old,new):
         end=time.monotonic()+15
@@ -128,7 +128,7 @@ def customer_program(idp,secret,bindings,expect):
         policy={'issuer':ISSUER,'authorization_endpoint':ISSUER+'/authorize','token_endpoint':ISSUER+'/token','jwks_endpoint':ISSUER+'/jwks','client_id':CLIENT,'provider_ref':'smarton-customer','keys':{'k1':idp.key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode()},
             'bindings':{who:{'tenant':b.tenant,'subject':b.subject} for who,b in bindings.items()},'mfa_acr':[ACR]}
         env={'SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE':'1','SMARTON_RAILWAY_CUSTOMER_MTLS_ENABLE':'1','SMARTON_ORIGIN':ORIGIN,'SMARTON_DATABASE':'smarton','SMARTON_OIDC_ENABLE':'1','SMARTON_PROVIDER_MODE':'local_chatgpt','SMARTON_DELIVERY_AUTHORIZED':'0','SMARTON_GA4_ENABLE':'0','SMARTON_PROFILE_ENABLE':'1',
-            **{'SMARTON_'+x+y:'1' for x in ON[1:] for y in ('_ENABLE','_READ_AUTHORIZED')},'SMARTON_RAILWAY_DB_CA_B64':b64(Path(os.environ['ROLE052_TEST_CA']).read_bytes()),'SMARTON_CUSTOMER_OIDC_POLICY_B64':b64(json.dumps(policy).encode()),
+            **{'SMARTON_'+x+y:'1' for x in ON[1:] for y in ('_ENABLE','_READ_AUTHORIZED')},**({'SMARTON_CUSTOMER_STRATEGY_REQUEST'+y:'1' for y in ('_ENABLE','_AUTHORIZED')} if asking else {}),**({'SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1':'1'} if display else {}),'SMARTON_RAILWAY_DB_CA_B64':b64(Path(os.environ['ROLE052_TEST_CA']).read_bytes()),'SMARTON_CUSTOMER_OIDC_POLICY_B64':b64(json.dumps(policy).encode()),
             'SMARTON_CUSTOMER_OIDC_CLIENT_SECRET_B64':b64(secret.encode()),'SMARTON_CUSTOMER_OIDC_COOKIE_KEY_B64':b64(secrets.token_bytes(32)),'SMARTON_CUSTOMER_SESSION_VIEW_KEY_B64':b64(secrets.token_bytes(32))}
         for role in roles:
             crt,key=authority.pair(role,ExtendedKeyUsageOID.CLIENT_AUTH);name=role.upper();env['SMARTON_RAILWAY_DB_CLIENT_'+name+'_CERT_B64']=b64(crt);env['SMARTON_RAILWAY_DB_CLIENT_'+name+'_KEY_B64']=b64(key)
@@ -188,7 +188,7 @@ except psycopg.OperationalError as e:print('certificate' in str(e))""").stdout.s
             sh('docker','exec','-u','postgres','role055-pg16','sh','-ec','[ ! -f /tmp/hba.before ] || cat /tmp/hba.before >"$(psql -U "$POSTGRES_USER" -d postgres -Atc "SHOW hba_file")"',ok=False);psql('ALTER SYSTEM RESET ssl_ca_file');psql('SELECT pg_reload_conf()')
             sh('docker','network','disconnect','-f',NET,'role055-pg16',ok=False);sh('docker','network','rm',NET,ok=False)
 
-def run(shared,*,draft):
+def run(shared,*,draft,display):
     tenant,subject=shared['tenant'],shared['subject'];checks=[];cert,key=(os.environ[k] for k in ('GM_PROVIDER_CERT','GM_PROVIDER_KEY'))
     def expect(name,actual,wanted):
         if actual!=wanted:raise AssertionError('signed-in flow: '+name+': '+repr(actual)[:300])
@@ -196,13 +196,34 @@ def run(shared,*,draft):
     secret=secrets.token_urlsafe(32);idp=TestIdentityProvider(secret)
     bindings={'customer':SubjectBinding(tenant,subject),'other-tenant':SubjectBinding('Çam',subject),'no-mfa':SubjectBinding(tenant,subject)}
     pin=base64.b64encode(sha256(x509.load_pem_x509_certificate(Path(cert).read_bytes()).public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).digest()).decode()
-    with customer_program(idp,secret,bindings,expect) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
+    with customer_program(idp,secret,bindings,expect,display=True) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
         try:
-            for lang in ('tr','en'):began=time.monotonic();visit(chrome,lang,TEXT[lang],draft,expect);print('STAT visit',lang,round(time.monotonic()-began),'s; answers in ms, median and slowest',{k:(sorted(v)[len(v)//2],max(v)) for k,v in sorted(TOOK.items())},flush=True)
+            for lang in ('tr','en'):began=time.monotonic();display.renew();visit(chrome,lang,TEXT[lang],draft,expect);print('STAT visit',lang,round(time.monotonic()-began),'s; answers in ms, median and slowest',{k:(sorted(v)[len(v)//2],max(v)) for k,v in sorted(TOOK.items())},flush=True)
+            display.over();late_visit(chrome,'tr',TEXT['tr'],draft,expect,display,'ACCEPTED_STALE')
+            display.asked();late_visit(chrome,'en',TEXT['en'],draft,expect,display,'NOT_AVAILABLE')
         finally:chrome.close()
     expect('every_authorization_exact_and_without_customer_cookies',set(idp.visits),{(True,False)});expect('every_code_exchanged_once',(len(idp.exchanges),set(idp.exchanges)),(len(idp.visits),{True}))
     print(json.dumps({'signed_in_customer_flow':len(checks),'languages':['tr','en'],'program':'customer image with its own mTLS','identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
+
+def run_asking(shared):
+    """The same image once more with the one request switched on; in `run` it was closed and stayed closed."""
+    import customer_strategy_request_flow as request
+    subject=shared['subject'];checks=[];cert,key=(os.environ[k] for k in ('GM_PROVIDER_CERT','GM_PROVIDER_KEY'))
+    def expect(name,actual,wanted):
+        if actual!=wanted:raise AssertionError('asking flow: '+name+': '+repr(actual)[:300]+' wanted '+repr(wanted)[:120])
+        checks.append(name)
+    secret=secrets.token_urlsafe(32);idp=TestIdentityProvider(secret);bindings={'other-tenant':SubjectBinding(request.ASKER,subject)}
+    pin=base64.b64encode(sha256(x509.load_pem_x509_certificate(Path(cert).read_bytes()).public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).digest()).decode()
+    before=request.everybody_else(shared);request.install(shared,expect);request.database(shared,expect);request.dispatch(shared,expect);request.older(shared,0,48)
+    with customer_program(idp,secret,bindings,expect,True) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
+        chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
+        try:
+            for lang in ('tr','en'):asking_visit(chrome,lang,TEXT[lang],expect,request,shared)
+        finally:chrome.close()
+    expect('ask_clicks_only_planned',request.rows(shared)[-2:],[(request.ASKER,subject,'PLANNED',0,0,None,None,300,1)]*2)
+    request.remove(shared,expect);expect('ask_other_customers_untouched',request.everybody_else(shared)==before,True)
+    print(json.dumps({'customer_strategy_request':len(checks),'languages':['tr','en'],'provider_calls':0,'identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
 
 def until(page,seen):
     # Asked from here: the page's own rules forbid evaluated text in it, and they stay as they are.
@@ -265,6 +286,57 @@ def visit(chrome,lang,text,draft,expect):
         open_view('reports');ok('other_tenant_no_ga4',read(text['ga4'],'/v1/observations/ga4/latest'),404);page.locator('.ga4-block [role=status]').get_by_text(text['ga4_none'],exact=True).wait_for()
         ok('other_tenant_sees_nothing_of_the_first',strategy['objective'][lang] in page.locator('body').inner_text(),False);leave('other_tenant_left')
     finally:context.close()
+
+def late_visit(chrome,lang,text,draft,expect,display,state):
+    """The run time of all finished work is over; in the second visit a newer request is queued too. The approved draft is still there, until it is taken back."""
+    context=chrome.new_context(service_workers='block',locale='tr-TR' if lang=='tr' else 'en-GB',reduced_motion='reduce',viewport={'width':1440,'height':900});page=context.new_page();page.set_default_timeout(15000)
+    ok=lambda name,actual,wanted=True:expect(lang+'_late_'+name,actual,wanted);button=lambda name:page.get_by_role('button',name=name,exact=True)
+    say=lambda key:page.evaluate("async ([lang,key])=>(await import('/customer/locale.mjs')).text(lang,key)",[lang,key])
+    def read(label,path):
+        with page.expect_response(lambda r:urlsplit(r.url).path==path) as event:button(label).click()
+        return event.value.status
+    try:
+        page.goto(ORIGIN+'/customer/',wait_until='domcontentloaded');button(text['pick']).click();button(text['sign_in']).click();page.wait_for_url(ISSUER+'/authorize?**')
+        with page.expect_navigation(url=lambda u:u.startswith(ORIGIN+'/')):button('customer').click()
+        button(text['sign_out']).wait_for();page.get_by_role('navigation').get_by_role('button',name=text['views'][1],exact=True).click()
+        path='/v1/customer/strategy/approved-draft';area=page.locator('[data-gm-customer-draft]');objective=draft['strategy']['objective'][lang]
+        ok('draft_read',read(text['draft'],path),200);area.get_by_text(objective,exact=True).wait_for()
+        ok('final_status_read',read(say('gm.final.read'),'/v1/customer/strategy/final-status'),200);page.locator('[data-gm-final-status]').get_by_text(say('gm.final.'+state),exact=True).wait_for()
+        target=os.getenv('SMARTON_SIGNED_IN_SCREENSHOTS')
+        if target:page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-late-draft.png')),full_page=True)
+        if lang=='en':
+            ok('taken_back',display.revoke());ok('draft_closed_at_once',read(text['draft'],path),404);until(page,lambda:objective not in page.locator('main').inner_text());ok('draft_gone_from_page',True)
+    finally:context.close()
+
+def asking_visit(chrome,lang,text,expect,request,shared):
+    """One click on the real page puts one request in the queue; nothing else on this address opens with it."""
+    context=chrome.new_context(service_workers='block',locale='tr-TR' if lang=='tr' else 'en-GB',reduced_motion='reduce',viewport={'width':1440,'height':900});page=context.new_page();page.set_default_timeout(15000);sent=[]
+    page.on('request',lambda r:sent.append((r.method,urlsplit(r.url).path,r.post_data)) if r.method!='GET' and r.url.startswith(ORIGIN) else None)
+    ok=lambda name,actual,wanted=True:expect(lang+'_ask_'+name,actual,wanted);button=lambda name:page.get_by_role('button',name=name,exact=True)
+    say=lambda key:page.evaluate("async ([lang,key])=>(await import('/customer/locale.mjs')).text(lang,key)",[lang,key])
+    # The same call the page makes, with one thing left out or wrong each time.
+    def post(path='/v1/customer/strategy/request',drop=(),method='POST',**more):return page.evaluate("async ([path,method,drop,more])=>{const s=await fetch('/v1/session/status').then(r=>r.json()).catch(()=>({}));const h={'x-smarton-session-view':s.viewTag||'0'.repeat(64),'x-smarton-csrf':'1','x-smarton-request-key':'0'.repeat(48),...more};for(const x of drop)delete h[x];const r=await fetch(path,{method,headers:h});return r.status}",[path,method,list(drop),{k.replace('_','-'):v for k,v in more.items()}])
+    def enter(who):
+        button(text['sign_in']).click();page.wait_for_url(ISSUER+'/authorize?**')
+        with page.expect_navigation(url=lambda u:u.startswith(ORIGIN+'/')):button(who).click()
+        button(text['sign_out']).wait_for();page.get_by_role('navigation').get_by_role('button',name=text['views'][1],exact=True).click()
+    def click(state,status):
+        area=page.locator('.strategy-block');area.get_by_text(say('strategy.state.IDLE'),exact=True).wait_for()
+        with page.expect_response(lambda r:urlsplit(r.url).path=='/v1/customer/strategy/request') as event:button(say('strategy.request')).click()
+        area.get_by_text(say('strategy.state.'+state),exact=True).wait_for();ok(state.lower()+'_shown',(event.value.status,button(say('strategy.request')).is_disabled()),(status,True))
+        target=os.getenv('SMARTON_SIGNED_IN_SCREENSHOTS')
+        if target:page.screenshot(path=str(Path(target)/('signed-in-'+lang+'-ask-'+state.lower()+'.png')),full_page=True)
+    try:
+        page.goto(ORIGIN+'/customer/',wait_until='domcontentloaded');button(text['pick']).click();ok('nothing_without_sign_in',post(),401)
+        enter('other-tenant');ok('page_says_what_it_does',(page.locator('.closed-block').count(),page.locator('.strategy-block').get_by_text(say('strategy.narrow_rule'),exact=True).count()),(0,1))
+        ok('refused_when_something_is_missing',(post(drop=['x-smarton-csrf']),post(drop=['x-smarton-request-key']),post(x_smarton_request_key='F'*48),post(x_smarton_session_view='0'*64),post(method='GET')),(403,400,400,409,404))
+        ok('general_paths_still_closed',(post('/v1/jobs'),post('/v1/jobs/status',method='GET'),post('/v1/admin/provider-key/rotate'),post('/owner/login'),post('/v1/budgets/operating/2026-12-01/USD',method='GET')),(404,)*5)
+        sent.clear();click('QUEUED',202);ok('page_sent_one_request_without_a_body',sent,[('POST','/v1/customer/strategy/request',None)])
+        page.set_viewport_size({'width':390,'height':844});ok('mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'));page.set_viewport_size({'width':1440,'height':900})
+        # A new sign-in of the same person is a new page, and still only one open request.
+        button(text['sign_out']).click();button(text['sign_in']).wait_for();enter('other-tenant');click('LIMITED',429)
+    finally:context.close()
+    request.older(shared,borrowed='smarton')
 
 # What this fixture holds for this person; everything else must say that it is missing.
 SIGNED_IN={**{x:200 for x in PRIVATE},'/v1/observations/a13/latest':404,**{'/v1/observations/ga4/reports/'+x:503 for x in ('overview','channels','daily')},**{'/v1/profiles/'+x+'/latest':404 for x in ('product','market','price')}}

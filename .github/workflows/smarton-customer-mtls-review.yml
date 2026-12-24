@@ -1,7 +1,7 @@
 name: SMARTon customer mTLS composition isolated review
 on:
   push:
-    branches: ['review/roky-customer-mtls-1546','ops/integrated-mvp-1600']
+    branches: ['review/roky-customer-mtls-1546','ops/integrated-mvp-1600','ops/customer-strategy-request','ops/technical-complete-1800']
 permissions: {}
 jobs:
   customer-mtls:

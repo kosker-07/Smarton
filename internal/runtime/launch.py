@@ -18,6 +18,7 @@ from .a13_customer_repository import CustomerA13ProjectionReader
 from .gm_readiness_repository import GMReadinessRepository
 from .gm_final_status_repository import GMFinalStatusRepository
 from .gm_customer_draft_repository import GMCustomerDraftRepository
+from .customer_strategy_request import CustomerStrategyRequest
 from .play_country_status_repository import PlayCountryStatusRepository
 from .apple_customer_repository import CustomerAppleRepository
 from .public_oidc import GenerationOIDC,load_provider_files
@@ -55,6 +56,8 @@ class RuntimeConfiguration:
     play_country_status_enabled: bool=False
     apple_customer_enabled: bool=False
     gm_customer_draft_enabled: bool=False
+    strategy_request_enabled: bool=False
+    accepted_display_enabled: bool=False
 
 
 def load_configuration(environ, parse_conninfo):
@@ -126,6 +129,15 @@ def load_configuration(environ, parse_conninfo):
             _PREFIX+"GM_CUSTOMER_DRAFT_WRITER" in environ):raise ValueError("GM draft read configuration")
         if gm_customer_draft=="1":roles=(*roles,"gm_customer_draft_reader")
         elif _PREFIX+"GM_CUSTOMER_DRAFT_READER" in environ:raise ValueError("unexpected GM draft connection")
+        # Which of the two reader functions this database gives; the program is not ready with the wrong one.
+        accepted_display=environ.get("SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1","0")
+        if accepted_display not in ("0","1") or (accepted_display=="1" and gm_customer_draft!="1"):raise ValueError("accepted display configuration")
+        # Asking for a draft needs its own two switches and the reader that will show the result.
+        strategy_request=environ.get("SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE","0")
+        if (strategy_request not in ("0","1") or environ.get("SMARTON_CUSTOMER_STRATEGY_REQUEST_AUTHORIZED","0")!=strategy_request or
+            (strategy_request=="1" and gm_customer_draft!="1")):raise ValueError("strategy request configuration")
+        if strategy_request=="1":roles=(*roles,"customer_strategy_requester")
+        elif _PREFIX+"CUSTOMER_STRATEGY_REQUESTER" in environ:raise ValueError("unexpected strategy request connection")
         if gm_final_status=="1":roles=(*roles,"gm_final_status_reader")
         elif _PREFIX+"GM_FINAL_STATUS_READER" in environ:raise ValueError("unexpected GM final status connection")
         play_status=environ.get("SMARTON_PLAY_COUNTRY_STATUS_ENABLE","0")
@@ -165,7 +177,7 @@ def load_configuration(environ, parse_conninfo):
             raise ValueError("configuration")  # credential reuse across roles disallowed
         if len({(conf["host"],conf["port"]) for conf in configs.values()}) != 1:
             raise ValueError("configuration")
-        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1",gm_final_status=="1",play_status=="1",apple_customer=="1",gm_customer_draft=="1")
+        return RuntimeConfiguration(origin,dbname,MappingProxyType(configs),enabled=="1",vault_config,profile=="1",ga4_customer=="1",a13_customer=="1",gm_readiness=="1",ga4_extended=="1",gm_final_status=="1",play_status=="1",apple_customer=="1",gm_customer_draft=="1",strategy_request=="1",accepted_display_enabled=accepted_display=="1")
     except Exception:
         raise LaunchConfigurationError("customer runtime configuration unavailable") from None
 
@@ -234,13 +246,14 @@ def compose_application(config, factory, ga4_factory=None):
     ga4_extended_repository=CustomerGA4ExtendedRepository(factory("ga4_report_reader"),expected_database=config.database) if config.ga4_extended_enabled else None
     apple_customer_repository=CustomerAppleRepository(factory("apple_customer_reader"),expected_database=config.database) if config.apple_customer_enabled else None
     play_country_status_repository=PlayCountryStatusRepository(factory("play_country_status_reader"),expected_database=config.database) if config.play_country_status_enabled else None
-    gm_customer_draft_repository=GMCustomerDraftRepository(factory("gm_customer_draft_reader"),expected_database=config.database) if config.gm_customer_draft_enabled else None
+    gm_customer_draft_repository=GMCustomerDraftRepository(factory("gm_customer_draft_reader"),expected_database=config.database,accepted_display=config.accepted_display_enabled) if config.gm_customer_draft_enabled else None
+    strategy_request=CustomerStrategyRequest(factory("customer_strategy_requester"),expected_database=config.database) if config.strategy_request_enabled else None
     gm_final_status_repository=GMFinalStatusRepository(factory("gm_final_status_reader"),expected_database=config.database) if config.gm_final_status_enabled else None
     gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
     a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
     profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
     runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
-              identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository,gm_customer_draft_repository=gm_customer_draft_repository)
+              identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository,gm_customer_draft_repository=gm_customer_draft_repository,strategy_request=strategy_request)
     return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,
         cookie_key=cookie_key,view_key=view_key,exchange=exchange,enabled=lambda:True)
 
