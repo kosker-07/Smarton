@@ -9,7 +9,6 @@ from datetime import date
 
 from internal.budget.strategy_admission import (
     AdmissionError,
-    CAP_MICRO_USD,
     HoldState,
     MAX_CONTEXT_TOKENS,
     Reservation,
@@ -242,19 +241,24 @@ class TypeFailClosedTests(unittest.TestCase):
         self.assertIsInstance(ok, Reservation)
 
     def test_input_plus_output_must_fit_context(self):
-        # input + output > MAX_CONTEXT_TOKENS -> refused
-        with self.assertRaises(AdmissionError) as ctx:
-            admit(
-                input_tokens_estimate=1_500_000,
-                output_tokens_estimate=1_000_000,
-            )
-        self.assertEqual(ctx.exception.args[0], 'context_exceeded')
-        # input + output at limit is admitted (context check is > MAX_CONTEXT_TOKENS)
+        # output at the 4096 ceiling passes the output check first
         ok = admit(
-            input_tokens_estimate=500_000,
-            output_tokens_estimate=500_000,
+            request_id='req-context-ok',
+            input_tokens_estimate=100,
+            output_tokens_estimate=4096,
         )
         self.assertIsInstance(ok, Reservation)
+        self.assertEqual(ok.output_tokens_estimate, 4096)
+        # input over 1,000,000 with output 4096: output check passes,
+        # context check (input + output > MAX_CONTEXT_TOKENS) refuses.
+        # Order of checks unchanged: context before output limit.
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(
+                request_id='req-context-over',
+                input_tokens_estimate=1_000_001,
+                output_tokens_estimate=4096,
+            )
+        self.assertEqual(ctx.exception.args[0], 'context_exceeded')
 
 
 if __name__ == '__main__':

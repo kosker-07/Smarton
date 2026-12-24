@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 from internal.queue.postgres import Queue, DraftAdmission, Lease
 from internal.queue.a13_integration import (
+    AdmissionResult,
     A13LeaseReceipt,
     VaultKeyRef,
     A13WorkerPolicy,
