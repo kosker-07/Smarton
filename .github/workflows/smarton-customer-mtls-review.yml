@@ -7,7 +7,7 @@ jobs:
   customer-mtls:
     if: github.repository == 'kosker-07/Smarton'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Exact candidate checkout
         run: |
@@ -26,6 +26,7 @@ jobs:
           "$RUNNER_TEMP/customer-mtls/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
           PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_mtls_customer.py -v
           PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_customer_gateway.py -v
+          PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" -m unittest discover -s tests/unit -p test_railway_customer_package.py -v
           "$RUNNER_TEMP/customer-mtls/bin/python" -m py_compile internal/runtime/launch.py internal/runtime/railway_mtls_customer.py tests/postgres/customer_mtls_role_harness.py
       - name: Disposable mutual TLS PostgreSQL16 role proof
         run: |
@@ -54,6 +55,14 @@ jobs:
           for i in $(seq 1 30); do docker exec customer-mtls-pg16 pg_isready -U fixture_admin -d smarton_fixture >/dev/null 2>&1 && break; sleep 1; done
           docker exec customer-mtls-pg16 pg_isready -U fixture_admin -d smarton_fixture
           SMARTON_CUSTOMER_MTLS_DISPOSABLE_ONLY=1 SMARTON_CUSTOMER_MTLS_FIXTURE="$fixture" PYTHONPATH=. "$RUNNER_TEMP/customer-mtls/bin/python" tests/postgres/customer_mtls_role_harness.py
+      - name: Build customer-only image and enforce default denial
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.railway-customer-mtls -t customer-mtls-review .
+          test "$(docker image inspect --format '{{.Config.User}}' customer-mtls-review)" = "65534:65534"
+          docker run --rm --entrypoint /usr/bin/python3 customer-mtls-review -I -c "import sys,pathlib;sys.path.insert(0,'/app');import internal.runtime.railway_customer_mtls_main;assert not list(pathlib.Path('/run/secrets').iterdir());assert not pathlib.Path('/deployment/railway-owner-password-entry.py').exists();print('CUSTOMER_IMAGE_IMPORT_OK')"
+          if docker run --rm customer-mtls-review; then echo 'unexpected startup' >&2; exit 1; fi
+          echo CUSTOMER_IMAGE_UNCONFIGURED_DENIED
       - name: Cleanup
         if: always()
         run: docker rm -f customer-mtls-pg16 || true
