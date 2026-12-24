@@ -43,7 +43,15 @@ def main():
             c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
             c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
         before=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
-    with admin() as c:c.execute((pg.ROOT/'internal/db/046_ga4_extended_reports.proposal.sql').read_text(),prepare=False)
+    def package(name):
+        with admin() as c:c.execute((pg.ROOT/('internal/db/'+name+'.proposal.sql')).read_text(),prepare=False)
+    def whole():
+        with admin() as c:return c.execute("""SELECT p.proname||pg_get_function_identity_arguments(p.oid),md5(p.prosrc),p.proacl::text FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace
+          UNION ALL SELECT relname,relkind::text,relacl::text||relforcerowsecurity::text FROM pg_class WHERE relnamespace='snapshot_v1'::regnamespace
+          UNION ALL SELECT tablename||policyname,cmd,coalesce(qual,'')||coalesce(with_check,'') FROM pg_policies WHERE schemaname='snapshot_v1'
+          UNION ALL SELECT nspname,NULL,(SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(nspacl) x) FROM pg_namespace WHERE nspname='snapshot_v1' ORDER BY 1,2,3""").fetchall()
+    clean=whole();package('046_ga4_extended_reports');there=whole();package('046_ga4_extended_reports_down');expect('way_back_restores_everything',whole(),clean)
+    package('046_ga4_extended_reports');expect('there_again_is_the_same',whole(),there)
     with admin() as c:expect('proposal_ledger_unchanged',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),before)
     authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
     a,b=map(_digest,(authority.issue(VerifiedIdentity('Lale','Okur',True)),authority.issue(VerifiedIdentity('Çam','Okur',True))))
@@ -150,6 +158,11 @@ def main():
     try:run('ga4_report_proof_v1_down')
     except Exception as e:expect('proof_way_back_refused_with_report',e.sqlstate,'P0001')
     else:raise AssertionError('way back')
+    state=whole()
+    try:package('046_ga4_extended_reports_down')
+    except Exception as e:expect('way_back_refused_with_report',(e.sqlstate,e.diag.message_primary),('P0001','GA4 report evidence exists'))
+    else:raise AssertionError('way back')
+    expect('refused_way_back_changed_nothing',whole(),state)
     for word,q in (('read','SELECT * FROM snapshot_v1.ga4_report_setup_proof'),('delete','DELETE FROM snapshot_v1.ga4_report_setup_proof')):
         try:
             with db('ga4_report_writer') as c:c.execute(q)
