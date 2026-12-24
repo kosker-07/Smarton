@@ -364,6 +364,14 @@ def build_a13():
     zones=lambda n,b:b if n not in ('a13_derived_source_lineage_current','a14_review_ga4_current') else change(b,('SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name=b.time_zone','SELECT 1 FROM snapshot_v1.known_time_zone z WHERE z.name=b.time_zone COLLATE "C" AND (clock_timestamp() AT TIME ZONE z.name) IS NOT NULL'))
     users=[(n,zones(n,b),s) for n,b,s in users]
     changed+=[consented(b,s) for _,b,s in users]
+    # A job that receives the result may run on another provider only with its own consent.
+    feeds="snapshot_v1.a13_feeds(%s) IS DISTINCT FROM true"
+    rows=function(roles,'a14_worker_source_rows');users.append(('a14_worker_source_rows',rows,''))
+    changed.append(change(rows,(" IF NOT FOUND OR l.output_sha256 IS DISTINCT FROM p->>'sourceArtifactSHA256' THEN RETURN; END IF;"," IF NOT FOUND OR l.output_sha256 IS DISTINCT FROM p->>'sourceArtifactSHA256' THEN RETURN; END IF;\n IF "+feeds%"t,s,h.source_job,h.source_generation,l.output_sha256,'A14',j,g,(SELECT k.model FROM snapshot_v1.a14_hold_approval k WHERE (k.tenant_id,k.subject,k.job_id,k.generation)=(t,s,j,g)),CASE WHEN session_user IN ('a14_plan_approver','a14_plan_reader') THEN a.provider END"+" THEN RETURN; END IF;")))
+    union=read(OUT.name)
+    for name,status in (('gm_scoped_input_proof','gm_handoff_status'),('gm_worker_input_proof','gm_worker_handoff_status'),('resolve_gm_inputs','gm_handoff_status')):
+        proof_sql=function(union,name);users.append((name,proof_sql,''));gate="  IF snapshot_v1."+status+"(t,sub,jk,src)<>'READY' THEN RETURN; END IF;\n END LOOP;\n"
+        changed.append(change(proof_sql,(gate,gate+" IF (SELECT "+feeds%"t,sub,x.source_job,x.source_generation,x.output_sha256,'GM',jk,expected_generation,chosen,NULL"+" FROM snapshot_v1.gm_evidence_handoff x WHERE x.tenant_id=t AND x.subject=sub AND x.job_id=jk AND x.kind='A13_attribution_evidence') IS DISTINCT FROM false THEN RETURN; END IF;\n")))
     tables=rename(hold[hold.index('CREATE TABLE snapshot_v1.a01_hold_approval('):hold.index('CREATE OR REPLACE FUNCTION snapshot_v1.a01_sources_current')])
     tables=change(tables,("ARRAY['a13_public_approval','a13_public_snapshot','a13_public_revocation','queue_job','queue_grant','membership']","ARRAY['queue_job','queue_grant','membership']"),
         (" model text NOT NULL CHECK(model ~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' AND model !~ '^gpt-fixture'),\n"," model text NOT NULL,\n"),
@@ -416,12 +424,19 @@ CREATE TABLE snapshot_v1.a13_consent_revocation(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id text NOT NULL,generation bigint NOT NULL,revoked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(tenant_id,subject,job_id,generation),
  FOREIGN KEY(tenant_id,subject,job_id,generation) REFERENCES snapshot_v1.a13_provider_consent(tenant_id,subject,job_id,generation));
+CREATE TABLE snapshot_v1.a13_result_consent(
+ tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id text NOT NULL,generation bigint NOT NULL,output_sha256 text NOT NULL CHECK(output_sha256 ~ '^[a-f0-9]{64}$'),
+ target_role text NOT NULL CHECK(target_role IN ('A14','GM')),target_job text NOT NULL,target_generation bigint NOT NULL CHECK(target_generation BETWEEN 1 AND 2),
+ model text NOT NULL CHECK((model ~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' AND model !~ '^gpt-fixture') OR model='deepseek-flash'),
+ consent_until bigint NOT NULL,approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,subject,job_id,generation,target_role,target_job,target_generation),
+ FOREIGN KEY(tenant_id,subject,job_id,generation) REFERENCES snapshot_v1.a13_provider_consent(tenant_id,subject,job_id,generation));
 """+''.join("""ALTER TABLE snapshot_v1.%s ENABLE ROW LEVEL SECURITY;
 ALTER TABLE snapshot_v1.%s FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON snapshot_v1.%s FROM PUBLIC;
 CREATE POLICY a13_consent_read ON snapshot_v1.%s FOR SELECT TO snapshot_owner USING(tenant_id=nullif(current_setting('smarton.tenant',true),''));
 CREATE POLICY a13_consent_insert ON snapshot_v1.%s FOR INSERT TO snapshot_owner WITH CHECK(session_user='a13_consent_approver' AND tenant_id=nullif(current_setting('smarton.tenant',true),''));
-"""%((t,)*5) for t in ('a13_provider_consent','a13_consent_revocation'))+"""CREATE POLICY a13_consent_member_read ON snapshot_v1.membership FOR SELECT TO snapshot_owner
+"""%((t,)*5) for t in ('a13_provider_consent','a13_consent_revocation','a13_result_consent'))+"""CREATE POLICY a13_consent_member_read ON snapshot_v1.membership FOR SELECT TO snapshot_owner
  USING(session_user='a13_consent_approver' AND tenant_id=nullif(current_setting('smarton.tenant',true),''));
 CREATE POLICY a13_consent_member_lock ON snapshot_v1.membership FOR UPDATE TO snapshot_owner
  USING(session_user='a13_consent_approver' AND tenant_id=nullif(current_setting('smarton.tenant',true),'')) WITH CHECK(false);
@@ -505,7 +520,7 @@ CREATE FUNCTION snapshot_v1.a13_grant_covered(t text,s text,j text,w text,g bigi
  RETURN coalesce(snapshot_v1.a13_sources_current(t,s,j,w,g,r.scope_grant_id,r.scope_generation,r.role_job_sha256)>=r.lease_until,false);
  END;$fn$;
 -- A finished A13 result under the consent it was made with. The role that receives the
--- result has its own approval for its own provider; this is not that approval.
+-- result has its own approval for its own provider; this is not that approval (see a13_feeds).
 CREATE FUNCTION snapshot_v1.a13_result_allowed(t text,s text,j text,w text,g bigint,account text,receipt bytea,sending boolean) RETURNS boolean
  LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
  SELECT EXISTS(SELECT 1 FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation,c.worker_actor,c.ga4_account,c.ga4_receipt_sha256)=(t,s,j,g,w,account,receipt)
@@ -513,10 +528,42 @@ CREATE FUNCTION snapshot_v1.a13_result_allowed(t text,s text,j text,w text,g big
   AND NOT EXISTS(SELECT 1 FROM snapshot_v1.a13_consent_revocation r WHERE (r.tenant_id,r.subject,r.job_id,r.generation)=(c.tenant_id,c.subject,c.job_id,c.generation)));
  $fn$;
 REVOKE ALL ON FUNCTION snapshot_v1.a13_result_allowed(text,text,text,text,bigint,text,bytea,boolean) FROM PUBLIC;
+-- The finished result goes to the provider the customer named for A13, or to the one exact
+-- job and model of a second consent. The approval of the receiving job is never enough.
+-- Revoking the A13 consent closes both.
+CREATE FUNCTION snapshot_v1.a13_feeds(t text,s text,j text,g bigint,digest text,role_value text,target text,target_gen bigint,model_value text,planned text) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE chosen text;
+ BEGIN
+ chosen:=CASE WHEN model_value IS NULL THEN planned WHEN model_value='deepseek-flash' THEN 'deepseek' ELSE 'openai' END;
+ -- Before a hold there is no model; this reader then only gets a digest of the sources.
+ IF chosen IS NULL THEN RETURN session_user='gm_input_reader'; END IF;
+ RETURN EXISTS(SELECT 1 FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation,c.provider)=(t,s,j,g,chosen))
+  OR EXISTS(SELECT 1 FROM snapshot_v1.a13_result_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation,c.output_sha256,c.target_role,c.target_job,c.target_generation)=(t,s,j,g,digest,role_value,target,target_gen)
+   AND c.consent_until>extract(epoch FROM clock_timestamp()) AND CASE WHEN model_value IS NULL THEN CASE WHEN c.model='deepseek-flash' THEN 'deepseek' ELSE 'openai' END=chosen ELSE c.model=model_value END);
+ END;$fn$;
+CREATE FUNCTION snapshot_v1.a13_approve_result(t text,s text,j text,g bigint,digest text,role_value text,target text,target_gen bigint,model_value text,until_epoch bigint,attested_authorized boolean) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+ DECLARE now_epoch bigint;
+ BEGIN
+ IF session_user<>'a13_consent_approver' OR attested_authorized IS DISTINCT FROM true OR t IS NULL OR s IS NULL OR j IS NULL OR g IS NULL OR NOT snapshot_v1.recovery_is_open()
+ OR digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR role_value IS NULL OR role_value NOT IN ('A14','GM') OR target IS NULL OR target !~ '^[A-Za-z0-9_-]{1,64}$' OR target_gen IS NULL OR target_gen NOT BETWEEN 1 AND 2
+ OR model_value IS NULL OR NOT ((model_value ~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' AND model_value !~ '^gpt-fixture') OR model_value='deepseek-flash') THEN RETURN false; END IF;
+ PERFORM set_config('smarton.tenant',t,true);
+ now_epoch:=floor(extract(epoch FROM clock_timestamp()));
+ IF until_epoch IS NULL OR until_epoch<=now_epoch OR until_epoch>now_epoch+86400 THEN RETURN false; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s||':'||j,721204));
+ IF NOT EXISTS(SELECT 1 FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation)=(t,s,j,g))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.a13_consent_revocation r WHERE (r.tenant_id,r.subject,r.job_id,r.generation)=(t,s,j,g)) THEN RETURN false; END IF;
+ INSERT INTO snapshot_v1.a13_result_consent(tenant_id,subject,job_id,generation,output_sha256,target_role,target_job,target_generation,model,consent_until)
+ VALUES(t,s,j,g,digest,role_value,target,target_gen,model_value,until_epoch) ON CONFLICT DO NOTHING;
+ RETURN FOUND;
+ END;$fn$;
+REVOKE ALL ON FUNCTION snapshot_v1.a13_feeds(text,text,text,bigint,text,text,text,bigint,text,text),snapshot_v1.a13_approve_result(text,text,text,bigint,text,text,text,bigint,text,bigint,boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint,boolean),snapshot_v1.a13_revoke_provider(text,text,text,bigint),
  snapshot_v1.a13_sources_current(text,text,text,text,bigint,text,bigint,text),snapshot_v1.a13_grant_covered(text,text,text,text,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_consent_approver;
-GRANT EXECUTE ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint,boolean),snapshot_v1.a13_revoke_provider(text,text,text,bigint) TO a13_consent_approver;
+GRANT EXECUTE ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint,boolean),snapshot_v1.a13_revoke_provider(text,text,text,bigint),snapshot_v1.a13_approve_result(text,text,text,bigint,text,text,text,bigint,text,bigint,boolean) TO a13_consent_approver;
 """+''.join(replaced(x) for x in changed)+reserve+tail+'RESET ROLE;\nCOMMIT;\n'
 
 def build_down(up,prior,before,undo,after=''):
@@ -540,7 +587,7 @@ def build_downs(roles,final,a13):
     role_rows,final_rows,a13_rows=(OWNED[m] for m in ('role schema differs from the reviewed one','final review schema differs from the reviewed one','A13 schema differs from the reviewed one'))
     down={}
     down['role_deepseek_final_v1_down']=build_down(final,final_rows,'','')
-    own=('a13_provider_consent','a13_consent_revocation','a13_hold_approval','a13_hold_binding')
+    own=('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding')
     policies=[x for x in re.findall(r'CREATE POLICY (\w+)\s+ON snapshot_v1\.(\w+)',a13) if x[1] not in own]+[(n,t) for t in ('queue_job','queue_grant','membership') for n in ('a13_hold_source_read','a13_hold_source_lock')]
     empty="""DO $empty$ DECLARE tab text; BEGIN
  -- A CHECK reads every row of every customer; a query here would only see its own.

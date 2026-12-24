@@ -132,6 +132,25 @@ def downstream(db,admin,expect,name,use,closed,sending=False):
             c.execute('SET session_replication_role=replica');until=c.execute('SELECT consent_until FROM snapshot_v1.a13_provider_consent').fetchone()[0]
             c.execute('UPDATE snapshot_v1.a13_provider_consent SET consent_until=1');c.commit();expect(name+'_ended_closed',use(),closed)
             c.execute('UPDATE snapshot_v1.a13_provider_consent SET consent_until=%s',(until,));c.commit()
+            # The receiving job keeps its own valid approval; only the A13 consent names the other provider.
+            if c.execute('SELECT count(*) FROM snapshot_v1.a13_result_consent').fetchone()[0]:
+                for what,change in (('no_second_consent',"target_job='other-job'"),('second_consent_other_result',"output_sha256=repeat('0',64)"),('second_consent_other_model',"model='gpt-other-model'"),('second_consent_other_generation','target_generation=2'),('second_consent_ended','consent_until=1')):
+                    c.execute('CREATE TEMP TABLE kept AS SELECT * FROM snapshot_v1.a13_result_consent');c.execute('UPDATE snapshot_v1.a13_result_consent SET '+change);c.commit()
+                    expect(name+'_'+what+'_closed',use(),closed);c.execute('DELETE FROM snapshot_v1.a13_result_consent');c.execute('INSERT INTO snapshot_v1.a13_result_consent SELECT * FROM kept');c.execute('DROP TABLE kept');c.commit()
+            else:
+                was=c.execute('SELECT provider FROM snapshot_v1.a13_provider_consent').fetchone()[0];c.execute("UPDATE snapshot_v1.a13_provider_consent SET provider=CASE provider WHEN 'openai' THEN 'deepseek' ELSE 'openai' END");c.commit()
+                expect(name+'_other_provider_closed',use(),closed);c.execute('UPDATE snapshot_v1.a13_provider_consent SET provider=%s',(was,));c.commit()
+def second_consent(db,admin,expect,gm_job,model,hold,held):
+    """A13 on OpenAI, the strategy job on DeepSeek: closed until the customer says so for this result and job."""
+    if os.getenv('GM_CASE')!='deepseek-first':return
+    with admin() as c:key=c.execute('SELECT c.tenant_id,c.subject,c.job_id,c.generation,l.output_sha256 FROM snapshot_v1.a13_provider_consent c JOIN snapshot_v1.a13_ga4_lineage l ON (l.tenant_id,l.subject,l.job_id,l.lease_generation)=(c.tenant_id,c.subject,c.job_id,c.generation)').fetchone()
+    before=held();expect('a13_openai_consent_no_deepseek_strategy',(hold(),held()),('stopped',before))
+    def approve(**kw):
+        v=dict(tenant=key[0],subject=key[1],job=key[2],gen=key[3],digest=key[4],role='GM',target=gm_job,target_gen=1,model=model,until=3600,attested=True);v.update(kw)
+        with db('a13_consent_approver') as c:return c.execute('SELECT snapshot_v1.a13_approve_result(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(*[v[k] for k in ('tenant','subject','job','gen','digest','role','target','target_gen','model')],int(time.time())+v['until'],v['attested'])).fetchone()[0]
+    for name,kw in (('not_attested',{'attested':False}),('unknown_model',{'model':'other-model'}),('no_model',{'model':None}),('unknown_role',{'role':'A02'}),('no_first_consent',{'job':'other-job'}),('past',{'until':-1}),('too_long',{'until':90000})):
+        expect('a13_second_consent_'+name+'_refused',approve(**kw),False)
+    expect('a13_second_consent_given_once',(approve(),approve()),(True,False))
 def a13_revoked(db,expect,tenant,subject,jobid):
     if not EARLY:return
     with db('a13_consent_approver') as c:

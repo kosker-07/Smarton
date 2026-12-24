@@ -327,6 +327,9 @@ def gm_fixture(shared,second,accepted,store):
           (tenant,subject,gm_job,seal,planned.source_tuple_sha256,gm_job_hash,gm_authority_hash,period,'gpt-approved-test' if deepseek else 'deepseek-flash',gm_config,vref,expires,expires,expires))
         except Exception as exc:expect('GM_model_with_other_provider_key_refused',(exc.sqlstate,exc.diag.constraint_name),('23514','exact_provider_model_ref'));c.rollback()
         else:raise AssertionError('crossed provider')
+    def gm_held():
+        with admin() as c:return c.execute("SELECT (SELECT held FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'),(SELECT count(*) FROM snapshot_v1.gm_hold_binding WHERE tenant_id=%s)",(tenant,period,tenant)).fetchone()
+    a13.second_consent(db,admin,expect,gm_job,model,lambda:hold_adapter.reserve(hold_intent,enabled=True).reason,gm_held)
     expect('GM_changed_seal_no_hold',hold_adapter.reserve(replace(hold_intent,seal_sha=h('changed')),enabled=True).reason,'stopped')
     expect('GM_changed_role_job_no_hold',hold_adapter.reserve(replace(hold_intent,job_sha=h('changed')),enabled=True).reason,'stopped')
     expect('GM_changed_source_tuple_no_hold',hold_adapter.reserve(replace(hold_intent,source_tuple_sha=h('changed')),enabled=True).reason,'stopped')
