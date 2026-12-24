@@ -213,7 +213,7 @@ def run_asking(shared):
         checks.append(name)
     secret=secrets.token_urlsafe(32);idp=TestIdentityProvider(secret);bindings={'other-tenant':SubjectBinding(request.ASKER,subject)}
     pin=base64.b64encode(sha256(x509.load_pem_x509_certificate(Path(cert).read_bytes()).public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).digest()).decode()
-    before=request.everybody_else(shared);request.install(shared,expect);request.database(shared,expect)
+    before=request.everybody_else(shared);request.install(shared,expect);request.database(shared,expect);request.dispatch(shared,expect);request.older(shared,0,48)
     with customer_program(idp,secret,bindings,expect,True) as edge,served(AT[HOST],edge,cert,key),served(AT[IDP],idp,cert,key),sync_playwright() as p:
         chrome=p.chromium.launch(headless=True,chromium_sandbox=True,args=['--ignore-certificate-errors-spki-list='+pin,'--host-resolver-rules='+','.join('MAP '+n+' '+a for n,a in AT.items())+',MAP * ~NOTFOUND'])
         try:
