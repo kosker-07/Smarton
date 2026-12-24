@@ -4,7 +4,7 @@ from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from hashlib import sha256
-import sys,time,os,json,subprocess,tempfile
+import sys,time,os,json,subprocess,tempfile,secrets
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
@@ -18,11 +18,15 @@ from internal.budget.authority import BudgetAuthority
 from internal.budget.postgres import Request
 from internal.contracts.service import Context,Submission
 from internal.recovery.quarantine import RecoveryQuarantine
+from internal.recovery.fenced_restore import fence_source,fenced_restore,fence_violations,FenceError
+from internal.auth.owner_password_session import digest as owner_digest
 from internal.runtime.worker import QueueWorker,WorkerScope,Tick
 from threading import Event
 
 def h(value):return sha256(value.encode()).hexdigest()
-def main(prior,late_send):
+def main(mode):
+    if mode not in ("","prior-deepseek","send-after-backup","fenced-restore"):raise ValueError("mode")
+    prior,late_send,fenced=mode=="prior-deepseek",mode=="send-after-backup",mode=="fenced-restore"
     pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review","budget_runtime",
       "budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime","artifact_writer","artifact_evidence_writer",
@@ -223,16 +227,21 @@ def main(prior,late_send):
         # A NULL ACL means the owner default; pg_dump restores an explicit default as NULL.
         with pg.admin_connect(pg.DB) as conn:
             q=lambda s:sorted(tuple(map(str,r)) for r in conn.execute(s).fetchall())
-            tables=[r[0] for r in q("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind='r' ORDER BY 1")]
+            tables=[r[0] for r in q("SELECT quote_ident(n.nspname)||'.'||quote_ident(c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','owner_password_v1') AND c.relkind='r' ORDER BY 1")]
             return {
-              "rows":[(t,*q('SELECT count(*),md5(coalesce(string_agg((to_jsonb(x)-\'provider\')::text,\'|\' ORDER BY (to_jsonb(x)-\'provider\')::text),\'\')) FROM snapshot_v1."'+t+'" x')[0]) for t in tables],
-              "table_acl":q("SELECT c.relname,c.relkind,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(c.relacl,acldefault((CASE c.relkind WHEN 'S' THEN 's' ELSE 'r' END)::\"char\",c.relowner))) x),c.relrowsecurity,c.relforcerowsecurity,c.relowner::regrole FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','v','S') ORDER BY 1"),
-              "column_acl":q("SELECT a.attrelid::regclass,a.attname,a.attacl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND a.attacl IS NOT NULL ORDER BY 1,2"),
-              "policies":q("SELECT * FROM pg_policies WHERE schemaname='snapshot_v1' ORDER BY tablename,policyname"),
-              "functions":q("SELECT p.oid::regprocedure,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),p.prosecdef,p.proconfig,p.proowner::regrole,md5(p.prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' ORDER BY 1::text"),
-              "columns":q("SELECT table_name,column_name,data_type,column_default,is_nullable,generation_expression FROM information_schema.columns WHERE table_schema='snapshot_v1' ORDER BY 1,2"),
-              "constraints":q("SELECT conrelid::regclass,conname,convalidated,pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace ORDER BY 1::text,2"),
-              "triggers":q("SELECT tgrelid::regclass,tgname,tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1::text,2")}
+              "rows":[(t,*q('SELECT count(*),md5(coalesce(string_agg((to_jsonb(x)-\'provider\')::text,\'|\' ORDER BY (to_jsonb(x)-\'provider\')::text),\'\')) FROM '+t+' x')[0]) for t in tables],
+              "rows_with_marker":[(t,*q("SELECT count(*),md5(coalesce(string_agg(to_jsonb(x)::text,'|' ORDER BY to_jsonb(x)::text),'')) FROM "+t+" x")[0]) for t in tables],
+              "schemas":q("SELECT nspname,nspowner::regrole,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(nspacl,acldefault('n',nspowner))) x) FROM pg_namespace WHERE nspname IN ('snapshot_v1','owner_password_v1')"),
+              "default_acl":q("SELECT defaclrole::regrole,defaclnamespace::regnamespace,defaclobjtype,defaclacl FROM pg_default_acl"),
+              "sequences":q("SELECT schemaname,sequencename,last_value,start_value,increment_by,cycle FROM pg_sequences WHERE schemaname IN ('snapshot_v1','owner_password_v1')"),
+              "roles":[tuple(map(str,r)) for r in conn.execute("SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication,rolconnlimit,rolvaliduntil,rolconfig,ARRAY(SELECT m.roleid::regrole::text FROM pg_auth_members m WHERE m.member=r.oid ORDER BY 1),ARRAY(SELECT m.member::regrole::text FROM pg_auth_members m WHERE m.roleid=r.oid ORDER BY 1) FROM pg_roles r WHERE rolname=ANY(%s) ORDER BY 1",(sorted(pg.ROLES),)).fetchall()],
+              "table_acl":q("SELECT c.relname,c.relkind,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(c.relacl,acldefault((CASE c.relkind WHEN 'S' THEN 's' ELSE 'r' END)::\"char\",c.relowner))) x),c.relrowsecurity,c.relforcerowsecurity,c.relowner::regrole FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','owner_password_v1') AND c.relkind IN ('r','v','S') ORDER BY 1"),
+              "column_acl":q("SELECT a.attrelid::regclass,a.attname,a.attacl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','owner_password_v1') AND a.attacl IS NOT NULL ORDER BY 1,2"),
+              "policies":q("SELECT * FROM pg_policies WHERE schemaname IN ('snapshot_v1','owner_password_v1') ORDER BY tablename,policyname"),
+              "functions":q("SELECT p.oid::regprocedure,(SELECT array_agg(x::text ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),p.prosecdef,p.proconfig,p.proowner::regrole,md5(p.prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','owner_password_v1') ORDER BY 1::text"),
+              "columns":q("SELECT table_name,column_name,data_type,column_default,is_nullable,generation_expression FROM information_schema.columns WHERE table_schema IN ('snapshot_v1','owner_password_v1') ORDER BY 1,2"),
+              "constraints":q("SELECT conrelid::regclass,conname,convalidated,pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace IN ('snapshot_v1'::regnamespace,'owner_password_v1'::regnamespace) ORDER BY 1::text,2"),
+              "triggers":q("SELECT tgrelid::regclass,tgname,tgenabled,pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1::text,2")}
     def same(tag,a,b,keys):
         for k in keys:expect(tag+"_"+k,a[k],b[k])
     def receipt(key,rq,pay,config,tag,cost,provider=None):
@@ -306,7 +315,7 @@ def main(prior,late_send):
             expect(n+"_no_presend",r.reverify_dispatch(rq,pay),None)
             expect(n+"_no_key",DeepSeekKeyResolver(r,cipher,enabled=True)(enc.ref,cfg),None)
             expect(n+"_hold_kept",hold_state(a),"HELD")
-        if not late_send:
+        if not (late_send or fenced):
             r,a,rq,pay=full("full-revoke-first");expect("full-revoke-first_revoked",revoke_ds("full-revoke-first"),1);closed(r,a,rq,pay)
             expect("full-revoke-first_zero_dispatch",count("production_dispatch","full-revoke-first"),0)
             r,a,rq,pay=full("full-race-dispatch");won=race("full-race-dispatch",lambda:r.consume_dispatch(rq,pay))
@@ -323,9 +332,19 @@ def main(prior,late_send):
         with pg.admin_connect(pg.DB) as conn:
             expires=conn.execute("SELECT greatest(0,extract(epoch FROM max(expires_at)-clock_timestamp()))::float FROM snapshot_v1.production_provider_approval WHERE job_id='full-restore'").fetchone()[0]
         expired_at=time.monotonic()+expires+2
+        if fenced:
+            with db("snapshot_owner") as conn:
+                conn.execute((pg.ROOT/"internal/db/owner_recovery_gate_v1.proposal.sql").read_text(),prepare=False)
+            br,ba,bq,bp,_=setup_job("between-dispatch-and-send");claim_send(br,ba,bq.request_sha256)
+            expect("between_dispatched",br.consume_dispatch(bq,bp) is not None,True)
+            token=secrets.token_urlsafe(32)
+            def owner(fn,*args):
+                with db("owner_password_runtime") as conn:return conn.execute("SELECT owner_password_v1."+fn+"("+",".join(["%s"]*len(args))+")",args).fetchone()[0]
+            expect("source_owner_login",owner("issue_session",owner_digest(token)),True)
+            expect("source_owner_session_open",owner("resolve_session",owner_digest(token)),True)
         # Claimed before the backup, sent by the source only after it.
         late={}
-        for name in ("sent-after-backup-open","sent-after-backup-quarantined") if late_send else ():
+        for name in ("sent-after-backup-open","sent-after-backup-quarantined") if late_send else ("sent-after-backup",) if fenced else ():
             r,a,rq,pay,_=setup_job(name);claim_send(r,a,rq.request_sha256);late[name]=(r,rq,pay)
     source=state();source_port,target_port=pg.PORT,os.environ["RESTORE_PGPORT"]
     def system():
@@ -341,12 +360,38 @@ def main(prior,late_send):
         if not prior:
             for name,(r,rq,pay) in late.items():
                 expect(name+"_source_sent",r.consume_dispatch(rq,pay) is not None and r.reverify_dispatch(rq,pay) is not None,True)
+        def app_roles_refused(where):
+            for role in sorted(pg.ROLES):
+                try:db(role).close()
+                except Exception as exc:
+                    if "permission denied for database" not in str(exc):raise AssertionError(where+" "+role+" "+str(exc)[:200])
+                else:raise AssertionError(where+" connected "+role)
+            checks.append(where+"_all_"+str(len(pg.ROLES))+"_roles_refused")
+        if fenced:
+            expect("between_source_sent",br.reverify_dispatch(bq,bp) is not None,True)
+            lingering=db("queue_runtime")
+            expect("source_fenced",fence_source(pg.admin_connect,pg.DB),True)
+            try:lingering.execute("SELECT 1")
+            except Exception:checks.append("source_open_session_ended")
+            else:raise AssertionError("source session survived")
+            app_roles_refused("source_after_fence")
         pg.PORT=target_port
         expect("separate_cluster",system()!=first,True)
-        pg.ensure_roles_and_database()
-        cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
+        if fenced:
+            seen={};name,pg.DB=pg.DB,"fixture_roles_only";pg.ensure_roles_and_database();pg.DB=name
+            def load():
+                cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
+                app_roles_refused("restored_before_quarantine");seen.update(state())
+            operator=RecoveryQuarantine(lambda:pg.connect("recovery_operator",pg.ROLES["recovery_operator"]),expected_database=pg.DB)
+            expect("fenced_restore",fenced_restore(pg.admin_connect,pg.DB,"snapshot_owner",load,operator.quarantine),True)
+            try:fenced_restore(pg.admin_connect,pg.DB,"snapshot_owner",load,operator.quarantine)
+            except FenceError as exc:expect("existing_target_refused",str(exc),"target exists")
+            else:raise AssertionError("existing target reused")
+        else:
+            pg.ensure_roles_and_database()
+            cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
     expect("archive_removed",os.path.exists(archive),False)
-    restored=state()
+    restored=seen if fenced else state()
     # PostgreSQL flattens nested ANDs when CHECK text is parsed again, so pg_dump
     # changes the text. Proof of equality: parse the source text on the target and
     # require exactly the restored definition. Everything else must match as it is.
@@ -368,6 +413,41 @@ def main(prior,late_send):
             a,b=set(source[k]),set(restored[k])
             raise AssertionError("restored_"+k+" only source "+repr(sorted(a-b)[:4])+" only target "+repr(sorted(b-a)[:4]))
         checks.append("restored_"+k)
+    if fenced:
+        try:db("queue_runtime").close()
+        except Exception:checks.append("quarantined_target_still_closed_to_apps")
+        else:raise AssertionError("target opened")
+        # Test only, never an operator step: open CONNECT to prove the inner gates hold too.
+        with pg.admin_connect() as conn:
+            conn.execute('GRANT CONNECT ON DATABASE "'+pg.DB+'" TO PUBLIC')
+            expect("reopened_connect_is_detected",fence_violations(conn,pg.DB,("recovery_operator",))[0]!=[],True)
+        r,rq,pay=late["sent-after-backup"]
+        for n,x,q,y in (("sent_after_backup",r,rq,pay),("between_dispatch_and_send",br,bq,bp),("already_sent",lr,lq,lp)):
+            expect(n+"_no_dispatch",x.consume_dispatch(q,y),None)
+            expect(n+"_no_presend",x.reverify_dispatch(q,y),None)
+            expect(n+"_no_key",DeepSeekKeyResolver(x,cipher,enabled=True)(enc.ref,cfg),None)
+        with pg.admin_connect(pg.DB) as conn:
+            expect("checked_before_approval_expiry",conn.execute("SELECT bool_and(expires_at>clock_timestamp()) FROM snapshot_v1.production_provider_approval WHERE job_id IN ('sent-after-backup','between-dispatch-and-send')").fetchone()[0],True)
+        expect("old_owner_token_refused",owner("resolve_session",owner_digest(token)),False)
+        expect("owner_login_refused",owner("issue_session",owner_digest(secrets.token_urlsafe(32))),False)
+        expect("owner_logout_still_works",owner("revoke_session",owner_digest(token)),True)
+        def refused(n,call,good):
+            try:result=call()
+            except Exception:checks.append(n);return
+            if result==good:raise AssertionError(n)
+            checks.append(n)
+        refused("receipt_refused",lambda:receipt(la.key,lq.request_sha256,lp,cfg,"full-restore",150,"deepseek"),None)
+        ctx=Context("Lale","Okur",True,True)
+        refused("new_job_refused",lambda:queue.submit(ctx,"after-restore"),Submission.COMMITTED)
+        refused("new_spend_hold_refused",lambda:budget.reserve(ctx,Request("r-after-restore","operating",production_period,"USD",1),enabled=True).reason,"reserved")
+        expect("holds_kept",[hold_state(x) for x in (la,ba)],["HELD","HELD"])
+        now=state()
+        with pg.admin_connect(pg.DB) as conn:
+            conn.execute("SET session_replication_role=replica")
+            conn.execute("UPDATE snapshot_v1.production_dispatch SET provider='openai' WHERE job_id='full-restore'")
+        expect("tampered_marker_is_detected",state()["rows_with_marker"]!=now["rows_with_marker"],True)
+        print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"fencedRestore":True,"regroupedChecks":len(regrouped)}))
+        return
     expect("restored_no_second_dispatch",lr.consume_dispatch(lq,lp),None)
     expect("restored_no_second_presend",lr.reverify_dispatch(lq,lp),None)
     expect("restored_hold_kept",hold_state(la),"HELD")
@@ -394,4 +474,4 @@ def main(prior,late_send):
         conn.execute("REVOKE ALL ON snapshot_v1.production_usage_receipt FROM production_usage_reviewer")
     expect("removed_grant_is_detected",state()["table_acl"]!=source["table_acl"],True)
     print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True,"regroupedChecks":len(regrouped)}))
-if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"],sys.argv[1:]==["send-after-backup"])
+if __name__=="__main__":main("".join(sys.argv[1:]))
