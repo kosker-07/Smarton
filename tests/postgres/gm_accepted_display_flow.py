@@ -102,8 +102,8 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
         ('final_draft_a_day_old','artifact_receipt','issued_at',"issued_at-interval '24 hours'",final+"'GM_strategy'",1),
         ('a13_other_generation','queue_job','generation','2','subject=%(s)s AND request_key=%(a13)s',1),
         ('a13_other_result','queue_job','draft_sha256',"repeat('0',64)",'subject=%(s)s AND request_key=%(a13)s',1),
-        ('a14_not_accepted','queue_job','state',"'REVIEW_PENDING'",'subject=%(s)s AND request_key=%(a14)s',1),
-        ('final_not_accepted','queue_job','state',"'REVIEW_PENDING'",'subject=%(s)s AND request_key=%(f)s',1),
+        ('a14_not_accepted','queue_job','state',"'REVIEW_PENDING',reviewer=NULL",'subject=%(s)s AND request_key=%(a14)s',1),
+        ('final_not_accepted','queue_job','state',"'REVIEW_PENDING',reviewer=NULL",'subject=%(s)s AND request_key=%(f)s',1),
         ('verdict_failed','artifact_receipt','verdict',"'FAIL'",final+"'A15_exact_artifact_verdict'",1),
         ('test_proof_changed','artifact_receipt','digest',"repeat('0',64)",final+"'exact_test_evidence'",1),
         ('reviewer_gone','membership','active','false','subject=%(r)s',1),
@@ -123,7 +123,7 @@ def run(shared,*,key,parent,reviewer,digest,foreign,other,old_reader,projector,d
             c.execute('CREATE TEMP TABLE kept_row AS SELECT * FROM snapshot_v1.'+table+where,v)
             c.execute(f'UPDATE snapshot_v1.{table} SET {column}={value}'+where,v);c.commit()
             try:r=new.latest(digest);expect('display_closed_'+name,(r.status in (401,403,404),r.body),(True,{}))
-            finally:c.execute(f'UPDATE snapshot_v1.{table} SET {column}=(SELECT {column} FROM kept_row)'+where,v);c.execute('DROP TABLE kept_row');c.commit()
+            finally:c.execute(f'UPDATE snapshot_v1.{table} SET {column}=(SELECT {column} FROM kept_row)'+(',reviewer=(SELECT reviewer FROM kept_row)' if column=='state' else '')+where,v);c.execute('DROP TABLE kept_row');c.commit()
         expect('display_open_after_'+name,shown(),(200,True))
     with admin() as c:
         c.execute('SET session_replication_role=replica')
