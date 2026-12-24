@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, deepseek, deepseek-only, deepseek-fresh]
+        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source, first, deepseek-first, deepseek-only, deepseek-fresh, openai-key-gone, deepseek-revoke, deepseek-mount, deepseek-terminate, deepseek-slow, deepseek-expiry, deepseek-db-expiry, deepseek-nologin, deepseek-kill, deepseek-idle, deepseek-overlap]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -90,7 +90,7 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':574,'first':680,'deepseek':569,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':696,'first':680,'deepseek':691,'deepseek-first':728,'deepseek-only':694,'deepseek-fresh':908,'recovery':677}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
