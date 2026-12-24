@@ -330,7 +330,7 @@ class A13Gates:
                 c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(k.tenant+':'+k.subject+':'+k.job_id,));c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1,lease_owner=%s,lease_until=clock_timestamp()+interval '1 minute' "+job,(k.worker_actor,*where))
                 late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
             c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=NULL,lease_until=NULL '+job,(*was,*where));c.commit();put_back()
-            # The real programs take long and the approved lease of this fixture is 55 s: each half runs in one case.
+            # The real programs take long and the approved lease of this fixture ends after 55 s: each half runs in one case.
             half={'first':self.desk_programs,'deepseek-first':self.programs}.get(os.environ['GM_CASE'])
             if half:half(c,held,given,taken_back,put_back)
     def process(self,step,plan=None,hold=None,extra=None,count=1,during=None,**env):

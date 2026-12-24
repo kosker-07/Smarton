@@ -137,6 +137,8 @@ def produce_a13_a14(shared):
         opts.update(kwargs);return RoleExecutionCoordinator(manifest,content,**opts)
     _,request=coordinator(audit=lambda _:True)._prepare(key,a)
     payload=h(rp._payload(request));config=h('fixture-config')
+    # The claim refuses a lease that ends after the provider approval, and that approval lasts 45 s.
+    if gates:time.sleep(max(0,lease_until-43-time.time()))
     with db('production_provider_approver') as c:
         pg.bind(c,tenant);c.execute(rp.rates("""INSERT INTO snapshot_v1.production_provider_approval
           (tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at)
