@@ -115,18 +115,18 @@ def run_case(tenant, subject, request_first, expect):
                 c.execute("""SELECT r.state, s.revoked_at IS NOT NULL
                     FROM snapshot_v1.recovery_control r CROSS JOIN snapshot_v1.customer_session s
                     WHERE s.token_digest=%s""", (digest,)).fetchone(), ("QUARANTINED", True))
-            actual = c.execute("""SELECT q.state, q.revision, q.generation,
-                    q.created_at<=r.quarantined_at
-                FROM snapshot_v1.customer_strategy_request m JOIN snapshot_v1.queue_job q
-                    USING (tenant_id,subject,request_key)
+            # A click is a wish: neither order leaves any queue work or event.
+            actual = c.execute("""SELECT m.requested_at<=r.quarantined_at,
+                    (SELECT count(*) FROM snapshot_v1.queue_job q WHERE q.request_key=m.request_key)
+                FROM snapshot_v1.customer_strategy_request m
                 CROSS JOIN snapshot_v1.recovery_control r
                 WHERE m.tenant_id=%s AND m.subject=%s AND m.request_key=%s""",
                 (tenant, subject, key)).fetchall()
             expect("race_no_post_quarantine_write_" + str(request_first), actual,
-                   [("PLANNED", 0, 0, True)] if request_first else [])
+                   [(True, 0)] if request_first else [])
             expect("race_event_count_" + str(request_first),
                 c.execute("SELECT count(*) FROM snapshot_v1.queue_event WHERE tenant_id=%s AND subject=%s AND request_key=%s",
-                          (tenant, subject, key)).fetchone(), (int(request_first),))
+                          (tenant, subject, key)).fetchone(), (0,))
         expect("race_further_click_denied_" + str(request_first), api.ask(digest, secrets.token_hex(24)).status, 401)
 
 def verify(tenant, subject, expect):

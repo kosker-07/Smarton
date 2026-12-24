@@ -9,8 +9,8 @@ import re
 PATH="/v1/customer/strategy/request"
 _ROLE="customer_strategy_requester"
 # The reviewed text of both functions; another body, or a right for anybody else, closes this door.
-_BODIES={"snapshot_v1.request_customer_strategy(bytea,text)":"61d12dfafeaae020f58be1cb89de12c7956be97c1e246651a4859181d0e6d922",
-    "snapshot_v1.read_customer_strategy_request(bytea)":"2f36082290e1256a9d39e2e2a60fbb785db3497d032d9fea5320e83b32521e1f"}
+_BODIES={"snapshot_v1.request_customer_strategy(bytea,text)":"5d43286004e576454005cac0a21b410b4b704bf8fa136ca21451a485843c59e6",
+    "snapshot_v1.read_customer_strategy_request(bytea)":"b54fc05b2721b432bc4a100ad16f84e3b826293a4c8a8f8c3fcca9e08f7db46b"}
 _STATES=frozenset(("NONE","QUEUED","WORKING","REVIEW","READY","EXPIRED","RIGHT_ENDED","FAILED","UNKNOWN"))
 _KEY=re.compile(r"[a-f0-9]{48}")
 class CustomerStrategyRequest:

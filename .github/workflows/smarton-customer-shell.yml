@@ -1,7 +1,7 @@
 name: SMARTon real customer shell browser checks
 on:
   push:
-    branches: ['ops/integrated-mvp-1600','ops/customer-strategy-request','ops/technical-complete-1800']
+    branches: ['ops/integrated-mvp-1600','ops/customer-strategy-request','ops/strategy-wish']
   pull_request:
     branches: [main, 'recovery/**', 'feature/**']
     paths:

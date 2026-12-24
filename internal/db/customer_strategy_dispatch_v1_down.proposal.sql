@@ -2,10 +2,12 @@
 BEGIN;
 DO $pre$ BEGIN
  IF to_regprocedure('snapshot_v1.step_customer_strategy(text,text)') IS NULL THEN RAISE EXCEPTION 'customer strategy dispatch is not installed';END IF;
- IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='customer_strategy_dispatcher') THEN RAISE EXCEPTION 'customer strategy dispatcher still connected';END IF;
+ IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename IN ('customer_strategy_dispatcher','customer_strategy_starter')) THEN RAISE EXCEPTION 'customer strategy dispatcher still connected';END IF;
 END $pre$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
 DROP FUNCTION snapshot_v1.step_customer_strategy(text,text);
+DROP FUNCTION snapshot_v1.start_customer_strategy(text,text,text);
+DROP POLICY customer_start_insert ON snapshot_v1.queue_job;DROP POLICY customer_start_insert ON snapshot_v1.queue_event;
 DO $pol$ DECLARE tab text; BEGIN
  FOREACH tab IN ARRAY ARRAY['membership','queue_grant','queue_job','customer_strategy_request','customer_strategy_end','gm_hold_approval','gm_hold_binding'] LOOP
   EXECUTE format('DROP POLICY customer_dispatch_read ON snapshot_v1.%I',tab);
@@ -13,5 +15,5 @@ DO $pol$ DECLARE tab text; BEGIN
 END $pol$;
 DROP POLICY customer_dispatch_lock ON snapshot_v1.queue_grant;DROP POLICY customer_dispatch_close ON snapshot_v1.queue_job;
 DROP POLICY customer_dispatch_insert ON snapshot_v1.queue_event;DROP POLICY customer_dispatch_insert ON snapshot_v1.customer_strategy_end;
-REVOKE USAGE ON SCHEMA snapshot_v1 FROM customer_strategy_dispatcher;
+REVOKE USAGE ON SCHEMA snapshot_v1 FROM customer_strategy_dispatcher,customer_strategy_starter;
 COMMIT;

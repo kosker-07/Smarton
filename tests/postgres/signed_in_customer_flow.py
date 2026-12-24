@@ -224,7 +224,7 @@ def run_asking(shared):
             for lang in ('tr','en'):asking_visit(chrome,lang,TEXT[lang],expect,request,shared)
         finally:chrome.close()
     with shared['admin']() as c:c.execute(shown.read(shown.DOWN),prepare=False);c.commit()
-    expect('ask_clicks_only_planned',request.rows(shared)[-2:],[(request.ASKER,subject,'PLANNED',0,0,None,None,300,1)]*2)
+    expect('ask_clicks_create_no_queue_work',request.rows(shared)[-2:],[(request.ASKER,subject,'WISH',None,None,None,None,None,0)]*2)
     request.remove(shared,expect);expect('ask_other_customers_untouched',request.everybody_else(shared)==before,True)
     print(json.dumps({'customer_strategy_request':len(checks),'languages':['tr','en'],'provider_calls':0,'identity':'test provider, not a real customer identity','failed':0,'checks':checks}),flush=True)
 
