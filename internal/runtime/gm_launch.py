@@ -57,20 +57,7 @@ def create_gm_worker():
     config={r:pre.parse_dsn(read_secret(ROOT/pre.dsn_name(r),4096),r,plan.database) for r in roles}
     _need(len({(c['host'],c.get('port','5432')) for c in config.values()})==1 and len({c['password'] for c in config.values()})==len(roles),'database configuration')
     import psycopg
-    kept={}
-    class Kept(psycopg.Connection):
-        # The authority functions take ~0.3 s to plan on a new connection and run
-        # about ninety times. Keeping one idle connection per role keeps the plans;
-        # every check still runs, in its own transaction, against current rows.
-        def close(self):
-            idle=not self.closed and self.info.transaction_status==psycopg.pq.TransactionStatus.IDLE
-            if idle and self.info.user not in kept:kept[self.info.user]=self
-            else:super().close()
-    def factory(role):
-        def connect():
-            db=kept.pop(role,None)
-            return db if db is not None and not db.closed else Kept.connect(**config[role],autocommit=False)
-        return connect
+    def factory(role):return lambda:psycopg.connect(**config[role],autocommit=False)
     pre.verify_roles(plan,lambda role:factory(role)(),pre.manifest_roles(MANIFEST.read_bytes()))
     from internal.queue.postgres import PostgresQueue
     from internal.runtime.gm_input_bundle import bind_gm_sources

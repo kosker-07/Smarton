@@ -41,7 +41,10 @@ jobs:
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role052.pem'"
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role052.key'"
           docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
-          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET log_min_duration_statement=150"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET session_preload_libraries='auto_explain'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET auto_explain.log_min_duration=150"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET auto_explain.log_nested_statements=on"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET auto_explain.log_analyze=on"
           docker restart role055-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
@@ -67,6 +70,8 @@ jobs:
       - name: Cleanup only disposable fixture
         if: always()
         run: |
-          docker logs role055-pg16 2>&1 | grep -A6 'duration:' | cut -c1-300 | tail -60 || true
+          docker logs role055-pg16 > "$RUNNER_TEMP/pg.log" 2>&1 || true
+          grep -n 'gm_scoped_input_proof' "$RUNNER_TEMP/pg.log" | head -3 || true
+          grep -B2 -A70 'duration:' "$RUNNER_TEMP/pg.log" | tail -330 | cut -c1-260 || true
           docker rm -f role055-pg16 || true
           rm -f "$RUNNER_TEMP/role052.key" "$RUNNER_TEMP/role052.pem"
