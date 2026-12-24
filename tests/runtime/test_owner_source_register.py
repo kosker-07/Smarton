@@ -32,6 +32,9 @@ class Test(unittest.TestCase):
         seen=[one('firebase',['interactive_viewer','ga4_link_seen_no_apps','no_google_ads_link'],interactive='verified'),one('ga4',['api_not_verified','interactive_viewer_no_stream_seen'],interactive='verified'),
             one('google_play_console',['interactive_access_no_api_grant'],interactive='verified'),row(source='apple_developer',facts=['invite_renewed_sign_in_needed'],interactive='pending'),row(source='apple_ads',facts=['invite_opened_password_needed'],interactive='pending')]
         out=response_rows(parse_register(raw(seen)));self.assertEqual([(r['interactive'],r['api']) for r in out],[('verified','not_verified')]*3+[('pending','not_verified')]*2)
+        for bad in (one('ga4',['api_not_verified'],interactive='verified'),one('google_play_console',['invite_valid_terms_pending'],interactive='verified'),one('google_play_console',['interactive_access_no_api_grant'],interactive='verified',api='requested'),
+            row(source='google_play_console',facts=['interactive_access_no_api_grant'],interactive='pending'),row(source='apple_ads',facts=['invite_opened_password_needed'],interactive='sign_in_rejected'),one('apple_ads',['invite_opened_password_needed'],interactive='verified'),row(source='google_play_console',facts=['interactive_access_no_api_grant'],interactive='verified',information='received')):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):parse_register(raw([bad]))
         self.assertNotRegex(json.dumps(out),r'\d{6,}|com\.');self.assertTrue(all(f['tr'] and f['en'] for r in out for f in r['facts']))
     def test_owner_gates(self):
         self.assertEqual(self.request()[0],'401 Unauthorized');self.assertEqual(self.request(secrets.token_urlsafe(32))[0],'401 Unauthorized');self.assertEqual(self.request(self.auth.token,tls=False)[0],'403 Forbidden')

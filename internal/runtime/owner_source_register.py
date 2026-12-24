@@ -50,6 +50,9 @@ FACTS=MappingProxyType({
  'deepseek':{'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
  'nvidia':{'pc_key_authorized_pending_smoke':('PC API anahtarı yetkilendirildi; gerçek bağlantı testi bekleniyor.','PC API key authorized; real connectivity smoke test pending.')},
 })
+# 'verified' needs the one fact that says who saw it; it is never a connection.
+OPENED={'firebase':'interactive_viewer','ga4':'interactive_viewer_no_stream_seen','google_play_console':'interactive_access_no_api_grant'}
+WAITING=frozenset(('invite_renewed_sign_in_needed','invite_opened_password_needed'))
 INFO=frozenset(('received','requested','pending','not_received','not_applicable'))
 INTERACTIVE=frozenset(('verified','pending','invite_expired','sign_in_rejected','not_verified','not_applicable'))
 API=frozenset(('requested','pending_smoke','not_verified','not_applicable'))
@@ -102,12 +105,12 @@ def parse_register(raw):
         facts=r['facts'];allowed=FACTS[r['source']]
         if type(facts) is not list or len(facts)>len(allowed) or any(type(x) is not str or x not in allowed for x in facts) or len(set(facts))!=len(facts):raise ValueError('source register facts')
         if r['evidence']=='not_verified' and (facts or r['information']=='received' or r['interactive']=='verified' or r['api']=='verified'):raise ValueError('source register evidence')
-        if r['interactive']=='verified' and (r['source']!='firebase' or r['evidence']!='source_verified' or 'interactive_viewer' not in facts or r['information']!='received'):raise ValueError('source register access evidence')
+        if r['interactive']=='verified' and (OPENED.get(r['source']) not in facts or r['evidence']!='source_verified' or r['information']!='received'):raise ValueError('source register access evidence')
         # Reject contradictions between controlled factual statement and label.
         for fact in facts:
-            if fact=='interactive_viewer' and (r['interactive']!='verified' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
+            if fact in OPENED.values() and (r['interactive']!='verified' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='api_not_verified' and r['api']!='not_verified':raise ValueError('source register contradictory fact')
-            if fact=='invite_valid_terms_pending' and (r['interactive']!='pending' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
+            if (fact=='invite_valid_terms_pending' or fact in WAITING) and (r['interactive']!='pending' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='invite_expired' and (r['interactive']!='invite_expired' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='sign_in_rejected' and (r['interactive']!='sign_in_rejected' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='api_requested' and (r['api']!='requested' or r['interactive']!='not_verified'):raise ValueError('source register contradictory fact')
