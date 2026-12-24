@@ -2,7 +2,7 @@ name: SMARTon private owner assets and Firebase receipt review
 on:
   push:
     branches: ['review/roky-smarton-owner-assets-firebase-0510']
-    paths: ['.github/workflows/smarton-owner-assets-firebase-review.yml']
+    paths: ['.github/workflows/smarton-owner-assets-firebase-review.yml', 'tests/runtime/owner_source_register_browser.mjs', 'tests/runtime/owner_assets_browser.mjs']
 permissions:
   contents: read
 jobs:
@@ -53,6 +53,7 @@ jobs:
           node tests/runtime/owner_source_register_browser.mjs
           node tests/runtime/owner_assets_browser.mjs
       - name: Actual local TLS, durable Firebase and private media contracts (no providers)
+        if: always()
         run: |
           set -euo pipefail
           sudo apt-get update -qq
