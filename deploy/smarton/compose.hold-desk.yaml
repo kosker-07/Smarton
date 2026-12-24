@@ -1,0 +1,65 @@
+# Hold desks (a13_hold_desk). Proposal: every service has a profile, so nothing starts by default.
+# One desk per releasing login, each with its own volume and its own single database login.
+# The files under SMARTON_HOLD_SECRETS are root-owned, group 65534, mode 0440.
+# Backup: copy the whole volume directory. An older copy only repeats questions, and the
+# database answers replay. A hold made after the copy has no entry in it: it stays held and
+# has to be entered again by hand; nothing here searches the database for it.
+name: smarton-hold-desk
+x-closed: &closed
+  build: {context: ../.., dockerfile: Dockerfile.hold-desk}
+  image: smarton-hold-desk:local
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  pids_limit: 32
+  stop_grace_period: 30s
+  networks: [database]
+  logging: {driver: json-file, options: {max-size: 1m, max-file: "3"}}
+services:
+  hold-reserve:
+    <<: *closed
+    profiles: [hold-reserve]
+    environment: {SMARTON_A13_HOLD_STEP: reserve}
+    volumes: ["holds-a13:/var/lib/smarton-holds/a13"]
+    secrets:
+      - smarton-db-ca.pem
+      - {source: a13-reserve-plan, target: smarton-a13-hold-plan}
+      - smarton-a13-hold-writer-dsn
+    restart: "no"
+  hold-desk:
+    <<: *closed
+    profiles: [hold-desk]
+    environment: {SMARTON_A13_HOLD_STEP: desk}
+    volumes: ["holds-a13:/var/lib/smarton-holds/a13"]
+    secrets:
+      - smarton-db-ca.pem
+      - {source: a13-desk-plan, target: smarton-a13-hold-plan}
+      - smarton-a13-hold-releaser-dsn
+    restart: unless-stopped
+    healthcheck: {test: ["CMD","/usr/local/bin/python3","-Bc","import json,time;raise SystemExit(not 0<=time.time()-json.load(open('/var/lib/smarton-holds/a13/metrics.json'))['at']<200)"], interval: 30s, timeout: 5s, retries: 3, start_period: 20s}
+  hold-desk-role:
+    <<: *closed
+    profiles: [hold-desk-role]
+    environment: {SMARTON_A13_HOLD_STEP: desk_role}
+    volumes: ["holds-role:/var/lib/smarton-holds/role"]
+    secrets:
+      - smarton-db-ca.pem
+      - {source: role-desk-plan, target: smarton-a13-hold-plan}
+      - smarton-role-hold-releaser-dsn
+    restart: unless-stopped
+    healthcheck: {test: ["CMD","/usr/local/bin/python3","-Bc","import json,time;raise SystemExit(not 0<=time.time()-json.load(open('/var/lib/smarton-holds/role/metrics.json'))['at']<200)"], interval: 30s, timeout: 5s, retries: 3, start_period: 20s}
+networks:
+  database: {internal: true}
+volumes:
+  holds-a13:
+  holds-role:
+secrets:
+  smarton-db-ca.pem: {file: "${SMARTON_HOLD_SECRETS:?}/smarton-db-ca.pem"}
+  a13-reserve-plan: {file: "${SMARTON_HOLD_SECRETS:?}/a13-reserve-plan"}
+  a13-desk-plan: {file: "${SMARTON_HOLD_SECRETS:?}/a13-desk-plan"}
+  role-desk-plan: {file: "${SMARTON_HOLD_SECRETS:?}/role-desk-plan"}
+  smarton-a13-hold-writer-dsn: {file: "${SMARTON_HOLD_SECRETS:?}/smarton-a13-hold-writer-dsn"}
+  smarton-a13-hold-releaser-dsn: {file: "${SMARTON_HOLD_SECRETS:?}/smarton-a13-hold-releaser-dsn"}
+  smarton-role-hold-releaser-dsn: {file: "${SMARTON_HOLD_SECRETS:?}/smarton-role-hold-releaser-dsn"}

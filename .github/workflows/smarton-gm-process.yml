@@ -39,11 +39,18 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/role052/bin/python" -m playwright install --with-deps chromium
           sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Image of the hold desk
+        if: matrix.case == 'first'
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.hold-desk -t smarton-hold-desk:local .
+          docker run --rm --network none --entrypoint /bin/sh smarton-hold-desk:local -ec 'test -z "$(find /app -name "*transport*" -o -name "*customer_keys*")"; ! command -v pip; find /app -type f | sort'
+          docker compose version
       - name: Disposable real TLS PostgreSQL16
         run: |
           set -euo pipefail
           umask 077
-          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role052.key" -out "$RUNNER_TEMP/role052.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role052.key" -out "$RUNNER_TEMP/role052.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1,DNS:smarton-db >/dev/null 2>&1
           docker build -q -f deploy/smarton/Dockerfile.postgres -t role055-pg16 deploy/smarton
           docker run -d --name role055-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c pg_stat_statements.track_planning=on >/dev/null
           for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
@@ -79,7 +86,7 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':574,'first':673,'deepseek':569,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':574,'first':681,'deepseek':569,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])

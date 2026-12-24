@@ -434,6 +434,56 @@ class A13Gates:
         expect('a13_no_other_lease_for_the_same_hold',self.process('reserve',plan={'leaseUntil':self.a.lease_until-1}),said(78,'HOLD (desk entry differs)'))
         expect('a13_desk_killed_keeps_entry',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','waiting',1,'kill')),desk_entries('a13'),self.money(c)),((-9,''),entry,held));c.commit();taken_back(c)
         expect('a13_desk_restart_released',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','released',1,'terminate')),desk_entries('a13'),self.money(c)),(said(0,'desk stopped released=1 replay=0 settled=0 closed=0'),[],given));c.commit();put_back()
+        self.desk_container(c,held,given,taken_back,put_back)
+    def desk_container(self,c,held,given,taken_back,put_back):
+        """The same programs in their own image, with the compose file of the proposal: a volume, one login, no way out."""
+        import subprocess,tempfile
+        import w07_service_harness as pg
+        from pathlib import Path
+        expect=self.expect;root=Path('/var/lib/smarton-hold-secrets');volume='smarton-hold-desk_holds-a13';k=self.key;a=self.a
+        def sh(*x,ok=True):
+            r=subprocess.run(x,text=True,capture_output=True,timeout=60,env={**os.environ,'SMARTON_HOLD_SECRETS':str(root)})
+            if ok and r.returncode:raise AssertionError('container step '+' '.join(x[:6])+': '+r.stderr[-400:])
+            return r
+        compose=lambda *x,**y:sh('docker','compose','-f',str(pg.ROOT/'deploy/smarton/compose.hold-desk.yaml'),'--profile','hold-desk','--profile','hold-reserve',*x,**y)
+        def login(role):
+            pg.ROLES[role]=_h(role+str(time.time()))
+            with self.admin() as x:x.execute('ALTER ROLE "'+role+'" PASSWORD \''+pg.ROLES[role]+"'")
+            return f'host=smarton-db port=5432 dbname={self.database} user={role} password={pg.ROLES[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem'
+        reserve={'step':'reserve','tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha,'leaseUntil':a.lease_until}
+        files={'smarton-db-ca.pem':Path(os.environ['ROLE052_TEST_CA']).read_text(),'a13-reserve-plan':json.dumps(reserve),'a13-desk-plan':json.dumps({'step':'desk','database':self.database}),'role-desk-plan':'unused',
+            'smarton-a13-hold-writer-dsn':login('a13_hold_writer'),'smarton-a13-hold-releaser-dsn':login('a13_hold_releaser'),'smarton-role-hold-releaser-dsn':'unused'}
+        sh('sudo','install','-d','-m','0755',str(root))
+        for name,text in files.items():
+            with tempfile.NamedTemporaryFile('w') as f:f.write(text);f.flush();sh('sudo','install','-o','root','-g','65534','-m','0440',f.name,str(root/name))
+        try:
+            compose('up','--no-start','hold-desk','hold-reserve');sh('docker','network','connect','--alias','smarton-db','smarton-hold-desk_database','role055-pg16')
+            place=sh('docker','volume','inspect',volume,'--format','{{.Mountpoint}}').stdout.strip();count=lambda:int(sh('sudo','sh','-c','ls '+place+' | grep -cE "^[a-f0-9]{64}[.]json$" || true').stdout)
+            def until(**want):
+                end=time.monotonic()+20
+                while True:
+                    r=sh('sudo','cat',place+'/metrics.json',ok=False);now=json.loads(r.stdout) if r.returncode==0 and r.stdout else {}
+                    if all(now.get(x)==y for x,y in want.items()):return True
+                    if time.monotonic()>end:raise AssertionError('container desk '+json.dumps(now)+compose('logs','hold-desk',ok=False).stdout[-300:])
+                    time.sleep(.1)
+            one=compose('run','--rm','hold-reserve',ok=False);expect('container_reserve_writes_entry',(one.returncode,one.stdout.strip(),count()),(0,'a13 hold: reserve replay',1))
+            compose('up','-d','hold-desk');until(waiting=1,starts=1);box=compose('ps','-q','hold-desk').stdout.strip()
+            see=json.loads(sh('docker','inspect',box).stdout)[0];h=see['HostConfig'];net=json.loads(sh('docker','network','inspect','smarton-hold-desk_database').stdout)[0]
+            expect('container_closed',(see['Config']['User'],h['ReadonlyRootfs'],h['CapDrop'],h['SecurityOpt'],h['Memory'],h['PidsLimit'],h['PortBindings'] or {},h['Privileged'],list(see['NetworkSettings']['Networks']),net['Internal'],sorted(x['Destination'] for x in see['Mounts'] if x['RW'])),
+                ('65534:65534',True,['ALL'],['no-new-privileges:true'],134217728,32,{},False,['smarton-hold-desk_database'],True,['/var/lib/smarton-holds/a13']))
+            expect('container_no_secret_in_settings',any(pg.ROLES[r] in json.dumps(see) for r in ('a13_hold_writer','a13_hold_releaser')),False)
+            other=compose('run','--rm','hold-desk',ok=False);expect('container_second_desk_refused',(other.returncode,other.stdout.strip()),(78,'a13 hold: HOLD (another desk runs)'))
+            sh('sudo','tar','-C',place,'-cf',str(root/'copy.tar'),'.')
+            # The process is killed from outside, not by Docker: the service starts again by itself and goes on.
+            taken_back(c);sh('sudo','kill','-9',str(see['State']['Pid']));until(starts=2,released=1,waiting=0)
+            expect('container_restarts_itself_and_gives_back_once',(json.loads(sh('docker','inspect',box).stdout)[0]['RestartCount'],count(),self.money(c)),(1,0,given));c.commit()
+            compose('stop','hold-desk');expect('container_stops_cleanly',(json.loads(sh('docker','inspect',box).stdout)[0]['State']['ExitCode'],compose('logs','--no-log-prefix','hold-desk').stdout.strip()),(0,'a13 hold: desk stopped released=1 replay=0 settled=0 closed=0'))
+            # The old copy is put back into an empty volume: the money was already given back and stays so.
+            compose('rm','-f','hold-desk');sh('docker','volume','rm',volume);compose('up','--no-start','hold-desk');sh('sudo','tar','-C',place,'-xpf',str(root/'copy.tar'));compose('start','hold-desk')
+            until(replay=1,released=0,waiting=0);expect('container_old_copy_changes_no_money',(count(),self.money(c)),(0,given));c.commit()
+        finally:
+            sh('docker','network','disconnect','-f','smarton-hold-desk_database','role055-pg16',ok=False);compose('down','-v','--timeout','3',ok=False);sh('sudo','rm','-r',str(root))
+        put_back()
     def after_claim(self,name,attempt=False):
         """The real claim is done: a consent taken back now stops the job but returns no money."""
         k=self.key
