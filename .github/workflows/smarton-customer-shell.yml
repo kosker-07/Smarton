@@ -1,5 +1,7 @@
 name: SMARTon real customer shell browser checks
 on:
+  push:
+    branches: ['ops/integrated-mvp-1600']
   pull_request:
     branches: [main, 'recovery/**', 'feature/**']
     paths:
@@ -10,13 +12,13 @@ on:
 permissions: {}
 jobs:
   browser:
-    if: github.repository == 'kosker-07/Smarton' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'kosker-07/Smarton' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout exact public candidate
         env:
-          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
@@ -49,7 +51,7 @@ jobs:
       - name: Retain unconnected customer shell screenshots only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: customer-shell-${{ github.event.pull_request.head.sha }}
+          name: customer-shell-${{ github.event.pull_request.head.sha || github.sha }}
           path: customer-shots/*.png
           if-no-files-found: error
           retention-days: 7

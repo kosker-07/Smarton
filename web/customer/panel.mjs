@@ -499,6 +499,8 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
    for(const code of ["tr","en"]){langButtons[code].setAttribute("aria-pressed",String(locale===code));langButtons[code].setAttribute("aria-label",t("language."+code))}
    refreshButton.textContent=t("action.refresh");refreshButton.disabled=loading||authBusy;main.setAttribute("aria-busy",String(loading));
    authButton.textContent=t(account||logoutPending?"auth.sign_out":"auth.sign_in");authButton.disabled=loading||authBusy||(logoutPending&&session?.mode!=="cookie")||typeof session?.[account||logoutPending?"signOut":"signIn"]!=="function"||(!account&&!logoutPending&&session?.mode==="cookie"&&session.canSignIn!==true);
+   // A closed sign-in says so; it does not look like a button that is broken.
+   if(!account&&!logoutPending&&!loading&&!authBusy&&authButton.disabled)authButton.textContent=t("auth.sign_in_closed");
    if(ownerMode){
      const tr=locale==="tr";subtitle.textContent=tr?"Sahip paneli":"Owner panel";
      authButton.textContent=ownerConnected?(tr?"Sahip çıkışı":"Owner sign out"):(tr?"Sahip girişi":"Owner sign in");authButton.disabled=loading||authBusy;
