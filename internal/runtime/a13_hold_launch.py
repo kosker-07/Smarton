@@ -57,8 +57,10 @@ def give_back(holds,ask,give_up,wall=time.time,steady=time.monotonic,sleep=time.
     """One answer per hold. The limit is checked before every round, the first one too: by the
     wall clock of the plan and by a steady clock, so setting the wall clock back adds no time."""
     left=give_up-wall();_need(0<left<=LONGEST,'plan time')
-    end=steady()+left;rest=lambda:min(end-steady(),give_up-wall());tries=[0]*len(holds)
-    due=dict.fromkeys(range(len(holds)),steady());said=['waiting']*len(holds)
+    start=steady();end=start+left;rest=lambda:min(end-steady(),give_up-wall());tries=[0]*len(holds)
+    # All holds share the minute marks of this program, so different leases do not add rounds.
+    mark=lambda now:start+POLL*(int((now+AGAIN-start)//POLL)+1)
+    due=dict.fromkeys(range(len(holds)),start);said=['waiting']*len(holds)
     while due:
         now=steady()
         if rest()<=0:break
@@ -66,12 +68,13 @@ def give_back(holds,ask,give_up,wall=time.time,steady=time.monotonic,sleep=time.
         if turn:
             for i,answer in zip(turn,ask([holds[i][:2] for i in turn],rest),strict=True):
                 # A usable hold waits for its lease. Any other answer that is not final is asked
-                # about again after 5, 10, 20, 40 and then every 60 seconds.
+                # about again after 5, 10, 20 and 40 seconds, once each, and then at the minute marks.
                 if answer not in ('stopped','unconfirmed','busy','late'):said[i]=answer;del due[i];continue
                 if answer!='late':said[i]='unconfirmed' if answer=='unconfirmed' else 'waiting'
-                lease=holds[i][2]-wall()
-                if answer=='stopped' and lease>0:tries[i]=0;due[i]=steady()+max(AGAIN,min(POLL,lease+1))
-                else:due[i]=steady()+min(POLL,AGAIN*2**min(tries[i],4));tries[i]+=1
+                lease=holds[i][2]-wall();now=steady()
+                if answer=='stopped' and lease>0:due[i]=min(mark(now),now+max(AGAIN,lease+1))
+                elif tries[i]<4:due[i]=now+AGAIN*2**tries[i];tries[i]+=1
+                else:due[i]=mark(now)
             continue
         sleep(max(0,min(min(due.values())-now,rest())))
     return said

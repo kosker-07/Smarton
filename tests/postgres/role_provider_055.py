@@ -307,7 +307,10 @@ class A13Gates:
         expect('a13_clock_set_forward_stops',run(1150,jump=86400),(['waiting'],polls[:1],60))
         expect('a13_clock_asks_when_the_lease_ends',run(1150,lambda i,at:'released' if at>10 else 'stopped',(1010,)),(['released'],[(0,1),(11,1)],11))
         expect('a13_clock_never_faster_than_five_seconds',run(1021,leases=(1001,)),(['waiting'],[(0,1),(5,1),(10,1),(20,1)],21))
-        expect('a13_clock_one_round_for_all_holds',run(1150,lambda i,at:'claimed' if i==0 else 'unconfirmed' if i==1 and at<60 else 'stopped',(10**6,)*3),(['claimed','waiting','waiting'],[(0,3),(5,1),(15,1),(35,1),(60,1),(75,1),(120,1),(135,1)],150))
+        expect('a13_clock_one_round_for_all_holds',run(1150,lambda i,at:'claimed' if i==0 else 'unconfirmed' if i==1 and at<60 else 'stopped',(10**6,)*3),(['claimed','waiting','waiting'],[(0,3),(5,1),(15,1),(35,1),(60,1),(75,1),(120,2)],150))
+        # A whole day, 50 holds, every lease and every lost answer at another moment: the minute marks, one lease end and four short pauses for each hold.
+        day=run(1000+86400,lambda i,at:'unconfirmed' if (int(at)+i)%3 else 'stopped',tuple(1007+i*997 for i in range(50)))[1];times=[x for x,_ in day]
+        expect('a13_clock_rounds_of_a_day_are_bounded',(1440<=len(day)<=1441+50*5,times==sorted(times),max(n for _,n in day)<=50),(True,True,True))
     def programs(self,c,held,given,taken_back,put_back):
         expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
         expect('a13_program_disabled_by_default',self.process('reserve',SMARTON_A13_HOLD_STEP=''),said(78,'HOLD (disabled)'))
