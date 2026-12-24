@@ -322,6 +322,10 @@ def main(prior):
         with pg.admin_connect(pg.DB) as conn:
             expires=conn.execute("SELECT greatest(0,extract(epoch FROM max(expires_at)-clock_timestamp()))::float FROM snapshot_v1.production_provider_approval WHERE job_id='full-restore'").fetchone()[0]
         expired_at=time.monotonic()+expires+2
+        # Claimed before the backup, sent by the source only after it.
+        late={}
+        for name in ("sent-after-backup-open","sent-after-backup-quarantined"):
+            r,a,rq,pay,_=setup_job(name);claim_send(r,a,rq.request_sha256);late[name]=(r,rq,pay)
     source=state();source_port,target_port=pg.PORT,os.environ["RESTORE_PGPORT"]
     def system():
         with pg.admin_connect() as conn:return conn.execute("SELECT system_identifier FROM pg_control_system()").fetchone()[0]
@@ -333,6 +337,9 @@ def main(prior):
     with tempfile.TemporaryDirectory(prefix="smarton-ds-restore-") as directory:
         archive=directory+"/synthetic.dump"
         cli("pg_dump",source_port,"--format=custom","--file="+archive)
+        if not prior:
+            for name,(r,rq,pay) in late.items():
+                expect(name+"_source_sent",r.consume_dispatch(rq,pay) is not None and r.reverify_dispatch(rq,pay) is not None,True)
         pg.PORT=target_port
         expect("separate_cluster",system()!=first,True)
         pg.ensure_roles_and_database()
@@ -368,6 +375,15 @@ def main(prior):
             try:conn.execute("UPDATE snapshot_v1.production_dispatch SET provider='openai' WHERE job_id='full-restore'")
             except Exception as exc:expect("restored_marker_immutable",exc.sqlstate,"P0001")
             else:raise AssertionError("restored marker mutable")
+        # Known hazard, kept visible: a restored copy cannot know about a later send.
+        r,rq,pay=late["sent-after-backup-open"]
+        expect("HAZARD_unquarantined_copy_permits_second_send",r.consume_dispatch(rq,pay) is not None and r.reverify_dispatch(rq,pay) is not None,True)
+        expect("restored_copy_quarantined",RecoveryQuarantine(factory("recovery_operator"),expected_database=pg.DB).quarantine(),True)
+        r,rq,pay=late["sent-after-backup-quarantined"]
+        expect("quarantined_copy_denies_dispatch",r.consume_dispatch(rq,pay),None)
+        expect("quarantined_copy_denies_presend",r.reverify_dispatch(rq,pay),None)
+        with pg.admin_connect(pg.DB) as conn:
+            expect("quarantine_checked_before_approval_expiry",conn.execute("SELECT expires_at>clock_timestamp() FROM snapshot_v1.production_provider_approval WHERE job_id='sent-after-backup-quarantined'").fetchone()[0],True)
         time.sleep(max(0,expired_at-time.monotonic()))
         receipt(la.key,lq.request_sha256,lp,cfg,"full-restore",150,"deepseek")
         checks.append("restored_receipt_after_approval_expiry")
