@@ -113,7 +113,7 @@ class A13WorkerPolicyTests(unittest.TestCase):
             __import__('datetime').timedelta(hours=1)
         cur.fetchone = MagicMock(return_value=('input_ref', 'budget:evidence', 5, future))
         result = self.policy.resolve(cur, 'tenant', 'valid_subject')
-        self.assertEqual(result, 'a13_worker:input_ref')
+        self.assertEqual(result, 'input_ref')
         self.assertEqual(cur.execute.call_count, 2)
 
 

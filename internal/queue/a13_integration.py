@@ -131,7 +131,7 @@ class A13WorkerPolicy:
             WHERE tenant = %s AND subject = %s
         ''', (tenant, subject))
         
-        return f'{self.A13_WORKER_PREFIX}{input_ref}'
+        return input_ref
 
 
 class A13CustomerAPIPolicy:
