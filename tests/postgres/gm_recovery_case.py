@@ -5,9 +5,9 @@ import hmac,json,os,secrets,subprocess,sys,time
 from concurrent.futures import ThreadPoolExecutor
 import w07_service_harness as pg
 from hashlib import sha256
-from internal.recovery.fenced_restore import fence_source,fenced_restore,gate_problems
-from internal.recovery.generation_record import GenerationRecord,GenerationError,enroll,DONE,DESTROYED
-from internal.recovery.restore_backup import restore_backup
+from internal.recovery.fenced_restore import fence_source,gate_problems
+from internal.recovery.restore_ledger import RestoreLedger,LedgerError,PgAnchor,enroll,destruction_receipt,_mac
+from internal.recovery.restore_backup import restore_backup,Target,RestoreError
 from internal.recovery.quarantine import RecoveryQuarantine
 from internal.recovery.backup_manifest import sign,verify,watermark,ManifestError
 
@@ -45,58 +45,99 @@ def inventory(db):
     out['rows']=sorted(repr((t,db.execute("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(x::text,E'\\n' ORDER BY x::text COLLATE \"C\"),''),'UTF8')),'hex') FROM "+t+" x").fetchone())) for t in tables)
     return out
 
-def record_checks(expect,said):
-    """The record of used backups, with real files, threads and a killed process."""
+def make_anchor(name):
+    """Fixture: its own database. In real use this is a third server."""
+    with pg.admin_connect() as c:
+        for role in ('restore_anchor_owner','restore_anchor_writer'):
+            if c.execute('SELECT count(*) FROM pg_roles WHERE rolname=%s',(role,)).fetchone()==(0,):
+                pg.ROLES[role]=secrets.token_hex(24);c.execute('CREATE ROLE '+role+' LOGIN PASSWORD \''+pg.ROLES[role]+"' NOINHERIT")
+        c.execute('CREATE DATABASE '+name)
+    with pg.admin_connect(name) as c:c.execute((pg.ROOT/'internal/db/restore_anchor_v1.proposal.sql').read_text(),prepare=False)
+    host,port,password=pg.HOST,pg.PORT,pg.ROLES['restore_anchor_writer']
+    return PgAnchor(lambda:pg.psycopg.connect(host=host,port=port,dbname=name,user='restore_anchor_writer',password=password),name)
+
+def ledger_checks(expect,said):
+    """Real files, threads, a killed process and a real anchor database."""
     def refused(name,code,call):
         try:call()
-        except GenerationError as exc:expect('recovery_record_'+name+'_refused',str(exc),code)
+        except LedgerError as exc:expect('recovery_ledger_'+name+'_refused',str(exc),code)
         else:raise AssertionError(name)
     def backup(generation,archive=None,at=0,**mark):
         return {**said,'generation':generation,'capturedAt':said['capturedAt']+at,'watermark':{**said['watermark'],**mark},
             'parts':{**said['parts'],'archive':{'bytes':1,'sha256':sha256((archive or 'archive %d'%generation).encode()).hexdigest()}}}
-    base='/var/lib/smarton/restore-record';root=base+'/one';path=root+'/restore-attempts';os.mkdir(root,0o700)
-    refused('lost',"record missing",lambda:GenerationRecord(root,(os.stat(root).st_dev,os.stat(root).st_ino),0).take(backup(1)))
-    ident=enroll(root);at=lambda n:GenerationRecord(root,ident,n)
-    refused('second_enroll','record exists',lambda:enroll(root))
+    base='/var/lib/smarton/restore-record';root=base+'/one';path=root+'/restore-ledger';os.mkdir(root,0o700)
+    key,checker=secrets.token_bytes(32),secrets.token_bytes(32);anchor=make_anchor('anchor_one')
+    with pg.admin_connect() as c:here=c.execute('SELECT system_identifier::text FROM pg_control_system()').fetchone()[0]
+    place={'system':here,'database':'not_there'};other={'system':here,'database':'postgres'}
+    said={**said,'sourceSystem':'1'}
+    refused('lost','ledger missing',lambda:RestoreLedger(root,(os.stat(root).st_dev,os.stat(root).st_ino),anchor,key).start(backup(1),place))
+    ident=enroll(root,anchor);book=RestoreLedger(root,ident,anchor,key)
+    refused('second_enroll','ledger exists',lambda:enroll(root,anchor))
+    refused('target_is_source','target is the source',lambda:book.start(backup(1),{**place,'system':'1'}))
     def attempt(_):
-        try:return at(0).take(backup(1))
-        except GenerationError as exc:return str(exc)
-    with ThreadPoolExecutor(8) as pool:got=list(pool.map(attempt,range(8)))
-    expect('recovery_record_one_winner',(got.count(1),got.count('record does not fit the note')),(1,7))
-    refused('next_while_unresolved','restore unresolved',lambda:at(1).take(backup(2,at=1)))
-    refused('floor_while_unresolved','restore unresolved',lambda:at(1).floor())
-    refused('closing_another_attempt','no such attempt',lambda:at(1).close(2,DONE))
-    at(1).close(1,DONE);refused('closing_twice','no such attempt',lambda:at(1).close(1,DESTROYED))
-    refused('used_backup','backup used',lambda:at(1).take(backup(1)))
-    refused('same_archive_signed_again','backup used',lambda:at(1).take(backup(2,'archive 1',at=1)))
-    refused('old_time_new_number','backup older',lambda:at(1).take(backup(2,at=0)))
-    refused('old_counters_new_number','backup older',lambda:at(1).take(backup(2,at=1,dispatches=said['watermark']['dispatches']-1)))
-    # The process dies right after starting attempt 2.
-    code="import json,os,signal,sys\nfrom internal.recovery.generation_record import GenerationRecord\nGenerationRecord(sys.argv[1],(int(sys.argv[2]),int(sys.argv[3])),1).take(json.load(sys.stdin))\nos.kill(os.getpid(),signal.SIGKILL)"
-    expect('recovery_record_process_killed',subprocess.run([sys.executable,'-c',code,root,*map(str,ident)],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT)},input=json.dumps(backup(2,at=1)).encode(),timeout=20).returncode,-9)
-    refused('after_crash_old_note','record does not fit the note',lambda:at(1).take(backup(2,at=1)))
-    refused('after_crash','restore unresolved',lambda:at(2).take(backup(2,at=1)))
-    at(2).close(2,DESTROYED)
-    refused('other_backup_same_number','backup used',lambda:at(2).take(backup(2,'other',at=1)))
-    expect('recovery_record_repeat_after_target_destroyed',(at(2).floor(),at(2).take(backup(2,at=1))),(1,3));at(3).close(3,DONE)
-    refused('repeat_after_done','backup used',lambda:at(3).take(backup(2,at=1)))
+        try:return ('started',RestoreLedger(root,ident,anchor,key).start(backup(1),place))
+        except LedgerError as exc:return (str(exc),None)
+    with ThreadPoolExecutor(8) as pool:got=sorted(pool.map(attempt,range(8)))
+    expect('recovery_ledger_one_winner',[g[0] for g in got],['restore unresolved']*7+['started']);first=got[-1][1]
+    refused('next_while_unresolved','restore unresolved',lambda:book.start(backup(2,at=1),place))
+    refused('floor_while_unresolved','restore unresolved',lambda:book.floor())
+    refused('ending_another_attempt','no such attempt',lambda:book.done('0'*64))
+    unresolved=open(path,'rb').read();book.done(first);done=open(path,'rb').read()
+    write=lambda raw:open(path,'wb').write(raw)
+    # Same number of lines, correctly signed, another ending: DONE -> TARGET_DESTROYED.
+    event=json.loads(done.split(b'\n')[1].rpartition(b' ')[0]);event.update(kind='TARGET_DESTROYED',evidence='a'*64)
+    body=json.dumps(event,sort_keys=True,separators=(',',':')).encode();forged=unresolved+body+b' '+_mac(b'restore-ledger-v1',body,key)+b'\n'
+    write(forged);refused('same_count_other_ending','ledger does not fit the anchor',lambda:book.start(backup(1),place))
+    refused('same_count_settle','nothing to settle',lambda:book.settle())
+    for field,value in (('generation',9),('archiveSHA256','b'*64)):
+        e=json.loads(unresolved.rpartition(b' ')[0]);e['backup'][field]=value;b=json.dumps(e,sort_keys=True,separators=(',',':')).encode()
+        write(b+b' '+_mac(b'restore-ledger-v1',b,key)+b'\n'+done.split(b'\n')[1]+b'\n');refused('changed_'+field,'ledger chain',lambda:book.floor())
+        write(b+b' '+unresolved.rpartition(b' ')[2]+done.split(b'\n')[1]+b'\n');refused('unsigned_'+field,'ledger signature',lambda:book.floor())
+    e=json.loads(unresolved.rpartition(b' ')[0]);e['target']['database']='elsewhere';b=json.dumps(e,sort_keys=True,separators=(',',':')).encode()
+    write(b+b' '+_mac(b'restore-ledger-v1',b,key)+b'\n');refused('changed_target','ledger does not fit the anchor',lambda:book.floor())
+    write(unresolved);refused('older_copy','ledger does not fit the anchor',lambda:book.floor())
+    write(b'');refused('emptied','ledger does not fit the anchor',lambda:book.start(backup(2,at=1),place));write(done)
+    refused('other_key','ledger signature',lambda:RestoreLedger(root,ident,anchor,checker).floor())
+    refused('ending_twice','no such attempt',lambda:book.done(first))
+    refused('used_backup','backup used',lambda:book.start(backup(1),place))
+    refused('same_archive_signed_again','backup used',lambda:book.start(backup(2,'archive 1',at=1),place))
+    refused('old_time_new_number','backup older',lambda:book.start(backup(2),place))
+    refused('old_counters_new_number','backup older',lambda:book.start(backup(2,at=1,dispatches=said['watermark']['dispatches']-1),place))
+    # The process dies after the line is written and before the anchor hears of it.
+    code="import json,os,signal,sys\nfrom internal.recovery.restore_ledger import RestoreLedger\nclass A:\n    def read(self):return int(sys.argv[4]),sys.argv[5]\n    def advance(self,*a):os.kill(os.getpid(),signal.SIGKILL)\nd=json.load(sys.stdin)\nRestoreLedger(sys.argv[1],(int(sys.argv[2]),int(sys.argv[3])),A(),bytes.fromhex(d['key'])).start(d['said'],d['target'])"
+    expect('recovery_ledger_process_killed',subprocess.run([sys.executable,'-c',code,root,*map(str,ident),*map(str,anchor.read())],cwd=pg.ROOT,env={'PATH':os.environ['PATH'],'PYTHONPATH':str(pg.ROOT)},
+        input=json.dumps({'key':key.hex(),'said':backup(2,at=1),'target':place}).encode(),timeout=20).returncode,-9)
+    refused('after_crash','ledger does not fit the anchor',lambda:book.start(backup(2,at=1),place))
+    book.settle();refused('settled_is_unresolved','restore unresolved',lambda:book.start(backup(2,at=1),place));refused('settle_twice','nothing to settle',lambda:book.settle())
+    second=anchor.read()[1];now=int(time.time());end=lambda receipt,**k:book.destroyed(second,receipt,**{'checker_key':checker,'now':now,**k})
+    receipt=lambda step=second,where=place,at=now,k=checker:destruction_receipt(pg.admin_connect,step,where,now=at,key=k)
+    refused('target_still_there','target not destroyed',lambda:receipt(where=other))
+    refused('receipt_other_server','target server',lambda:receipt(where={**place,'system':'2'}))
+    for name,value,error in (('word_only',b'destroyed','receipt signature'),('no_receipt',None,'receipt signature'),('receipt_ledger_key',receipt(k=key),'receipt signature'),('receipt_other_attempt',receipt(step=first),'receipt'),
+        ('receipt_other_target',receipt(where={**place,'database':'also_not_there'}),'receipt'),('receipt_old',receipt(at=now-601),'receipt'),('receipt_future',receipt(at=now+5),'receipt')):refused(name,error,lambda:end(value))
+    refused('one_key_for_both','checker key',lambda:end(receipt(k=key),checker_key=key))
+    end(receipt());refused('receipt_twice','no such attempt',lambda:end(receipt()))
+    refused('other_backup_same_number','backup used',lambda:book.start(backup(2,'other',at=1),place))
+    expect('recovery_ledger_repeat_with_receipt',book.floor(),1);third=book.start(backup(2,at=1),place);book.done(third)
+    refused('repeat_after_done','backup used',lambda:book.start(backup(2,at=1),place))
     with open(path+'.new','w') as f:f.write('half')
-    old=open(path,'rb').read()
-    expect('recovery_record_half_write_ignored',at(3).take(backup(3,at=2)),4);at(4).close(4,DONE)
-    now=open(path,'rb').read();write=lambda raw:open(path,'wb').write(raw)
-    write(old);refused('older_copy','record does not fit the note',lambda:at(4).take(backup(4,at=3)))
-    write(now[:-2]+b' ]\n');refused('damaged','record damaged',lambda:at(4).floor());write(now)
-    os.link(path,base+'/link');refused('second_name','record damaged',lambda:at(4).floor());os.unlink(base+'/link')
-    # The directory is exchanged while somebody waits for its lock: no second lock.
-    os.rename(root,base+'/old');os.mkdir(root,0o700)
-    refused('new_directory','record directory exchanged',lambda:at(4).take(backup(4,at=3)));enroll(root)
-    refused('copied_directory','record directory exchanged',lambda:at(4).take(backup(4,at=3)))
-    os.unlink(path);os.rmdir(root);os.symlink(base+'/old',root);refused('linked_directory','record directory',lambda:at(4).floor())
-    os.unlink(root);os.rename(base+'/old',root);expect('recovery_record_original_back',at(4).floor(),3)
-    os.chmod(root,0o750);refused('open_directory','record directory',lambda:at(4).floor());os.chmod(root,0o700)
-    os.chmod(base,0o770);refused('open_parent','record directory',lambda:at(4).floor());os.chmod(base,0o700)
-    os.unlink(path);os.symlink('/etc/hostname',path);refused('linked_file','record missing',lambda:at(4).floor())
-    os.unlink(path);refused('lost_later','record missing',lambda:at(4).take(backup(4,at=3)))
+    book.done(book.start(backup(3,at=2),place));expect('recovery_ledger_half_write_ignored',(book.floor(),anchor.read()[0]),(3,8))
+    raw=open(path,'rb').read();write(raw[:-1]);refused('cut','ledger damaged',lambda:book.floor());write(raw)
+    os.link(path,base+'/link');refused('second_name','ledger damaged',lambda:book.floor());os.unlink(base+'/link')
+    os.rename(root,base+'/old');os.mkdir(root,0o700);refused('new_directory','ledger directory exchanged',lambda:book.floor())
+    os.rmdir(root);os.symlink(base+'/old',root);refused('linked_directory','record directory',lambda:book.floor())
+    os.unlink(root);os.rename(base+'/old',root);expect('recovery_ledger_original_back',book.floor(),3)
+    os.chmod(base,0o770);refused('open_parent','record directory',lambda:book.floor());os.chmod(base,0o700)
+    os.unlink(path);os.symlink('/etc/hostname',path);refused('linked_file','ledger missing',lambda:book.floor())
+    # The anchor itself: one step at a time, never back, no table access.
+    expect('recovery_anchor_wrong_step',(anchor.advance(7,'0'*64,'c'*64),anchor.advance(8,'0'*64,'c'*64),anchor.read()[0]),(False,False,8))
+    for user,statement in (('restore_anchor_writer','SELECT * FROM restore_anchor_v1.step'),('restore_anchor_writer',"INSERT INTO restore_anchor_v1.step VALUES(9,repeat('d',64))"),
+        ('restore_anchor_owner','DELETE FROM restore_anchor_v1.step WHERE seq=8'),('restore_anchor_owner',"UPDATE restore_anchor_v1.step SET digest=repeat('d',64) WHERE seq=8"),('restore_anchor_owner','TRUNCATE restore_anchor_v1.step')):
+        with pg.admin_connect('anchor_one') as c:
+            c.execute('SET SESSION AUTHORIZATION '+user)
+            try:c.execute(statement)
+            except Exception as exc:expect('recovery_anchor_'+user+'_'+statement.split()[0]+'_refused',exc.sqlstate,'42501' if user.endswith('writer') else 'P0001')
+            else:raise AssertionError(statement)
 
 def run(expect,*,start):
     def cli(command,port,*args,db=pg.DB,stdin=None,check=True):
@@ -159,47 +200,50 @@ def run(expect,*,start):
     # Even a correctly signed manifest with a wrong shape is refused on reading.
     head,body,_=manifest.split(b'\n');forged=json.loads(body);forged['watermark']['heldCents']=-1;forged=json.dumps(forged,sort_keys=True,separators=(',',':')).encode()
     bad('signed_wrong_shape','manifest watermark',lambda:verify(head+b'\n'+forged+b'\n'+hmac.new(key,head+b'\n'+forged,sha256).hexdigest().encode(),files,**good))
-    record_checks(expect,verify(manifest,files,**good))
-    vault='/var/lib/smarton/restore-record/real';os.mkdir(vault,0o700);ident=enroll(vault);target_roles=None;said=None
-    pg.PORT=target
-    seen={}
-    def load():
-        cli('pg_restore',target,'--exit-on-error','--single-transaction',stdin=files['archive'])
-        with pg.admin_connect(pg.DB) as c:
-            seen.update(inventory(c));expect('recovery_inventory_as_signed',shape(seen),said['inventorySHA256']);expect('recovery_watermark_identical',watermark(c),mark)
-            expect('recovery_checks_same_meaning_'+str(len(source_checks)),check_problems(c,source_checks),[])
-            # A weaker rule with the same name on the same table must be found.
-            with c.transaction(force_rollback=True):
-                row=('snapshot_v1.budget',next(n for o,n,d in source_checks if o=='snapshot_v1.budget' and 'settled' in source_checks[(o,n,d)] and 'held' in source_checks[(o,n,d)]),False)
-                c.execute('ALTER TABLE snapshot_v1.budget DROP CONSTRAINT "'+row[1]+'"');c.execute('ALTER TABLE snapshot_v1.budget ADD CONSTRAINT "'+row[1]+'" CHECK (held>=0 OR settled>=0)')
-                expect('recovery_weaker_check_found',check_problems(c,source_checks),[row])
+    vault='/var/lib/smarton/restore-record/real';os.mkdir(vault,0o700)
+    pg.PORT=target;ledger_checks(expect,verify(manifest,files,**good))
+    ledger_key,checker=secrets.token_bytes(32),secrets.token_bytes(32);pg.PORT=source;anchor=make_anchor('anchor_real');ident=enroll(vault,anchor);pg.PORT=target
+    book=RestoreLedger(vault,ident,anchor,ledger_key);seen={}
+    with pg.admin_connect() as c:target_system=c.execute('SELECT system_identifier::text FROM pg_control_system()').fetchone()[0]
+    def inspect(db):
+        """Only looks; what the archive must contain was signed at the source."""
+        seen.update(inventory(db))
+        expect('recovery_checks_same_meaning_'+str(len(source_checks)),check_problems(db,source_checks),[])
+        # A weaker rule with the same name on the same table must be found.
+        with db.transaction(force_rollback=True):
+            row=('snapshot_v1.budget',next(n for o,n,d in source_checks if o=='snapshot_v1.budget' and 'settled' in source_checks[(o,n,d)] and 'held' in source_checks[(o,n,d)]),False)
+            db.execute('ALTER TABLE snapshot_v1.budget DROP CONSTRAINT "'+row[1]+'"');db.execute('ALTER TABLE snapshot_v1.budget ADD CONSTRAINT "'+row[1]+'" CHECK (held>=0 OR settled>=0)')
+            expect('recovery_weaker_check_found',check_problems(db,source_checks),[row])
+        return shape(seen)
+    def operator_login():
+        roles=role_state();expect('recovery_roles_identical',(roles[0],roles[1]),([r for r in source_roles[0]],source_roles[1]))
+        with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
     operator=RecoveryQuarantine(lambda:pg.connect('recovery_operator',pg.ROLES['recovery_operator']),expected_database=pg.DB)
+    parts=dict(system=target_system,database=pg.DB,owner='snapshot_owner',host=pg.HOST,port=int(target),user=pg.ADMIN_USER,password=pg.ADMIN_PASSWORD,admin=pg.admin_connect,prepare_operator=operator_login,quarantine=operator.quarantine,inventory_sha256=inspect)
+    call=dict(names,keys={'backup-1':key},clock=lambda:taken+60)
     def databases():
         with pg.admin_connect() as c:return c.execute('SELECT count(*) FROM pg_database WHERE datname=%s',(pg.DB,)).fetchone()[0]
-    def restore(checked):
-        nonlocal said,target_roles
-        said=checked
-        # The administrator already exists there; everything else must be new.
-        cli('psql',target,'-X','-q',db='postgres',stdin=files['roles'])
-        target_roles=role_state()
-        expect('recovery_second_cluster',source_roles[2]!=target_roles[2],True)
-        expect('recovery_roles_identical',target_roles[:2],source_roles[:2])
-        with pg.admin_connect() as c:c.execute('ALTER ROLE recovery_operator PASSWORD \''+pg.ROLES['recovery_operator']+"'")
-        return fenced_restore(pg.admin_connect,pg.DB,'snapshot_owner',load,operator.quarantine)
-    call={k:v for k,v in good.items() if k!='last_generation'};book=lambda n:GenerationRecord(vault,ident,n)
-    def never(_):raise AssertionError('restore started')
-    try:restore_backup(manifest[:-1]+(b'0' if manifest[-1:]!=b'0' else b'1'),files,book(0),never,**call)
-    except ManifestError as exc:expect('recovery_bad_manifest_uses_nothing',(str(exc),book(0).floor(),databases()),('manifest signature',0,0))
-    else:raise AssertionError('bad manifest')
-    def broken(_):raise OSError('interrupted')
-    try:restore_backup(manifest,files,book(0),broken,**call)
-    except OSError:pass
-    try:restore_backup(manifest,files,book(1),never,**call)
-    except GenerationError as exc:expect('recovery_interrupted_restore_does_not_repeat',(str(exc),databases()),('restore unresolved',0))
-    else:raise AssertionError('repeated')
-    book(1).close(1,DESTROYED)
-    expect('recovery_restore_from_used_up_backup',restore_backup(manifest,files,book(1),restore,**call),2)
-    try:restore_backup(manifest,files,book(2),never,**call)
+    def stopped(name,code,change=None,sent=files,raw=manifest,**more):
+        try:restore_backup(raw,sent,book,Target(**{**parts,**(change or {})}),**{**call,**more})
+        except (ManifestError,LedgerError,RestoreError) as exc:expect('recovery_restore_'+name,(str(exc),databases()),(code,0))
+        else:raise AssertionError(name)
+    stopped('bad_manifest','manifest signature',raw=manifest[:-1]+(b'0' if manifest[-1:]!=b'0' else b'1'))
+    stopped('other_target','target identity',{'system':'5'});stopped('changed_bytes','backup changed',sent={**files,'archive':files['roles']})
+    expect('recovery_refusals_use_nothing',anchor.read()[0],0)
+    # The manifest runs out while the attempt is being written down.
+    times=iter((taken+60,taken+3600));stopped('expired_before_start','manifest expired',clock=lambda:next(times))
+    with pg.admin_connect() as c:expect('recovery_no_role_loaded',c.execute("SELECT count(*) FROM pg_roles WHERE rolname='snapshot_owner'").fetchone(),(0,))
+    stopped('does_not_repeat','restore unresolved')
+    step=anchor.read()[1];when=int(time.time());book.destroyed(step,destruction_receipt(pg.admin_connect,step,{'system':target_system,'database':pg.DB},now=when,key=checker),checker_key=checker,now=when)
+    # The caller's mapping changes after the check; the checked bytes are used.
+    moving=dict(files)
+    class Swapping:
+        def __getattr__(self,name):return getattr(book,name)
+        def start(self,*a):moving.update(archive=b'not a backup',roles=b'CREATE ROLE smuggled SUPERUSER;');return book.start(*a)
+    restore_backup(manifest,moving,Swapping(),Target(**parts),**call)
+    with pg.admin_connect() as c:expect('recovery_changed_mapping_not_loaded',(moving['archive'],c.execute("SELECT count(*) FROM pg_roles WHERE rolname='smuggled'").fetchone()[0],databases()),(b'not a backup',0,1))
+    expect('recovery_second_cluster',source_roles[2]!=role_state()[2],True)
+    try:restore_backup(manifest,files,book,Target(**parts),**call)
     except ManifestError as exc:expect('recovery_restored_backup_does_not_repeat',str(exc),'manifest generation')
     else:raise AssertionError('repeated')
     for k in before:
