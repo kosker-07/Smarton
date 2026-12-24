@@ -101,7 +101,7 @@ def gm_fixture(shared,second,accepted,store):
         with admin() as c:
             # No history is fabricated: overlay applies after four real
             # accepted role jobs, exactly as a review-only integration.
-            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql'):
+            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql','gm_review_rows_once_v1.proposal.sql'):
                 c.execute((pg.ROOT/('internal/db/'+name)).read_text(),prepare=False)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
     gm_job='fixture-gm-draft'
@@ -199,6 +199,17 @@ def gm_fixture(shared,second,accepted,store):
     for kind in ('A02_market_matrix','A14_performance_report'):
         sj,sg,rid,sd=accepted[kind]
         expect('strict042_current_before_gm_'+kind,strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),True)
+    # A changed output source link of A14 must still be refused, then accepted again.
+    sj,sg,rid,sd=accepted['A14_performance_report'];a14_key=ExecutionKey(tenant,subject,sj,shared['producers']['A14_performance_report'],sg)
+    for column,value in (('source_sha256',"repeat('0',64)"),('source_receipt_id',"'other-receipt'"),('artifact_receipt_id',"'draft-'||repeat('0',64)")):
+        with admin() as c:
+            c.execute("SET session_replication_role=replica")
+            row,old=c.execute("SELECT ctid,"+column+" FROM snapshot_v1.a14_output_source WHERE tenant_id=%s AND subject=%s AND job_id=%s ORDER BY source_kind LIMIT 1",(tenant,subject,sj)).fetchone()
+            now=c.execute("UPDATE snapshot_v1.a14_output_source SET "+column+"="+value+" WHERE ctid=%s RETURNING ctid",(row,)).fetchone()[0]
+        expect('a14_changed_'+column+'_refused',strict_review.accepted(a14_key,'A14_performance_report',sd),False)
+        with admin() as c:
+            c.execute("SET session_replication_role=replica");c.execute("UPDATE snapshot_v1.a14_output_source SET "+column+"=%s WHERE ctid=%s",(old,now))
+        expect('a14_restored_'+column+'_accepted',strict_review.accepted(a14_key,'A14_performance_report',sd),True)
     if os.getenv('FULL_CHAIN_GM_DISPATCH','0')!='1':
         # No GM role grant or hold/dispatch: verify strict source
         # revocations independently from any future 048 integration.
