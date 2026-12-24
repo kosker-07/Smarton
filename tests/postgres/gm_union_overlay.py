@@ -95,11 +95,11 @@ def there_and_back(admin,expect,sources):
         def schema():
             """Every function, constraint, policy, trigger, index and right, not only the replaced ones."""
             return c.execute("""SELECT
-              (SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(p.oid)||coalesce(p.proacl::text,'')||p.proowner,'' ORDER BY p.oid::regprocedure::text),'UTF8')),'hex') FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.prokind='f'),
-              (SELECT encode(sha256(convert_to(string_agg(conrelid::regclass::text||conname||pg_get_constraintdef(oid)||convalidated,'' ORDER BY conrelid::regclass::text,conname),'UTF8')),'hex') FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace),
+              (SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(p.oid)||coalesce(p.proacl::text,'')||p.proowner::text,'' ORDER BY p.oid::regprocedure::text),'UTF8')),'hex') FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.prokind='f'),
+              (SELECT encode(sha256(convert_to(string_agg(conrelid::regclass::text||conname::text||pg_get_constraintdef(oid)||convalidated::text,'' ORDER BY conrelid::regclass::text,conname),'UTF8')),'hex') FROM pg_constraint WHERE connamespace='snapshot_v1'::regnamespace),
               (SELECT encode(sha256(convert_to(string_agg(p::text,'' ORDER BY p.tablename,p.policyname),'UTF8')),'hex') FROM pg_policies p WHERE p.schemaname='snapshot_v1'),
-              (SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(t.oid)||t.tgenabled,'' ORDER BY t.tgrelid::regclass::text,t.tgname),'UTF8')),'hex') FROM pg_trigger t JOIN pg_class k ON k.oid=t.tgrelid WHERE k.relnamespace='snapshot_v1'::regnamespace AND NOT t.tgisinternal),
-              (SELECT encode(sha256(convert_to(string_agg(k.relname||k.relkind::text||coalesce(k.relacl::text,'')||k.relrowsecurity||k.relforcerowsecurity,'' ORDER BY k.relname),'UTF8')),'hex') FROM pg_class k WHERE k.relnamespace='snapshot_v1'::regnamespace),
+              (SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(t.oid)||t.tgenabled::text,'' ORDER BY t.tgrelid::regclass::text,t.tgname),'UTF8')),'hex') FROM pg_trigger t JOIN pg_class k ON k.oid=t.tgrelid WHERE k.relnamespace='snapshot_v1'::regnamespace AND NOT t.tgisinternal),
+              (SELECT encode(sha256(convert_to(string_agg(k.relname::text||k.relkind::text||coalesce(k.relacl::text,'')||k.relrowsecurity::text||k.relforcerowsecurity::text,'' ORDER BY k.relname),'UTF8')),'hex') FROM pg_class k WHERE k.relnamespace='snapshot_v1'::regnamespace),
               (SELECT nspacl::text FROM pg_namespace WHERE nspname='snapshot_v1')""").fetchone()
         def rows():
             found={}
