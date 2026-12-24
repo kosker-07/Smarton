@@ -48,7 +48,7 @@ def _parse(data):
     return json.loads(data,object_pairs_hook=_object,parse_constant=lambda _: (_ for _ in ()).throw(ValueError("constant")))
 
 def _payload(req):
-    if type(req) is not TransportRequest or not _hex(req.request_sha256) or not _hex(req.contract_sha256) or not _hex(req.envelope_sha256):
+    if type(req) is not TransportRequest or req.provider!="openai" or not _hex(req.request_sha256) or not _hex(req.contract_sha256) or not _hex(req.envelope_sha256):
         raise ValueError("request")
     if type(req.model) is not str or not re.fullmatch(r"gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}",req.model) or req.model.startswith("gpt-fixture"):
         raise ValueError("model")
@@ -199,3 +199,4 @@ class OpenAIResponsesTransport:
                 raise ValueError("unverified usage")
             return TransportReply("COMPLETE",reply.encode("utf-8"),usage)
         except Exception:return TransportReply("UNKNOWN")
+
