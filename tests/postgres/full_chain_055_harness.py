@@ -101,7 +101,7 @@ def gm_fixture(shared,second,accepted,store):
         with admin() as c:
             # No history is fabricated: overlay applies after four real
             # accepted role jobs, exactly as a review-only integration.
-            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql','gm_review_rows_once_v1.proposal.sql'):
+            for name in ('044_gm_exact_worker.proposal.sql','044_gm_shared_union.integration.sql','048_gm_strict_predecessor_gate.proposal.sql','gm_review_rows_once_v1.proposal.sql','gm_timezone_lookup_v1.proposal.sql'):
                 c.execute((pg.ROOT/('internal/db/'+name)).read_text(),prepare=False)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
     gm_job='fixture-gm-draft'
@@ -199,6 +199,17 @@ def gm_fixture(shared,second,accepted,store):
     for kind in ('A02_market_matrix','A14_performance_report'):
         sj,sg,rid,sd=accepted[kind]
         expect('strict042_current_before_gm_'+kind,strict_review.accepted(ExecutionKey(tenant,subject,sj,shared['producers'][kind],sg),kind,sd),True)
+    with admin() as c:
+        expect('time_zone_names_identical',c.execute("SELECT count(*) FROM (SELECT DISTINCT name FROM pg_timezone_names) a FULL JOIN snapshot_v1.known_time_zone b USING(name) WHERE a.name IS NULL OR b.name IS NULL").fetchone(),(0,))
+        expect('time_zone_table_no_login_role',c.execute("SELECT count(*) FROM pg_roles r WHERE rolcanlogin AND NOT rolsuper AND rolname<>'snapshot_owner' AND has_any_column_privilege(r.oid,'snapshot_v1.known_time_zone','SELECT,INSERT,UPDATE')").fetchone(),(0,))
+    zone_key=ExecutionKey(tenant,subject,accepted['A14_performance_report'][0],shared['producers']['A14_performance_report'],accepted['A14_performance_report'][1])
+    with admin() as c:zones=c.execute("SELECT DISTINCT time_zone FROM snapshot_v1.ga4_live_binding WHERE tenant_id=%s AND subject=%s",(tenant,subject)).fetchall()
+    expect('one_time_zone_fixture',len(zones),1)
+    for number,zone in enumerate(('Not/AZone',zones[0][0].lower(),'EST5EDT4',zones[0][0])):
+        with admin() as c:
+            c.execute("SET session_replication_role=replica")
+            c.execute("UPDATE snapshot_v1.ga4_live_binding SET time_zone=%s WHERE tenant_id=%s AND subject=%s",(zone,tenant,subject))
+        expect('time_zone_case_'+str(number),strict_review.accepted(zone_key,'A14_performance_report',accepted['A14_performance_report'][3]),number==3)
     # A changed output source link of A14 must still be refused, then accepted again.
     sj,sg,rid,sd=accepted['A14_performance_report'];a14_key=ExecutionKey(tenant,subject,sj,shared['producers']['A14_performance_report'],sg)
     for change,column,value in (('digest','source_sha256',"repeat('0',64)"),('source_id','source_receipt_id,history_receipt_id',"'other-receipt','other-receipt'"),
