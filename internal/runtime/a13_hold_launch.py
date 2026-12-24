@@ -67,7 +67,7 @@ def give_back(holds,ask,give_up,wall=time.time,steady=time.monotonic,sleep=time.
                 # Only a hold that is still usable, or an unconfirmed answer, is asked about again.
                 if answer not in ('stopped','unconfirmed'):said[i]=answer;del due[i];continue
                 said[i]='waiting' if answer=='stopped' else answer
-                lease=holds[i][2]-wall();due[i]=steady()+(min(POLL,lease+1) if lease>0 else AGAIN)
+                lease=holds[i][2]-wall();due[i]=steady()+max(AGAIN,min(POLL,lease+1))
             continue
         sleep(max(0,min(min(due.values())-now,end-now,give_up-wall())))
     return said

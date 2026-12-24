@@ -299,6 +299,7 @@ class A13Gates:
         expect('a13_clock_set_back_adds_no_time',run(1150,jump=-3600),(['waiting'],polls,150))
         expect('a13_clock_set_forward_stops',run(1150,jump=86400),(['waiting'],polls[:1],60))
         expect('a13_clock_asks_when_the_lease_ends',run(1150,lambda i,at:'released' if at>10 else 'stopped',(1010,)),(['released'],[(0,1),(11,1)],11))
+        expect('a13_clock_never_faster_than_five_seconds',run(1021,leases=(1001,)),(['waiting'],[(0,1),(5,1),(10,1),(15,1),(20,1)],21))
         expect('a13_clock_one_round_for_all_holds',run(1150,lambda i,at:'claimed' if i==0 else 'unconfirmed' if i==1 and at<60 else 'stopped',(10**6,)*3),(['claimed','waiting','waiting'],[(0,3),(60,2),(120,2)],150))
     def programs(self,c,held,given,taken_back,put_back):
         expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
