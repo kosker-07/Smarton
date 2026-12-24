@@ -140,10 +140,58 @@ def main():
     refused("way_back_refused_with_new_receipts",lambda:run("ga4_answer_stream_v1_down"),"P0001")
     expect("nothing_lost_after_refusal",(admin("SELECT count(*) FROM snapshot_v1.ga4_live_request_form"),admin(rows)[:1]),([(2,)],kept))
     approve(6);b=replace(b,credential_ref="fixture",credential_generation=6);expect("approved_again",writer.authorize(ctx,b,g),True)
+    # Setup proof: from here a receipt needs Google's own confirmation of the stream.
+    import internal.connectors.ga4_admin_stream as admin_api, internal.connectors.ga4_live as live
+    from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
+    from internal.connectors.read_broker import Decision
+    token=lambda ref:ScopedToken("x"*24,SCOPE,int(time.time())+600,ref);stream_answer={"name":"properties/222/dataStreams/333","type":"ANDROID_APP_DATA_STREAM","androidAppStreamData":{"firebaseAppId":"1:111:android:af1200","packageName":"com.fixture.app"}}
+    after=[None];gets=[];posts=[]
+    def get(path,value,*,before_send):
+        if before_send() is not True:raise ValueError()
+        gets.append(path)
+        if after[0]:after[0]()
+        return json.dumps(stream_answer).encode()
+    def post(path,body,value):
+        posts.append(path);q=json.loads(body)
+        return json.dumps({"kind":"analyticsData#runReport","dimensionHeaders":q["dimensions"],"metricHeaders":[{"name":"sessions","type":"TYPE_INTEGER"}],"rows":[{"dimensionValues":[{"value":"333"}],"metricValues":[{"value":"21"}]}],"rowCount":1,"metadata":{"timeZone":"UTC","currencyCode":"EUR"}}).encode()
+    admin_api._fixed_get=get;live._https=post # only the two fixed HTTPS calls are replaced; every class is the real one
+    verifier=GA4AdminStreamVerifier(token,writer.authorize,enabled=True)
+    whole=lambda:live.GA4LiveBroker(broker,lambda *_:b,GA4ReportClient(token,enabled=True),writer,source_authorizer=writer.authorize,setup_verifier=verifier).handle(ctx,{"action":"read_authorized_aggregate","source":GOOGLE,"account":"acct","metric":"sessions"})
+    count=lambda:admin("SELECT count(*) FROM snapshot_v1.ga4_live_observation")[0][0]
+    n=count();expect("proof_refused_before_its_upgrade",(whole().decision,count()),(Decision.UNAVAILABLE,n))
+    kept2=admin(rows);before=catalog();run("ga4_setup_proof_v1");expect("proof_upgrade_keeps_receipts",admin(rows),kept2)
+    run("ga4_setup_proof_v1_down");expect("proof_way_back_restores_every_function_and_right",catalog(),before);run("ga4_setup_proof_v1")
+    expect("report_without_proof_closed",(writer(ctx,b,g,report(sessions="20")),count()),(False,n))
+    proof=verifier.verify(ctx,b,g);o=report(sessions="20")
+    for name,change in (("foreign_binding",{"binding_sha256":b"x"*32}),("other_grant",{"grant_generation":2}),("other_credential",{"credential_sha256":b"x"*32}),("other_credential_generation",{"credential_generation":5}),
+        ("fixture_transport",{"fixed_transport":False}),("old",{"observed_at":o.as_of-121}),("future",{"observed_at":o.as_of+1}),("other_address",{"request_sha256":b"x"*32}),("short_answer",{"response_sha256":b"x"})):
+        expect("proof_refused_"+name,writer(ctx,b,g,o,replace(proof,**change)),False)
+    def raw(o,req,resp,at):
+        """The writer login itself, past every check of the connector."""
+        with db("ga4_observation_writer") as c:
+            bind(c);return c.execute("SELECT snapshot_v1.ga4_append_proven(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::date,%s,%s,%s,%s,%s,%s,%s)",("Lale","Okur","acct",1,1,b.inventory.fingerprint,"222","333","Android",o.request_sha256,o.response_sha256,o.day,o.as_of,o.sessions,good,6,req,resp,at)).fetchone()[0]
+    for name,args in (("no_address",(None,proof.response_sha256,o.as_of)),("other_stream",(sha256(b"GET https://analyticsadmin.googleapis.com/v1beta/properties/222/dataStreams/444").digest(),proof.response_sha256,o.as_of)),
+        ("no_answer",(proof.request_sha256,None,o.as_of)),("no_time",(proof.request_sha256,proof.response_sha256,None)),("old",(proof.request_sha256,proof.response_sha256,o.as_of-121)),("later",(proof.request_sha256,proof.response_sha256,o.as_of+1))):
+        expect("direct_proof_refused_"+name,raw(o,*args),None)
+    expect("nothing_stored_by_refusals",count(),n)
+    result=whole();expect("whole_reader_ok",(result.decision,result.data["sessions"],count()),(Decision.OK,21,n+1));proven=bytes.fromhex(result.data["receiptSha"])
+    line=admin("""SELECT o.request_sha256,o.response_sha256,o.day::text,o.as_of,p.request_sha256,p.response_sha256,p.observed_at FROM snapshot_v1.ga4_live_observation o JOIN snapshot_v1.ga4_live_setup_proof p USING(tenant_id,subject,receipt_sha256)""")
+    expect("one_proof",len(line),1);q=line[0]
+    want=["ga4-stream-proven-1","Lale","Okur","acct",1,1,b.inventory.fingerprint.hex(),"222","333","Android",q[0].hex(),q[1].hex(),q[2],q[3],21,sha256(b"fixture").hexdigest(),6,q[4].hex(),q[5].hex(),q[6],"OK"]
+    expect("receipt_binds_the_proof",sha256(json.dumps(want,ensure_ascii=False).encode()).digest(),proven);expect("proof_is_of_the_answer",q[5],sha256(json.dumps(stream_answer).encode()).digest())
+    expect("a13_reads_proven_receipt",(read(proven) or {}).get("sessions"),21);expect("older_receipts_unchanged",admin(rows)[:len(kept2)],kept2)
+    # The approval is withdrawn while Google answers the stream check: no report is asked for and nothing is stored.
+    reports=len(posts);after[0]=lambda:approve(7,active=False);expect("withdrawn_between_check_and_report",(whole().decision,len(posts),count()),(Decision.UNAVAILABLE,reports,n+1));after[0]=None
+    refused("proof_way_back_refused_with_receipt",lambda:run("ga4_setup_proof_v1_down"),"P0001")
+    for word,q in (("read","SELECT * FROM snapshot_v1.ga4_live_setup_proof"),("delete","DELETE FROM snapshot_v1.ga4_live_setup_proof")):
+        def touch():
+            with db("ga4_observation_writer") as c:c.execute(q)
+        refused("proof_cannot_"+word,touch,"42501")
+    approve(8);b=replace(b,credential_generation=8);expect("approved_after_proof",writer.authorize(ctx,b,g),True)
     # A receipt belongs to the binding generation it was made under, in both request forms.
     b2=binding(1,2);expect("new_binding_ends_old_receipts",(read(first),read(receipt)),(None,None));expect("approval_is_not_inherited",writer.authorize(ctx,b2,g),False)
     approve(1,bg=2);expect("new_binding_approved",writer.authorize(ctx,b2,g),True);b=b2
     with db("connector_revoker") as c:bind(c);c.execute("UPDATE snapshot_v1.connector_grant SET active=false WHERE account='acct' AND generation=1")
-    expect("revoked_grant_stops_new_form",writer(ctx,b,g,report(sessions="8")),False)
+    expect("revoked_grant_stops_new_form",(writer(ctx,b,g,report(sessions="8")),whole().decision!=Decision.OK),(False,True))
     print(json.dumps({"passed":len(checks),"failed":0,"checks":checks,"actual_pg16":True,"external_calls":0}))
 if __name__=="__main__":main()

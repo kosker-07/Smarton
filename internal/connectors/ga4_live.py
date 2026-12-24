@@ -174,20 +174,32 @@ class GA4ReportClient:
         return Observation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(raw).digest(),day,end,count,binding.credential_sha256,binding.credential_generation)
 
 
+def _proof_ok(proof,binding,grant,as_of=None):
+    """The stream check made for exactly this binding, grant and credential, by the fixed transport, at most two minutes before the report."""
+    from internal.connectors.ga4_admin_stream import StreamSetupProof
+    return (type(proof) is StreamSetupProof and proof.fixed_transport is True
+        and (proof.binding_sha256,proof.grant_generation,proof.credential_sha256,proof.credential_generation)
+            ==(binding.inventory.fingerprint,grant.generation,binding.credential_sha256,binding.credential_generation)
+        and all(type(x) is bytes and len(x)==32 for x in (proof.request_sha256,proof.response_sha256))
+        and type(proof.observed_at) is int and (as_of is None or as_of-120<=proof.observed_at<=as_of))
+
+
 class GA4LiveBroker:
     """Reuse current DB grant + final authorization + committed audit gates.
 
     Receipt writer must commit exact aggregate provenance before disclosure. Only
     real fixed-HTTPS transport is admitted by this production composition.
     """
-    def __init__(self, postgres, binding_repository, client, receipt_writer, *, source_authorizer, clock=time.time):
-        if not callable(binding_repository) or type(client) is not GA4ReportClient or not callable(receipt_writer) or not callable(source_authorizer):_reject()
-        self._db=postgres;self._binding=binding_repository;self._client=client;self._receipt=receipt_writer;self._authorize_source=source_authorizer;self._clock=clock
+    def __init__(self, postgres, binding_repository, client, receipt_writer, *, source_authorizer, setup_verifier, clock=time.time):
+        from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier  # that module needs Binding from here
+        if not callable(binding_repository) or type(client) is not GA4ReportClient or not callable(receipt_writer) or not callable(source_authorizer) or type(setup_verifier) is not GA4AdminStreamVerifier:_reject()
+        self._setup=setup_verifier;self._db=postgres;self._binding=binding_repository;self._client=client;self._receipt=receipt_writer;self._authorize_source=source_authorizer;self._clock=clock
 
     def handle(self, context, request):
-        if not self._client.enabled or not self._client.actual_transport:
+        # The stream check and the report are one unit: without the first there is no second.
+        if not self._client.enabled or not self._client.actual_transport or not self._setup.enabled or not self._setup.actual_transport:
             return Result(Decision.UNAVAILABLE)
-        scopes=[]; observations=[]
+        scopes=[]; observations=[]; proofs=[]
         def grant_repo(tenant,subject,source,account):
             if source!=GOOGLE:return None
             binding=self._binding(tenant,subject,account)
@@ -202,18 +214,24 @@ class GA4LiveBroker:
             if not scopes:return None
             binding,grant=scopes[0]
             if self._authorize_source(context,binding,grant) is not True:return None
+            # Google names exactly this app stream now, under the same binding, grant and credential; else no report is asked for.
+            proof=self._setup.verify(context,binding,grant)
+            if not _proof_ok(proof,binding,grant):return None
+            # The right may have ended while Google answered.
+            if self._authorize_source(context,binding,grant) is not True:return None
             observation=self._client.read(binding,grant)
             # Confirm current server inventory/grant again before persisting.
             if grant_repo(tenant,context.subject,GOOGLE,account)!=grant:return None
-            observations.append(observation)
+            observations.append(observation);proofs.append(proof)
             return Aggregate(tenant,account,GOOGLE,metric,observation.day,observation.as_of,observation.sessions)
         broker=ReadBroker(grant_repo,[ReviewedAdapter(GOOGLE,read)],clock=self._clock,audit=lambda d:self._db._audit(context,d))
         result=broker.handle(context,request)
         if result.decision is Decision.OK:
-            if len(scopes)!=1 or len(observations)!=1:return Result(Decision.UNAVAILABLE)
-            binding,grant=scopes[0];observation=observations[0]
+            if len(scopes)!=1 or len(observations)!=1 or len(proofs)!=1:return Result(Decision.UNAVAILABLE)
+            binding,grant=scopes[0];observation=observations[0];proof=proofs[0]
             try:
-                receipt=self._receipt(context,binding,grant,observation)
+                if not _proof_ok(proof,binding,grant,observation.as_of):return Result(Decision.UNAVAILABLE)
+                receipt=self._receipt(context,binding,grant,observation,proof)
                 if type(receipt) is not bytes or len(receipt)!=32:return Result(Decision.UNAVAILABLE)
                 if grant_repo(context.tenant,context.subject,GOOGLE,binding.inventory.account)!=grant:return Result(Decision.UNAVAILABLE)
             except Exception:return Result(Decision.UNAVAILABLE)
@@ -259,7 +277,7 @@ class PostgresObservationWriter:
             return answer==(True,)
         except Exception:return False
 
-    def __call__(self, context,binding,grant,observation):
+    def __call__(self, context,binding,grant,observation,proof=None):
         from contextlib import closing
         try:
             b=binding.inventory
@@ -268,6 +286,9 @@ class PostgresObservationWriter:
             if cred is not None and (cred,observation.credential_generation)!=(binding.credential_sha256,binding.credential_generation):return False
             # Each request form has its own function. After the upgrade the old one is closed; there is no fallback.
             name,extra=("ga4_append",()) if cred is None else ("ga4_append_stream",(cred,observation.credential_generation))
+            if proof is not None:
+                if cred is None or not _proof_ok(proof,binding,grant,observation.as_of):return False
+                name,extra="ga4_append_proven",(*extra,proof.request_sha256,proof.response_sha256,proof.observed_at)
             with closing(self._factory()) as db:
                 if db.autocommit is not False or db.info.transaction_status.name!="IDLE":return False
                 with db.transaction():
@@ -340,12 +361,14 @@ class ExactBindingRepository:
 def create_ga4_live_broker(postgres, observation_factory, *, expected_database, bindings,
                            secret_resolver, enabled=False, clock=time.time):
     """Composition root called only from trusted startup after migrations/approval."""
+    from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
     repository=ExactBindingRepository(bindings)
     if enabled is True and not bindings:_reject()
     tokens=GoogleServiceAccountTokens(secret_resolver,clock=clock)
     client=GA4ReportClient(tokens,enabled=enabled,clock=clock)
     receipt=PostgresObservationWriter(observation_factory,expected_database=expected_database)
-    return GA4LiveBroker(postgres,repository,client,receipt,source_authorizer=receipt.authorize,clock=clock)
+    return GA4LiveBroker(postgres,repository,client,receipt,source_authorizer=receipt.authorize,
+        setup_verifier=GA4AdminStreamVerifier(tokens,receipt.authorize,enabled=enabled,clock=clock),clock=clock)
 
 
 def load_live_ga4_factory(environ, parse_conninfo, connect, *, expected_database, existing_connections=None, read_secret=None):

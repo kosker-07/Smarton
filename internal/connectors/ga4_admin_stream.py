@@ -129,12 +129,12 @@ class GA4AdminStreamVerifier:
         self._authorize = source_authorizer
         self._transport = transport or _fixed_get
         self._clock = clock
-        self._enabled = enabled is True
+        self.enabled = enabled is True
         self.actual_transport = transport is None
 
     def verify(self, context, binding, grant):
         try:
-            if (not self._enabled or type(context) is not Context or context.mfa is not True
+            if (not self.enabled or type(context) is not Context or context.mfa is not True
                     or type(binding) is not Binding or type(grant) is not Grant
                     or type(binding.credential_ref) is not str or not _REF.fullmatch(binding.credential_ref)
                     or type(binding.credential_generation) is not int or not 1<=binding.credential_generation<=2**53-1):
