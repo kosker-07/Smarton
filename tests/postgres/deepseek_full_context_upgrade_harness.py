@@ -4,7 +4,7 @@ from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from hashlib import sha256
-import sys,time,os,json,subprocess
+import sys,time,os,json,subprocess,tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w07_service_harness as pg
@@ -312,5 +312,51 @@ def main(prior):
         r,a,rq,pay=full("full-race-presend");expect("full-race-presend_dispatched",r.consume_dispatch(rq,pay) is not None,True)
         won=race("full-race-presend",lambda:r.reverify_dispatch(rq,pay))
         expect("full-race-presend_rows_match_winner",count("deepseek_presend","full-race-presend"),int(won));closed(r,a,rq,pay)
-    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior}))
+    # Backup and restore into a second, separate PostgreSQL cluster.
+    if prior:lr,la,lq,lp=hr,ha,hq,hp
+    else:
+        lr,la,lq,lp=full("full-restore")
+        expect("full-restore_dispatched",lr.consume_dispatch(lq,lp) is not None,True)
+        expect("full-restore_presend",lr.reverify_dispatch(lq,lp) is not None,True)
+        with pg.admin_connect(pg.DB) as conn:
+            expires=conn.execute("SELECT greatest(0,extract(epoch FROM max(expires_at)-clock_timestamp()))::float FROM snapshot_v1.production_provider_approval WHERE job_id='full-restore'").fetchone()[0]
+        expired_at=time.monotonic()+expires+2
+    source=state();source_port,target_port=pg.PORT,os.environ["RESTORE_PGPORT"]
+    def system():
+        with pg.admin_connect() as conn:return conn.execute("SELECT system_identifier FROM pg_control_system()").fetchone()[0]
+    first=system()
+    def cli(command,port,*args):
+        p=subprocess.run(["/usr/lib/postgresql/16/bin/"+command,"-h",pg.HOST,"-p",str(port),"-U",pg.ADMIN_USER,"-d",pg.DB,*args],
+            env={**os.environ,"PGPASSWORD":pg.ADMIN_PASSWORD},capture_output=True,text=True,timeout=90)
+        if p.returncode:raise AssertionError(command+" "+p.stderr[-600:])
+    with tempfile.TemporaryDirectory(prefix="smarton-ds-restore-") as directory:
+        archive=directory+"/synthetic.dump"
+        cli("pg_dump",source_port,"--format=custom","--file="+archive)
+        pg.PORT=target_port
+        expect("separate_cluster",system()!=first,True)
+        pg.ensure_roles_and_database()
+        cli("pg_restore",target_port,"--exit-on-error","--single-transaction",archive)
+    expect("archive_removed",os.path.exists(archive),False)
+    restored=state()
+    for k in source:
+        if source[k]!=restored[k]:
+            a,b=set(source[k]),set(restored[k])
+            raise AssertionError("restored_"+k+" only source "+repr(sorted(a-b)[:4])+" only target "+repr(sorted(b-a)[:4]))
+        checks.append("restored_"+k)
+    expect("restored_no_second_dispatch",lr.consume_dispatch(lq,lp),None)
+    expect("restored_no_second_presend",lr.reverify_dispatch(lq,lp),None)
+    expect("restored_hold_kept",hold_state(la),"HELD")
+    if not prior:
+        with pg.admin_connect(pg.DB) as conn:
+            try:conn.execute("UPDATE snapshot_v1.production_dispatch SET provider='openai' WHERE job_id='full-restore'")
+            except Exception as exc:expect("restored_marker_immutable",exc.sqlstate,"P0001")
+            else:raise AssertionError("restored marker mutable")
+        time.sleep(max(0,expired_at-time.monotonic()))
+        receipt(la.key,lq.request_sha256,lp,cfg,"full-restore",150,"deepseek")
+        checks.append("restored_receipt_after_approval_expiry")
+        expect("restored_receipt_is_not_settlement",hold_state(la),"HELD")
+    with pg.admin_connect(pg.DB) as conn:
+        conn.execute("REVOKE ALL ON snapshot_v1.production_usage_receipt FROM production_usage_reviewer")
+    expect("removed_grant_is_detected",state()["table_acl"]!=source["table_acl"],True)
+    print(json.dumps({"passed":len(checks),"checks":checks,"providerCalls":0,"priorDeepSeek":prior,"restoredCluster":True}))
 if __name__=="__main__":main(sys.argv[1:]==["prior-deepseek"])
