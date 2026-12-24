@@ -144,6 +144,23 @@ class AdminStreamTests(unittest.TestCase):
             self.assertNotIn("body",connection.request.call_args.kwargs)
             self.assertEqual(connection.request.call_count,1)
             self.assertEqual(connection.close.call_count,1)
+    def test_after_tls_revocation_denies_before_transmission(self):
+        conn=Mock()
+        conn.sock.fileno.return_value=7
+        def connected(*args,**kwargs):
+            self.approved=False
+        conn.connect.side_effect=connected
+        with patch("internal.connectors.ga4_admin_stream.http.client.HTTPSConnection",return_value=conn), \
+             patch("internal.connectors.ga4_admin_stream.os.dup",return_value=8), \
+             patch("internal.connectors.ga4_admin_stream.socket.socket"), \
+             patch("internal.connectors.ga4_admin_stream.Timer"):
+            c=GA4AdminStreamVerifier(self.resolve,self.authorize,enabled=True,clock=lambda:NOW)
+            with self.assertRaisesRegex(ValueError,"GA4 stream setup unavailable"):
+                c.verify(self.ctx,self.b,self.g)
+            conn.connect.assert_called_once()
+            conn.request.assert_not_called()
+            conn.close.assert_called_once()
+
     def test_transport_rejects_arbitrary_path_and_header_before_connect(self):
         with patch("internal.connectors.ga4_admin_stream.http.client.HTTPSConnection") as https:
             for path,token in (("https://evil.invalid","x"*24),("/v1beta/properties/222/dataStreams/333?next=x","x"*24),
