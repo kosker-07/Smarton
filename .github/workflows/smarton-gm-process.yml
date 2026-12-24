@@ -2,7 +2,7 @@ name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
     branches: ['ops/deepseek-full-context-0610']
-    paths: ['internal/runtime/gm_*','internal/db/gm_*','internal/skills/openai_transport.py','tests/postgres/gm_actual_process.py','tests/postgres/full_chain_055*','.github/workflows/smarton-gm-process.yml']
+    paths: ['internal/runtime/gm_*','internal/db/*gm_*','internal/db/*recovery_gate*','internal/recovery/*','internal/skills/openai_transport.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
   gm-process:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, revoke, mount, terminate, slow]
+        case: [normal, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -49,6 +49,8 @@ jobs:
           docker restart role055-pg16 >/dev/null
           for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker run -d --name restore055-pg16 -p 127.0.0.1:55433:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec restore055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           # The provider name resolves only to this runner; no request can leave it.
           echo '127.0.0.1 api.openai.com' | sudo tee -a /etc/hosts >/dev/null
           sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
@@ -56,7 +58,7 @@ jobs:
           sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts
-          export GM_CASE=${{ matrix.case }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          export RESTORE_PGPORT=55433 GM_CASE=${{ matrix.case }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
           export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
           "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
@@ -75,5 +77,5 @@ jobs:
         if: always()
         run: |
           docker exec role055-pg16 psql -U smarton_ci -d postgres -At -F ' | ' -c "SELECT 'STAT',calls,round(total_plan_time) plan_ms,round(total_exec_time) exec_ms,rolname,left(regexp_replace(query,'\\s+',' ','g'),150) FROM pg_stat_statements s JOIN pg_roles r ON r.oid=s.userid ORDER BY total_plan_time+total_exec_time DESC LIMIT 45" || true
-          docker rm -f role055-pg16 || true
+          docker rm -f role055-pg16 restore055-pg16 || true
           rm -f "$RUNNER_TEMP/role052.key" "$RUNNER_TEMP/role052.pem"

@@ -25,7 +25,7 @@ def inventory(db):
     out['rows']=sorted(repr((t,db.execute("SELECT count(*),md5(coalesce(string_agg(x::text,E'\\n' ORDER BY x::text COLLATE \"C\"),'')) FROM "+t+" x").fetchone())) for t in tables)
     return out
 
-def run(expect,*,zone,start):
+def run(expect,*,start):
     def cli(command,port,*args,db=pg.DB,stdin=None,check=True):
         p=subprocess.run(["/usr/lib/postgresql/16/bin/"+command,"-h",pg.HOST,"-p",str(port),"-U",pg.ADMIN_USER,*(("-d",db) if db else ()),*args],
             env={**os.environ,"PGPASSWORD":pg.ADMIN_PASSWORD},input=stdin,capture_output=True,text=True,timeout=120)
