@@ -193,6 +193,7 @@ def produce_a13_a14(shared):
                 return promoter.promote(k,digest)
             actual=QueueWorker(queue,scope,ready=ready,coordinator_for=coordinator_for,atomic_promote=promote,
                 job_key=jobid,authorized_claim=adapter.claim)
+            print('STAT','A13 lease seconds left before the worker',lease_until-int(time.time()),flush=True)
             expect('actual_worker_ready',ready(),True)
             expect('actual_worker_tick_review_pending',actual.tick(),Tick.REVIEW_PENDING)
             expect('exact_single_synthetic_provider_callback',calls,[payload])

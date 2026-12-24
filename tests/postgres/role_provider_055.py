@@ -330,7 +330,9 @@ class A13Gates:
                 c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,721204))",(k.tenant+':'+k.subject+':'+k.job_id,));c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1,lease_owner=%s,lease_until=clock_timestamp()+interval '1 minute' "+job,(k.worker_actor,*where))
                 late=pool.submit(self.release);time.sleep(.5);waits=not late.done();c.commit();expect('a13_claim_first_release_waits_and_refuses',(waits,late.result(10),self.money(c)),(True,'claimed',held));c.commit()
             c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=NULL,lease_until=NULL '+job,(*was,*where));c.commit();put_back()
-            self.programs(c,held,given,taken_back,put_back)
+            # The real programs take long and the approved lease of this fixture is 55 s: each half runs in one case.
+            half={'first':self.desk_programs,'deepseek-first':self.programs}.get(os.environ['GM_CASE'])
+            if half:half(c,held,given,taken_back,put_back)
     def process(self,step,plan=None,hold=None,extra=None,count=1,during=None,**env):
         k=self.key;a=self.a
         full={'step':'reserve','tenant':k.tenant,'subject':k.subject,'actor':k.worker_actor,'database':self.database,'job':k.job_id,'generation':1,'scopeGrant':a.scope_grant_id,'scopeGeneration':a.scope_generation,'roleJobSHA256':self.sha,'leaseUntil':a.lease_until} if step=='reserve' else release_plan(step,self.database,k,a.lease_until,hold)
@@ -364,12 +366,6 @@ class A13Gates:
         expect('a13_program_other_step_plan_refused',self.process('release',plan={'step':'reserve','actor':'x'}),said(78,'HOLD (plan shape)'))
         expect('a13_program_extra_mount_refused',self.process('release',extra={'smarton-vault-master-fixture-v1':'x'*32}),said(78,'HOLD (secret inventory)'))
         expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
-        # The desk: the entry is older than the hold, survives a kill, and leaves only after the money is back.
-        k=self.key;entry=[(None,(k.tenant,k.subject,k.job_id,1),self.a.lease_until)];desk={'step':'desk','database':self.database}
-        expect('a13_desk_entry_written_by_reserve',desk_entries('a13'),entry)
-        expect('a13_no_other_lease_for_the_same_hold',self.process('reserve',plan={'leaseUntil':self.a.lease_until-1}),said(78,'HOLD (desk entry differs)'))
-        expect('a13_desk_killed_keeps_entry',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','waiting',1,'kill')),desk_entries('a13'),self.money(c)),((-9,''),entry,held));c.commit();taken_back(c)
-        expect('a13_desk_restart_released',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','released',1,'terminate')),desk_entries('a13'),self.money(c)),(said(0,'desk stopped released=1 replay=0 settled=0 closed=0'),[],given));c.commit();put_back()
         expect('a13_program_release_step_name_checked',self.process('release',plan={'step':'reserve'}),said(78,'HOLD (plan step)'))
         expect('a13_program_release_refuses_unchecked_fields',self.process('release',hold={'actor':self.key.worker_actor}),said(78,'HOLD (plan shape)'))
         for field,value in (('actor','other-worker'),('scopeGrant','other-grant'),('roleJobSHA256','0'*64)):
@@ -429,6 +425,15 @@ class A13Gates:
         lease=c.execute('SELECT lease_until FROM snapshot_v1.a13_hold_approval').fetchone()[0];c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=1');c.commit()
         expect('a13_program_lease_over_released',(self.process('release'),self.money(c)),(said(0,'release released=1'),given));c.commit();put_back()
         c.execute('UPDATE snapshot_v1.a13_hold_approval SET lease_until=%s',(lease,));c.commit()
+    def desk_programs(self,c,held,given,taken_back,put_back):
+        expect=self.expect;said=lambda code,text:(code,'a13 hold: '+text)
+        expect('a13_desk_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
+        # The desk: the entry is older than the hold, survives a kill, and leaves only after the money is back.
+        k=self.key;entry=[(None,(k.tenant,k.subject,k.job_id,1),self.a.lease_until)];desk={'step':'desk','database':self.database}
+        expect('a13_desk_entry_written_by_reserve',desk_entries('a13'),entry)
+        expect('a13_no_other_lease_for_the_same_hold',self.process('reserve',plan={'leaseUntil':self.a.lease_until-1}),said(78,'HOLD (desk entry differs)'))
+        expect('a13_desk_killed_keeps_entry',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','waiting',1,'kill')),desk_entries('a13'),self.money(c)),((-9,''),entry,held));c.commit();taken_back(c)
+        expect('a13_desk_restart_released',(run_program(self.admin,self.database,'desk',desk,during=desk_until('a13','released',1,'terminate')),desk_entries('a13'),self.money(c)),(said(0,'desk stopped released=1 replay=0 settled=0 closed=0'),[],given));c.commit();put_back()
     def after_claim(self,name,attempt=False):
         """The real claim is done: a consent taken back now stops the job but returns no money."""
         k=self.key

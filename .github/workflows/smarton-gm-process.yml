@@ -79,7 +79,7 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':574,'first':708,'deepseek':569,'deepseek-first':732,'deepseek-only':572,'deepseek-fresh':826,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':574,'first':673,'deepseek':569,'deepseek-first':728,'deepseek-only':572,'deepseek-fresh':786,'recovery':677}['${{ matrix.case }}'],result['passed']
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
