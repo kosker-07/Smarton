@@ -60,7 +60,7 @@ class StrategyRequestSwitch(unittest.TestCase):
     def test_open_only_when_complete(self):
         self.assertFalse(self.check(self.full()).accepted_display_enabled);self.assertTrue(self.check(self.full()|{"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"1"}).accepted_display_enabled)
         for wrong in ({"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"yes"},{"SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1":"1","SMARTON_GM_CUSTOMER_DRAFT_ENABLE":"0"}):
-            with self.assertRaises(ValueError):self.check(self.full()|wrong)
+            with self.assertRaises(RuntimeError):self.check(self.full()|wrong)
         from internal.runtime.railway_owner_ingress_081 import route_ok,STRATEGY_STATE
         self.assertEqual([route_ok(STRATEGY_STATE+x,m,()) for x,m in (("","GET"),("","POST"),("","HEAD"),("?a=1","GET"),("/","GET"))],[True,False,False,False,False]);self.assertFalse(route_ok(STRATEGY_STATE,"GET",(),True))
         config=self.check(self.full()|self.ON);self.assertTrue(config.strategy_request_enabled);self.assertIn("customer_strategy_requester",config.connections)
