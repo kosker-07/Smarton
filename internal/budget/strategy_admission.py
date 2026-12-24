@@ -4,7 +4,9 @@ One reservation per request ID, at peak price, inside the USD 100 total cap.
 Settle from usage (prompt_tokens/completion_tokens). Missing usage or unknown
 result keeps the hold — never counted as zero. The same request ID never sends
 twice. No tenant or owner right means refuse. No external calls — rules only.
-All money is integer micro-USD; prices round up, never to zero.
+Admission returns two typed fields: reserved_cents (whole cents, rounded up,
+for the database hold) and upper_bound_micro_usd (exact micro-USD, never
+rounded, for the transport). No field holds a value of the other unit.
 """
 
 from dataclasses import dataclass
@@ -34,7 +36,8 @@ class Reservation:
     model: str
     input_tokens_estimate: int
     output_tokens_estimate: int
-    reserved_micro_usd: int
+    reserved_cents: int
+    upper_bound_micro_usd: int
     period_start: date
     currency: str
 
@@ -124,7 +127,9 @@ def admit_reservation(
     if input_tokens_estimate + output_tokens_estimate == 0:
         raise AdmissionError('price_unknown_not_free')
 
-    reserved_micro_usd = micro_usd_to_cents(peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate)) * 10_000
+    peak_micro_usd = peak_price_micro_usd(input_tokens_estimate, output_tokens_estimate)
+    reserved_cents = micro_usd_to_cents(peak_micro_usd)
+    upper_bound_micro_usd = peak_micro_usd
 
     return Reservation(
         request_id=request_id,
@@ -132,7 +137,8 @@ def admit_reservation(
         model=model,
         input_tokens_estimate=input_tokens_estimate,
         output_tokens_estimate=output_tokens_estimate,
-        reserved_micro_usd=reserved_micro_usd,
+        reserved_cents=reserved_cents,
+        upper_bound_micro_usd=upper_bound_micro_usd,
         period_start=period_start,
         currency=currency,
     )

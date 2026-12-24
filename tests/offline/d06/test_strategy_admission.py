@@ -129,18 +129,27 @@ class AdmitReservationTests(unittest.TestCase):
     def test_admit_reservation_approved_within_cap(self):
         result = admit(input_tokens_estimate=1_000_000, output_tokens_estimate=0)
         self.assertIsInstance(result, Reservation)
-        self.assertEqual(result.reserved_micro_usd, 300_000)
+        self.assertEqual(result.reserved_cents, 30)
+        self.assertEqual(result.upper_bound_micro_usd, 300_000)
         self.assertEqual(result.request_id, 'req-1')
         self.assertEqual(result.currency, 'USD')
 
-    def test_admission_reserves_whole_cents_in_micro_usd(self):
-        # 1000 in + 500 out = 900 micro-USD -> rounded up to 1 cent = 10_000 micro-USD,
-        # reserved in micro-USD, never stored as cents under a micro_usd name
+    def test_reserved_cents_and_upper_bound_typed_fields(self):
+        # 900 micro-USD -> 1 cent hold, transport stays 900 micro-USD
         result = admit(input_tokens_estimate=1000, output_tokens_estimate=500)
-        self.assertEqual(result.reserved_micro_usd, 10_000)
-        # exact-cent amounts round to themselves
+        self.assertEqual(result.reserved_cents, 1)
+        self.assertEqual(result.upper_bound_micro_usd, 900)
+        # 300,000 micro-USD -> 30 cents hold, transport stays 300,000 micro-USD
         result = admit(input_tokens_estimate=1_000_000, output_tokens_estimate=0)
-        self.assertEqual(result.reserved_micro_usd, 300_000)
+        self.assertEqual(result.reserved_cents, 30)
+        self.assertEqual(result.upper_bound_micro_usd, 300_000)
+        # no field holds a value of the other unit
+        self.assertNotEqual(result.reserved_cents, result.upper_bound_micro_usd)
+
+    def test_zero_tokens_refused_before_any_reservation(self):
+        with self.assertRaises(AdmissionError) as ctx:
+            admit(input_tokens_estimate=0, output_tokens_estimate=0)
+        self.assertEqual(ctx.exception.args[0], 'price_unknown_not_free')
 
     def test_admit_reservation_no_rights_raised(self):
         with self.assertRaises(AdmissionError) as ctx:
