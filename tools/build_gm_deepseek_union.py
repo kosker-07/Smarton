@@ -161,9 +161,10 @@ ALTER TABLE snapshot_v1.gm_hold_approval ADD CONSTRAINT exact_provider_model_ref
 def names():
     """Everything of the existing schema that the new statements name."""
     text=assemble('');text=text[text.index('$check$;'):]
-    made=set(re.findall(r'(?m)^ *CREATE (?:FUNCTION|TABLE) ((?:snapshot|profile)_v1\.[a-z0-9_]+)',text))
-    return (sorted(set(re.findall(r'\b((?:snapshot|profile)_v1\.[a-z0-9_]+)\(',text))-made),
-        sorted({n.split('.')[1] for n in re.findall(r'\b(?:FROM|JOIN|INTO|UPDATE|ON|TABLE) (snapshot_v1\.[a-z0-9_]+)\b(?!\()',text)}-{n.split('.')[1] for n in made}))
+    name=r'((?:snapshot|profile)_v1\.[a-z0-9_]+)\b'
+    old=lambda found:{n for n in found if 'deepseek' not in n and n!='snapshot_v1.gm_vault_current'}
+    tables=old(re.findall(r'\b(?:INTO|UPDATE|ON|TABLE|REFERENCES) '+name,text)+re.findall(r'\b(?:FROM|JOIN) '+name+r'(?!\()',text))
+    return sorted(old(re.findall(name+r'\(',text))-tables),sorted(n.split('.')[1] for n in tables)
 def catalog_query():
     functions,tables=names()
     return read('gm_deepseek_union_prior.sql').replace('@functions@',','.join("'"+n+"'" for n in functions)).replace('@tables@',','.join("'"+n+"'" for n in tables))
