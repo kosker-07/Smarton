@@ -397,6 +397,23 @@ REVOKE ALL ON FUNCTION snapshot_v1.release_a13_unused(text,text,text,bigint) FRO
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_hold_releaser;
 GRANT EXECUTE ON FUNCTION snapshot_v1.release_a13_unused(text,text,text,bigint) TO a13_hold_releaser;
 """.replace("TENANT","tenant_id=nullif(current_setting('smarton.tenant',true),'')")
+def build_role_release():
+    """The same rule for A01, A02, A14 and GM. They have no revocable result consent, so only an ended lease counts:
+    no claim accepts an ended lease, and no send starts without a claimed attempt on held money."""
+    names=('a01','a02','a14','gm');member="tenant_id=nullif(current_setting('smarton.tenant',true),'')"
+    held=' UNION ALL '.join("SELECT '"+n.upper()+"' AS role_name,h.tenant_id,h.subject,h.job_id,h.generation,h.reservation_id,h.period_start,h.amount,h.lease_until FROM snapshot_v1."+n+"_hold_approval h JOIN snapshot_v1."+n+"_hold_binding b USING(tenant_id,subject,job_id,generation,reservation_id)" for n in names)
+    s=change(RELEASE,('-- A hold whose consent was taken back, or whose lease is over, before any worker claimed the job.','-- The same for a hold of A01, A02, A14 or GM whose lease is over before any worker claimed the job.'),
+        (" reason text NOT NULL CHECK(reason IN ('CONSENT_REVOKED','LEASE_OVER')),"," role_name text NOT NULL CHECK(role_name IN ('A01','A02','A14','GM')),reason text NOT NULL CHECK(reason='LEASE_OVER'),"),
+        ('FOREIGN KEY(tenant_id,subject,job_id,generation) REFERENCES snapshot_v1.a13_hold_binding(tenant_id,subject,job_id,generation)','FOREIGN KEY(tenant_id,reservation_id) REFERENCES snapshot_v1.reservation(tenant_id,request_key)'),
+        ('release_a13_unused(t text,','release_a13_unused(role_value text,t text,'),('DECLARE a snapshot_v1.a13_hold_approval%ROWTYPE;','DECLARE a record;'),(' OR t IS NULL OR s IS NULL',' OR role_value IS NULL OR t IS NULL OR s IS NULL'),
+        ('take the same first lock','take the same lock'),('-- Hold, claim, send and revocation','-- Claim and send'),
+        ('SELECT h.* INTO a FROM snapshot_v1.a13_hold_approval h JOIN snapshot_v1.a13_hold_binding b USING(tenant_id,subject,job_id,generation,reservation_id)\n WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);','SELECT x.* INTO a FROM ('+held+') x\n WHERE (x.role_name,x.tenant_id,x.subject,x.job_id,x.generation)=(role_value,t,s,j,g);'),
+        ("CASE WHEN EXISTS(SELECT 1 FROM snapshot_v1.a13_consent_revocation r WHERE (r.tenant_id,r.subject,r.job_id,r.generation)=(t,s,j,g)) THEN 'CONSENT_REVOKED'\n  WHEN","CASE WHEN"),
+        ('(tenant_id,subject,job_id,generation,reservation_id,reason) VALUES(t,s,j,g,a.reservation_id,why)','(tenant_id,subject,job_id,generation,reservation_id,role_name,reason) VALUES(t,s,j,g,a.reservation_id,role_value,why)'),
+        ("jsonb_build_array('a13-unused-v1',t","jsonb_build_array('role-unused-v1',role_value,t"))
+    s=s.replace('release_a13_unused(text,','release_a13_unused(text,text,').replace('release_a13_unused','release_role_unused').replace('a13_hold_release','role_hold_release').replace('a13_release_','role_release_')
+    if 'a13' in s:raise SystemExit('role release')
+    return s+''.join('CREATE POLICY role_release_hold_read ON snapshot_v1.'+n+'_hold_'+x+" FOR SELECT TO snapshot_owner USING(session_user='role_hold_releaser' AND "+member+');\n' for n in names for x in ('approval','binding'))
 def build_a13():
     """Consent, atomic hold and the gates of A13, in the form A01 already has."""
     roles=build_roles();hold=read('035_a01_atomic_hold.proposal.sql');rename=lambda s:s.replace('a01','a13').replace('A01','A13')
@@ -404,7 +421,7 @@ def build_a13():
     budget=function(read('043_shared_role_authority_union.proposal.sql'),'budget_apply');promote=function(read('024_a13_ga4_source_lineage.proposal.sql'),'promote_a13_draft')
     covered="snapshot_v1.a13_grant_covered(%s) IS DISTINCT FROM true"
     changed=[change(provider,(" END IF;\n RETURN CASE"," ELSIF role_value='A13' THEN SELECT h.model INTO chosen FROM snapshot_v1.a13_hold_approval h WHERE (h.tenant_id,h.subject,h.job_id,h.generation)=(t,s,j,g);\n END IF;\n RETURN CASE")),
-        change(budget,("'gm_hold_writer','a02_hold_writer')","'gm_hold_writer','a02_hold_writer','a13_hold_writer')"),("      OR (session_user='budget_receipt_issuer' AND op='receipt')\n","      OR (session_user='a13_hold_releaser' AND kind_value='operating' AND currency_value='USD' AND (op='receipt' AND actual_value=0 OR op='settle') AND EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_release x WHERE x.tenant_id=t AND x.reservation_id=k))\n      OR (session_user='budget_receipt_issuer' AND op='receipt')\n")),
+        change(budget,("'gm_hold_writer','a02_hold_writer')","'gm_hold_writer','a02_hold_writer','a13_hold_writer')"),("      OR (session_user='budget_receipt_issuer' AND op='receipt')\n","      OR (session_user='a13_hold_releaser' AND kind_value='operating' AND currency_value='USD' AND (op='receipt' AND actual_value=0 OR op='settle') AND EXISTS(SELECT 1 FROM snapshot_v1.a13_hold_release x WHERE x.tenant_id=t AND x.reservation_id=k))\n      OR (session_user='role_hold_releaser' AND kind_value='operating' AND currency_value='USD' AND (op='receipt' AND actual_value=0 OR op='settle') AND EXISTS(SELECT 1 FROM snapshot_v1.role_hold_release x WHERE x.tenant_id=t AND x.reservation_id=k))\n      OR (session_user='budget_receipt_issuer' AND op='receipt')\n")),
         change(ready,("AND w.member_role='artifact_producer_A13' AND g.role='A13'\n","AND w.member_role='artifact_producer_A13' AND g.role='A13'\n    AND snapshot_v1.a13_grant_covered(t,sub,jk,worker,g.lease_generation)\n")),
         change(now,("   IF r.role='A14' AND NOT r.fixture_only AND\n","   IF r.role='A13' AND NOT r.fixture_only AND "+covered%'t,sub,jk,worker,gen'+" THEN RETURN; END IF;\n   IF r.role='A14' AND NOT r.fixture_only AND\n")),
         change(promote,(" instant:=clock_timestamp();\n IF ga.as_of>"," -- The receipt that is promoted is the receipt the customer agreed to send, and still agrees to.\n IF "+covered%'t,sub,jk,worker,gen'+" OR NOT EXISTS(SELECT 1 FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation)=(t,sub,jk,gen)\n  AND c.ga4_account=ga.account AND c.ga4_receipt_sha256=ga.receipt_sha256) THEN RETURN false; END IF;\n instant:=clock_timestamp();\n IF ga.as_of>"))]
@@ -444,7 +461,7 @@ def build_a13():
         for t,x in (('ga4_live_binding',''),('ga4_live_observation',''),('ga4_live_ok',''),('connector_grant'," AND source='ga4_firebase'")))
     return """-- GENERATED by tools/build_gm_deepseek_union.py; edit the sources or that file.
 -- Proposal only. Apply after gm_timezone_lookup_v1 and role_deepseek_v1; the login roles a13_consent_approver,
--- a13_hold_writer and a13_hold_releaser must exist. A13 reads the customer's own measurements. Before this file
+-- a13_hold_writer, a13_hold_releaser and role_hold_releaser must exist. A13 reads the customer's own measurements. Before this file
 -- nothing recorded which AI provider the customer agreed to, and any operating hold would do.
 -- One consent row names the exact job, lease generation, scope, input set (role_job_sha256
 -- covers every input id and digest), GA4 receipt with its property and stream, and one
@@ -615,7 +632,7 @@ REVOKE ALL ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigi
  snapshot_v1.a13_sources_current(text,text,text,text,bigint,text,bigint,text),snapshot_v1.a13_grant_covered(text,text,text,text,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO a13_consent_approver;
 GRANT EXECUTE ON FUNCTION snapshot_v1.a13_approve_provider(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint,boolean),snapshot_v1.a13_revoke_provider(text,text,text,bigint),snapshot_v1.a13_approve_result(text,text,text,bigint,text,text,text,bigint,text,bigint,boolean) TO a13_consent_approver;
-"""+''.join(replaced(x) for x in changed)+reserve+tail+RELEASE+'RESET ROLE;\nCOMMIT;\n'
+"""+''.join(replaced(x) for x in changed)+reserve+tail+RELEASE+build_role_release()+'RESET ROLE;\nCOMMIT;\n'
 
 def build_down(up,prior,before,undo,after=''):
     """The way back of one file: only from exactly its own state, and never over new data."""
@@ -638,7 +655,7 @@ def build_downs(roles,final,a13):
     role_rows,final_rows,a13_rows=(OWNED[m] for m in ('role schema differs from the reviewed one','final review schema differs from the reviewed one','A13 schema differs from the reviewed one'))
     down={}
     down['role_deepseek_final_v1_down']=build_down(final,final_rows,'','')
-    own=('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release')
+    own=('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release','role_hold_release')
     policies=[x for x in re.findall(r'CREATE POLICY (\w+)\s+ON snapshot_v1\.(\w+)',a13) if x[1] not in own]+[(n,t) for t in ('queue_job','queue_grant','membership') for n in ('a13_hold_source_read','a13_hold_source_lock')]
     empty="""DO $empty$ DECLARE tab text; BEGIN
  -- A CHECK reads every row of every customer; a query here would only see its own.
@@ -648,7 +665,7 @@ END $empty$;
 """
     down['a13_consent_hold_v1_down']=build_down(a13,a13_rows,""" IF EXISTS(SELECT 1 FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname LIKE 'gm\\_final\\_%' AND p.prosrc LIKE '%a13\\_result\\_allowed%') THEN RAISE EXCEPTION 'take back role_deepseek_final_v1 first'; END IF;
 """,empty+'DROP TRIGGER a13_require_bound_hold ON snapshot_v1.role_attempt_grant;\nDROP TRIGGER a13_require_bound_provider ON snapshot_v1.production_provider_approval;\n'+''.join('DROP POLICY '+n+' ON snapshot_v1.'+t+';\n' for n,t in policies)+
-        ''.join('DROP TABLE snapshot_v1.'+t+';\n' for t in reversed(own)),'REVOKE USAGE ON SCHEMA snapshot_v1 FROM a13_consent_approver,a13_hold_writer,a13_hold_releaser;\n')
+        ''.join('DROP TABLE snapshot_v1.'+t+';\n' for t in reversed(own)),'REVOKE USAGE ON SCHEMA snapshot_v1 FROM a13_consent_approver,a13_hold_writer,a13_hold_releaser,role_hold_releaser;\n')
     back=lambda t,new,*olds:'ALTER TABLE snapshot_v1.'+t+' DROP CONSTRAINT '+new+';\n'+''.join('ALTER TABLE snapshot_v1.'+t+' ADD CONSTRAINT '+n+' '+c+';\n' for n,c in olds)
     undo=''.join(back(t,'known_provider',(t+'_provider_check',"CHECK(provider='openai')")) for t in ('a01_public_approval','a01_public_derived_consent','a02_source_approval','a14_history_approval'))
     for low,_,_ in JOB:

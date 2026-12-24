@@ -1,4 +1,4 @@
-"""One A13 hold step: reserve the approved amount, or give back a hold no worker claimed.
+"""One hold step: reserve the approved A13 amount, or give back a hold no worker claimed.
 
 Proposal, disabled by default and not part of any release. One fixed job from one
 root-owned mount, one database login per step, one attempt, then the process ends.
@@ -9,8 +9,8 @@ from pathlib import Path
 
 ROOT=Path('/run/secrets')
 PLAN='smarton-a13-hold-plan'
-STEPS={'reserve':'a13_hold_writer','release':'a13_hold_releaser'}
-DONE={'reserve':('reserved','replay'),'release':('released','replay')}
+STEPS={'reserve':'a13_hold_writer','release':'a13_hold_releaser','release_role':'role_hold_releaser'}
+DONE={'reserve':('reserved','replay'),'release':('released','replay'),'release_role':('released','replay')}
 _FIELDS={'step','tenant','subject','actor','database','job','generation','scopeGrant','scopeGeneration','roleJobSHA256'}
 _ID=re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,95}',re.ASCII)
 class HoldUnavailable(RuntimeError):
@@ -22,7 +22,8 @@ def read_plan(raw,step):
     from internal.runtime.role_process_preflight import parse,DB_RE
     from internal.runtime.worker import WorkerScope
     d=parse(raw)
-    _need(type(d) is dict and set(d)==_FIELDS,'plan shape')
+    _need(type(d) is dict and set(d)==_FIELDS|({'role'} if step=='release_role' else set()),'plan shape')
+    _need(step!='release_role' or d['role'] in ('A01','A02','A14','GM'),'plan role')
     # The mounted plan names its step: a reserve plan never releases, nor the other way round.
     _need(d['step']==step,'plan step')
     _need(type(d['database']) is str and DB_RE.fullmatch(d['database']),'plan database')
@@ -44,12 +45,13 @@ def run():
     d,scope=read_plan(read_secret(ROOT/PLAN,16384),step);read_secret(ROOT/pre.CA,65536)
     config=pre.parse_dsn(read_secret(ROOT/pre.dsn_name(role),4096),role,d['database'])
     import psycopg
-    from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest,A13UnusedHold
+    from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest,A13UnusedHold,RoleUnusedHold
     from internal.skills.role_execution import ExecutionKey
     def connect():return psycopg.connect(**config,autocommit=False)
     key=ExecutionKey(scope.tenant,scope.subject,d['job'],scope.actor,d['generation'])
     if step=='reserve':
         return step,A13AtomicHold(connect,expected_database=d['database']).reserve(A13HoldRequest(key,d['scopeGrant'],d['scopeGeneration'],d['roleJobSHA256']),enabled=True).reason
+    if step=='release_role':return step,RoleUnusedHold(connect,expected_database=d['database']).release(d['role'],key,enabled=True)
     return step,A13UnusedHold(connect,expected_database=d['database']).release(key,enabled=True)
 
 def main():

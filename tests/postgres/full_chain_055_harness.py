@@ -377,6 +377,7 @@ def gm_fixture(shared,second,accepted,store):
             expect('GM_hold_race_not_completed',future.done(),False)
         expect('GM_hold_race_rollback_after_commit',future.result(timeout=5),1)
     expect('GM_atomic_hold_replay',hold_adapter.reserve(hold_intent,enabled=True).reason,'replay')
+    a13.unused_role(admin,factory,expect,pg.DB,'GM',gm_key,'fixture-gm-bound-hold',lambda:hold_adapter.reserve(hold_intent,enabled=True).reason)
     with admin() as c:
         expect('one_actual_GM_hold_increment',c.execute("SELECT held FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(tenant,period)).fetchone()[0],before+cents)
         expect('one_exact_binding',c.execute("SELECT reservation_id FROM snapshot_v1.gm_hold_binding WHERE tenant_id=%s AND job_id=%s",(tenant,gm_job)).fetchall(),[('fixture-gm-bound-hold',)])

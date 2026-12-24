@@ -219,6 +219,7 @@ def produce_a01_a02():
            (tenant,subject,jobid,worker,1,a.scope_grant_id,a.scope_generation,_digest(job),_digest(a),a.reservation_id,1,period,a.model,h('fixture-config'),vref,a.grant_expires_at,a.reservation_expires_at,a.lease_until))
     rp.other_consent_stops(admin,expect,'a01_public_approval',jobid,lambda:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True).reason)
     expect('existing_a01_bound_hold_preserved',A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True).reason,'reserved')
+    rp.unused_role(admin,factory,expect,pg.DB,'A01',key,a.reservation_id,lambda:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True).reason)
     with db('production_grant_issuer') as c:
         pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals[k] for k in _COLUMNS))
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode=rp.PROVIDER)
@@ -465,6 +466,7 @@ def produce_a01_a02():
             for table in ('a02_source_approval','a01_public_derived_consent'):rp.other_consent_stops(admin,expect,table,a02job,lambda:reserve2()[0])
             with ThreadPoolExecutor(max_workers=2) as pool:
                 expect('a02_concurrent_hold_exact_once',sorted(pool.map(reserve2,range(2))),[('replay','HELD'),('reserved','HELD')])
+            rp.unused_role(admin,factory,expect,pg.DB,'A02',target_key,a2.reservation_id,lambda:reserve2()[0])
             with admin() as c:expect('a02_one_hold_one_binding',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key='fixture-a02-hold'),(SELECT count(*) FROM snapshot_v1.a02_hold_binding)").fetchone(),(1,1))
             with db('production_grant_issuer') as c:
                 pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals2[k] for k in _COLUMNS))

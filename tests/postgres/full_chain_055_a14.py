@@ -398,6 +398,7 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
     rp.other_consent_stops(admin,expect,'a14_history_approval',jobid,lambda:hold.reserve(plan,enabled=True).reason)
     with ThreadPoolExecutor(max_workers=2) as pool:outcomes=list(pool.map(reserve,range(2)))
     expect('actual_bound_a14_hold_once',sorted(outcomes),[('replay','HELD'),('reserved','HELD')])
+    rp.unused_role(admin,factory,expect,pg.DB,'A14',key,a.reservation_id,lambda:reserve(None)[0])
     insert_grant()
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode=rp.PROVIDER)
     manifest,content=_reviewed()

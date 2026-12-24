@@ -68,3 +68,22 @@ class A13UnusedHold:
                     if len(rows)!=1 or rows[0][0] not in ('released','replay','claimed','missing','stopped'):raise ValueError()
                     return rows[0][0]
         except Exception:raise StorageError('A13 release unconfirmed; repeat the exact key') from None
+
+ROLE_RELEASER='role_hold_releaser'
+ROLE_RELEASE_SIGNATURE='snapshot_v1.release_role_unused(text,text,text,text,bigint)'
+class RoleUnusedHold:
+    """The same for A01, A02, A14 and GM, once the lease of the unclaimed hold is over."""
+    def __init__(self,connections,*,expected_database):
+        if not callable(connections) or type(expected_database)is not str or not expected_database:raise ValueError('role release configuration')
+        self.connections=connections;self.database=expected_database
+    def release(self,role,key,*,enabled):
+        if role not in ('A01','A02','A14','GM') or type(key)is not ExecutionKey or enabled is not True:return 'stopped'
+        try:
+            with closing(self.connections()) as db:
+                if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
+                with db.transaction():
+                    _exact(db,self.database,ROLE_RELEASER,ROLE_RELEASE_SIGNATURE)
+                    rows=db.execute('SELECT snapshot_v1.release_role_unused(%s,%s,%s,%s,%s)',(role,key.tenant,key.subject,key.job_id,key.lease_generation)).fetchall()
+                    if len(rows)!=1 or rows[0][0] not in ('released','replay','claimed','missing','stopped'):raise ValueError()
+                    return rows[0][0]
+        except Exception:raise StorageError('role release unconfirmed; repeat the exact key') from None

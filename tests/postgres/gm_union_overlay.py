@@ -83,7 +83,7 @@ def apply_roles(c,refused,state,expect):
 def a13_logins(c):
     import secrets
     from psycopg import sql
-    for role in ('a13_consent_approver','a13_hold_writer','a13_hold_releaser'):
+    for role in ('a13_consent_approver','a13_hold_writer','a13_hold_releaser','role_hold_releaser'):
         pg.ROLES[role]='fixture_'+secrets.token_hex(24)
         c.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
         c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
@@ -115,7 +115,7 @@ def there_and_back(admin,expect,sources):
         refused('down_before_up','role_deepseek_v1_down','schema is not the one this file takes back')
         for up in ups:c.execute(read(up+'.proposal.sql'),prepare=False);c.commit()
         new=rows();c.commit();expect('upgrade_keeps_every_row',{k:v for k,v in new.items() if k in data},data)
-        expect('upgrade_adds_only_empty_tables',{k:v[0] for k,v in new.items() if k not in data},{k:0 for k in ('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release')})
+        expect('upgrade_adds_only_empty_tables',{k:v[0] for k,v in new.items() if k not in data},{k:0 for k in ('a13_provider_consent','a13_consent_revocation','a13_result_consent','a13_hold_approval','a13_hold_binding','a13_hold_release','role_hold_release')})
         expect('upgrade_old_a13_result_needs_consent',sources(),0)
         refused('wrong_order_roles','role_deepseek_v1_down','take back a13_consent_hold_v1 first');refused('wrong_order_a13','a13_consent_hold_v1_down','take back role_deepseek_final_v1 first')
         c.execute(read('role_deepseek_final_v1_down.proposal.sql'),prepare=False);c.commit()

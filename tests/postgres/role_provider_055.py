@@ -26,6 +26,37 @@ def approve(c,tenant,subject,job,request,config):
     if not FRESH:return
     c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true) ON CONFLICT DO NOTHING",(tenant,config,TOKENIZER,PRICE,ds.RATE))
     c.execute("INSERT INTO snapshot_v1.deepseek_approval VALUES(%s,%s,%s,1,1,%s,clock_timestamp()+interval '45 seconds',true)",(tenant,subject,job,[e.sha256 for e in request.evidence]))
+def unused_role(admin,factory,expect,database,role,key,reservation,reserve):
+    """An unclaimed hold of this role: kept while it is usable, given back once when its lease is over, never after a claim or a send."""
+    if not EARLY:return
+    from concurrent.futures import ThreadPoolExecutor
+    from internal.runtime.a13_atomic_hold import RoleUnusedHold
+    adapter=RoleUnusedHold(factory('role_hold_releaser'),expected_database=database);low=role.lower();name=low+'_unused_';approval='snapshot_v1.'+low+'_hold_approval'
+    release=lambda as_role=role:adapter.release(as_role,key,enabled=True);one='WHERE tenant_id=%s AND request_key=%s';row=(key.tenant,reservation)
+    job='WHERE tenant_id=%s AND subject=%s AND request_key=%s';where=(key.tenant,key.subject,key.job_id);mine='WHERE tenant_id=%s AND subject=%s AND job_id=%s'
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        period,amount=c.execute('SELECT period_start,amount FROM snapshot_v1.reservation '+one,row).fetchone()
+        def money():
+            found=c.execute("SELECT held,settled FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(key.tenant,period)).fetchone()+c.execute('SELECT state FROM snapshot_v1.outbox '+one,row).fetchone()
+            found+=c.execute('SELECT (SELECT count(*) FROM snapshot_v1.budget_receipt '+one+'),(SELECT count(*) FROM snapshot_v1.role_hold_release)',row).fetchone();c.commit();return found
+        held=money();given=(held[0]-amount,held[1],'SETTLED',1,1);lease=c.execute('SELECT lease_until FROM '+approval+' '+mine,where).fetchone()[0]
+        def put_back():
+            c.execute('DELETE FROM snapshot_v1.role_hold_release');c.execute('DELETE FROM snapshot_v1.budget_receipt '+one,row);c.execute("UPDATE snapshot_v1.outbox SET state='HELD' "+one,row)
+            c.execute("UPDATE snapshot_v1.budget SET held=%s,settled=%s WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(*held[:2],key.tenant,period));c.commit();assert money()==held
+        def lease_is(value):c.execute('UPDATE '+approval+' SET lease_until=%s '+mine,(value,*where));c.commit()
+        expect(name+'usable_hold_kept',(release(),money()),('stopped',held))
+        lease_is(1)
+        expect(name+'other_role_finds_nothing',(release('A02' if role=='A01' else 'A01'),money()),('missing',held))
+        c.execute("UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' "+one,row);c.commit()
+        expect(name+'unknown_send_kept',(release(),money()),('claimed',held[:2]+('UNKNOWN_EXTERNAL',0,0)));put_back()
+        was=c.execute('SELECT state,generation,lease_owner,lease_until FROM snapshot_v1.queue_job '+job,where).fetchone()
+        c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',generation=1,lease_owner=%s,lease_until=clock_timestamp()+interval '1 minute' "+job,(key.worker_actor,*where));c.commit()
+        expect(name+'claimed_job_kept',(release(),money()),('claimed',held))
+        c.execute('UPDATE snapshot_v1.queue_job SET state=%s,generation=%s,lease_owner=%s,lease_until=%s '+job,(*was,*where));c.commit()
+        with ThreadPoolExecutor(max_workers=2) as pool:expect(name+'released_once',sorted(pool.map(lambda _:release(),range(2))),['released','replay'])
+        expect(name+'money_exact',money(),given);lease_is(lease)
+        expect(name+'released_hold_not_reused',(reserve() in ('conflict','stopped'),money()),(True,given));put_back()
 class A13Gates:
     """Consent and bound hold of the A13 job: every gate is closed without them."""
     def __init__(self,db,factory,admin,bind,database,expect,key,a,job_sha,config,ref,period,account,receipt):
@@ -249,6 +280,8 @@ class A13Gates:
         expect('a13_program_reserve_replay',(self.process('reserve'),self.money(c)),(said(0,'reserve replay'),held));c.commit()
         expect('a13_program_usable_hold_kept',(self.process('release'),self.money(c)),(said(78,'release stopped'),held));c.commit()
         expect('a13_program_other_tenant_gets_nothing',(self.process('release',plan={'tenant':'other-tenant'}),self.money(c)),(said(78,'release missing'),held));c.commit()
+        expect('a13_program_role_step_needs_a_role',self.process('release_role'),said(78,'HOLD (plan shape)'))
+        expect('a13_program_role_step_never_a13',(self.process('release_role',plan={'role':'A01'}),self.money(c)),(said(78,'release_role missing'),held));c.commit()
         hold='WHERE tenant_id=%s AND request_key=%s';where=(self.key.tenant,self.a.reservation_id)
         taken_back(c);c.execute("UPDATE snapshot_v1.outbox SET state='UNKNOWN_EXTERNAL' "+hold,where);c.commit()
         expect('a13_program_unknown_send_kept',(self.process('release'),self.money(c)),(said(78,'release claimed'),held[:2]+('UNKNOWN_EXTERNAL',0,0)));c.commit();put_back()
