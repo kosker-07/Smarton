@@ -50,7 +50,7 @@ class StreamSetupProof:
     fixed_transport: bool  # fixture transport cannot attest a real provider
 
 
-def _fixed_get(path, token):
+def _fixed_get(path, token, *, before_send=None):
     """Fixed TLS host, no body, no redirects, bounded response and read time."""
     if type(path) is not str or not _PATH.fullmatch(path) or type(token) is not str or not _TOKEN.fullmatch(token):
         _deny()
@@ -70,6 +70,10 @@ def _fixed_get(path, token):
         timer = Timer(10, interrupt)
         timer.daemon = True
         timer.start()
+        if before_send is not None and (not callable(before_send) or before_send() is not True):
+            _deny()
+        if time.monotonic() >= deadline:
+            _deny()
         conn.request("GET", path, headers={
             "Authorization": "Bearer "+token,
             "Accept": "application/json",
@@ -162,7 +166,18 @@ class GA4AdminStreamVerifier:
             pre_send = int(self._clock())
             if pre_send < now or pre_send+15 >= min(grant.expires_at,token.expires_at):
                 _deny()
-            raw = self._transport(path,token.value)
+            def after_tls():
+                instant = int(self._clock())
+                if instant < pre_send or instant+15 >= min(grant.expires_at,token.expires_at):
+                    return False
+                if self._authorize(context,binding,grant) is not True:
+                    return False
+                checked = int(self._clock())
+                return instant <= checked and checked+15 < min(grant.expires_at,token.expires_at)
+            if self.actual_transport:
+                raw = self._transport(path,token.value,before_send=after_tls)
+            else:
+                raw = self._transport(path,token.value)
             if type(raw) is not bytes or not 0<len(raw)<=MAX_RESPONSE:
                 _deny()
             _validate_response(raw,b,resource)
