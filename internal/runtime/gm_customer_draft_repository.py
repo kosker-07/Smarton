@@ -3,6 +3,8 @@ from contextlib import closing
 from internal.contracts.service import Response
 import re,unicodedata
 _SIG="snapshot_v1.read_gm_customer_draft(bytea)"
+# After the separate display approval is installed the reader has only this one; the two are never both allowed.
+_ACCEPTED_SIG="snapshot_v1.read_gm_accepted_draft_v1(bytea)"
 _ROLE="gm_customer_draft_reader"
 _BAD=re.compile(r"(<|>|https?://|www\.|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:sk|bearer)[ _-][A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|[0-9]{7,}|[a-f0-9]{20,}|[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})",re.I)
 _CHOICES={
@@ -20,7 +22,9 @@ def project(value):
         if type(r) is not dict or set(r)!={'title','rationale',*_CHOICES} or not _loc(r['title'],120) or not _loc(r['rationale'],480) or any(type(r[k]) is not str or r[k] not in vals for k,vals in _CHOICES.items()):return None
     return value
 class GMCustomerDraftRepository:
-    def __init__(self,factory,*,expected_database):self._factory=factory;self._db=expected_database
+    def __init__(self,factory,*,expected_database,accepted_display=False):
+        if type(accepted_display) is not bool:raise ValueError('draft reader configuration')
+        self._factory=factory;self._db=expected_database;self._sig=_ACCEPTED_SIG if accepted_display else _SIG
     def _call(self,digest=None):
         with closing(self._factory()) as db:
             if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()
@@ -34,10 +38,10 @@ class GMCustomerDraftRepository:
                 if ident!=(self._db,_ROLE,_ROLE,True,True,True,True):raise ValueError()
                 acl=db.execute("""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure(%s) AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v' AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(current_user,p.oid,'EXECUTE')),
                     NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND p.oid<>to_regprocedure(%s) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
-                    NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(_SIG,_SIG)).fetchone()
+                    NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(self._sig,self._sig)).fetchone()
                 if acl!=(True,True,True):raise ValueError()
                 if digest is None:return True
-                return db.execute("SELECT * FROM snapshot_v1.read_gm_customer_draft(%s)",(digest,)).fetchall()
+                return db.execute("SELECT * FROM "+self._sig.split("(")[0]+"(%s)",(digest,)).fetchall()
     def ready(self):
         try:return self._call() is True
         except Exception:return False

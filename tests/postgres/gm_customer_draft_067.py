@@ -81,6 +81,8 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     with admin() as c:
         expect('067_projection_no_raw_artifact_column',c.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='snapshot_v1' AND table_name='gm_customer_draft_projection' AND column_name IN ('raw','raw_bytes','private_content','provider_reply')").fetchone(),(0,))
 
+    import gm_accepted_display_flow
+    gm_accepted_display_flow.run(shared,key=key,parent=parent,reviewer=reviewer,digest=digest,foreign=fd,other=od,old_reader=content_repo,projector=projector,draft=draft_body)
     if os.getenv('GM_CASE') in ('normal','deepseek'):
         import signed_in_customer_flow
         signed_in_customer_flow.run(shared,draft=draft_body)
