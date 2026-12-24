@@ -43,7 +43,7 @@ async function boundedResult(fn,ms=8000){
 }
 async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
-export function mountCustomerPanel(root,{client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
+export function mountCustomerPanel(root,{readOnly=false,client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
  if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;readOwnerRegister=null;readOwnerAssets=null;}
  let ownerConnected=false,ownerChecked=false,ownerRegister=null,ownerAssets=null,ownerFirebase=null,ownerTimer=null;
  const ownerVisible=()=>document.visibilityState!=="hidden";
@@ -312,6 +312,11 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
    profile=before===true&&after===true?profileProjection(kind,reply,version):null;
    profileLoading=false;profileRender?.update({loading:false,profile,enabled:profileEnabled()});
  }
+ // Closed at this address: said once, in words, with no control that could not work.
+ function renderClosed(titleKey,noteKey){
+   const section=el("section","queue-block closed-block"),badge=el("span","queue-badge",t("closed.badge")),head=el("div","queue-heading");badge.dataset.state="UNKNOWN";
+   head.append(el("h2",null,t(titleKey)),badge);section.append(head,el("p","queue-note",t(noteKey)));content.append(section);
+ }
  function renderBudget(){
    const section=el("section","queue-block budget-block");
    const head=el("div","queue-heading"),summary=el("div");
@@ -458,11 +463,12 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
    content.append(title,el("p","subline",t("panel.connection_notice")));
    if(ownerMode&&(view==="overview"||view==="connections"))renderOwnerRegister();
    if(ownerMode&&(view==="overview"||view==="creative"))renderOwnerAssets();
-   if(view==="strategy"){strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
+   if(view==="strategy"){if(readOnly)renderClosed("strategy.title","closed.strategy");else strategyRender=renderStrategy(content,{t,state:account?strategyState:"UNAVAILABLE",enabled:strategyEnabled(),onSubmit:()=>void submitStrategy()});gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
-   if(view==="connections"){renderSources();renderVault();return;}
-   if(view==="budget"){renderBudget();return;}
+   if(view==="connections"){renderSources();if(readOnly)renderClosed("vault.title","closed.vault");else renderVault();return;}
+   if(view==="budget"){if(readOnly)renderClosed("budget.report_title","closed.budget");else renderBudget();return;}
    if(view==="profiles"){profileRender=renderProfiles(content,{t,locale,enabled:profileEnabled(),kind:profileKind,version:profileVersion,loading:profileLoading,profile,onScope:setProfileScope,onRead:(k,v)=>void readProfile(k,v)});return;}
+   if(view==="agents"&&readOnly){renderClosed("panel.queue_title","closed.queue");return;}
    if(view==="agents"){
      const section=el("section","queue-block");
      const head=el("div","queue-heading"),summary=el("div");
@@ -484,6 +490,7 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
    if(view!=="overview"){
      const box=el("div","notice");box.setAttribute("role","status");box.append(el("h2",null,t("panel.section_unavailable")),el("p",null,t("panel.section_unavailable_hint")));content.append(box);return;
    }
+   if(readOnly){renderClosed("panel.snapshot_details","closed.snapshot");return;}
    const grid=el("div","workspace"),acct=el("section","block"),evidence=el("section","block");
    acct.append(el("h2",null,t("panel.account_details")));
    acct.append(recordList([["panel.account_name",account?.name||t("data.no_value")],["panel.account_id",account?.id||t("data.no_value")]]));
@@ -548,20 +555,20 @@ export function mountCustomerPanel(root,{client=null,session=null,ownerMode=fals
       nextAccount={verifiedSession:true};
    }else if(safeObject(a)&&a.verified===true&&validString(a.displayName)&&validString(a.displayId,72)){
       nextAccount={name:a.displayName,id:a.displayId};
-      const ref=await bounded(()=>session?.getSnapshotReference());
+      const ref=readOnly?null:await bounded(()=>session?.getSnapshotReference());
       if(disposed||ticket!==generation)return;
       if(safeObject(ref)&&validString(ref.name,128)&&Number.isSafeInteger(ref.version)&&ref.version>0){
         nextSnapshot=await bounded(()=>client?.snapshot(ref.name,ref.version));
         if(disposed||ticket!==generation)return;
       }
    }
-   if(nextAccount&&typeof client?.queueStatus==="function"&&typeof identity.binding==="string"&&identity.binding){
+   if(!readOnly&&nextAccount&&typeof client?.queueStatus==="function"&&typeof identity.binding==="string"&&identity.binding){
      nextQueue=await bounded(()=>client.queueStatus(identity.binding));
      const latest=await bounded(()=>session?.mode==="cookie"?session.getViewTag?.():session?.getSessionToken());
      if(latest!==identity.binding)nextQueue=unknown();
      if(disposed||ticket!==generation||logoutPending)return;
    }
-   if(nextAccount&&session?.mode==="cookie"&&typeof client?.providerKeyStatus==="function"&&typeof identity.binding==="string"&&identity.binding){
+   if(!readOnly&&nextAccount&&session?.mode==="cookie"&&typeof client?.providerKeyStatus==="function"&&typeof identity.binding==="string"&&identity.binding){
      const checked=await bounded(()=>client.providerKeyStatus(identity.binding));
      if(disposed||ticket!==generation||logoutPending)return;
      const latest=await bounded(()=>session.getViewTag?.());

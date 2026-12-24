@@ -107,7 +107,8 @@ class ReadOnlyBoundary(unittest.TestCase):
         self.seen=[]
         def app(e,start):
             self.seen.append(e["PATH_INFO"])
-            start("200 OK",[("Content-Length","0")]);return [b""]
+            page=b'<div id="customer-root"></div>' if e["PATH_INFO"]=="/customer/" else b""
+            start("200 OK",[("Content-Length",str(len(page)))]);return [page]
         self.boundary=CustomerReadOnlyBoundary(app,"https://smarton.4you-tech.com",{"/customer/main.mjs"})
     def request(self,path,method="GET",**extra):
         status=[]
@@ -132,5 +133,19 @@ class ReadOnlyBoundary(unittest.TestCase):
     def test_callback_only_query_and_validated_shape(self):
         self.assertEqual(self.request("/oidc/callback",QUERY_STRING="code=fixture&state=fixture"),"200 OK")
         self.assertEqual(self.request("/v1/session/status",QUERY_STRING="tenant=foreign"),"404 Not Found")
+
+class ReadOnlyPage(unittest.TestCase):
+    def ask(self,page,method="GET",status="200 OK"):
+        from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary
+        def app(env,start):start(status,[("Content-Type","text/html"),("Content-Length",str(len(page)))]);return [b"" if method=="HEAD" else page]
+        got=[];body=b"".join(CustomerReadOnlyBoundary(app,"https://smarton.4you-tech.com",{"/customer/"})({"smarton.gateway.peer_verified":True,"wsgi.url_scheme":"https","HTTP_HOST":"smarton.4you-tech.com","REQUEST_METHOD":method,"PATH_INFO":"/customer/"},lambda s,h:got.append((s,dict(h)))))
+        return got[-1][0],int(got[-1][1]["Content-Length"]),body
+    def test_the_real_page_is_marked_read_only(self):
+        import pathlib
+        page=(pathlib.Path(__file__).parents[2]/"web/customer/index.html").read_bytes();status,length,body=self.ask(page)
+        self.assertEqual((status,length,body.count(b'data-read-only="1"')),("200 OK",len(body),1));self.assertEqual(body.replace(b' data-read-only="1"',b""),page)
+        self.assertEqual(self.ask(page,"HEAD"),("200 OK",length,b""))
+    def test_an_unknown_page_is_not_shown_unmarked(self):
+        self.assertEqual(self.ask(b"<div id=other></div>"),("503 Service Unavailable",0,b""))
 
 if __name__=="__main__":unittest.main()

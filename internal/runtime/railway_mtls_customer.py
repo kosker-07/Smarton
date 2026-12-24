@@ -73,6 +73,9 @@ def verified_mtls_factory(config, params_for, connect):
             pass
     return factory
 
+# The page is told that this address only reads, so it offers nothing that is closed here.
+_ROOT=b'<div id="customer-root"></div>';_READ_ONLY=b'<div id="customer-root" data-read-only="1"></div>'
+
 class CustomerReadOnlyBoundary:
     """Only the verified gateway can enter a configured customer origin.
 
@@ -96,7 +99,15 @@ class CustomerReadOnlyBoundary:
         path=env.get("PATH_INFO","");query=env.get("QUERY_STRING","");method=env.get("REQUEST_METHOD")
         if not isinstance(path,str) or not isinstance(query,str) or not route_ok(path+("?" +query if query else ""),method,self.assets,False):
             return deny("404 Not Found")
-        return self.runtime(env,start)
+        if path not in ("/customer/","/customer/index.html"):return self.runtime(env,start)
+        said=[];page=b"".join(self.runtime(env,lambda status,headers,exc_info=None:said.append((status,headers))))
+        status,headers=said[-1]
+        if status.startswith("200"):
+            if method=="GET":
+                if page.count(_ROOT)!=1:return deny("503 Service Unavailable")
+                page=page.replace(_ROOT,_READ_ONLY)
+            longer=len(_READ_ONLY)-len(_ROOT);headers=[(k,str(int(v)+longer) if k.lower()=="content-length" else v) for k,v in headers]
+        start(status,headers);return [page]
 
 def create_application():
     try:

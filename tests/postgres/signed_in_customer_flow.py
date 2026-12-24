@@ -212,7 +212,7 @@ def until(page,seen):
         page.wait_for_timeout(50)
 
 def visit(chrome,lang,text,draft,expect):
-    context=chrome.new_context(service_workers='block',locale='tr-TR' if lang=='tr' else 'en-GB',reduced_motion='reduce',viewport={'width':1440,'height':900});page=context.new_page();page.set_default_timeout(15000)
+    context=chrome.new_context(service_workers='block',locale='tr-TR' if lang=='tr' else 'en-GB',reduced_motion='reduce',viewport={'width':1440,'height':900});page=context.new_page();page.set_default_timeout(15000);asked=[];page.on('request',lambda r:asked.append(urlsplit(r.url).path))
     ok=lambda name,actual,wanted=True:expect(lang+'_'+name,actual,wanted)
     button=lambda name:page.get_by_role('button',name=name,exact=True)
     fetch=lambda path,method='GET':page.evaluate("async ([path,method])=>{const s=await fetch('/v1/session/status').then(r=>r.json()).catch(()=>({}));const r=await fetch(path,{method,redirect:'manual',headers:s.viewTag?{'x-smarton-session-view':s.viewTag}:{}});return [r.status,await r.text()]}",[path,method])
@@ -252,6 +252,7 @@ def visit(chrome,lang,text,draft,expect):
         area.get_by_text(strategy['objective'][lang],exact=True).wait_for();ok('draft_body_exact',json.loads(fetch('/v1/customer/strategy/approved-draft')[1])==draft)
         other='en' if lang=='tr' else 'tr';ok('draft_every_recommendation_in_this_language',[(area.get_by_text(x['title'][lang],exact=True).count()>=1,x['title'][other]!=x['title'][lang] and area.get_by_text(x['title'][other],exact=True).count()>0) for x in strategy['recommendations']],[(True,False)]*len(strategy['recommendations']));shot('draft')
         page.set_viewport_size({'width':390,'height':844});ok('draft_mobile_no_overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'));shot('draft-mobile');page.set_viewport_size({'width':1440,'height':900})
+        ok('page_asked_nothing_closed',sorted({x for x in asked if x.startswith(('/v1/jobs','/v1/budgets','/v1/snapshots','/v1/admin','/owner'))}),[])
         # A signed-in customer gets nothing of the owner, of the queue or of the key vault.
         for path,method in (('/owner/login','GET'),('/owner/login','POST'),('/owner/setup','GET'),('/owner/status','GET'),('/owner/assets','GET'),('/owner/source-register','GET'),('/v1/admin/provider-key/status','GET'),('/v1/admin/provider-key/rotate','POST'),('/v1/jobs','POST'),*((x,'GET') for x in NOT_LET_THROUGH)):
             ok('closed_'+method+path.replace('/','_'),fetch(path,method),[404,''])
@@ -270,21 +271,21 @@ SIGNED_IN={**{x:200 for x in PRIVATE},'/v1/observations/a13/latest':404,**{'/v1/
 def contents(page,lang,ok,answers,say,open_view,read,shot):
     """The words and values of every view, not only its title. Nothing missing may look like a zero or a result."""
     ok('private_answers',answers(PRIVATE),SIGNED_IN);none=say('data.no_value');main=page.locator('main');values=lambda where:page.locator(where).all_inner_texts()
-    open_view('overview');ok('overview_names_nothing_it_does_not_know',values('.workspace dd'),[none]*4)
-    open_view('agents');ok('agents_count_nothing',(page.locator('.queue-block .queue-badge').inner_text(),set(values('[data-queue-key] dd'))),(say('panel.queue_unknown'),{none}))
+    # What is closed at this address says so in this language and offers no control for it.
+    for name,note in (('overview','snapshot'),('agents','queue'),('budget','budget'),('strategy','strategy'),('connections','vault')):
+        open_view(name);box=page.locator('.closed-block');ok(name+'_closed_part_says_so',(box.count(),box.locator('.queue-badge').inner_text(),box.locator('.queue-note').inner_text(),box.locator('button,input,select').count()),(1,say('closed.badge'),say('closed.'+note),0))
+        if name in ('budget','strategy'):shot('closed-'+name)
+    open_view('strategy');ok('no_request_button',(page.get_by_role('button',name=say('strategy.request'),exact=True).count(),page.get_by_role('button',name=say('budget.read'),exact=True).count()),(0,0))
     for name in ('competitors','creative','audit'):
         open_view(name);ok(name+'_says_not_connected',page.locator('.notice').inner_text().split('\n\n'),[say('panel.section_unavailable'),say('panel.section_unavailable_hint')])
     open_view('connections');ok('connections_read',read(say('source.refresh'),'/v1/customer/connections/status'),200);page.locator('[data-source-key=ga4] dd').get_by_text(say('source.observed'),exact=True).wait_for()
     ok('connections_only_ga4_observed',{x:page.locator('[data-source-key='+x+'] dd').inner_text() for x in ('ga4','firebase','google_play','app_store','apple_ads','meta')},{**dict.fromkeys(('ga4','firebase'),say('source.observed')),**dict.fromkeys(('google_play','app_store','apple_ads','meta'),say('source.unverified'))})
-    ok('connections_no_key_form',(page.locator('.vault-block .queue-badge').inner_text(),page.locator('input[type=password]').count()),(say('vault.unavailable'),0));shot('connections')
+    ok('connections_no_key_form',page.locator('.vault-block,input[type=password]').count(),0);shot('connections')
     open_view('profiles')
     for kind,shown in (('brand','Fixture Brand'),('goal','100'),('price',None)):
         page.locator('select[name=profile-kind]').select_option(kind);ok('profile_'+kind+'_read',read(say('profile.read'),'/v1/profiles/'+kind+'/latest'),200 if shown else 404)
         page.locator('.profile-block [role=status]').get_by_text(say('profile.verified' if shown else 'profile.unavailable'),exact=True).wait_for();rows=values('.profile-records dd');ok('profile_'+kind+'_shown',(rows[-1:],len(rows)),([shown],3) if shown else ([],0))
         if kind=='brand':shot('profile')
-    open_view('budget');page.locator('select[name=kind]').select_option('operating');page.locator('input[name=period]').fill('2026-12');page.locator('select[name=currency]').select_option('USD')
-    ok('budget_not_let_through',read(say('budget.read'),'/v1/budgets/operating/2026-12-01/USD'),404);page.locator('.budget-block .queue-badge').get_by_text(say('budget.report_unavailable'),exact=True).wait_for()
-    ok('budget_unknown_is_not_zero',(set(values('[data-budget-key] dd')),say('budget.report_unknown') in main.inner_text()),({none},True))
     open_view('strategy');ok('final_status_read',read(say('gm.final.read'),'/v1/customer/strategy/final-status'),200);page.locator('[data-gm-final-status]').get_by_text(say('gm.final.ACCEPTED_CURRENT'),exact=True).wait_for()
     ok('evidence_read',read(say('gm.read'),'/v1/observations/gm/readiness'),200);until(page,lambda:none not in values('[data-gm-key]'))
     ok('evidence_all_six_ready',values('[data-gm-key]'),[say('gm.state.READY')]*6)

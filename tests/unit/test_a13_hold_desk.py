@@ -81,6 +81,13 @@ class DeskTest(unittest.TestCase):
         with patch.object(m,'TURN',.05):
             self.refused('desk busy',lambda:self.desk.enter(hold('b')));self.run_until(self.t+1,lambda *_:'released');self.assertEqual(len(self.desk.entries()[0]),1)
         os.close(fd);self.assertFalse(self.desk.done(name,(*entry[:2],9)));self.run_until(self.t+1,lambda *_:'replay');self.assertEqual(self.desk.entries(),({},0));self.assertEqual((self.metrics()['released'],self.metrics()['replay']),(0,1))
+    def test_an_entry_that_is_gone_does_not_stop_the_desk(self):
+        self.desk.enter(hold());self.desk.enter(hold('job-2'));name=next(n for n,x in self.desk.entries()[0].items() if x[1][2]=='job-1')
+        def answer(job,at):
+            if job=='job-1' and (self.path/name).exists():(self.path/name).unlink() # somebody else took it away meanwhile
+            return 'released'
+        self.assertEqual(self.run_until(1100,answer)['released'],1);self.assertEqual((self.desk.entries(),self.metrics()['waiting']),(({},0),0))
+        self.assertFalse(self.desk.done(name,(None,('t','s','job-1',1),2000)))
     def test_never_replaces_a_file_and_removes_leftovers(self):
         (self.path/'.part-dead').write_text('{');self.desk.enter(hold());self.assertNotIn('.part-dead',os.listdir(self.path));name=next(iter(self.desk.entries()[0]))
         with self.assertRaises(FileExistsError):self.desk._write(name,b'x')

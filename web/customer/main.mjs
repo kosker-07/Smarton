@@ -54,4 +54,5 @@ try{
  else if(provider)client=createCustomerClient({origin:location.origin,getSessionToken:()=>provider?.getSessionToken?.()??null});
  else{provider=createCookieSession({origin:location.origin});client=createCustomerClient({origin:location.origin,cookieSession:provider});}
 }catch{/* Unmounted/insecure host deliberately fails closed. */}
-mountCustomerPanel(document.getElementById("customer-root"),{client,session:provider,ownerMode,readOwner,readOwnerRegister,readOwnerAssets});
+const customerRoot=document.getElementById("customer-root");
+mountCustomerPanel(customerRoot,{readOnly:!ownerMode&&customerRoot?.dataset.readOnly==="1",client,session:provider,ownerMode,readOwner,readOwnerRegister,readOwnerAssets});

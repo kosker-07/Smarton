@@ -109,7 +109,7 @@ class Desk:
             with self._turn():
                 if self._read(name)!=(name,*entry):return False
                 os.unlink(name,dir_fd=self._dir);os.fsync(self._dir);return True
-        except DeskUnavailable:return False
+        except (DeskUnavailable,FileNotFoundError):return False # already gone is no reason to stop the desk
     def alone(self):
         """Held until the process ends, also when it is killed. False: another desk runs."""
         self._lock=os.open('lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600,dir_fd=self._dir)
