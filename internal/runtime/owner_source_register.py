@@ -110,7 +110,8 @@ def parse_register(raw):
         # Reject contradictions between controlled factual statement and label.
         for fact in facts:
             if fact in OPENED.values() and (r['interactive']!='verified' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
-            if fact in ('api_not_verified','no_accessible_account') and r['api']!='not_verified':raise ValueError('source register contradictory fact')
+            if fact=='api_not_verified' and r['api']!='not_verified':raise ValueError('source register contradictory fact')
+            if fact=='no_accessible_account' and (r['interactive']!='not_verified' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if (fact=='invite_valid_terms_pending' or fact in WAITING) and (r['interactive']!='pending' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='invite_expired' and (r['interactive']!='invite_expired' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
             if fact=='sign_in_rejected' and (r['interactive']!='sign_in_rejected' or r['api']!='not_verified'):raise ValueError('source register contradictory fact')
