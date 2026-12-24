@@ -86,8 +86,8 @@ jobs:
           observations=[json.loads(line) for line in lines if line.startswith('{"customer_strategy_request":')]
           assert len(observations)==1 and observations[0]['failed']==0 and observations[0]['provider_calls']==0,observations
           race_checks=[x for x in observations[0]['checks'] if x.startswith('race_')]
-          assert len(race_checks)==16 and len(set(race_checks))==16, race_checks
-          print('canonical_request_recovery_race=PASS; 16/16 checks, both committed orders, external calls=0')
+          assert len(race_checks)==18 and len(set(race_checks))==18, race_checks
+          print('canonical_request_recovery_race=PASS; 18/18 checks, both committed orders, external calls=0')
           result=json.loads(lines[-1])
           if 'case' in result:
               states={**dict.fromkeys(('deepseek-approval','deepseek-config','deepseek-key','deepseek-source','openai-key-gone'),'NOT_SENT'),'revoke':'NOT_SENT','mount':'NOT_SENT','terminate':'NOT_SENT','expiry':'NOT_SENT','undercount':'NOT_SENT','db-expiry':'NOT_SENT','nologin':'PRESEND','slow':'UNKNOWN_EXTERNAL','kill':'PRESEND','idle':None,'overlap':'REVIEW_PENDING'}
