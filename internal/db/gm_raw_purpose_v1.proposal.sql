@@ -111,6 +111,14 @@ CREATE FUNCTION gm_raw_purpose_v1.record_sha(e gm_raw_purpose_v1.enrollment) RET
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT encode(sha256(convert_to(jsonb_build_array('smarton-gm-raw-purpose-v1',to_jsonb(e))::text,'UTF8')),'hex')
  $f$;
+-- Internal append-only decision completeness, not a read authorizer. Any
+-- future raw consumer must also perform live scope and full witness checks.
+CREATE FUNCTION gm_raw_purpose_v1.record_approved(e gm_raw_purpose_v1.enrollment) RETURNS boolean
+ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT e.expiry>extract(epoch FROM clock_timestamp())
+ AND (SELECT count(*) FROM gm_raw_purpose_v1.decision d WHERE d.scope_sha=gm_raw_purpose_v1.record_sha(e) AND d.action='approve')=3
+ AND NOT EXISTS(SELECT 1 FROM gm_raw_purpose_v1.decision d WHERE d.scope_sha=gm_raw_purpose_v1.record_sha(e) AND d.action='revoke')
+ $f$;
 CREATE FUNCTION gm_raw_purpose_v1.role_exact(r name) RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT r IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')
