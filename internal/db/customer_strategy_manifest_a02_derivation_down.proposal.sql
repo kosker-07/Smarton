@@ -14,6 +14,7 @@ DROP FUNCTION snapshot_v1.manifest_a02_plan_current(text,text,text,text,jsonb,js
 DROP FUNCTION snapshot_v1.manifest_a02_source_proof(text,text,text,text,bigint,text,bigint,text);
 DROP FUNCTION snapshot_v1.manifest_a02_accepted_a01(text,text,text,bigint,text);
 DROP FUNCTION snapshot_v1.approve_manifest_a02_plan(text,text,text,jsonb);
+DROP FUNCTION snapshot_v1.manifest_a02_plan_shape(jsonb);
 DROP POLICY manifest_a02_dispatch_check ON snapshot_v1.customer_strategy_manifest;
 DROP POLICY manifest_a02_holder_principal_lock ON snapshot_v1.customer_strategy_principal;
 DROP TABLE snapshot_v1.customer_strategy_manifest_a02_prepared;

@@ -56,6 +56,8 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         with admin() as c:return c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.a02_hold_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.a02_hold_binding WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_provider_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.deepseek_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(j,)*6).fetchone()
     check('default_off',phase('prepare'),False)
     check('owner_manifest',call(owner,"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '5 minutes',50000,%s)",(s,root,Jsonb(env))),True)
+    polluted=copy.deepcopy(p);polluted['grant']['unapproved_extra']='rejected fixture field'
+    check('owner_rejects_extra_unapproved_field',call(owner,'SELECT snapshot_v1.approve_manifest_a02_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(polluted))),False)
     check('later_independent_owner_exact_plan',call(owner,'SELECT snapshot_v1.approve_manifest_a02_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(p))),True)
     check('immutable_plan_no_replay',call(owner,'SELECT snapshot_v1.approve_manifest_a02_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(p))),False)
     check('unbound_stage_no_prepare',phase('prepare'),False)
@@ -66,6 +68,9 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
     check('no_generic_receipt_no_prepare',phase('prepare'),False)
     check('generic_admission_exact_cap',call('customer_strategy_manifest_gate',"SELECT snapshot_v1.admit_customer_strategy_manifest_stage(%s,%s,%s,%s,'A02',%s,%s)",(t,s,root,j,Jsonb(env['A02']),10000)),True)
     check('separate_gate_exact_job',phase('prepare',other=customer._run['jobs']['A13']),False)
+    args=(t,s,'unrelated-fixture-run',j,Jsonb(env['A02']),Jsonb(p))
+    check('cross_run_denied_even_exact_witness',call(gate,'SELECT snapshot_v1.prepare_manifest_a02(%s,%s,%s,%s,%s,%s)',args),False)
+    check('cross_tenant_denied_even_exact_witness',call(gate,'SELECT snapshot_v1.prepare_manifest_a02(%s,%s,%s,%s,%s,%s)',('Çam',s,root,j,Jsonb(env['A02']),Jsonb(p))),False)
     with admin() as c:
         check('no_cross_gate_function_acl',c.execute("SELECT NOT has_function_privilege('customer_strategy_manifest_gate','snapshot_v1.prepare_manifest_a02(text,text,text,text,jsonb,jsonb)','EXECUTE'),NOT has_function_privilege(%s,'snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)','EXECUTE'),NOT has_table_privilege(%s,'snapshot_v1.role_attempt_grant','INSERT')",(gate,gate)).fetchone(),(True,True,True))
     bad=copy.deepcopy(p);bad['grant']['reserved_microusd']=20000
@@ -81,11 +86,56 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         c.execute("INSERT INTO snapshot_v1.a02_source_revocation(tenant_id,subject,receipt_id,kind) VALUES(%s,%s,%s,%s)",(t,s,receipt,kind));c.commit()
     check('actual_source_revoked',phase('prepare'),False)
     with admin() as c:c.execute("DELETE FROM snapshot_v1.a02_source_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt));c.commit()
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,));c.commit()
+    check('actual_key_rotated_before_prepare',phase('prepare'),False)
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t));c.commit()
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(t,));c.commit()
+    check('actual_policy_version_stale',phase('prepare'),False)
+    with admin() as c:c.execute("DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2",(t,));c.commit()
     check('all_negatives_no_a02_authority',counts(),(0,0,0,0,0,0))
     check('derive_before_hold',phase('derive'),False)
     check('exact_hold_approval_derived',phase('prepare'),True)
     check('prepare_replay',phase('prepare'),False)
     check('only_hold_approval',counts(),(1,0,0,0,0,0))
+    def actual_hold():
+        with db('a02_hold_writer') as c:
+            result=c.execute('SELECT * FROM snapshot_v1.reserve_a02_operating(%s,%s,%s,%s,%s,%s,%s,%s)',plan._args()).fetchone();c.commit();return result
+    def hold_denied():
+        try:return actual_hold()==('stopped',None)
+        except psycopg.errors.InsufficientPrivilege:return True
+    def money():
+        with admin() as c:return c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key=%s),(SELECT count(*) FROM snapshot_v1.outbox WHERE request_key=%s)",(a.reservation_id,a.reservation_id)).fetchone()
+    def fixture_sql(stmt,args):
+        with admin() as c:c.execute('SET session_replication_role=replica');c.execute(stmt,args);c.commit()
+    fixture_sql("INSERT INTO snapshot_v1.a02_source_revocation(tenant_id,subject,receipt_id,kind) VALUES(%s,%s,%s,%s)",(t,s,receipt,kind))
+    check('post_prepare_typed_source_denies_actual_hold',hold_denied(),True)
+    fixture_sql("DELETE FROM snapshot_v1.a02_source_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt))
+    with admin() as c:
+        original=c.execute("SELECT receipt_id FROM snapshot_v1.a01_public_approval WHERE (tenant_id,subject)=(%s,%s) ORDER BY receipt_id LIMIT 1",(t,s)).fetchone()[0]
+        reviewer=c.execute("SELECT reviewer FROM snapshot_v1.queue_job WHERE request_key=%s",(customer._run['jobs']['A01'],)).fetchone()[0]
+    fixture_sql("INSERT INTO snapshot_v1.a01_public_revocation(tenant_id,subject,receipt_id) VALUES(%s,%s,%s)",(t,s,original))
+    check('post_prepare_original_source_denies_actual_hold',hold_denied(),True)
+    fixture_sql("DELETE FROM snapshot_v1.a01_public_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,original))
+    for actor,label in ((reviewer,'A15'),(key.worker_actor,'A02_worker')):
+        fixture_sql("UPDATE snapshot_v1.membership SET active=false WHERE (tenant_id,subject)=(%s,%s)",(t,actor))
+        check('post_prepare_'+label+'_denies_actual_hold',hold_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.membership SET active=true WHERE (tenant_id,subject)=(%s,%s)",(t,actor))
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+    try:actual_hold()
+    except psycopg.errors.InsufficientPrivilege as exc:check('same_reference_rotation_exact_hold_fence',exc.diag.message_primary,'manifest A02 hold credential generation changed')
+    else:raise AssertionError('rotation accepted')
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+    other=customer._run['jobs']['A13']
+    def other_state(state):
+        fixture_sql("UPDATE snapshot_v1.queue_job SET state=%s,retry_at=CASE WHEN %s='RETRY_WAIT' THEN clock_timestamp()+interval '5 seconds' ELSE NULL END WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(state,state,t,s,other))
+    for state in ('FAILED','UNKNOWN_EXTERNAL','RETRY_WAIT'):
+        other_state(state)
+        check('post_prepare_sibling_'+state+'_hold_denied',hold_denied(),True)
+        other_state('PLANNED')
+    check('post_prepare_all_negatives_no_money',money(),(0,0))
+    check('post_prepare_all_negatives_no_authority',counts(),(1,0,0,0,0,0))
     check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
     holder=A02AtomicHold(factory('a02_hold_writer'),expected_database=pg.DB)
     try:holder.reserve(plan,enabled=True)
@@ -97,6 +147,36 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         # Fixture-only restoration of test rights, not runtime recovery/backup.
         c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root));c.commit()
     result=holder.reserve(plan,enabled=True);check('canonical_hold',(result.reason,result.state),('reserved','HELD'))
+    for state in ('FAILED','UNKNOWN_EXTERNAL','RETRY_WAIT'):
+        other_state(state)
+        check('post_bound_sibling_'+state+'_derivation_denied',phase('derive'),False)
+        other_state('PLANNED')
+    fixture_sql("INSERT INTO snapshot_v1.a02_source_revocation(tenant_id,subject,receipt_id,kind) VALUES(%s,%s,%s,%s)",(t,s,receipt,kind))
+    check('post_bound_source_revoked_derivation_denied',phase('derive'),False)
+    fixture_sql("DELETE FROM snapshot_v1.a02_source_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt))
+    check('owner_revocation_after_hold',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+    def financial_evidence():
+        with admin() as c:return c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x WHERE request_key=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x WHERE request_key=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.budget x WHERE tenant_id=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a02_hold_binding x WHERE job_id=%s)",(a.reservation_id,a.reservation_id,t,j)).fetchone()
+    before=financial_evidence()
+    # Existing canonical holder may report a read-only HELD replay; it grants no new scope.
+    replay=actual_hold()
+    check('revoked_existing_hold_replay_non_authorizing',replay in (('replay','HELD'),('stopped',None)),True)
+    check('revoked_replay_financial_evidence_unchanged',financial_evidence(),before)
+    check('revoked_after_hold_derivation_denied',phase('derive'),False)
+    fixture_sql("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root))
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+    check('rotated_after_hold_derivation_denied',phase('derive'),False)
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+    for state in ('SETTLED','UNKNOWN_EXTERNAL'):
+        fixture_sql("UPDATE snapshot_v1.outbox SET state=%s WHERE (tenant_id,request_key)=(%s,%s)",(state,t,a.reservation_id))
+        check('outbox_'+state+'_derivation_denied',phase('derive'),False)
+    fixture_sql("UPDATE snapshot_v1.outbox SET state='HELD' WHERE (tenant_id,request_key)=(%s,%s)",(t,a.reservation_id))
+    fixture_sql("UPDATE snapshot_v1.reservation SET amount=amount+1 WHERE (tenant_id,request_key)=(%s,%s)",(t,a.reservation_id))
+    check('reservation_amount_mismatch',phase('derive'),False)
+    fixture_sql("UPDATE snapshot_v1.reservation SET amount=amount-1,period_start=period_start-interval '1 month' WHERE (tenant_id,request_key)=(%s,%s)",(t,a.reservation_id))
+    check('reservation_month_mismatch',phase('derive'),False)
+    fixture_sql("UPDATE snapshot_v1.reservation SET period_start=%s WHERE (tenant_id,request_key)=(%s,%s)",(period,t,a.reservation_id))
+    check('post_bound_negatives_no_grants',counts(),(1,1,0,0,0,0))
     check('actual_derived_grants',phase('derive'),True)
     check('derive_replay',phase('derive'),False)
     check('no_A02_dispatch',counts(),(1,1,1,1,1,0))

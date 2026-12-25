@@ -25,13 +25,28 @@ ALTER TABLE snapshot_v1.customer_strategy_manifest_a02_plan FORCE ROW LEVEL SECU
 REVOKE ALL ON snapshot_v1.customer_strategy_manifest_a02_plan FROM PUBLIC;
 CREATE POLICY manifest_a02_plan_read ON snapshot_v1.customer_strategy_manifest_a02_plan FOR SELECT TO snapshot_owner USING(session_user IN ('snapshot_owner','customer_strategy_limit_admin','customer_strategy_manifest_a02_gate','a02_hold_writer','role_attempt_runtime') AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
 CREATE POLICY manifest_a02_plan_write ON snapshot_v1.customer_strategy_manifest_a02_plan FOR INSERT TO snapshot_owner WITH CHECK(session_user='customer_strategy_limit_admin' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
+-- A plan contains only the canonical grant fields and the three binding digests, never raw prompts or credentials.
+CREATE FUNCTION snapshot_v1.manifest_a02_plan_shape(p jsonb) RETURNS boolean
+ LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE g jsonb;v jsonb;
+BEGIN
+ IF p IS NULL OR jsonb_typeof(p)<>'object' OR octet_length(p::text)>16384 OR (SELECT count(*) FROM jsonb_object_keys(p))<>2 OR NOT p ?& ARRAY['grant','provider'] THEN RETURN false;END IF;
+ g:=p->'grant';v:=p->'provider';
+ IF jsonb_typeof(g)<>'object' OR jsonb_typeof(v)<>'object' THEN RETURN false;END IF;
+ IF (SELECT count(*) FROM jsonb_object_keys(g))<>32 OR NOT g ?& ARRAY['tenant_id','subject','job_id','worker_actor','lease_generation','role','skill','version','skill_sha256','envelope_sha256','manifest_sha256','role_job_sha256','authority_sha256','policy_version','scope_grant_id','scope_generation','reservation_id','reservation_generation','reserved_microusd','model','route','idempotency_key','deadline','lease_until','grant_expires_at','reservation_expires_at','max_input_tokens','max_output_tokens','fixture_only','active','kill_switch_clear','inputs_reviewed'] OR (SELECT count(*) FROM jsonb_object_keys(v))<>3 OR NOT v ?& ARRAY['request_sha256','payload_sha256','evidence_sha256']
+ OR coalesce(v->>'request_sha256','')!~'^[a-f0-9]{64}$' OR coalesce(v->>'payload_sha256','')!~'^[a-f0-9]{64}$' OR jsonb_typeof(v->'evidence_sha256')<>'array' THEN RETURN false;END IF;
+ IF jsonb_array_length(v->'evidence_sha256')<>3 OR EXISTS(SELECT 1 FROM jsonb_array_elements(v->'evidence_sha256') x WHERE jsonb_typeof(x)<>'string' OR trim(both '"' from x::text)!~'^[a-f0-9]{64}$') THEN RETURN false;END IF;
+ RETURN true;
+END;$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.manifest_a02_plan_shape(jsonb) FROM PUBLIC;
 CREATE FUNCTION snapshot_v1.approve_manifest_a02_plan(s text,k text,j text,p jsonb) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE actor snapshot_v1.customer_strategy_principal%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;t text;q snapshot_v1.queue_grant%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;
 BEGIN
- IF session_user<>'customer_strategy_limit_admin' OR s IS NULL OR k IS NULL OR j IS NULL OR p IS NULL OR jsonb_typeof(p)<>'object' OR octet_length(p::text)>16384 OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
+ IF session_user<>'customer_strategy_limit_admin' OR s IS NULL OR k IS NULL OR j IS NULL OR NOT snapshot_v1.manifest_a02_plan_shape(p) OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
  SELECT * INTO actor FROM snapshot_v1.customer_strategy_actor('POLICY');IF NOT FOUND THEN RETURN false;END IF;
- t:=actor.tenant_id;PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
+ t:=actor.tenant_id;IF (p->'grant'->>'tenant_id',p->'grant'->>'subject',p->'grant'->>'job_id',p->'grant'->>'role') IS DISTINCT FROM (t,s,j,'A02'::text) THEN RETURN false;END IF;
+ PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k) AND x.owner_actor=actor.actor;
  IF NOT FOUND THEN RETURN false;END IF;
  PERFORM 1 FROM snapshot_v1.customer_strategy_principal x WHERE x.tenant_id=t AND x.duty='START' AND x.actor=m.operator_actor AND x.active FOR SHARE;
@@ -207,7 +222,7 @@ DECLARE b snapshot_v1.customer_strategy_manifest_a02_binding%ROWTYPE;m snapshot_
  g snapshot_v1.role_attempt_grant%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;job snapshot_v1.queue_job%ROWTYPE;
  l snapshot_v1.customer_strategy_limit%ROWTYPE;cfg snapshot_v1.deepseek_execution_configuration%ROWTYPE;proof jsonb;provider jsonb;stop bigint;n bigint;
 BEGIN
- IF session_user<>'customer_strategy_manifest_a02_gate' OR t IS NULL OR s IS NULL OR k IS NULL OR j IS NULL OR w IS NULL OR p IS NULL OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
+ IF session_user<>'customer_strategy_manifest_a02_gate' OR t IS NULL OR s IS NULL OR k IS NULL OR j IS NULL OR w IS NULL OR NOT snapshot_v1.manifest_a02_plan_shape(p) OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles rr WHERE rr.rolname=session_user AND rr.rolcanlogin AND NOT(rr.rolsuper OR rr.rolbypassrls OR rr.rolcreaterole OR rr.rolcreatedb OR rr.rolinherit OR rr.rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members am WHERE am.member=rr.oid OR am.roleid=rr.oid)) THEN RETURN false;END IF;
  IF EXISTS(SELECT 1 FROM pg_proc f JOIN pg_namespace ns ON ns.oid=f.pronamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND NOT(f.oid=ANY(ARRAY[to_regprocedure('snapshot_v1.prepare_manifest_a02(text,text,text,text,jsonb,jsonb)')::oid,to_regprocedure('snapshot_v1.derive_manifest_a02(text,text,text,text,jsonb,jsonb)')::oid])) AND has_function_privilege(session_user,f.oid,'EXECUTE'))
  OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))) THEN RETURN false;END IF;
@@ -315,6 +330,10 @@ BEGIN
  -- Same shared policy lock as all owner revocations, version changes and manifest approval.
  IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||NEW.tenant_id,0)) THEN RAISE EXCEPTION 'manifest A02 hold policy busy' USING ERRCODE='42501';END IF;
  w:=m.envelope->'A02';
+ -- Canonical holder already holds the vault row by reference. Explicitly lock and bind
+ -- the exact generation; a same-ref rotation cannot borrow the old plan.
+ PERFORM 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=NEW.tenant_id AND x.active AND x.key_ref=w->>'credential_ref' AND x.generation=(w->>'credential_generation')::bigint FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION 'manifest A02 hold credential generation changed' USING ERRCODE='42501';END IF;
  PERFORM 1 FROM snapshot_v1.customer_strategy_principal x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.duty='POLICY' AND x.actor=m.owner_actor) OR (x.duty='START' AND x.actor=m.operator_actor)) ORDER BY x.duty FOR SHARE NOWAIT;
  PERFORM 1 FROM snapshot_v1.membership x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.subject=m.owner_actor AND x.member_role='customer_strategy_owner') OR (x.subject=m.operator_actor AND x.member_role='customer_strategy_operator') OR (x.subject=NEW.subject AND x.member_role='viewer')) ORDER BY x.subject FOR SHARE NOWAIT;
  PERFORM 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job y ON (x.tenant_id,x.subject,x.job_key)=(y.tenant_id,y.subject,y.request_key)
