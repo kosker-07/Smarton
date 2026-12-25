@@ -95,7 +95,9 @@ def run(admin,db,authority,sha,cs,privsha,expiry,seal,source_tuple,refs):
             proc=subprocess.run(cmd,timeout=90,check=True,capture_output=True,text=True)
             result=json.loads(proc.stdout.strip().splitlines()[-1])
         except Exception:raise AssertionError("actual separate UID SQL metadata peer unavailable") from None
-        check("actual_distinct_uid_kernel_peer_and_separate_db_transactions",result.get("actual_separate_uid_sql_metadata_peer") is True and result.get("exit_success") is True and result.get("raw") is False and {x.get("side") for x in result["results"]}=={"source","custody"} and all(x.get("ok") is True and x.get("both_false") is True for x in result["results"]))
+        ok=(result.get("actual_separate_uid_sql_metadata_peer") is True and result.get("exit_success") is True and result.get("raw") is False and {x.get("side") for x in result["results"]}=={"source","custody"} and all(x.get("ok") is True and x.get("both_false") is True for x in result["results"]))
+        if not ok:print(json.dumps({"peer_fixture_diagnostic_only":result}))
+        check("actual_distinct_uid_kernel_peer_and_separate_db_transactions",ok)
     with admin() as c:
         check("no_gm_hold_attempt_dispatch",c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.gm_hold_approval WHERE job_id=%s),
             (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(authority.key.job_id,)*3).fetchone()==(0,0,0))
