@@ -156,11 +156,50 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
         check('actual_GM_exact_terminal_attempt_usage',c.execute("SELECT state,output_sha256,raw_reply_sha256,input_tokens,output_tokens,cost_microusd FROM snapshot_v1.role_attempt WHERE job_id=%s",(k.job_id,)).fetchone(),('REVIEW_PENDING',review['normalized_sha256'],receipt['reply_sha256'],receipt['input_tokens'],receipt['output_tokens'],receipt['cost_microusd']))
         check('actual_GM_exact_terminal_attempt_audits',c.execute("SELECT stage,state,output_sha256 FROM snapshot_v1.role_attempt_audit WHERE job_id=%s AND stage IN ('PRECOMMIT','FINISH','FINAL') ORDER BY observed_at",(k.job_id,)).fetchall(),[(z,'REVIEW_PENDING',review['normalized_sha256']) for z in ('PRECOMMIT','FINISH','FINAL')])
         check('actual_GM_terminal_response_budget_unchanged',c.execute("SELECT b.held,b.settled FROM snapshot_v1.budget b JOIN snapshot_v1.reservation r USING(tenant_id,kind,period_start,currency) WHERE (r.tenant_id,r.request_key)=(%s,%s)",(k.tenant,authority.reservation_id)).fetchone(),budget_before)
-        check('actual_GM_terminal_response_no_queue_promotion_or_settlement',c.execute("SELECT q.state,o.state FROM snapshot_v1.queue_job q JOIN snapshot_v1.outbox o ON o.tenant_id=q.tenant_id AND o.request_key=%s WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)",(authority.reservation_id,k.tenant,k.subject,k.job_id)).fetchone(),('RUNNING','HELD'))
+        check('actual_GM_canonical_review_pending_queue_and_hold',c.execute("SELECT q.state,o.state FROM snapshot_v1.queue_job q JOIN snapshot_v1.outbox o ON o.tenant_id=q.tenant_id AND o.request_key=%s WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)",(authority.reservation_id,k.tenant,k.subject,k.job_id)).fetchone(),('REVIEW_PENDING','HELD'))
     check('actual_GM_launch_replay_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
     wire_tag=hmac.new(broker_key,('gm-actual-launch-wire-v1:'+scope+':'+digest+':'+nonce).encode('ascii'),sha256).hexdigest()
     check('actual_GM_wire_other_backend_and_unbound_nonce_denied',call('gm_hold_writer','SELECT * FROM gm_openai_actual_launch_v1.begin_wire(%s,%s,%s,%s,%s,%s,%s,%s)',args+(digest,nonce,wire_tag)),[])
-    print(json.dumps(dict(actual_GM_protected_local_TLS_once=True,actual_GM_raw_response_custody=True,remaining_original_lease_seconds=round(remain,2),independent_strategy_v2_normalized=True,normalized_sha256=review['normalized_sha256'],canonical_receipt=True,canonical_attempt_review_pending=True,independent_response_accepted=False,external_provider_calls=0)),flush=True)
+    # Canonical promotion occurred in the same terminal receipt transaction;
+    # obtain the exact accepted predecessor files independently for final review.
+    parent=review['normalized_sha256']
+    with admin() as c:
+        check('actual_GM_canonical_promoted_parent_receipt',c.execute("SELECT receipt_id,kind,digest,actor_id,actor_role,provenance FROM snapshot_v1.artifact_receipt WHERE job_key=%s AND receipt_id=%s",(k.job_id,'draft-'+parent)).fetchone(),('draft-'+parent,'GM_strategy',parent,k.worker_actor,'GM','AGENT_ARTIFACT'))
+        check('actual_GM_canonical_six_actual_backlinks',c.execute("SELECT source_kind,source_id,source_sha256 FROM snapshot_v1.gm_output_source WHERE job_id=%s ORDER BY source_kind COLLATE \"C\"",(k.job_id,)).fetchall(),sorted([(x.kind,x.id,x.digest) for x in authority.role_job.inputs]))
+        check('actual_GM_single_promotion_marker',c.execute("SELECT count(*) FROM gm_openai_actual_promotion_v1.promoted WHERE scope_sha=%s AND digest=%s",(scope,parent)).fetchone(),(1,))
+    from gm_actual_same_catalog_sources import project_for_final_review
+    final_sources=project_for_final_review(admin,k.tenant,k.subject,k.job_id,k,parent,scope);assert final_sources is not None
+    final_rows,final_tuple,_,final_bytes=final_sources
+    check('actual_GM_final_independent_six_exact_sources',[(z[0],z[1],z[2]) for z in final_rows],sorted([(z.kind,z.id,z.digest) for z in authority.role_job.inputs]))
+    evidence_actor='fixture-independent-GM-final-evidence';reviewer_actor='fixture-independent-GM-final-A15'
+    with admin() as c:
+        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_evidence',true),(%s,%s,'artifact_reviewer_A15',true)",(k.tenant,evidence_actor,k.tenant,reviewer_actor));c.commit()
+    # Independent evidence and A15 processes receive only exact protected
+    # draft/source FDs and their own canonical role-specific DB credentials.
+    roles=('gm_final_review_writer','artifact_reader','artifact_evidence_writer','artifact_reviewer','gm_customer_draft_writer')
+    args_final=dict(response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'),key=asdict(k),parent_sha=parent,evidence_actor=evidence_actor,reviewer_actor=reviewer_actor,
+      sources=[[z[3],z[4],z[5],z[2],final_bytes[z[0]].hex()] for z in final_rows if z[3] is not None],passwords={z:pg.ROLES[z] for z in roles},db_ca=ca)
+    final=supervisor('--final-review-response',args_final,timeout=55)
+    if not all(final.get(z,{}).get('ok') is True for z in ('target','evidence','a15','project')):
+        print(json.dumps({'actual_GM_final_safe_diagnostic':{z:{q:v.get(q) for q in ('ok','error','phase','reason')} for z,v in final.items()}}),flush=True)
+    check('actual_GM_final_distinct_OS_review_and_projection_processes',[(final.get(z,{}).get('ok'),final.get(z,{}).get('uid')) for z in ('target','evidence','a15','project')],[(True,42006),(True,42005),(True,42006),(True,42007)])
+    check('actual_GM_final_distinct_actual_process_ids',len({v['pid'] for v in final.values()}),4)
+    check('actual_GM_final_A15_exact_current_acceptance',(final['a15']['parent_sha'],final['a15']['proof_sha'],final['a15']['accepted_current'],final['a15']['replay_denied'],final['a15']['execution_authorized']),(parent,final['evidence']['proof_sha'],True,True,False))
+    check('actual_GM_final_protected_customer_projection',(final['project']['parent_sha'],final['project']['projected'],final['project']['execution_authorized']),(parent,True,False))
+    with admin() as c:
+        check('actual_GM_final_canonical_ACCEPTED_queue',c.execute("SELECT state,reviewer,draft_sha256 FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(k.tenant,k.subject,k.job_id)).fetchone(),('ACCEPTED',reviewer_actor,parent))
+        check('actual_GM_final_still_one_dispatch_usage',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(k.job_id,k.job_id)).fetchone(),(1,1))
+        check('actual_GM_final_budget_unchanged',c.execute("SELECT b.held,b.settled FROM snapshot_v1.budget b JOIN snapshot_v1.reservation r USING(tenant_id,kind,period_start,currency) WHERE (r.tenant_id,r.request_key)=(%s,%s)",(k.tenant,authority.reservation_id)).fetchone(),budget_before)
+    from gm_actual_setup_case import SESSION
+    from internal.runtime.gm_final_status_repository import GMFinalStatusRepository
+    from internal.runtime.gm_customer_draft_repository import GMCustomerDraftRepository
+    status=GMFinalStatusRepository(lambda:db('gm_final_status_reader'),expected_database=pg.DB).latest(SESSION)
+    check('actual_GM_final_original_customer_status',(status.status,status.body),(200,{'kind':'GM_FINAL_STATUS','state':'ACCEPTED_CURRENT','generationAuthorized':False,'executionAuthorized':False}))
+    draft=GMCustomerDraftRepository(lambda:db('gm_customer_draft_reader'),expected_database=pg.DB).latest(SESSION)
+    check('actual_GM_final_original_customer_safe_draft',(draft.status,draft.body.get('kind'),draft.body.get('generationAuthorized'),draft.body.get('executionAuthorized')),(200,'GM_FINAL_DRAFT',False,False))
+    check('actual_GM_final_safe_projection_no_raw_source_ids',set(draft.body['strategy']['recommendations'][0]),{'title','rationale','channel','proposed_work','metric','horizon','priority'})
+    print(json.dumps(dict(actual_GM_final_A15_accepted_current=True,actual_GM_original_customer_safe_draft=True,normalized_sha256=parent,independent_test_receipt_sha256=final['evidence']['proof_sha'],independent_A15_pass_sha256=final['a15']['verdict_sha'],actual_local_tls_calls=1,external_provider_calls=0,execution_authorized=False,settled_money_changed=False)),flush=True)
+    print(json.dumps(dict(actual_GM_protected_local_TLS_once=True,actual_GM_raw_response_custody=True,remaining_original_lease_seconds=round(remain,2),independent_strategy_v2_normalized=True,normalized_sha256=review['normalized_sha256'],canonical_receipt=True,canonical_attempt_review_pending=True,independent_response_accepted=True,external_provider_calls=0)),flush=True)
 
 if __name__=='__main__':
     assert len(sys.argv)==4 and sys.argv[1]=='--serve';_serve(sys.argv[2],sys.argv[3])
