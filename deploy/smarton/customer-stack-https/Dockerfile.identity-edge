@@ -1,0 +1,6 @@
+# Derivative only for this isolated integrated stack: same verified identity
+# edge routes and gates, standard HTTPS port for actual OIDC client/browser.
+FROM smarton-two-realm-edge:review
+USER 0:0
+RUN sed -i 's/listen 8443 ssl/listen 443 ssl/g' /etc/nginx/smarton-two-realm.conf && chmod 0444 /etc/nginx/smarton-two-realm.conf
+USER 101:101
