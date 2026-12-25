@@ -31,7 +31,7 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
         check('empty_derivation_rollback_removes_objects',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a01(text,text,text,text,jsonb,jsonb)') IS NULL,NOT EXISTS(SELECT FROM pg_trigger WHERE tgname IN ('manifest_a01_dispatch_stopped','manifest_a01_hold_binding_fence'))").fetchone(),(True,True))
         c.execute((migration/'customer_strategy_manifest_a01_derivation.proposal.sql').read_text(),prepare=False);c.commit()
     contract,content=_reviewed()
-    _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
+    policy,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     config=h('fixture-config')
     with db('production_provider_approver') as c:
         pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true)",(tenant,config,rp.TOKENIZER,rp.PRICE,rp.ds.RATE));c.commit()
@@ -186,4 +186,10 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
             check('actual_dispatch_fence_rejected',exc.diag.message_primary,'manifest A01 send remains disabled');c.rollback()
         else:raise AssertionError('manifest dispatch unexpectedly authorized')
     with admin() as c:check('no_actual_dispatch_or_presend_rows',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.deepseek_presend)").fetchone(),(0,0,0))
+    import os
+    scenario=os.getenv('MANIFEST_A01_FIXTURE_SCENARIO')
+    if scenario:
+        import customer_strategy_manifest_a01_fixture_case as fixture
+        fixture.run(factory,admin,tenant,subject,root,key,request,execution,commit,policy,scenario,len(tests))
+        return
     print(json.dumps({'manifest_a01_pg16':True,'passed':len(tests),'checks':tests,'canonical_hold_rows':1,'canonical_attempt_grant_rows':1,'canonical_provider_approval_rows':1,'external_provider_calls':0,'dispatch_rows':0,'execution_authorized':False}),flush=True)
