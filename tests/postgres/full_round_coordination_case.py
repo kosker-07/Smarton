@@ -1,0 +1,45 @@
+"""Actual PG16 canonical maps/receipts and durable full-round status; no provider or queue writes."""
+import os
+from pathlib import Path
+from psycopg import sql
+import customer_strategy_specialist_dag_case as dag
+ROOT=Path(__file__).resolve().parents[2]
+def main():
+ assert os.getenv("SMARTON_FULL_ROUND_DISPOSABLE")=="yes"
+ f=dag.main(setup_only=True);admin=f["admin"];cn=f["connect"];t,s,k=f["tenant"],f["subject"],f["request"]
+ checks=set()
+ def check(name,ok):
+  assert name not in checks and ok,name
+  checks.add(name);print("PASS "+name,flush=True)
+ with admin() as c:
+  c.execute("CREATE ROLE customer_strategy_full_round_reader LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD NULL")
+  c.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO customer_strategy_full_round_reader").format(sql.Identifier(dag.DB)))
+  c.commit();c.execute((ROOT/"internal/db/full_round_coordination_v1.proposal.sql").read_text(),prepare=False);c.commit()
+  before=c.execute("SELECT to_jsonb(q) FROM snapshot_v1.queue_job q ORDER BY request_key").fetchall()
+  check("no_raw_reader_acl",c.execute("SELECT NOT has_table_privilege('customer_strategy_full_round_reader','snapshot_v1.queue_job','SELECT') AND NOT has_table_privilege('customer_strategy_full_round_reader','snapshot_v1.artifact_receipt','SELECT')").fetchone()==(True,))
+ def tick():
+  with cn("customer_strategy_full_round_reader") as c:return c.execute("SELECT snapshot_v1.full_round_tick()").fetchone()[0]
+ check("default_off",tick() is None)
+ with cn("snapshot_owner") as c:
+  c.execute("INSERT INTO snapshot_v1.full_round_binding VALUES('customer_strategy_full_round_reader',%s,%s,%s,'synthetic-owner',clock_timestamp()+interval '10 minutes')",(t,s,k))
+ a=tick();m={x["role"]:x for x in a}
+ check("all_sixteen_distinct",len(a)==16 and len(m)==16)
+ check("initial_five_exact_independent",all(m[r]["state"]=="EXACT_DRAFT_ACCEPTED" for r in ("GM","A01","A02","A13","A14")))
+ check("eight_still_existing_authority",all(m[r]["state"]=="WAIT_EXISTING_AUTHORITY" for r in ("A03","A06","A07","A08","A09","A10","A11","A12")))
+ check("media_unadmitted_HOLD",all(m[r]["state"]=="MEDIA_ADMISSION_HOLD" for r in ("A04","A05")))
+ check("A15_no_fake_agent",m["A15"]["verified"]==5 and m["A15"]["required"]==15)
+ check("acyclic_copy_media_dependencies",m["A03"]["dependency"]=="A06_MATERIALIZED" and m["A04"]["dependency"]=="A06" and m["A05"]["dependency"]=="A04+A06")
+ check("same_round_idempotent",tick()==a)
+ with admin() as c:
+  check("one_durable_snapshot",c.execute("SELECT count(*) FROM snapshot_v1.full_round_journal").fetchone()==(1,))
+  check("canonical_queue_unchanged",c.execute("SELECT to_jsonb(q) FROM snapshot_v1.queue_job q ORDER BY request_key").fetchall()==before)
+  c.execute("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject='fixture-independent-A15'",(t,))
+ z={x["role"]:x for x in tick()}
+ check("revoked_review_not_counted",z["GM"]["state"]=="ACCEPTANCE_UNVERIFIED" and z["A15"]["verified"]==0)
+ with admin() as c:
+  check("changed_round_journaled",c.execute("SELECT count(*) FROM snapshot_v1.full_round_journal").fetchone()==(2,))
+  check("no_provider_rows",c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)").fetchone()==(0,0))
+ with cn("snapshot_owner") as c:c.execute("INSERT INTO snapshot_v1.full_round_revocation(reader_login) VALUES('customer_strategy_full_round_reader')")
+ check("owner_revoke_blocks",tick() is None)
+ print("FULL_ROUND_RESULT "+str(len(checks))+" unique PG16 checks PASS; roles=16 observed, media=HOLD, external=0 paid=0 actual_customer=false production=false synthetic_parent_history=true",flush=True)
+if __name__=="__main__":main()
