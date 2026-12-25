@@ -122,6 +122,7 @@ DROP FUNCTION gm_projection_v1.account_exact(text,text,text);
 DROP FUNCTION gm_projection_v1.parent_exact(text,text,text,bigint,text,text,text);
 DROP FUNCTION gm_projection_v1.source_exact(text,text,text,bigint,text);
 DROP FUNCTION gm_projection_v1.target_exact(text,text,text);
+DROP FUNCTION gm_projection_v1.enrollment_expiry(text,text);
 DROP FUNCTION gm_projection_v1.tenant_subject(text,text);
 DROP SCHEMA gm_projection_v1 RESTRICT;
 RESET ROLE;
