@@ -347,7 +347,7 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,mayReadBudg
    if(fixedScope){const utc=new Date(),periodStart=utc.toISOString().slice(0,7)+'-01';if(budgetSelection.kind!=='operating'||budgetSelection.periodStart!==periodStart||budgetSelection.currency!=='USD'){clearBudget();budgetSelection={kind:'operating',periodStart,currency:'USD'};}}
    const section=el("section","queue-block budget-block");
    const head=el("div","queue-heading"),summary=el("div");
-   summary.append(el("h2",null,t("budget.report_title")),el("p","subline",t("budget.report_scope")));
+   summary.append(el("h2",null,t("budget.report_title")),el("p","subline",t(fixedScope?"budget.current_scope":"budget.report_scope")));
    const badge=el("span","queue-badge");badge.setAttribute("role","status");head.append(summary,badge);section.append(head);
    const form=el("form","budget-scope"),kind=el("select"),month=el("input"),currency=el("select");
    kind.name="kind";month.name="period";currency.name="currency";month.type="month";month.min="2000-01";month.max="9999-12";
