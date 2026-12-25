@@ -14,6 +14,20 @@ def before(admin,t,s,root,check):
     check('GM_missing_actual_fourth_exact_bytes_denied',accepted_bytes(admin,t,s,root),None)
     check('GM_missing_actual_fourth_projection_denied',project(admin,t,s,root),None)
     with admin() as c:
+        import psycopg
+        prior=c.execute("SELECT (SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_review_binding b),(SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_a01_review_binding b WHERE b.stage='A01')").fetchone()
+        check('GM_actual_original_A01_metadata_binding_intact',prior[1] is not None and len(prior[1])==1,True)
+        c.rollback()
+        try:
+            c.execute((Path(__file__).resolve().parents[2]/'internal/db/gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql').read_text(),prepare=False)
+        except psycopg.errors.RaiseException as exc:
+            check('GM_actual_binding_bridge_prerequisite_refused',exc.diag.message_primary,'GM late exact prior body differs')
+            c.rollback()
+        else:
+            c.rollback()
+            raise AssertionError('incomplete authority catalog unexpectedly installed GM bridge')
+        check('GM_actual_binding_bridge_no_partial_table_or_reader',c.execute("SELECT to_regclass('snapshot_v1.managed_gm_actual_review_binding') IS NULL,to_regprocedure('snapshot_v1.attest_actual_gm_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)') IS NULL").fetchone(),(True,True))
+        check('GM_actual_old_metadata_binding_unchanged_after_refusal',c.execute("SELECT (SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_review_binding b),(SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_a01_review_binding b WHERE b.stage='A01')").fetchone(),prior)
         check('GM_initial_immutable_late_seed_exact',c.execute("""SELECT envelope->'GM'->>'source_version_sha'=encode(sha256(convert_to(jsonb_build_array('smarton-managed-late-source-v1',tenant_id,subject,request_key,'GM')::text,'UTF8')),'hex') FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(t,s,root)).fetchone(),(True,))
 
 def after(admin,t,s,root,check):
