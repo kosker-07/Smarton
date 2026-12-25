@@ -1,0 +1,39 @@
+name: SMARTon real provider vault writer split SQL review
+on:
+  push:
+    branches: ['ci/roky-provider-vault-split-1806']
+permissions: {}
+jobs:
+  provider-vault-split:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "dc6c3646b22d471318d17181ca0172e84f2e98dd"
+          python3 -m py_compile tests/postgres/provider_vault_writer_split_case.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact dependencies and disposable PG16 image
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/strategy"
+          "$RUNNER_TEMP/strategy/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+      - name: Actual combined role schema and independent provider operation split
+        env:
+          SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY: 'yes'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f smarton-review-vault-split >/dev/null 2>&1 || true' EXIT
+          docker run -d --rm --name smarton-review-vault-split -p 127.0.0.1:55443:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_DB=postgres -e POSTGRES_HOST_AUTH_METHOD=trust postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 >/dev/null
+          for i in $(seq 1 30); do docker exec smarton-review-vault-split pg_isready -h 127.0.0.1 -U smarton_ci -d postgres && break || sleep 1; done
+          docker exec smarton-review-vault-split pg_isready -h 127.0.0.1 -U smarton_ci -d postgres
+          "$RUNNER_TEMP/strategy/bin/python" -B tests/postgres/provider_vault_writer_split_case.py
