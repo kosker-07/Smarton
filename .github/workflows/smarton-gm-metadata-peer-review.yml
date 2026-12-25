@@ -1,0 +1,24 @@
+name: SMARTon actual isolated GM metadata Unix peer (no data)
+on:
+  push:
+    branches: ['review/roky-gm-metadata-peer-ci']
+permissions: {}
+jobs:
+  peer:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Real disposable kernel UID PID socket tests
+        run: |
+          set -euo pipefail
+          sudo python3 -I -c "import sys,runpy;sys.path.insert(0,'.');sys.argv=['peer-test','-v'];runpy.run_path('tests/gm_metadata_peer_proposal_test.py',run_name='__main__')" 2>&1 | tee "$RUNNER_TEMP/gm-peer.log"
+          grep -F 'Ran 11 tests' "$RUNNER_TEMP/gm-peer.log"
+          grep -Fx 'OK' "$RUNNER_TEMP/gm-peer.log"
