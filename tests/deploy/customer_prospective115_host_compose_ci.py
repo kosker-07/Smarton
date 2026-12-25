@@ -17,7 +17,7 @@ def cmd(*args,data=None,ok=True,env=None,timeout=240):
             if line.startswith(("OPENAI_PHASE_HOLD ","OPENAI_DIAGNOSTIC ","SMARTon prospective OpenAI A14 corrected dormant schema operator rejected","SMARTon prospective schema operator rejected")):print(line,flush=True)
         raise AssertionError("scratch command "+str(args[:2])+" exit "+str(r.returncode))
     return r.stdout
-def main():
+def main(runtime_test=None):
     assert (os.getenv("GITHUB_ACTIONS"),os.getenv("GITHUB_REPOSITORY"),os.getenv("SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY"))==("true","kosker-07/Smarton","yes")
     assert os.geteuid()==0
     installer=Path(os.environ["SMARTON_PROSPECTIVE_INSTALLER_SOURCE"])
@@ -102,6 +102,7 @@ def main():
             check("actual_only_19_reader_passwords",sql(m.ADMIN,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
             check("actual_no_provider_attempt_dispatch_usage",sql(m.ADMIN,"SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant)||'|'||(SELECT count(*) FROM snapshot_v1.production_dispatch)||'|'||(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0|0|0")
             check("actual_runtime_listener_remains_off",sql(m.ADMIN,"SHOW listen_addresses")=="")
+            if runtime_test is not None:runtime_test(root,project,db,sql,dc,creds,profile,check)
             print(json.dumps({"actual_current115_compose_peer_install":True,"phases":completed,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"production":False,"runtime_started":False,"external_provider_calls":0},sort_keys=True),flush=True)
         finally:dc("--profile","prospective115-peer-review","--profile","prospective115-operator-review","down","-v","--remove-orphans",ok=True)
 if __name__=="__main__":main()
