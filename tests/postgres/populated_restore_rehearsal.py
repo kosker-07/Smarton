@@ -335,7 +335,7 @@ def gated_after_quarantine(admin,prepared):
         for ns,tab in tables:
             with target_admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",(ns+'.'+tab,)).fetchone()[0]
             rel=sql.SQL('{}.{}').format(sql.Identifier(ns),sql.Identifier(tab));field=sql.Identifier(col)
-            for verb,stmt in (('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),('truncate',sql.SQL('TRUNCATE {}').format(rel))):
+            for verb,stmt in (('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),('truncate',sql.SQL('TRUNCATE {}, snapshot_v1.manifest_launch_revoked, snapshot_v1.manifest_launch_observed').format(rel) if (ns,tab)==('snapshot_v1','manifest_launch_approval') else sql.SQL('TRUNCATE {}').format(rel))):
                 check('gated_target_'+ns+'_'+tab+'_'+verb+'_denied',denied('snapshot_owner',stmt))
         check('gated_target_metadata_records_retained',counts(),before)
         with target_admin() as c:check('gated_target_catalog_remains_complete',gate_problems(c),[])
