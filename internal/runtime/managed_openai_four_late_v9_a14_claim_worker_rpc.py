@@ -139,7 +139,7 @@ def valid_plan(p,clock=time.time):
         and all(_integer(x,1,2**63-1) for x in
           (p.worker_uid,p.worker_pid,p.worker_start,p.broker_uid,p.broker_pid,p.broker_start))
         and p.worker_uid!=p.broker_uid and p.worker_pid!=p.broker_pid
-        and type(p.stage) is str and p.stage in _STAGE_PINS and p.database==REVIEW_DB
+        and type(p.stage) is str and p.stage=='A14' and p.database==REVIEW_DB
         and all(_hex(x) for x in (p.authority_sha256,p.request_sha256,p.plan_sha256))
         and type(p.role_job) is RoleJob and p.role_job.tenant==p.key.tenant
         and p.role_job.actor_id==p.key.worker_actor
@@ -173,7 +173,7 @@ def load_plan(fd,clock=time.time):
     obj=_parse(raw,MAX_PLAN)
     need(set(obj)=={'purpose','stage','key','worker_uid','worker_pid','worker_start','broker_uid',
         'broker_pid','broker_start','expires_at','database','authority_sha256','request_sha256','role_job','pins'}
-        and obj['purpose']==PURPOSE and type(obj['stage']) is str and obj['stage'] in _STAGE_PINS and type(obj['key']) is dict
+        and obj['purpose']==PURPOSE and type(obj['stage']) is str and obj['stage']=='A14' and type(obj['key']) is dict
         and set(obj['key'])==set(ExecutionKey.__dataclass_fields__) and type(obj['pins']) is dict
         and set(obj['pins'])==set(signatures(obj['stage'])))
     key=ExecutionKey(**obj['key']); need(_key_ok(key))
@@ -370,7 +370,7 @@ class AttemptWorkerClient:
     def finish_unknown(self):return self._step('finish_unknown','UNKNOWN_EXTERNAL')
 
 def startup(fd,conn):
-    need(os.geteuid()!=0 and os.environ.get('SMARTON_ATTEMPT_RPC_ENABLE')=='disposable_managed_openai_four_late_v8_a02_a13_route_metadata')
+    need(os.geteuid()!=0 and os.environ.get('SMARTON_ATTEMPT_RPC_ENABLE')=='disposable_managed_openai_four_late_v9_a14_claim_metadata')
     need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_','SSL_','LD_','PYTHON')) or
         k.lower().endswith('_proxy') or k in ('SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ))
     p=load_plan(fd);peer=lambda:peer_current(conn,p,'broker')

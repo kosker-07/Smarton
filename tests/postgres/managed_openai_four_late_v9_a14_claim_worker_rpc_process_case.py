@@ -132,7 +132,7 @@ def run_one(root,app,python,inp,mode):
             null=os.open('/dev/null',os.O_RDONLY);os.dup2(null,0);os.close(null)
             close_fds_except({0,1,2,3,4});os.chdir(app)
             os.execve(str(python),[str(python),'-B','-m','internal.runtime.managed_openai_four_late_v9_a14_claim_worker_rpc'],
-                      {'SMARTON_ATTEMPT_RPC_ENABLE':'disposable_managed_openai_four_late_v5_a02_route_metadata','PATH':'/usr/bin:/bin'})
+                      {'SMARTON_ATTEMPT_RPC_ENABLE':'disposable_managed_openai_four_late_v9_a14_claim_metadata','PATH':'/usr/bin:/bin'})
         except BaseException as exc:
             try:os.write(1 if redirected else out_w,json.dumps({'broker_error':type(exc).__name__,'line':traceback.extract_tb(exc.__traceback__)[-1].lineno}).encode())
             except OSError:pass
