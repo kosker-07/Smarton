@@ -33,13 +33,15 @@ def check(label,ok):
     if label in CHECKS or not ok:raise AssertionError(label)
     CHECKS.add(label);print("PASS "+label,flush=True)
 
-def main():
+def main(*,selected_roles=None,on_claim=None,setup_only=False):
     assert os.getenv("SMARTON_SPECIALIST_CANONICAL_DISPOSABLE")=="yes"
     f=dag.main(setup_only=True)
     a=f["admin"];connect=f["connect"];tenant,subject=f["tenant"],f["subject"];jobs=f["jobs"]
     factory=lambda role: lambda:connect(role)
     with a() as c:
         c.execute((ROOT/"internal/db/openai_specialist_canonical_current_v1.proposal.sql").read_text(),prepare=False);c.commit()
+        c.execute((ROOT/"internal/db/openai_specialist_canonical_attempt_bridge_v1.proposal.sql").read_text(),prepare=False);c.commit()
+        check("existing_transport_catalog_still_exact",c.execute("SELECT snapshot_v1.manifest_transport_catalog()").fetchone()==(True,))
         check("canonical_source_proposal_installed",c.execute("SELECT count(*) FROM snapshot_v1.specialist_source_binding").fetchone()==(0,))
         check("canonical_map_eight",c.execute("SELECT count(*) FROM snapshot_v1.customer_strategy_specialist_job").fetchone()==(8,))
         check("original_five_preserved",c.execute("SELECT count(*) FROM snapshot_v1.customer_strategy_run_job").fetchone()==(5,))
@@ -69,7 +71,9 @@ def main():
     queue=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
     budget=BudgetAuthority(factory("budget_runtime"),factory("budget_receipt_issuer"),factory("budget_reconciler"),expected_database=dag.DB)
     ctx=Context(tenant,subject,True,True)
-    results={}
+    results={};contexts={}
+    selected=frozenset(jobs) if selected_roles is None else frozenset(selected_roles)
+    if not selected or not selected<=frozenset(jobs):raise ValueError('role selection')
     def rolecase(role):
         worker="fixture-producer-"+role;j=jobs[role]
         e=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role])
@@ -169,12 +173,20 @@ def main():
         check(role+"_legacy_direct_dispatch_denied",denied)
         check(role+"_legacy_cipher_denied",repository._run("SELECT * FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,%s,%s,%s)",(tenant,subject,j,worker,1,record.ref,config))==[])
         results[role]=(read,evidence,j)
-    for role in ("A06","A07","A08","A09","A10","A11","A12"):rolecase(role)
+        contexts[role]=dict(authority=au,plan=plan,repository=repository,claim=claim,connection_factory=factory("role_attempt_runtime"),connect=connect,admin=a,tenant=tenant,subject=subject,
+            owner_decision_sha=owner,credential_generation=record.generation,credential_ref=record.ref,source_sha=source_sha,evidence=evidence,manifest=manifest,content=content,dag=f)
+        if on_claim is not None:on_claim(role,contexts[role])
+    for role in ("A06","A07","A08","A09","A10","A11","A12"):
+        if role in selected:rolecase(role)
     # The independent source path requires fact-checked copy, NOT the A06
     # reference-plan candidate. Use DAG's explicitly synthetic accepted
     # materialized-copy history in this fixture; no product copy acceptance.
-    f["synthetic_history"]("A06",jobs["A06"])
-    rolecase("A03")
+    if "A03" in selected:
+        f["synthetic_history"]("A06",jobs["A06"])
+        rolecase("A03")
+    if setup_only:return contexts
+    rd,ev,_=results["A07"]
+    check("source_before_revoke_current",rd.candidate(manifest=manifest,content=content,evidence=ev) is not None)
     with connect("snapshot_owner") as c:
         j=jobs["A07"]
         c.execute("SELECT set_config('smarton.specialist_source_tenant',%s,true),set_config('smarton.specialist_source_subject',%s,true),set_config('smarton.specialist_source_job',%s,true)",(tenant,subject,j))
