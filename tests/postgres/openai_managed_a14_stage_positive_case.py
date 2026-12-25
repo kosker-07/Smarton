@@ -138,12 +138,10 @@ def install():
     # A14 untouched owner consent and actual held plan after previous source acceptance.
     trim('openai_managed_a14_late_actual_case.py',"    try:call(factory,owner,'SELECT snapshot_v1.approve_manifest_a14_plan","    check('late_A14_atomic_owner_exact_plan'")
     trim('openai_managed_a14_late_actual_case.py',"    check('late_A14_independent_owner_revoked'","    r=holder.reserve(plan,enabled=True)")
-    # The same protected worker claim with one clean-exec replay; no
+    # The exact protected four-case worker claim/replay fixture; no
     # revocation mutation in the positive fixture after lease allocation.
     trim('openai_managed_a14_late_v9_claim_case.py',"        with factory(owner)() as c:\n            check('v9_late_A14_independent_source_revoked'","        decision=adapter.claim()")
     trim('openai_managed_a14_late_v9_claim_case.py',"        with factory(owner)() as c:\n            check('v9_late_A14_source_revoked_after_queue'","        r=invoke(['wrong_stage','forbidden_operation','claim_only','replay'])")
-    trim('openai_managed_a14_late_v9_claim_case.py',"        check('v9_late_A14_wrong_stage_denied'","        check('v9_late_A14_actual_isolated_current_claim'")
-    replace('openai_managed_a14_late_v9_claim_case.py',"r=invoke(['wrong_stage','forbidden_operation','claim_only','replay'])","r=invoke(['claim_only','replay'])")
     # Exact independent approval and PRESEND, no destructive map/plan
     # deletes or revival of an approved attempt in this positive lane.
     trim('openai_managed_a14_stage_launch_case.py',"    check('stage_A14_cross_tenant_denied'","    check('stage_A14_actual_independent_job_epoch_approval'")
