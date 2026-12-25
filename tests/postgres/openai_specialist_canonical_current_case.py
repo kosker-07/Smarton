@@ -145,7 +145,20 @@ def main(*,selected_roles=None,on_claim=None,setup_only=False):
              VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,30000,1000000,1000000,40000,to_timestamp(%s))""",
              (tenant,subject,j,_digest(au),MODEL,plan.request.request_sha256,plan.payload_sha256,config,record.ref,expires))
         repository=RoleAttemptRepository(factory("role_attempt_runtime"),key,lambda _:job,expected_database=dag.DB,production_mode=True)
-        check(role+"_canonical_current_exact",repository.current(key)==au)
+        actual=repository.current(key)
+        if actual!=au:
+            try:
+                with connect("role_attempt_runtime") as diagnostic:
+                    diagnostic.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+                    diagnostic.execute("SET LOCAL statement_timeout='5s'")
+                    diagnostic.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,worker))
+                    rows=diagnostic.execute("SELECT * FROM snapshot_v1.role_attempt_current(%s,%s,%s,%s,%s)",(tenant,subject,j,worker,1)).fetchall()
+                    print("CURRENT_DIAGNOSTIC",role,"rows",len(rows),flush=True)
+            except Exception as exc:
+                print("CURRENT_DIAGNOSTIC",role,type(exc).__name__,getattr(exc,"sqlstate",None),getattr(getattr(exc,"diag",None),"message_primary",None),flush=True)
+            if actual is not None:
+                print("CURRENT_DIAGNOSTIC authority_field_diff",[k for k in au.__dataclass_fields__ if getattr(au,k)!=getattr(actual,k)],flush=True)
+        check(role+"_canonical_current_exact",actual==au)
         read=SpecialistCanonicalCurrent(factory("role_attempt_runtime"),key,lambda _:job,expected_database=dag.DB,enabled=True)
         check(role+"_metadata_no_launch_no_candidate",read.candidate(manifest=manifest,content=content,evidence=evidence) is None)
         check(role+"_canonical_skill_audit",repository.audit(AuditEvent("SKILL_LOAD","ALLOW",None,manifest_sha256=au.manifest_sha256,skill_sha256=au.skill_sha256)))
