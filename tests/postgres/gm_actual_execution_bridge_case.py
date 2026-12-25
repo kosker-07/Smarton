@@ -51,6 +51,22 @@ def missing_actual_authority(admin,t,s,root,check):
     # A14 is HELD/PLANNED, not a manufactured success.
     check('GM_execution_bridge_missing_fourth_no_projection',before_original_claim(admin,t,s,root),None)
     check('GM_execution_bridge_wrong_run_denied',before_original_claim(admin,t,s,root+'-wrong'),None)
+    # Invoke the proposal's actual migration entry against this real but
+    # incomplete catalog. It must refuse missing independent claim/phase authority.
+    import psycopg
+    with admin() as c:
+        missing=c.execute("""SELECT to_regprocedure('gm_openai_phase_review_v1.held_source_current(text,text,text,bigint,text,text)') IS NULL OR to_regprocedure('gm_openai_claim_only_v1.approved(text)') IS NULL OR to_regprocedure('snapshot_v1.manifest_gm_late_descriptor(text,text,text,jsonb)') IS NULL""").fetchone()[0]
+        check('GM_execution_actual_catalog_missing_independent_prerequisites',missing,True)
+        c.rollback()
+        try:
+            c.execute((pg.ROOT/'internal/db/gm_openai_actual_execution_lineage_v1.proposal.sql').read_text(),prepare=False)
+        except psycopg.errors.RaiseException as exc:
+            check('GM_execution_actual_install_refuses_missing_authority',exc.diag.message_primary,'GM actual execution lineage prerequisites absent')
+            c.rollback()
+        else:
+            c.rollback()
+            raise AssertionError('unexpected actual proposal installation')
+        check('GM_execution_actual_install_rollback_no_function_or_policy',c.execute("""SELECT to_regprocedure('snapshot_v1.gm_actual_execution_lineage(text,text,text,bigint,text)') IS NULL,NOT EXISTS(SELECT FROM pg_policies WHERE policyname IN ('gm_execution_actual_receipts','gm_execution_actual_usage'))""").fetchone(),(True,True))
     with admin() as c:
         check('GM_execution_bridge_actual_fourth_and_GM_not_claimed',c.execute("""SELECT z.stage,j.state,j.generation
           FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job j
