@@ -93,4 +93,6 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     lineage,candidate=postclaim(admin,db,authority,scope_h,check)
     from gm_actual_grant_issue_case import issue as issue_grant
     issue_grant(admin,db,authority,scope_h,candidate,check)
-    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=1,execution_authorized=False,provider_authorized=False)),flush=True)
+    from gm_actual_provider_issue_case import issue as issue_provider
+    issue_provider(admin,db,authority,scope_h,check)
+    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=1,provider_approval_rows=1,execution_authorized=False,provider_authorized=False)),flush=True)
