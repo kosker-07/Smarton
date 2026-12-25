@@ -86,6 +86,10 @@ def run(admin,db,authority,sha,source_expected):
     mutate('wrong_exact_source_commitment','managed_openai_review_binding','source_sha',"reader_login='customer_strategy_openai_metadata_reader'",(),'0'*64)
     mutate('reviewer_revocation','membership','active','tenant_id=%s AND subject=%s',(k.tenant,reviewer),False)
     mutate('key_generation_rotation','customer_api_vault','generation','tenant_id=%s',(k.tenant,),gen+1)
+    if os.getenv('SMARTON_GM_OPENAI_RAW_ONLY')=='yes':
+        from gm_raw_openai_purpose_case import run as raw_purpose
+        raw_purpose(admin,db,authority,got[0],reviewer,checks)
+        return
     with db('customer_strategy_limit_admin') as c:
         check('independent_owner_manifest_revoked',c.execute('SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(k.subject,k.job_id)).fetchone(),(True,));c.commit()
     check('revoked_manifest_denies',read(),[])
