@@ -301,6 +301,9 @@ def main():
         raise RuntimeError("exact positive fixture only")
     # Consume review switch before strict native consent process preflight.
     os.environ.pop("SMARTON_SIGNED_A01_MEASURED_POSITIVE_ONLY")
+    # Preserve exact native fixture and Docker command; classify only failure in this scratch run.
+    from ga4_native_exact_startup_probe import native,measured_call
+    native.call=measured_call
     import customer_strategy_openai_v4_start_panel_ci as v4
     source=exact("tests/deploy/customer_strategy_openai_v4_start_panel_ci.py","89ed3e3778ca6a6a80e8a9a38cafc8a1a307beda")
     a='            with panel.pg.connect(LIMIT,panel.passwords[LIMIT]) as c:\n                check("v4_actual_policy_manifest_metadata_accepted"'
