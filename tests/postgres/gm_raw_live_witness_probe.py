@@ -113,13 +113,19 @@ def run(admin,db,authority,marker,check):
             with db(CUSTODY) as c:
                 check("raw_live_actual_registration",c.execute("SELECT gm_raw_live_v1.register(%s)",(digest,)).fetchone()==(True,))
                 check("raw_live_uncommitted_registration_denied",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(False,))
+            check("raw_live_committed_registration_alone_not_custody_proof",s.execute("SELECT gm_raw_live_v1.observe_custody(%s)",(digest,)).fetchone()==(False,))
             with db(CUSTODY) as c:
                 check("raw_live_committed_custody_begin",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(True,))
                 check("raw_live_committed_custody_current",c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(True,))
+                check("raw_live_independent_source_observes_actual_custody_locker",s.execute("SELECT gm_raw_live_v1.observe_custody(%s)",(digest,)).fetchone()==(True,))
                 s.commit()
                 check("raw_live_source_exit_denies_custody_current",c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(False,))
                 check("raw_live_new_source_cannot_resurrect",s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,) and c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(False,))
                 check("raw_live_failed_finish_denied",c.execute("SELECT gm_raw_live_v1.custody_finish(%s)",(digest,)).fetchone()==(False,))
+            with db(CUSTODY) as c:
+                check("raw_live_aba_begin_denied",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(False,))
+                with admin() as a:
+                    check("raw_live_failed_aba_has_no_custody_locker",a.execute("SELECT count(*) FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.registration')").fetchone()==(0,))
         check("raw_live_registration_never_reused",call(CUSTODY,"register")==(False,))
     else:
         # Actual product metadata peer entry: two kernel UIDs, isolated

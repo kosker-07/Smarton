@@ -25,7 +25,7 @@ DROP POLICY gm_raw_live_source_read ON gm_full_witness_v1.source_row;
 DROP POLICY live_read ON gm_raw_purpose_v1.enrollment;
 DROP POLICY live_lock ON gm_raw_purpose_v1.enrollment;
 DROP POLICY live_read ON gm_raw_purpose_v1.decision;
-DROP FUNCTION gm_raw_live_v1.binding_matches(text,bigint,bigint),gm_raw_live_v1.custody_ready(text),gm_raw_live_v1.custody_finish(text),gm_raw_live_v1.custody_current(text),gm_raw_live_v1.custody_begin(text),gm_raw_live_v1.custody_locked(text,boolean),gm_raw_live_v1.register(text),gm_raw_live_v1.source_current(text),gm_raw_live_v1.publish(text);
+DROP FUNCTION gm_raw_live_v1.observe_custody(text),gm_raw_live_v1.binding_matches(text,bigint,bigint),gm_raw_live_v1.custody_ready(text),gm_raw_live_v1.custody_finish(text),gm_raw_live_v1.custody_current(text),gm_raw_live_v1.custody_begin(text),gm_raw_live_v1.custody_locked(text,boolean),gm_raw_live_v1.register(text),gm_raw_live_v1.source_current(text),gm_raw_live_v1.publish(text);
 DROP FUNCTION gm_raw_live_v1.live_source(gm_raw_live_v1.source_row),gm_raw_live_v1.marker_exact(gm_raw_purpose_v1.enrollment,gm_raw_live_v1.source_row),gm_raw_live_v1.managed_locked(gm_raw_purpose_v1.enrollment),gm_raw_live_v1.scope_locked(text),gm_raw_live_v1.role_exact(name);
 DROP TABLE gm_raw_live_v1.registration;
 DROP TABLE gm_raw_live_v1.source_row;

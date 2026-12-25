@@ -66,7 +66,7 @@ CREATE POLICY source_read ON gm_raw_live_v1.source_row FOR SELECT TO snapshot_ow
 CREATE POLICY source_insert ON gm_raw_live_v1.source_row FOR INSERT TO snapshot_owner WITH CHECK(session_user='snapshot_owner');
 CREATE POLICY source_lock ON gm_raw_live_v1.source_row FOR UPDATE TO snapshot_owner USING(session_user='gm_plan_projector') WITH CHECK(false);
 CREATE POLICY registration_read ON gm_raw_live_v1.registration FOR SELECT TO snapshot_owner
- USING(session_user IN ('snapshot_owner','gm_raw_storage_witness'));
+ USING(session_user IN ('snapshot_owner','gm_raw_storage_witness') OR (session_user='gm_plan_projector' AND EXISTS(SELECT 1 FROM gm_raw_live_v1.source_row x WHERE x.scope_sha=registration.scope_sha)));
 CREATE POLICY registration_insert ON gm_raw_live_v1.registration FOR INSERT TO snapshot_owner
  WITH CHECK(session_user='gm_raw_storage_witness' AND finished_at IS NULL);
 CREATE POLICY registration_lock ON gm_raw_live_v1.registration FOR UPDATE TO snapshot_owner
@@ -130,7 +130,7 @@ CREATE FUNCTION gm_raw_live_v1.role_exact(r name) RETURNS boolean
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext','gm_raw_purpose_v1','gm_raw_live_v1')
  AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(r,c.oid,'DELETE,TRUNCATE,TRIGGER')))
  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='gm_raw_live_v1' AND has_function_privilege(r,p.oid,'EXECUTE')
- AND NOT(p.oid=ANY(CASE WHEN r='gm_plan_projector' THEN ARRAY[to_regprocedure('gm_raw_live_v1.publish(text)')::oid,to_regprocedure('gm_raw_live_v1.source_current(text)')::oid,to_regprocedure('gm_raw_live_v1.binding_matches(text,bigint,bigint)')::oid] ELSE ARRAY[to_regprocedure('gm_raw_live_v1.register(text)')::oid,to_regprocedure('gm_raw_live_v1.custody_begin(text)')::oid,to_regprocedure('gm_raw_live_v1.custody_current(text)')::oid,to_regprocedure('gm_raw_live_v1.custody_finish(text)')::oid,to_regprocedure('gm_raw_live_v1.binding_matches(text,bigint,bigint)')::oid,to_regprocedure('gm_raw_live_v1.custody_ready(text)')::oid] END)))
+ AND NOT(p.oid=ANY(CASE WHEN r='gm_plan_projector' THEN ARRAY[to_regprocedure('gm_raw_live_v1.publish(text)')::oid,to_regprocedure('gm_raw_live_v1.source_current(text)')::oid,to_regprocedure('gm_raw_live_v1.observe_custody(text)')::oid,to_regprocedure('gm_raw_live_v1.binding_matches(text,bigint,bigint)')::oid] ELSE ARRAY[to_regprocedure('gm_raw_live_v1.register(text)')::oid,to_regprocedure('gm_raw_live_v1.custody_begin(text)')::oid,to_regprocedure('gm_raw_live_v1.custody_current(text)')::oid,to_regprocedure('gm_raw_live_v1.custody_finish(text)')::oid,to_regprocedure('gm_raw_live_v1.binding_matches(text,bigint,bigint)')::oid,to_regprocedure('gm_raw_live_v1.custody_ready(text)')::oid] END)))
  $f$;
 CREATE FUNCTION gm_raw_live_v1.scope_locked(h text) RETURNS SETOF gm_raw_purpose_v1.enrollment
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
@@ -293,14 +293,17 @@ CREATE FUNCTION gm_raw_live_v1.custody_locked(h text,own_lock boolean) RETURNS b
  SELECT * INTO a FROM gm_raw_live_v1.scope_locked(h);IF NOT FOUND THEN RETURN false;END IF;
  SELECT * INTO m FROM gm_raw_live_v1.source_row x WHERE x.scope_sha=h;
  IF NOT FOUND OR (m.base_sha,m.tenant,m.subject,m.expiry) IS DISTINCT FROM (a.base_sha,a.tenant,a.subject,a.expiry) THEN RETURN false;END IF;
- IF own_lock THEN
  SELECT * INTO r FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h;
- ELSE
- SELECT * INTO r FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h FOR UPDATE NOWAIT;
- END IF;
  IF NOT FOUND OR r.finished_at IS NOT NULL OR r.expiry<>m.expiry OR r.registered_xid=pg_current_xact_id() THEN RETURN false;END IF;
  SELECT * INTO w FROM gm_raw_live_v1.live_source(m);
  IF NOT FOUND OR (w.source_xid,w.source_pid,w.source_virtual) IS DISTINCT FROM (r.source_xid,r.source_pid,r.source_virtual) THEN RETURN false;END IF;
+ -- Like the source marker: lock only AFTER independent scope/current proof.
+ -- A failed or ABA begin must not leave a custody proof row locker.
+ IF NOT own_lock THEN
+ PERFORM 1 FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h AND x.finished_at IS NULL
+ AND (x.source_xid,x.source_pid,x.source_virtual,x.expiry,x.registered_xid)=(r.source_xid,r.source_pid,r.source_virtual,r.expiry,r.registered_xid) FOR UPDATE NOWAIT;
+ IF NOT FOUND THEN RETURN false;END IF;
+ END IF;
  SELECT x.ctid INTO rtid FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h;
  SELECT * INTO lock_row FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.registration') x WHERE x.locked_row=rtid;
  RETURN FOUND AND lock_row.multi IS FALSE AND cardinality(lock_row.xids)=1 AND lock_row.pids IS NOT DISTINCT FROM ARRAY[pg_backend_pid()]::integer[]
@@ -313,6 +316,30 @@ CREATE FUNCTION gm_raw_live_v1.custody_begin(h text) RETURNS boolean LANGUAGE sq
 CREATE FUNCTION gm_raw_live_v1.custody_current(h text) RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
  SELECT gm_raw_live_v1.custody_locked(h,true)
  $f$;
+-- The source is an independent observer, not the custody transaction. A
+-- current committed registration plus an actual independently authenticated
+-- custody locker is externally observable without reading an uncommitted
+-- observation or accepting caller-supplied transaction IDs. Metadata only.
+CREATE FUNCTION gm_raw_live_v1.observe_custody(h text) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+ DECLARE m gm_raw_live_v1.source_row%ROWTYPE;r gm_raw_live_v1.registration%ROWTYPE;w record;lr record;rtid tid;vx text;
+ BEGIN
+ IF session_user<>'gm_plan_projector' OR NOT gm_raw_live_v1.source_current(h)
+ OR NOT gm_raw_live_v1.role_exact('gm_raw_storage_witness'::name) THEN RETURN false;END IF;
+ SELECT * INTO m FROM gm_raw_live_v1.source_row x WHERE x.scope_sha=h;IF NOT FOUND THEN RETURN false;END IF;
+ SELECT * INTO w FROM gm_raw_live_v1.live_source(m);IF NOT FOUND OR w.source_pid<>pg_backend_pid() THEN RETURN false;END IF;
+ SELECT * INTO r FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h;
+ IF NOT FOUND OR r.finished_at IS NOT NULL OR r.expiry<>m.expiry
+ OR (w.source_xid,w.source_pid,w.source_virtual) IS DISTINCT FROM (r.source_xid,r.source_pid,r.source_virtual) THEN RETURN false;END IF;
+ SELECT x.ctid INTO rtid FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h;
+ SELECT * INTO lr FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.registration') x WHERE x.locked_row=rtid;
+ IF NOT FOUND OR lr.multi IS DISTINCT FROM false OR cardinality(lr.xids)<>1 OR cardinality(lr.pids)<>1 OR lr.pids[1]=pg_backend_pid() OR lr.modes IS DISTINCT FROM ARRAY['For Update']::text[] THEN RETURN false;END IF;
+ SELECT x.virtualtransaction INTO vx FROM pg_locks x WHERE x.pid=lr.pids[1] AND x.locktype='transactionid' AND x.transactionid=lr.xids[1] AND x.mode='ExclusiveLock' AND x.granted;
+ RETURN FOUND AND vx IS NOT NULL
+ AND EXISTS(SELECT 1 FROM pg_stat_activity x WHERE x.pid=lr.pids[1] AND x.datname=current_database() AND x.usename='gm_raw_storage_witness')
+ AND (SELECT count(*) FROM pg_locks x WHERE x.pid=lr.pids[1] AND x.virtualtransaction=vx AND x.locktype='advisory' AND x.mode='ShareLock' AND x.granted AND x.classid=0::oid AND x.objid IN (726485108::oid,726485109::oid) AND x.objsubid=1)=2
+ AND m.expiry>extract(epoch FROM clock_timestamp());
+ END;$f$;
 CREATE FUNCTION gm_raw_live_v1.custody_finish(h text) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
  BEGIN
  IF NOT gm_raw_live_v1.custody_locked(h,true) THEN RETURN false;END IF;
@@ -321,7 +348,7 @@ CREATE FUNCTION gm_raw_live_v1.custody_finish(h text) RETURNS boolean LANGUAGE p
  END;$f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA gm_raw_live_v1 FROM PUBLIC;
 GRANT USAGE ON SCHEMA gm_raw_live_v1 TO gm_plan_projector,gm_raw_storage_witness;
-GRANT EXECUTE ON FUNCTION gm_raw_live_v1.publish(text),gm_raw_live_v1.source_current(text),gm_raw_live_v1.binding_matches(text,bigint,bigint) TO gm_plan_projector;
+GRANT EXECUTE ON FUNCTION gm_raw_live_v1.publish(text),gm_raw_live_v1.source_current(text),gm_raw_live_v1.observe_custody(text),gm_raw_live_v1.binding_matches(text,bigint,bigint) TO gm_plan_projector;
 GRANT EXECUTE ON FUNCTION gm_raw_live_v1.register(text),gm_raw_live_v1.custody_begin(text),gm_raw_live_v1.custody_current(text),gm_raw_live_v1.custody_finish(text),gm_raw_live_v1.binding_matches(text,bigint,bigint),gm_raw_live_v1.custody_ready(text) TO gm_raw_storage_witness;
 RESET ROLE;
 COMMIT;
