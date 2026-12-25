@@ -178,12 +178,18 @@ REVOKE ALL ON FUNCTION snapshot_v1.a13_stage_launch_prereqs() FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION snapshot_v1.manifest_a13_attempt_fence() RETURNS trigger
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE base text;k text;
+DECLARE base text;k text;old_role text;old_job text;
 BEGIN
  IF session_user='role_attempt_runtime' AND NEW.state IN ('CLAIMED','PRESEND') AND NOT snapshot_v1.manifest_a13_runtime_current(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.worker_actor,NEW.lease_generation,NEW.request_sha256) THEN RAISE EXCEPTION 'manifest A13 current attempt authority changed' USING ERRCODE='42501';END IF;
  IF session_user='role_attempt_runtime' AND NEW.state='PRESEND' THEN
  SELECT m.envelope->'A13'->>'source_version_sha',m.request_key INTO base,k FROM snapshot_v1.customer_strategy_manifest_a13_plan p JOIN snapshot_v1.customer_strategy_manifest m USING(tenant_id,subject,request_key) WHERE (p.tenant_id,p.subject,p.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id);
- IF FOUND AND base IS NOT DISTINCT FROM snapshot_v1.manifest_a13_late_marker(NEW.tenant_id,NEW.subject,k) THEN
+ IF NOT FOUND THEN
+  old_role:=current_setting('smarton.managed_rpc_role',true);old_job:=current_setting('smarton.managed_rpc_job',true);
+  PERFORM set_config('smarton.managed_rpc_role','A13',true);PERFORM set_config('smarton.managed_rpc_job',NEW.job_id,true);
+  SELECT m.envelope->'A13'->>'source_version_sha',m.request_key INTO base,k FROM snapshot_v1.customer_strategy_manifest m WHERE (m.tenant_id,m.subject)=(NEW.tenant_id,NEW.subject) AND snapshot_v1.customer_strategy_stage_key(m.request_key,'A13')=NEW.job_id;
+  PERFORM set_config('smarton.managed_rpc_role',coalesce(old_role,''),true);PERFORM set_config('smarton.managed_rpc_job',coalesce(old_job,''),true);
+ END IF;
+ IF k IS NOT NULL AND base IS NOT DISTINCT FROM snapshot_v1.manifest_a13_late_marker(NEW.tenant_id,NEW.subject,k) THEN
   IF snapshot_v1.a13_stage_launch_prereqs() IS DISTINCT FROM true OR snapshot_v1.observe_stage_a13_launch(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.worker_actor,NEW.lease_generation,NEW.request_sha256,NEW.attempt_id) IS DISTINCT FROM true THEN RAISE EXCEPTION 'managed late A13 independent launch remains held' USING ERRCODE='42501';END IF;
  END IF;
  END IF;
@@ -211,7 +217,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_a13_runtime_pins() RETURNS boole
  ('snapshot_v1.revoke_manifest_a13_late_source(text,text,text)','f3412fe8013f95e281bdaa3f0b18cea590f1f1a891e23c12196a891e721434ca',true)
 ,
  ('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','ac93eb900c41c6be6cde48d643545b495bb14ae299d42140048ec9ee5f10d05f',false),
- ('snapshot_v1.manifest_a13_attempt_fence()','627b7af3de52998ab5cf2d48f235abd21b3d0e3c87e088893696acac6e983bc5',true)
+ ('snapshot_v1.manifest_a13_attempt_fence()','94548c110012ee97d92d3eff00b969876b64245c62f11ea06efa320aac7283a2',true)
  ) v(sig,digest,definer) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
  $f$;
 DO $post$ BEGIN IF snapshot_v1.a13_stage_launch_prereqs() IS DISTINCT FROM true OR snapshot_v1.manifest_a13_runtime_pins() IS DISTINCT FROM true OR snapshot_v1.manifest_a13_runtime_seams() IS DISTINCT FROM true OR snapshot_v1.manifest_launch_prerequisites() IS DISTINCT FROM true OR snapshot_v1.broker_metadata_prerequisites() IS DISTINCT FROM true OR snapshot_v1.broker_wire_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true THEN RAISE EXCEPTION 'A13 launch exact coordinated pins differ';END IF;END $post$;

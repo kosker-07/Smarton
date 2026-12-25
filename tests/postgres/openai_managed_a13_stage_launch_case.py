@@ -60,6 +60,18 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
     with admin() as c:
         check('stage_A13_actual_source_not_initial_marker',c.execute("SELECT stage,epoch,reviewer_actor,source_sha,attempt_id,request_sha,payload_sha FROM snapshot_v1.manifest_a13_stage_launch_approval WHERE job_id=%s",(j,)).fetchone(),('A13',ep,actor,source_sha,attempt.attempt_id,req.request_sha256,p['provider']['payload_sha256']))
         check('stage_A13_no_observation_before_presend',c.execute("SELECT count(*) FROM snapshot_v1.manifest_a13_stage_launch_observed WHERE job_id=%s",(j,)).fetchone()[0],0)
+    # Disposable tamper negative: remove both mutable mapping and plan while immutable
+    # owner manifest and real isolated attempt survive; deterministic stage identity holds.
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        c.execute("CREATE TEMP TABLE a13_launch_saved_map AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE job_key=%s",(j,))
+        c.execute("CREATE TEMP TABLE a13_launch_saved_plan AS SELECT * FROM snapshot_v1.customer_strategy_manifest_a13_plan WHERE job_id=%s",(j,))
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_a13_plan WHERE job_id=%s",(j,))
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE job_key=%s",(j,));c.commit()
+        check('stage_A13_missing_map_and_plan_deterministic_presend_HOLD',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM a13_launch_saved_map")
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a13_plan SELECT * FROM a13_launch_saved_plan")
+        c.execute('SET session_replication_role=origin');c.commit()
     check('stage_A13_owner_late_refinement_revoked',call('customer_strategy_limit_admin','SELECT snapshot_v1.revoke_manifest_a13_late_source(%s,%s,%s)',(s,root,j)),True)
     check('stage_A13_owner_revocation_denies_presend',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
     with admin() as c:c.execute("DELETE FROM snapshot_v1.manifest_a13_late_source_revoked WHERE job_id=%s",(j,));c.commit()

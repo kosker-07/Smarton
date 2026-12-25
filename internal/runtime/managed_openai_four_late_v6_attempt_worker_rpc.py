@@ -59,7 +59,7 @@ _STAGE_PINS = {
            ('snapshot_v1.manifest_a02_runtime_pins()','e21e1b1ed9127851da13219a4e5487336b458989f37ee2b7a1d2255c624f7c49',False,'s',False)),
     'A13':(('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','ac93eb900c41c6be6cde48d643545b495bb14ae299d42140048ec9ee5f10d05f',False,'v',False),
            ('snapshot_v1.manifest_a13_effective_descriptor(text,text,text,text,jsonb)','e855340cc7303f293fc636bce2051e964a816bbfd0ce2f5313c9abc35e62ae77',False,'v',False),
-           ('snapshot_v1.manifest_a13_runtime_pins()','b2fae28ec515bf90f0d07af48f2fd6db13518f7c6085dfa5e1726d162e2dbbe8',False,'s',False)),
+           ('snapshot_v1.manifest_a13_runtime_pins()','2ca9d3410a7f8ea9fb5ca582f6588cdbc286feca4b8c7da9ac243b6cccd05d8d',False,'s',False)),
     'A14':(('snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)','ad44d175977edc09bf62d2624986211b9902d5d06886e8d23ebe79abdb15e21b',False,'v',False),
            ('snapshot_v1.manifest_a14_derivation_pins()','26cae94b62c800b4904ca078db8f47674fc438ef179bc4a88c5af3d34d53d7cb',False,'s',False),
            ('snapshot_v1.manifest_a14_derivation_seams()','8bc0bd742d5ac122a0f9e180aa90bec7a43b83ab69dca58e8b706ed7f204477f',False,'s',False)),
