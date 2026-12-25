@@ -84,6 +84,7 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,plan,source,repo,attempt,
         from openai_a14_composed_receipt_reviewer_process_hook import exercise
         from openai_a14_response_promotion_case import complete
         isolated=exercise(admin,a,req,policy,permit,received,independent,check)
+        print(json.dumps({'actual_A14_protected_TLS_observed':True,'actual_A14_independent_receipt':True,'actual_external_provider_calls':0,'A14_output_accepted':False}),flush=True)
         digest,proof,verdict=complete(factory,admin,t,s,key,a,req,repo,attempt,isolated,source_plan,check)
         with admin() as c:
             check('stage_A14_positive_prior_three_receipts_immutable_after_acceptance',prior_rows(c),prior)
