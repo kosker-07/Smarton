@@ -1,0 +1,38 @@
+name: SMARTon eight specialist canonical current actual PG16
+on:
+  push:
+    branches: ['review/roky-eight-gpt-canonical-candidate-20261225']
+    paths: ['.github/workflows/smarton-specialist-canonical-current.yml']
+permissions:
+  contents: read
+jobs:
+  pg16:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '09135ac86e97badaca9a812dc288bb37e044944c'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies and exact source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f7a244764bfc252efeff98e3bca55f1b93c45161'
+          test "$(git rev-parse HEAD^{tree})" = 'aa1d738d796458bb79c3add9840a085854a96967'
+          python -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Existing canonical product, actual source and attempt/hold/vault metadata
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t specialist-current-pg16 deploy/smarton
+          docker run -d --name specialist-current-db -p 127.0.0.1:55443:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postgres specialist-current-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec specialist-current-db pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec specialist-current-db pg_isready -h 127.0.0.1 -U smarton_ci
+          export SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY=yes SMARTON_SPECIALIST_DAG_DISPOSABLE_ONLY=yes SMARTON_SPECIALIST_CANONICAL_DISPOSABLE=yes PYTHONDONTWRITEBYTECODE=1
+          export PYTHONPATH="$PWD:$PWD/tests/skills:$PWD/tests/postgres"
+          python -B tests/postgres/openai_specialist_canonical_current_case.py | tee /tmp/specialist-current
+          grep -Fx 'SPECIALIST_CANONICAL_CURRENT_RESULT 132 unique checks PASS; roles=8 canonical_attempts=8 held=8 dispatch=0 usage=0 external=0 paid=0 actual_customer=false synthetic_GM_and_A06_history=true' /tmp/specialist-current
+      - if: always()
+        run: docker rm -f specialist-current-db || true
