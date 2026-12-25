@@ -85,6 +85,17 @@ def run(admin,db,authority,marker,check):
     except MetadataLockDenied:tls_denied=True
     else:tls_denied=False
     check("raw_live_unverified_tls_factory_denied",tls_denied)
+    def verified_factory():
+        return psycopg.connect(host=pg.HOST,port=pg.PORT,user=PLAN,password=pg.ROLES[PLAN],dbname=pg.DB,
+                             sslmode="verify-full",sslrootcert=os.environ["ROLE052_TEST_CA"])
+    adapter=SQLRawPurposePeerLock(side="source",scope=scope,expected_database=pg.DB,enabled=True,connections=verified_factory)
+    try:
+        with adapter(b) as current:
+            witness=current()
+            check("raw_live_actual_verified_tls_source_adapter",witness is not None and witness.source_access_authorized is False and witness.storage_read_authorized is False)
+    except MetadataLockDenied as exc:
+        # Fixed adapter reason only, never driver text.
+        raise AssertionError("raw_live_verified_tls_source_adapter: "+str(exc)) from None
     account,grant,binding,receipt,generation,credential=row
     with admin() as c:
         original=c.execute("SELECT request_sha256,response_sha256,observed_at,recorded_at FROM snapshot_v1.ga4_live_setup_proof WHERE (tenant_id,subject,receipt_sha256)=(%s,%s,%s)",(k.tenant,k.subject,receipt)).fetchone()
@@ -139,7 +150,17 @@ def run(admin,db,authority,marker,check):
             with db(CUSTODY) as c:
                 check("raw_live_committed_custody_begin",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(True,))
                 check("raw_live_committed_custody_current",c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(True,))
-                check("raw_live_independent_source_observes_actual_custody_locker",s.execute("SELECT gm_raw_live_v1.observe_custody(%s)",(digest,)).fetchone()==(True,))
+                check("raw_live_source_current_with_live_custody",s.execute("SELECT gm_raw_live_v1.source_current(%s)",(digest,)).fetchone()==(True,))
+                observed=s.execute("SELECT gm_raw_live_v1.observe_custody(%s)",(digest,)).fetchone()
+                if observed!=(True,):
+                    # Disposable synthetic proof diagnostics, no identifiers.
+                    with admin() as a:
+                        diag=a.execute("""SELECT count(*),bool_and(NOT multi),bool_and(modes=ARRAY['For Update']::text[]),
+                          bool_and(EXISTS(SELECT 1 FROM pg_stat_activity t WHERE t.pid=p.pids[1] AND t.usename='gm_raw_storage_witness')),
+                          bool_and((SELECT count(*) FROM pg_locks l WHERE l.pid=p.pids[1] AND l.locktype='advisory' AND l.mode='ShareLock' AND l.granted AND l.classid=0::oid AND l.objid IN (726485108::oid,726485109::oid) AND l.objsubid=1)=2)
+                          FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.registration') p""").fetchone()
+                        print(json.dumps({"raw_live_custody_observer_fixture_diagnostic":diag}))
+                check("raw_live_independent_source_observes_actual_custody_locker",observed==(True,))
                 s.commit()
                 check("raw_live_source_exit_denies_custody_current",c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(False,))
                 check("raw_live_new_source_cannot_resurrect",s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,) and c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(False,))

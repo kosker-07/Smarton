@@ -62,8 +62,8 @@ def run(config_path,source_path,custody_path,ca_path=None):
                 else:
                     os.read(ready_r,1);conn=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET);conn.settimeout(20);conn.connect(path)
                 if raw:
-                    result=raw_launch(side=side,binding_fd=read,scope_fd=scope_fd,dsn_fd=dsn_fd,ca_fd=ca_fd,connected=conn,enabled=True)
                     diag={"actual_raw_product_launch_entry":True}
+                    result=raw_launch(side=side,binding_fd=read,scope_fd=scope_fd,dsn_fd=dsn_fd,ca_fd=ca_fd,connected=conn,enabled=True,status_sink=diag.update)
                     report={"side":side,"ok":result is not None,"both_false":result is not None and result.source_access_authorized is False and result.storage_read_authorized is False,"diagnostic_only":diag}
                     os.write(result_w,(_wire(report)+b"\n"))
                     for fd in (scope_fd,dsn_fd,ca_fd):os.close(fd)

@@ -206,6 +206,9 @@ CREATE FUNCTION gm_raw_live_v1.live_source(m gm_raw_live_v1.source_row) RETURNS 
  IF NOT FOUND THEN RETURN;END IF;
  SELECT * INTO lr FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.source_row') x WHERE x.locked_row=marker_tid;
  IF NOT FOUND OR lr.multi IS DISTINCT FROM false OR cardinality(lr.xids)<>1 OR cardinality(lr.pids)<>1 OR lr.modes IS DISTINCT FROM ARRAY['For Update']::text[] THEN RETURN;END IF;
+ -- pg_stat_activity can be transaction-snapshot cached. The later peer
+ -- must be observed from fresh server stats, never a stale backend list.
+ PERFORM pg_stat_clear_snapshot();
  SELECT x.virtualtransaction INTO vx FROM pg_locks x WHERE x.pid=lr.pids[1] AND x.locktype='transactionid' AND x.transactionid=lr.xids[1] AND x.mode='ExclusiveLock' AND x.granted;
  IF NOT FOUND OR vx IS NULL OR NOT EXISTS(SELECT 1 FROM pg_stat_activity x WHERE x.pid=lr.pids[1] AND x.datname=current_database() AND x.usename='gm_plan_projector')
  OR (SELECT count(*) FROM pg_locks x WHERE x.pid=lr.pids[1] AND x.virtualtransaction=vx AND x.locktype='advisory' AND x.mode='ShareLock' AND x.granted AND x.classid=0::oid AND x.objid IN (726485108::oid,726485109::oid) AND x.objsubid=1)<>2
@@ -339,6 +342,9 @@ CREATE FUNCTION gm_raw_live_v1.observe_custody(h text) RETURNS boolean
  SELECT x.ctid INTO rtid FROM gm_raw_live_v1.registration x WHERE x.scope_sha=h;
  SELECT * INTO lr FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.registration') x WHERE x.locked_row=rtid;
  IF NOT FOUND OR lr.multi IS DISTINCT FROM false OR cardinality(lr.xids)<>1 OR cardinality(lr.pids)<>1 OR lr.pids[1]=pg_backend_pid() OR lr.modes IS DISTINCT FROM ARRAY['For Update']::text[] THEN RETURN false;END IF;
+ -- pg_stat_activity can be transaction-snapshot cached. The later peer
+ -- must be observed from fresh server stats, never a stale backend list.
+ PERFORM pg_stat_clear_snapshot();
  SELECT x.virtualtransaction INTO vx FROM pg_locks x WHERE x.pid=lr.pids[1] AND x.locktype='transactionid' AND x.transactionid=lr.xids[1] AND x.mode='ExclusiveLock' AND x.granted;
  RETURN FOUND AND vx IS NOT NULL
  AND EXISTS(SELECT 1 FROM pg_stat_activity x WHERE x.pid=lr.pids[1] AND x.datname=current_database() AND x.usename='gm_raw_storage_witness')

@@ -96,7 +96,11 @@ class SQLRawPurposePeerLock:
         return db.execute("SELECT pg_backend_pid(),pg_current_xact_id_if_assigned()::text").fetchone()
 
     def _prepare(self, db, role):
-        if db.autocommit is not False or db.info.get_parameters().get('sslmode') != 'verify-full':
+        # Read only libpq's actual sslmode option. ConnectionInfo.get_parameters()
+        # computes Path.home() for defaults, which fails for a deliberately
+        # passwd/home-less isolated UID. No home/default service discovery.
+        sslmode=[option.val for option in db.pgconn.info if option.keyword==b"sslmode"]
+        if db.autocommit is not False or sslmode!=[b"verify-full"]:
             raise MetadataLockDenied("raw witness requires verified private TLS transaction")
         db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
         db.execute("SET LOCAL search_path=pg_catalog,pg_temp")
@@ -148,20 +152,26 @@ class SQLRawPurposePeerLock:
     @contextmanager
     def _locked(self, binding):
         active = False
+        phase = "binding"
         try:
             if not self._valid(binding):
                 raise MetadataLockDenied("raw witness binding denied")
             role = _SOURCE if self._side == "source" else _CUSTODY
             if role == _CUSTODY:
+                phase = "registration"
                 self._register(binding, role)
+            phase = "connect"
             with closing(self._factory()) as db:
                 if db.info.transaction_status.name != "IDLE":
                     raise MetadataLockDenied("raw witness transaction not idle")
                 with db.transaction():
+                    phase = "prepare"
                     self._prepare(db, role)
+                    phase = "entry"
                     operation = "publish" if role == _SOURCE else "custody_begin"
                     if not self._binding(db) or not self._sql(db, operation):
                         raise MetadataLockDenied("raw witness entry denied")
+                    phase = "pin"
                     identity = self._identity(db, role)
                     if (type(identity) is not tuple or len(identity) != 2 or type(identity[0]) is not int
                             or identity[0] <= 0 or type(identity[1]) is not str or not identity[1]):
@@ -180,6 +190,7 @@ class SQLRawPurposePeerLock:
                         except Exception:
                             return None
                     try:
+                        phase = "current"
                         yield current
                         if current() is None:
                             raise MetadataLockDenied("raw witness final current denied")
@@ -190,6 +201,12 @@ class SQLRawPurposePeerLock:
         except MetadataLockDenied:
             active = False
             raise
-        except Exception:
+        except Exception as exc:
             active = False
-            raise MetadataLockDenied("raw witness unavailable") from None
+            # Fixed phase, exception class and five-character sqlstate only:
+            # no SQL text, connection info, credentials or raw data.
+            state=getattr(exc,"sqlstate",None)
+            safe_state=state if type(state) is str and re.fullmatch(r"[A-Z0-9]{5}",state) else "none"
+            name=type(exc).__name__
+            safe_name=name if re.fullmatch(r"[A-Za-z0-9_]{1,64}",name) else "error"
+            raise MetadataLockDenied("raw witness unavailable:"+phase+":"+safe_name+":"+safe_state) from None
