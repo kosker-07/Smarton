@@ -41,7 +41,12 @@ openssl verify -purpose sslserver -CAfile "$root/server-ca.pem" -verify_hostname
 [ "$(openssl x509 -in "$root/server.pem" -noout -ext subjectAltName | tail -n +2 | tr -d ' ')" = DNS:smarton-customer-db.railway.internal ] || hold server-san
 [ "$(openssl x509 -in "$root/server.pem" -pubkey -noout | sha256sum)" = "$(openssl pkey -in "$root/server.key" -pubout | sha256sum)" ] || hold server-key
 openssl crl -in "$root/client-crl.pem" -verify -CAfile "$root/client-ca.pem" -noout >/dev/null 2>&1 || hold crl
-r=/run/smarton-prospective115-private
+# A container restart retains its writable layer. Hold unless private TLS
+# staging is contained in a new, explicitly mounted root-owned traversal-only tmpfs.
+v=/run/smarton-prospective115-volatile
+[ -d "$v" ] && [ ! -L "$v" ] && [ "$(stat -c '%u:%g:%a' "$v")" = "0:$(id -g postgres):710" ] || hold volatile-mount
+awk '$5=="/run/smarton-prospective115-volatile" {for(i=7;i<=NF;i++) if($i=="-" && $(i+1)=="tmpfs") found++} END{exit(found==1?0:1)}' /proc/self/mountinfo || hold volatile-mount
+r="$v/private"
 [ ! -e "$r" ] || hold private-residue
 install -d -o postgres -g postgres -m 0700 "$r"
 for f in client-ca.pem client-crl.pem server.key server.pem; do install -o postgres -g postgres -m 0400 "$root/$f" "$r/$f"; done

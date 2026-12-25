@@ -22,6 +22,8 @@ def restart_stack(*,cmd,check,dc,info,ip_for,curl,names,rid,public_id,public_app
     for d in [*captures.values(),bus]:
         assert d["Config"]["Labels"]["com.docker.compose.project"]==bus["Config"]["Labels"]["com.docker.compose.project"] and not d["HostConfig"]["PortBindings"]
     check("restart_only_exact_eight_scratch_compose_containers",len(set([*ids.values(),bus["Id"]]))==8)
+    volatile="/run/smarton-prospective115-volatile"
+    check("restart_private_tls_staging_only_tmpfs",volatile in bus["HostConfig"].get("Tmpfs",{}) and cmd("docker","exec",bus["Id"],"stat","-c","%u:%g:%a",volatile).decode().strip()=="0:70:710" and cmd("docker","exec",bus["Id"],"stat","-c","%u:%g:%a",volatile+"/private").decode().strip().endswith(":700"))
     # Direct special host liveness is intentionally not inferred from HTTP public route.
     def liveness():
         reader_ip=ip_for("stack-reader","stack-reader-ingress")
@@ -36,6 +38,12 @@ def restart_stack(*,cmd,check,dc,info,ip_for,curl,names,rid,public_id,public_app
     check("restart_readiness_503_not_liveness_when_db_lost",status==503)
     cmd("docker","stop",*[ids[n] for n in reversed(names)])
     check("restart_all_eight_stopped_before_recovery",all(not json.loads(cmd("docker","inspect",i))[0]["State"]["Running"] for i in [*ids.values(),bus["Id"]]))
+    # Exercise a rejected rollout candidate against read-only mounts while the
+    # exact scratch stack is stopped. No DB process or volume write is possible.
+    bind=next(m for m in bus["Mounts"] if m["Destination"]=="/run/smarton-prospective115-runtime")
+    assert bind["Type"]=="bind" and bind["RW"] is False
+    rejected=subprocess.run(["docker","run","--rm","--network","none","--read-only","--mount","type=volume,src="+business_volume+",dst=/var/lib/postgresql/data,readonly","--mount","type=bind,src="+bind["Source"]+",dst=/run/smarton-prospective115-runtime,readonly","-e","PGDATA=/var/lib/postgresql/data/pgdata","-e","SMARTON_PROSPECTIVE115_RUNTIME_REVIEW_ENABLE=1","-e","SMARTON_PROSPECTIVE115_RUNTIME_APPROVAL_SHA256="+"0"*64,bus["Image"]],capture_output=True,timeout=20)
+    check("restart_bad_approval_candidate_refused_readonly",rejected.returncode==78 and b"SMARTon prospective115 TLS runtime HOLD [stage=approval]" in rejected.stderr)
     def state(i):return json.loads(cmd("docker","inspect",i))[0]["State"]
     def restart_db_ready():
         s=state(bus["Id"])
