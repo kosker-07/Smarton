@@ -32,7 +32,7 @@ def verify_artifacts():
     doc=json.loads(MANIFEST.read_text())
     need(doc['reviewOnly'] is True and doc['activationAuthorized'] is False and doc['productionReady'] is False
          and doc['defaultExternalEgress']=='none' and doc['brokerUid']==BROKER and doc['workerUid']==WORKER
-         and doc['sharedPrivatePidNamespace'] is True and len(doc['schemaPins'])==18 and len(doc['runtimePins'])==8,'manifest_shape')
+         and doc['sharedPrivatePidNamespace'] is True and doc['startupBootstrap']=={'initialUid':0,'capabilities':['SETUID','SETGID'],'trustedFixedDropOnly':True,'runtimeCapabilities':[],'runtimeSupplementaryGroups':[],'noNewPrivileges':True} and len(doc['schemaPins'])==18 and len(doc['runtimePins'])==8,'manifest_shape')
     pins={**doc['schemaPins'],**doc['runtimePins']}
     need(len(pins)==26 and len(doc['phasePrerequisites'])>=6,'manifest_count')
     for name,pin in pins.items():

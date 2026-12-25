@@ -4,6 +4,8 @@ x-isolated: &isolated
   profiles: [host-peer-review]
   read_only: true
   cap_drop: [ALL]
+  # Startup shim immediately drops all IDs/groups/capabilities before review code.
+  cap_add: [SETUID, SETGID]
   security_opt: ["no-new-privileges:true"]
   network_mode: none
   restart: "no"
@@ -16,7 +18,8 @@ services:
       context: ../..
       dockerfile: Dockerfile.openai-broker-host-review
       target: broker
-    user: "42042:42042"
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "-B", "/review/deploy/smarton/openai_broker_host_drop.py", "broker"]
     volumes:
       - type: bind
         source: ${SMARTON_BROKER_SUPERVISOR_ROOT:?protected root required}/broker-secrets
@@ -39,7 +42,8 @@ services:
       context: ../..
       dockerfile: Dockerfile.openai-broker-host-review
       target: worker
-    user: "42041:42041"
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "-B", "/review/deploy/smarton/openai_broker_host_drop.py", "worker"]
     # Exact SO_PEERCRED PID/start-ticks visibility; never host PID namespace.
     pid: "service:broker"
     volumes:

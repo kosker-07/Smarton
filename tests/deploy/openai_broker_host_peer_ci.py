@@ -31,9 +31,12 @@ def root_file(directory,name,raw,group,mode=0o440):
     finally:os.close(fd)
     os.rename(temporary,directory/name)
 
-def process(pid):
+def process(pid,uid):
     status=Path('/proc',str(pid),'status').read_text()
     nspid=[int(x) for x in next(x for x in status.splitlines() if x.startswith('NSpid:')).split()[1:]]
+    rows=dict(line.split(':',1) for line in status.splitlines() if ':' in line)
+    assert all([int(x) for x in rows[k].split()]==[uid]*4 for k in ('Uid','Gid')) and rows['Groups'].strip()==''
+    assert all(int(rows[k].strip(),16)==0 for k in ('CapPrm','CapEff','CapAmb')) and rows['NoNewPrivs'].strip()=='1'
     raw=Path('/proc',str(pid),'stat').read_bytes()
     return nspid[-1],int(raw[raw.rindex(b')')+2:].split()[19])
 
@@ -78,10 +81,11 @@ def scenario(root,mode,build):
         bi,wi=inspect(bid),inspect(wid)
         for name,info,uid,targets in (('broker',bi,B,{'/run/secrets','/run/smarton-broker-launch','/run/smarton-broker-peer'}),('worker',wi,W,{'/run/smarton-broker-launch','/run/smarton-broker-peer'})):
             h=info['HostConfig']
-            check(mode+'_'+name+'_actual_container_isolation',h['NetworkMode']=='none' and h['ReadonlyRootfs'] is True and h['CapDrop']==['ALL'] and any('no-new-privileges' in v for v in h['SecurityOpt']) and h['RestartPolicy']['Name']=='no' and info['Config']['User']==f'{uid}:{uid}' and not h.get('PortBindings') and set(v['Destination'] for v in info['Mounts'])==targets)
+            check(mode+'_'+name+'_actual_container_isolation',h['NetworkMode']=='none' and h['ReadonlyRootfs'] is True and h['CapDrop']==['ALL'] and set(v.removeprefix('CAP_') for v in h['CapAdd'])=={'SETUID','SETGID'} and any('no-new-privileges' in v for v in h['SecurityOpt']) and h['RestartPolicy']['Name']=='no' and info['Config']['User']=='0:0' and not h.get('PortBindings') and set(v['Destination'] for v in info['Mounts'])==targets)
             check(mode+'_'+name+'_actual_mount_permissions',all(v['RW']==(name=='broker' and v['Destination']=='/run/smarton-broker-peer') for v in info['Mounts']))
         check(mode+'_actual_shared_private_pid_namespace',bi['HostConfig']['PidMode']!='host' and wi['HostConfig']['PidMode'].startswith('container:') and os.readlink('/proc/'+str(bi['State']['Pid'])+'/ns/pid')==os.readlink('/proc/'+str(wi['State']['Pid'])+'/ns/pid') and os.readlink('/proc/'+str(bi['State']['Pid'])+'/ns/pid')!=os.readlink('/proc/self/ns/pid'))
-        bp,bt=process(bi['State']['Pid']);wp,wt=process(wi['State']['Pid'])
+        bp,bt=process(bi['State']['Pid'],B);wp,wt=process(wi['State']['Pid'],W)
+        check(mode+'_actual_runtime_dropped_ids_groups_caps',True)
         check(mode+'_different_actual_namespace_pids',bp==1 and wp>1 and wp!=bp and bt>0 and wt>0)
         binding={'worker_uid':W,'worker_pid':wp,'worker_start_ticks':wt,'broker_uid':B,'broker_pid':bp,'broker_start_ticks':bt,
            'tenant':'tenant-fixture','subject':'customer-fixture','worker_actor':'worker-fixture','job_id':'job-fixture','generation':1,

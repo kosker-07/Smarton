@@ -15,8 +15,16 @@ exclusive with the old default DeepSeek transport profile. Actual new schema
 installer/journal, protected key/provider/role mounts, customer and GM
 acceptance, and independent release approval must precede activation.
 
-Both Compose services are in an explicit review profile, network none, nonroot,
-read-only roots, cap-drop ALL, no-new-privileges, no public ports or restart.
+Both Compose services are in an explicit review profile, network none,
+read-only roots, no-new-privileges, no public ports or restart. Actual Docker
+injects a supplementary group into numeric USER, so the fixed root bootstrap
+has only SETUID/SETGID startup capabilities and immediately clears groups,
+drops all real/effective/saved IDs to the role UID, then execs immutable
+nonroot review code with a clean environment. The exact existing peer verifier
+still requires Groups=[] and zero permitted/effective/ambient capabilities;
+CI verifies those values on the actual running processes. The bootstrap never
+opens credentials or sockets. This is an explicit review-only startup boundary,
+not proof of a production-approved root bootstrap.
 The worker adds a Linux amd64 seccomp socket filter (AF_UNIX only; no x32 or
 io_uring bypass) to the normal container filter. It mounts only its root-owned
 binding and the peer directory read-only. The broker separately mounts its

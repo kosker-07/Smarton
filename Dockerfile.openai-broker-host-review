@@ -5,7 +5,7 @@ RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r
  && pip uninstall -y -q pip && rm -rf /tmp/requirements.txt /usr/local/lib/python3.13/ensurepip
 WORKDIR /review
 COPY internal/ /review/internal/
-COPY deploy/smarton/requirements.worker.txt deploy/smarton/openai_broker_host_review.py deploy/smarton/openai-broker-host.review.json /review/deploy/smarton/
+COPY deploy/smarton/requirements.worker.txt deploy/smarton/openai_broker_host_review.py deploy/smarton/openai_broker_host_drop.py deploy/smarton/openai-broker-host.review.json /review/deploy/smarton/
 FROM common AS broker
 USER 42042:42042
 ENTRYPOINT ["/usr/local/bin/python3","-I","-B","/review/deploy/smarton/openai_broker_host_review.py","broker"]
