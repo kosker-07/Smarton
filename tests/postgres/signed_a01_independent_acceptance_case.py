@@ -1,6 +1,8 @@
 """Canonical A01 output finish, independent evidence/PASS and accepted derived artifact."""
 from tempfile import TemporaryDirectory
 from hashlib import sha256
+import json
+from cryptography import x509
 from internal.skills.role_execution import AttemptBinding,AuditEvent,Completion,State
 from internal.skills.role_attempts import AttemptUnavailable
 from internal.runtime.a01_promotion import A01Promotion
@@ -40,8 +42,25 @@ def run(panel,a,req,repo,plan,attempt,response,connect,reviewer_id,tester_id,che
             evidence_sources=A01ReviewSourceReader(factory("a01_review_source_reader"),expected_database="smarton")
             review_sources=A01ReviewSourceReader(factory("a01_review_source_reader"),expected_database="smarton")
             projector=A01PublicProjector(factory("a01_derived_projector"),expected_database="smarton")
+            print(json.dumps({"actual_signed_A01_review_pending":True,"exact_canonical_finish_and_private_promotion":True,"actual_draft_accepted":False,"external_provider_calls":0}),flush=True)
+            # Existing dedicated customer queue-review role, same cert and
+            # password, now explicitly allowed on the scratch host HBA.
+            with connect(panel,"queue_reviewer") as c:
+                cert=x509.load_pem_x509_certificate((panel.pem/"queue_reviewer.crt").read_bytes())
+                identity=c.execute("SELECT current_database(),current_user,session_user,s.ssl,s.client_dn,s.client_serial FROM pg_stat_ssl s WHERE s.pid=pg_backend_pid()").fetchone()
+                check("signed_accept_queue_reviewer_native_mtls_identity",identity in (("smarton","queue_reviewer","queue_reviewer",True,"CN=queue_reviewer",cert.serial_number),("smarton","queue_reviewer","queue_reviewer",True,"/CN=queue_reviewer",cert.serial_number)))
             queue=PostgresQueue.for_reviewer(factory("queue_reviewer"))
-            check("signed_accept_review_queue_ready",queue.ready())
+            # No replacement of ready(): inspect only exact canonical path if
+            # false, then fail rather than calling accept on unavailable role.
+            ready=queue.ready()
+            if not ready:
+                from internal.queue.postgres import QueueStorageError
+                try:
+                    with queue._tx("readiness",review=True) as c:
+                        print("SIGNED_ACCEPT_QUEUE_READINESS_EXACT_ROLE_TRANSACTION",True,"exact_ready_role",queue._ready_role(c,True),flush=True)
+                except QueueStorageError as exc:
+                    print("SIGNED_ACCEPT_QUEUE_READINESS_EXACT_ROLE_TRANSACTION",False,"error",str(exc) if str(exc) in ("connection","queue_transaction","review_unavailable","runtime_unavailable") else "other",flush=True)
+            check("signed_accept_review_queue_ready",ready)
             check("signed_accept_producer_cannot_review",evidence_sources.read(key,parent_digest=digest,review_actor=key.worker_actor),None)
             independent=verify_public_content(raw_output,digest,evidence_sources.read(key,parent_digest=digest,review_actor=tester_id))
             check("signed_accept_no_projection_before_independent_pass",projector.project(key,raw_output,independent),None)
