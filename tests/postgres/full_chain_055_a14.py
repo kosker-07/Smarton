@@ -68,7 +68,7 @@ def produce_a13_a14(shared):
     for t in (tenant,'Çam'):
         with db('snapshot_seed') as c:
             pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,%s,'artifact_producer_A13',true)",(t,worker))
-    form2=os.getenv('MANIFEST_A14_FORM2_ONLY')=='yes'
+    form2=os.getenv('MANIFEST_A14_FORM2_ONLY')=='yes' or os.getenv('GM_GA4_FORM2_PARITY_ONLY')=='yes'
     if form2:
         assert rp.FRESH and run.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
         mig=Path(__file__).resolve().parents[2]/'internal/db'
