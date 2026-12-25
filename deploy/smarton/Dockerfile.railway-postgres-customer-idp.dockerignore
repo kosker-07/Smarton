@@ -1,0 +1,4 @@
+**
+!deploy/
+!deploy/smarton/
+!deploy/smarton/railway-pg-customer-idp-entry.sh
