@@ -16,6 +16,7 @@ CUSTODY_CUR="SELECT * FROM gm_full_witness_v1.observe_current()"
 def run(admin,db,authority,sha,cs,privsha,expiry,seal,source_tuple,refs):
     assert os.getenv("GM_SQL_PEER_CALLBACK_ONLY")=="yes"
     assert (pg.HOST,pg.DB,pg.ADMIN_USER)==("127.0.0.1","smarton_w07_service","smarton_ci")
+    k=authority.key
     checks=[]
     def check(name,ok):
         if ok is not True:raise AssertionError(name)
