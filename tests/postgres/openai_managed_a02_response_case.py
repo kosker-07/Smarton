@@ -11,7 +11,7 @@ import psycopg
 from psycopg import sql
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 import w07_service_harness as pg
-from internal.skills.role_execution import AttemptBinding,Completion,State,Usage
+from internal.skills.role_execution import AttemptBinding,AuditEvent,Completion,State,Usage
 from internal.skills.role_attempts import AttemptUnavailable,_digest
 from internal.skills.openai_transport import DispatchPermit
 from internal.skills.production_receipt import ProductionUsageReviewer
@@ -86,6 +86,10 @@ def run(factory,admin,t,s,j,key,a,req,policy,repo,attempt,permit,challenge,epoch
         with factory(runtime)() as c:
             c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
             try:
+                if completion.state is State.REVIEW_PENDING:
+                    event=AuditEvent('PRECOMMIT','REVIEW_PENDING',req.request_sha256,completion.output_sha256)
+                    av=(t,s,j,key.worker_actor,key.lease_generation,event.stage,event.state,event.request_sha256,event.output_sha256,_digest(event),event.manifest_sha256,event.skill_sha256)
+                    if c.execute("SELECT snapshot_v1.role_attempt_audit_event("+','.join(['%s']*12)+")",av).fetchone()!=(True,):return True
                 value=c.execute("SELECT snapshot_v1.finish_role_attempt("+','.join(['%s']*15)+")",params).fetchone()[0]
                 denied=value in (None,'UNKNOWN_EXTERNAL')
             except psycopg.errors.InsufficientPrivilege:denied=True
@@ -146,6 +150,7 @@ def run(factory,admin,t,s,j,key,a,req,policy,repo,attempt,permit,challenge,epoch
             check('stage_A02_response_receipt_replay_denied',direct(e),None)
             forged=b'{"status":"DRAFT","forged":true}'
             check('stage_A02_response_forged_output_denied',finish_probe(Completion(State.REVIEW_PENDING,req.request_sha256,h(forged),forged,e.reply_sha256,u)),True)
+            check('stage_A02_response_exact_precommit_audit',repo.audit(AuditEvent('PRECOMMIT','REVIEW_PENDING',req.request_sha256,reviewed.normalized_sha256)),True)
             check('stage_A02_response_actual_exact_review_pending',repo.finish(attempt,bind,completion),State.REVIEW_PENDING)
             check('stage_A02_response_exact_positive_lineage',rows(),(1,1,1,1,1,0,0))
             check('stage_A02_response_exact_canonical_output',state(),('REVIEW_PENDING',reviewed.normalized_sha256,e.reply_sha256,u.input_tokens,u.output_tokens,u.cost_microusd))
