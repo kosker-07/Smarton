@@ -171,6 +171,9 @@ def main():
         check("terminal_restart_idempotent",invoke(last)["alreadyComplete"] is True)
         bad=deepcopy(creds);bad["passwords"]["snapshot_reader"]=secrets.token_hex(32)
         invoke(last,bad,ok=False);check("terminal_credential_commitment_drift_denied",True)
+        if os.environ.get("SMARTON_SPECIALIST_115_FINGERPRINT_ONLY")=="yes":
+            from tests.deploy import specialist_115_catalog_probe
+            specialist_115_catalog_probe.inspect(sql,m.ADMIN,check)
         print(json.dumps({"actualPG16":True,"actualKernelPeer":True,"freshVolume":True,"distinctOpenAIProfile":True,"distinctA02DormantProfile":True,"distinctA13DormantProfile":True,"A13WorkerHold":True,"A14WorkerHold":True,"A14WireGrants":0,"A14ResponseGrants":0,"A02WireGrants":0,"A13WireGrants":0,"A02V4ExactCurrent":True,"GMCommitmentDormant":True,"A02BrokerMetadataDormant":True,"phases":len(m.STEPS),
           "checks":CHECKS,"passed":len(CHECKS),"failed":0,"readerRoles":19,"GA4NetworkRolesActivated":0,
           "providerCalls":0,"production":False,"activationAuthorized":False},sort_keys=True))
