@@ -117,6 +117,7 @@ def run():
     with admin() as c:_logins(c,('customer_strategy_manifest_a02_gate','customer_strategy_manifest_a13_owner','customer_strategy_manifest_a13_gate','customer_strategy_manifest_a14_gate'))
     for stage in ('a02','a13'):install('customer_strategy_manifest_'+stage+'_derivation.proposal.sql')
     install('customer_strategy_manifest_a14_hold_bridge.proposal.sql')
+    install('customer_strategy_manifest_a14_form2.proposal.sql')
     with admin() as c:_logins(c,('customer_budget_reader',))
     install('customer_budget_read_v1.proposal.sql')
     def scope_checks(label):
@@ -145,6 +146,10 @@ def run():
               WHERE n.nspname='snapshot_v1' AND p.proname ~ '(^manifest_a(01|02|13|14)_|^(prepare|derive|approve)_manifest_a(01|02|13|14))' AND EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0)""").fetchone()[0],0)
             expect(label+'_owner_a02_plan_isolated',c.execute("SELECT has_function_privilege('customer_strategy_limit_admin','snapshot_v1.approve_manifest_a02_plan(text,text,text,jsonb)','EXECUTE'),NOT has_function_privilege('customer_strategy_limit_admin','snapshot_v1.approve_manifest_a13_plan(text,text,text,text,jsonb,jsonb)','EXECUTE')").fetchone(),(True,True))
             expect(label+'_a14_hold_only',c.execute("SELECT to_regprocedure('snapshot_v1.derive_manifest_a14(text,text,text,text,jsonb,jsonb)') IS NULL,has_function_privilege('customer_strategy_limit_admin','snapshot_v1.approve_manifest_a14_plan(text,text,text,jsonb)','EXECUTE'),NOT has_function_privilege('customer_strategy_manifest_a14_gate','snapshot_v1.a14_sources_current(text,text,text,text,bigint,text,bigint,text)','EXECUTE'),NOT has_function_privilege('customer_strategy_manifest_a14_gate','snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','EXECUTE')").fetchone(),(True,True,True,True))
+            expect(label+'_a14_form2_trigger_private',c.execute("""SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+              JOIN pg_namespace n ON n.oid=p.pronamespace WHERE t.tgname='manifest_a14_latest_ga4_fence' AND t.tgenabled='O' AND t.tgrelid='snapshot_v1.a14_hold_binding'::regclass AND n.nspname='snapshot_v1' AND p.prosecdef AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proname=t.tgname AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0)""").fetchone()[0],1)
+            expect(label+'_a14_form2_no_metadata_privilege',c.execute("SELECT NOT has_table_privilege('customer_strategy_manifest_a14_gate','snapshot_v1.ga4_live_setup_proof','SELECT'),NOT has_table_privilege('a14_hold_writer','snapshot_v1.ga4_live_credential','SELECT'),NOT has_function_privilege('a14_hold_writer','snapshot_v1.manifest_a14_latest_ga4_fence()','EXECUTE')").fetchone(),(True,True,True))
+            expect(label+'_a14_form2_exact_rls',c.execute("SELECT count(*) FROM pg_policy WHERE polname IN ('manifest_a14_exact_form2_read','manifest_a14_exact_credential_read','manifest_a14_exact_credential_lock')").fetchone()[0],4)
             expect(label+'_a14_no_hold_or_grants',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.a14_hold_approval),(SELECT count(*) FROM snapshot_v1.a14_hold_binding),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='A14')").fetchone(),(0,0,0))
             expect(label+'_stage_no_provider_outputs',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
         for stage,role in (('a01','customer_strategy_manifest_gate'),('a02','customer_strategy_manifest_a02_gate'),('a13','customer_strategy_manifest_a13_gate')):
@@ -158,11 +163,11 @@ def run():
         expect(label+'_canonical_and_seeded_rows',digest_rows(),before)
     scope_checks('joined')
     # Existing fixture-proven empty rollback pairs only, in reverse order. Seed rows remain populated throughout.
-    for name in ('customer_budget_read_v1','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a02_derivation','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
+    for name in ('customer_budget_read_v1','customer_strategy_manifest_a14_form2','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a02_derivation','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
         install(name+'_down.proposal.sql')
-    for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_strategy_manifest_a02_derivation','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a14_hold_bridge','customer_budget_read_v1'):
+    for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_strategy_manifest_a02_derivation','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a14_form2','customer_budget_read_v1'):
         install(name+'.proposal.sql')
     scope_checks('reapplied')
-    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'a14_hold_only':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'a14_hold_only':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
