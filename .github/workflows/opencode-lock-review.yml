@@ -1,0 +1,44 @@
+name: OpenCode exact dependency resolution review only
+on:
+  push:
+    branches: [review/roky-opencode-engine-cr18]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Resolve metadata graph without installation or scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          cd "$work"
+          mkdir home cache
+          printf '%s\n' '{"name":"smarton-sdk-metadata-review","version":"0.0.0","private":true,"dependencies":{"@opencode/sdk":"2.6.7"}}' > package.json
+          export HOME="$work/home" NPM_CONFIG_CACHE="$work/cache" NPM_CONFIG_USERCONFIG=/dev/null NPM_CONFIG_GLOBALCONFIG=/dev/null
+          npm --version
+          node --version
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          test ! -d node_modules
+          python3 - <<'PY'
+          import json, re, collections
+          data = json.load(open("package-lock.json"))
+          assert data["lockfileVersion"] == 3
+          pkgs = data["packages"]
+          expected = "sha512-/9NLfZCX8/wvqLQJr4dhMZF+vfI/rOMWVvrBMC5gs02c+8I2ojOMqPpiSOC28F/1S3QYglRNrJHtpRhuS4RkuQ=="
+          assert pkgs["node_modules/@opencode/sdk"]["integrity"] == expected
+          print("LOCK_ENTRIES", len(pkgs)-1)
+          print("LICENSES", dict(collections.Counter(p.get("license","UNKNOWN") for k,p in pkgs.items() if k)))
+          print("INSTALL_SCRIPTS", [k for k,p in pkgs.items() if p.get("hasInstallScript")])
+          print("ENGINES", dict(collections.Counter(str(p.get("engines")) for k,p in pkgs.items() if k and p.get("engines"))))
+          print("NO_INTEGRITY", [k for k,p in pkgs.items() if k and not re.fullmatch(r"sha512-[A-Za-z0-9+/=]+",p.get("integrity",""))])
+          print("NON_REGISTRY", [k for k,p in pkgs.items() if k and not p.get("resolved","").startswith("https://registry.npmjs.org/")])
+          print("EFFECT_VERSIONS", [p["version"] for k,p in pkgs.items() if k.endswith("/effect")])
+          print("OPTIONAL_AND_PLATFORM", sum(bool(p.get("optional") or p.get("os") or p.get("cpu")) for p in pkgs.values()))
+          print("LOCK_BYTES",len(open("package-lock.json","rb").read()))
+          import hashlib
+          print("LOCK_SHA256",hashlib.sha256(open("package-lock.json","rb").read()).hexdigest())
+          print("RESOLUTION_ONLY; package_install=0 packages_executed=0 provider_calls=0 credentials=0")
+          PY
