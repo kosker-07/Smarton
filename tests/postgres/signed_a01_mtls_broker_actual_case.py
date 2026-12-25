@@ -89,3 +89,5 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
             c.commit()
             check("wire_private_callback_grants_restored",c.execute("SELECT bool_and(NOT has_function_privilege(%s,v,'EXECUTE')) FROM unnest(%s::text[]) v",(runtime,list(SIGS))).fetchone(),(True,))
             check("wire_prereqs_after_grants_retired",c.execute("SELECT snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.broker_wire_prereqs()").fetchone(),(True,True))
+
+    return b64decode(received["raw"],validate=True),permit,response
