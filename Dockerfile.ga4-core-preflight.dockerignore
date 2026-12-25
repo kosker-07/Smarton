@@ -1,0 +1,8 @@
+**
+!Dockerfile.ga4-core-preflight
+!deploy/
+!deploy/smarton/
+!deploy/smarton/requirements.ga4-core-preflight.txt
+!internal/
+!internal/runtime/
+!internal/runtime/ga4_core_preflight.py
