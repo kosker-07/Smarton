@@ -14,6 +14,7 @@ from internal.runtime.openai_specialist_shared_review import SpecialistReviewGat
 from internal.runtime.openai_specialist_canonical_current import SpecialistCanonicalCurrent
 from internal.runtime.provider_transport_broker_proposal import BrokerLaunch
 from internal.skills.role_attempts import RoleAttemptRepository, _key_tuple
+from internal.runtime.openai_specialist_115_role_attempts import Specialist115RoleAttemptRepository
 from internal.skills.role_execution import Authority, _key_ok, _sha
 from internal.skills.openai_transport import DispatchPermit, ResponseEvidence
 from internal.skills.model_output import Usage
@@ -24,19 +25,21 @@ def _need(ok):
 
 class SpecialistCanonicalReviewGateway(SpecialistReviewGateway):
     def __init__(self,meta_connections,canonical_connections,key,role_job_loader,evidence,
-                 manifest,content,launch,cipher,*,expected_database,enabled=False):
-        if (type(enabled) is not bool or not all(callable(v) for v in
+                 manifest,content,launch,cipher,*,expected_database,enabled=False,profile="legacy-review"):
+        if (type(enabled) is not bool or type(profile) is not str or not all(callable(v) for v in
                 (meta_connections,canonical_connections,role_job_loader,evidence))
                 or not _key_ok(key) or type(launch) is not BrokerLaunch or launch.key!=key
-                or type(cipher) is not VaultCipher or expected_database!="smarton_strategy_fixture"):
+                or type(cipher) is not VaultCipher or (profile,expected_database) not in (("legacy-review","smarton_strategy_fixture"),("corrected-115-review","smarton"))):
             raise ValueError("specialist protected configuration")
         self._meta=meta_connections;self._canonical=canonical_connections;self._key=key
         self._loader=role_job_loader;self._evidence=evidence;self.manifest=manifest;self.content=content
         self._launch=launch;self._cipher=cipher;self._database=expected_database
         self._enabled=enabled
-        self._reader=SpecialistCanonicalCurrent(canonical_connections,key,role_job_loader,expected_database=expected_database,enabled=enabled)
-        self._repository=RoleAttemptRepository(canonical_connections,key,role_job_loader,
-             expected_database=expected_database,production_mode=enabled,provider_mode="openai")
+        self._reader=SpecialistCanonicalCurrent(canonical_connections,key,role_job_loader,expected_database=expected_database,enabled=enabled,profile=profile)
+        if profile=="corrected-115-review":
+            self._repository=Specialist115RoleAttemptRepository(canonical_connections,key,role_job_loader,expected_database=expected_database,enabled=enabled)
+        else:
+            self._repository=RoleAttemptRepository(canonical_connections,key,role_job_loader,expected_database=expected_database,production_mode=enabled,provider_mode="openai")
         self._challenge=None;self._permit=None;self._key_value=None;self._evidence_value=None
         self._wire_db=None;self._wire_tx=None;self._used=False
 

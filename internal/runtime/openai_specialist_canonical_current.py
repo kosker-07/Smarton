@@ -12,6 +12,7 @@ from internal.runtime.openai_specialist_shared_review import (
     ROLE_IDS, POLICY_VERSION, prepare_specialist_review,
 )
 from internal.skills.role_attempts import RoleAttemptRepository, _digest, _key_tuple
+from internal.runtime.openai_specialist_115_role_attempts import Specialist115RoleAttemptRepository
 from internal.skills.role_execution import Authority, _key_ok, _sha
 from internal.skills.role_envelope import RoleJob, ArtifactInput
 from internal.skills.loader import _id, _hex
@@ -57,12 +58,16 @@ class SpecialistCanonicalCandidate:
 
 class SpecialistCanonicalCurrent:
     """Private trusted composition; no queue claim, send or real credential entry."""
-    def __init__(self,connections,key,role_job_loader,*,expected_database,enabled=False,clock=time.time):
+    def __init__(self,connections,key,role_job_loader,*,expected_database,enabled=False,clock=time.time,profile="legacy-review"):
         if type(enabled) is not bool or not callable(clock) or not _key_ok(key):
             raise ValueError("specialist candidate configuration")
         self._key=key;self._enabled=enabled;self._clock=clock
-        self._repository=RoleAttemptRepository(connections,key,role_job_loader,
-            expected_database=expected_database,production_mode=enabled,provider_mode="openai")
+        if type(profile) is not str:raise ValueError("specialist candidate profile")
+        if profile=="corrected-115-review":
+            self._repository=Specialist115RoleAttemptRepository(connections,key,role_job_loader,expected_database=expected_database,enabled=enabled)
+        elif profile=="legacy-review":
+            self._repository=RoleAttemptRepository(connections,key,role_job_loader,expected_database=expected_database,production_mode=enabled,provider_mode="openai")
+        else:raise ValueError("specialist candidate profile")
 
     def candidate(self,*,manifest,content,evidence):
         if self._enabled is not True:return None
