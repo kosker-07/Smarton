@@ -1,0 +1,19 @@
+name: SMARTon A09 A10 strict isolated GPT drafts
+on:
+  push:
+    branches: ['review/roky-gpt-geo-affiliate-2350']
+    paths: ['.github/workflows/smarton-a09-a10-specialist-review.yml']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact source parent and isolated role tests
+        run: |
+          python3 -m unittest discover -s tests/skills -p 'test_role_artifact_geo_affiliate.py' -v
+          python3 -m unittest discover -s tests/skills -p 'test_role_artifact_output.py' -v
+          python3 -m unittest discover -s tests/skills -p 'test_role_execution.py' -v
+          echo 'GEO_AFFILIATE_TESTS_PASS provider_calls=0 production=false actual_customer=false'
