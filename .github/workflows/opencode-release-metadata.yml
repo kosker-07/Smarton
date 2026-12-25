@@ -1,0 +1,28 @@
+name: OpenCode release metadata review only
+on:
+  push:
+    branches: [review/roky-opencode-engine-cr18]
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public registry metadata only
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.parse, json, re
+          names = ["@opencode/sdk", "@opencode/client", "@opencode/core", "@opencode/plugin", "@opencode/schema", "@opencode/server", "@opencode/util", "@opencode/ai", "@opencode/codemode", "@opencode/plugin-browser", "@opencode/protocol", "@opencode/simulation", "effect"]
+          for name in names:
+              version = "4.1.0" if name == "effect" else "2.6.7"
+              url = "https://registry.npmjs.org/" + urllib.parse.quote(name, safe="") + "/" + version
+              with urllib.request.urlopen(url, timeout=20) as response:
+                  data = json.load(response)
+              assert data["name"] == name and data["version"] == version
+              dist = data["dist"]
+              assert re.fullmatch(r"sha512-[A-Za-z0-9+/=]+", dist["integrity"])
+              print(json.dumps({k:data.get(k) for k in ("name","version","license","engines","dependencies","optionalDependencies","peerDependencies","scripts","exports")}, sort_keys=True), "INTEGRITY", dist["integrity"])
+          print("REGISTRY_METADATA_ONLY; packages_executed=0, provider_calls=0, credentials=0")
+          PY
