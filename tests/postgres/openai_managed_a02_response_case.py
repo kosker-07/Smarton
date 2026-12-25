@@ -146,7 +146,44 @@ def run(factory,admin,t,s,j,key,a,req,policy,repo,attempt,permit,challenge,epoch
             check('stage_A02_response_receipt_replay_denied',direct(e),None)
             forged=b'{"status":"DRAFT","forged":true}'
             check('stage_A02_response_forged_output_denied',finish_probe(Completion(State.REVIEW_PENDING,req.request_sha256,h(forged),forged,e.reply_sha256,u)),True)
-            check('stage_A02_response_actual_exact_review_pending',repo.finish(attempt,bind,completion),State.REVIEW_PENDING)
+            with admin() as c:
+                src=c.execute("SELECT prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND p.proname='finish_role_attempt'").fetchone()[0]
+                print('STAGE_A02_FINISH_GUCS',[(line.strip()) for line in src.splitlines() if 'set_config' in line or 'receipt' in line or 'attempt_current' in line],flush=True)
+                c.execute("""CREATE FUNCTION snapshot_v1.stage_a02_response_disposable_debug(t text,s text,j text,w text,g bigint,r text) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE ep bigint; ident text; adm bigint; unk bigint; ob bigint; rev bigint; rec bigint; rec2 bigint; cur boolean;
+BEGIN
+ ident:=snapshot_v1.manifest_transport_identity(t,s,j);
+ PERFORM set_config('smarton.stage_launch_job',j,true);PERFORM set_config('smarton.stage_broker_job',j,true);PERFORM set_config('smarton.stage_a02_response_job',j,true);
+ SELECT x.epoch INTO ep FROM snapshot_v1.manifest_stage_launch_binding x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ IF FOUND THEN PERFORM set_config('smarton.stage_broker_epoch',ep::text,true);END IF;
+ SELECT count(*) INTO adm FROM snapshot_v1.manifest_stage_a02_wire_admission x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ SELECT count(*) INTO unk FROM snapshot_v1.manifest_stage_broker_unknown x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ SELECT count(*) INTO ob FROM snapshot_v1.manifest_stage_a02_response_observed x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ SELECT count(*) INTO rev FROM snapshot_v1.manifest_stage_a02_response_reviewed x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ SELECT count(*) INTO rec FROM snapshot_v1.production_usage_receipt x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ PERFORM set_config('smarton.broker_job',j,true);
+ SELECT count(*) INTO rec2 FROM snapshot_v1.production_usage_receipt x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
+ cur:=snapshot_v1.manifest_a02_runtime_current(t,s,j,w,g,r);
+ RETURN jsonb_build_object('identity',ident,'epoch',ep,'admission',adm,'unknown',unk,'observed',ob,'reviewed',rev,'receipt',rec,'receipt_broker_job',rec2,'current',cur,'profile',snapshot_v1.managed_a02_response_prereqs());
+END;$f$;
+ALTER FUNCTION snapshot_v1.stage_a02_response_disposable_debug(text,text,text,text,bigint,text) OWNER TO snapshot_owner;
+REVOKE ALL ON FUNCTION snapshot_v1.stage_a02_response_disposable_debug(text,text,text,text,bigint,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snapshot_v1.stage_a02_response_disposable_debug(text,text,text,text,bigint,text) TO role_attempt_runtime;""",prepare=False);c.commit()
+            try:
+                with factory(runtime)() as c:
+                    c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                    print('STAGE_A02_RESPONSE_PREDICATES',c.execute("SELECT snapshot_v1.stage_a02_response_disposable_debug(%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,key.lease_generation,req.request_sha256)).fetchone()[0],flush=True);c.rollback()
+            finally:
+                with admin() as c:c.execute("DROP FUNCTION snapshot_v1.stage_a02_response_disposable_debug(text,text,text,text,bigint,text)");c.commit()
+            # Diagnostic only: actual canonical call without repository exception redaction.
+            params=(t,s,j,key.worker_actor,key.lease_generation,attempt.attempt_id,attempt.reservation_id,_digest(a),req.request_sha256,completion.state.value,completion.output_sha256,completion.raw_reply_sha256,u.input_tokens,u.output_tokens,u.cost_microusd)
+            with factory(runtime)() as c:
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                try:result=c.execute("SELECT snapshot_v1.finish_role_attempt("+','.join(['%s']*15)+")",params).fetchone()[0];c.commit()
+                except psycopg.Error as exc:
+                    print('STAGE_A02_FINISH_DIAGNOSTIC',exc.sqlstate,exc.diag.message_primary,exc.diag.context,flush=True)
+                    c.rollback();raise
+            check('stage_A02_response_actual_exact_review_pending',result,'REVIEW_PENDING')
             check('stage_A02_response_exact_positive_lineage',rows(),(1,1,1,1,1,0,0))
             check('stage_A02_response_exact_canonical_output',state(),('REVIEW_PENDING',reviewed.normalized_sha256,e.reply_sha256,u.input_tokens,u.output_tokens,u.cost_microusd))
             # The independent metadata principal cannot turn the already
