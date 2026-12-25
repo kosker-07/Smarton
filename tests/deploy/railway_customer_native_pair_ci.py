@@ -423,6 +423,24 @@ def main():
             require("wrong_public_host_denied",ask("/customer/","smarton-app-production.up.railway.app")[0]==421)
             state,_,body=ask("/v1/session/status")
             require("not_signed_in_initially",state==401 and json.loads(body)=={"authenticated":False})
+            # Disposable route proof from the actual app container, without
+            # reading credentials or sending any token/code. Redacted facts.
+            probe="""import json,socket,ssl,urllib.request
+name='identity.smarton.4you-tech.com'
+out={}
+try:
+ out['dns']=sorted({x[4][0] for x in socket.getaddrinfo(name,443,type=socket.SOCK_STREAM)})
+ c=ssl.create_default_context()
+ with socket.create_connection((name,443),timeout=5) as sock:
+  with c.wrap_socket(sock,server_hostname=name) as tls:out['tls']=bool(tls.getpeercert())
+ op=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=c))
+ with op.open('https://'+name+'/realms/smarton-customers/protocol/openid-connect/certs',timeout=5) as resp:out['status']=resp.status
+except Exception as exc:out['error']=type(exc).__name__
+print(json.dumps(out))
+"""
+            probe_result=json.loads(call("docker","exec",app,"/usr/bin/python3","-I","-c",probe))
+            print("NATIVE APP ROUTE",json.dumps(probe_result),flush=True)
+            require("native_issuer_route_from_app",probe_result=={"dns":[front_ip],"tls":True,"status":200})
             def login(who,wanted,label=None):
                 report_name=label or who
                 global STAGE
@@ -465,6 +483,8 @@ def main():
                 args=dict(raw_pairs)
                 print("NATIVE CALLBACK FIELD NAMES",sorted(args),flush=True)
                 require("native_callback_exact_default_fields_"+report_name,len(raw_pairs)==4 and set(args)=={"state","code","iss","session_state"})
+                require("native_actual_session_hint_uuid_"+report_name,bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",args["session_state"])))
+                require("native_actual_callback_exact_issuer_"+report_name,args["iss"]==ISSUER)
                 # Real native response is retained verbatim for the successful
                 # callback. Every adversarial variant precedes it and must not
                 # consume the legitimate challenge or code.
@@ -477,6 +497,11 @@ def main():
                     require("native_unknown_callback_field_denied",variant({**{k:v for k,v in args.items() if k!="session_state"},"unknown":args["session_state"]})==403)
                 status,h,_=ask(target,headers=browser_headers("cross-site"))
                 print("NATIVE CALLBACK STATUS",status,"EXPECTED",wanted,flush=True)
+                if status!=wanted:
+                    logs=call("docker","logs",front).decode().splitlines()
+                    # Strictly whitelist the safe front's route/status log
+                    # schema. No query string, header, raw code, or token.
+                    print("NATIVE FRONT ROUTE FACTS",[x for x in logs if re.fullmatch(r"(?:GET|POST|HEAD) /[A-Za-z0-9_./-]+ [0-9]{3} (?:[0-9]{3}|-)",x)][-16:],flush=True)
                 require("native_signed_callback_verdict_"+report_name,status==wanted)
                 status,_,body=ask("/v1/session/status",headers=browser_headers())
                 value=json.loads(body)
