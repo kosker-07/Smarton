@@ -1,0 +1,37 @@
+name: SMARTon customer-only PG16 private phase boundary
+on:
+  push:
+    branches: ['review/roky-customer-broker-union-ci-1520']
+permissions: {}
+jobs:
+  private-customer-db:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install fixture PKI driver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-cryptography python3-psycopg
+      - name: Exact customer endpoint and role guards
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          PYTHONPATH=. /usr/bin/python3 tests/unit/test_railway_customer_db_params.py
+          PYTHONPATH=. /usr/bin/python3 tests/unit/test_railway_mtls_customer.py
+      - name: Actual independent PostgreSQL product image
+        run: |
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -f deploy/smarton/Dockerfile.railway-postgres-customer -t smarton-customer-db-boundary-test .
+      - name: Actual peer-only bootstrap/migrate and private 19-role runtime
+        env:
+          SMARTON_CUSTOMER_PG_DISPOSABLE_ONLY: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: PYTHONPATH=. /usr/bin/python3 tests/deploy/railway_customer_pg_boundary_ci.py smarton-customer-db-boundary-test
