@@ -120,6 +120,7 @@ def main():
     legacy=writer(ctx,plain,grant,Observation(inventory.fingerprint,1,sha256(_request(plain,day)).digest(),sha256(b'before').digest(),day,now,7));expect('receipt_from_before',type(legacy),bytes)
     kept='SELECT to_jsonb(o)::text FROM snapshot_v1.ga4_live_observation o ORDER BY recorded_at';before=rows(kept)
     for name in ('046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1'):package(name)
+    expect('installed_by_an_administrator_owned_by_the_schema_owner',rows("SELECT (SELECT count(*) FROM pg_class WHERE relnamespace='snapshot_v1'::regnamespace AND relkind='r' AND pg_get_userbyid(relowner)<>'snapshot_owner'),(SELECT count(*) FROM pg_proc WHERE pronamespace='snapshot_v1'::regnamespace AND pg_get_userbyid(proowner)<>'snapshot_owner')"),[(0,0)])
     generation=[0]
     def approve(active=True):
         generation[0]+=1
@@ -155,8 +156,6 @@ def main():
         line=rows("SELECT o.total,o.day::text,o.as_of,p.observed_at<=o.as_of,p.request_sha256 FROM snapshot_v1.ga4_live_observation o JOIN snapshot_v1.ga4_live_setup_proof p USING(tenant_id,subject,receipt_sha256) WHERE receipt_sha256=%s",(bytes.fromhex(receipt),))
         expect('receipt_in_the_database',(line[0][0],line[0][1],line[0][3:]),(21,result.data['day'],(True,sha256(b'GET https://analyticsadmin.googleapis.com/v1beta/properties/222/dataStreams/333').digest())))
         own=CustomerGA4Repository(factory('ga4_customer_reader'),expected_database=pg.DB).latest(_digest(session))
-        if own.status!=200: # show the database's own words, there is nothing private here
-            with db('ga4_customer_reader') as c:print('customer reader',c.execute('SELECT * FROM snapshot_v1.read_customer_ga4(%s)',(_digest(session),)).fetchall(),file=sys.stderr)
         expect('customer_reads_exactly_this',(own.status,own.body),(200,{'source':'ga4_firebase','metric':'sessions','day':line[0][1],'asOf':line[0][2],'sessions':21}))
         # The analysis worker: the proven receipt, never the one from before.
         with db('snapshot_seed') as c:pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,'A13-worker','artifact_producer_A13',true)",(tenant,));c.execute("INSERT INTO snapshot_v1.queue_grant VALUES(%s,%s,true,statement_timestamp()+interval '1 hour')",(tenant,subject))
