@@ -8,7 +8,8 @@ import psycopg
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 import w07_service_harness as pg
 from internal.skills.role_attempts import RoleAttemptRepository,AttemptUnavailable
-from internal.skills.role_execution import AttemptBinding,AuditEvent
+from internal.skills.role_execution import AttemptBinding,AuditEvent,RoleExecutionCoordinator,REVIEWED_MANIFEST
+from internal.runtime.worker_authority import _reviewed
 from internal.runtime.managed_openai_a02_late_current_preflight import verify_late_current_profile,PINS
 from internal.runtime.provider_openai_broker_canonical_dispatch_review import _PINS as OLD_BROKER_PINS,_PIN_SQL as OLD_PIN_SQL
 
@@ -63,6 +64,9 @@ def run(factory,admin,t,s,root,key,a,req,p,job,plan,base,check):
     check('late_A02_current_actual_canonical_queue_claim',claim(),1)
     repo=RoleAttemptRepository(factory(role),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='openai')
     check('late_A02_current_actual_authority',repo.current(key),a)
+    contract,content=_reviewed()
+    _,actual=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repo.current,evidence=plan.current,claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,enable_role_artifact_v2=True,provider='openai')._prepare(key,a)
+    check('late_A02_current_actual_audited_request',actual,req)
     check('late_A02_current_preclaim_exact_request',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
     check('late_A02_current_owner_revokes_before_attempt',call(owner,'SELECT snapshot_v1.revoke_manifest_a02_late_source(%s,%s,%s)',(s,root,j)),True)
     try:blocked=repo.claim(AttemptBinding(a,req.request_sha256)) is None
