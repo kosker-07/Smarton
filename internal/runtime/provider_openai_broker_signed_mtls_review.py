@@ -98,7 +98,7 @@ def native_mtls_connection(cfg,cert,role):
             db.execute("SET LOCAL statement_timeout='5s'")
             row=db.execute("""SELECT current_database(),current_user,session_user,s.ssl,s.client_dn,s.client_serial
                 FROM pg_stat_ssl s WHERE s.pid=pg_backend_pid()""").fetchone()
-            NEED(row==(DB,role,role,True,'CN='+role,cert.serial_number))
+            NEED(row in ((DB,role,role,True,'CN='+role,cert.serial_number),(DB,role,role,True,'/CN='+role,cert.serial_number)))
         return db
     except Exception:
         db.close();raise
