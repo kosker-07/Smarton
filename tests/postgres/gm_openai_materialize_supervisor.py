@@ -155,7 +155,7 @@ def claim_child(config_fd,pw_fd,ca_path,response_fd=None,wire_ca_path=None):
             reason=msg if msg in allowed_sql else None
             m=re.fullmatch(r'(new row violates row-level security policy for table|permission denied for table|permission denied for schema|permission denied for function) "?([A-Za-z0-9_]+)"?',msg)
             if m:reason=m.group(1)+':'+m.group(2)
-            safe={'reason':reason or 'other privilege fence','functions':re.findall(r'PL/pgSQL function ([A-Za-z0-9_.]+)\\([^)]*\\) line ([0-9]+) at ([A-Z ]+)',context),
+            safe={'reason':reason or 'other privilege fence','functions':re.findall(r'PL/pgSQL function ([A-Za-z0-9_.]+)\([^)]*\) line ([0-9]+) at ([A-Z ]+)',context),
                   'statements':re.findall(r'SQL statement "(?:INSERT INTO|UPDATE|SELECT) ([A-Za-z0-9_.]+)',context)}
         print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase,diagnostic=safe)),flush=True)
 def review_response_child(config_fd,raw_fd,normalized_fd):
