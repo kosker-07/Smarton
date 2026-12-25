@@ -1,0 +1,91 @@
+"""Protected same-catalog four-source continuation, fixture-only.
+No historical raw stand-ins, no owner or profile consent fabrication.
+"""
+from pathlib import Path
+from hashlib import sha256
+import os
+import openai_managed_a14_stage_positive_case as positive
+from gm_actual_same_catalog_sources import accepted_bytes,project
+
+def before(admin,t,s,root,check):
+    check('GM_missing_actual_fourth_exact_bytes_denied',accepted_bytes(admin,t,s,root),None)
+    check('GM_missing_actual_fourth_projection_denied',project(admin,t,s,root),None)
+    with admin() as c:
+        import psycopg
+        prior=c.execute("SELECT (SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_review_binding b),(SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_a01_review_binding b WHERE b.stage='A01')").fetchone()
+        check('GM_actual_original_A01_metadata_binding_intact',prior[1] is not None and len(prior[1])==1,True)
+        c.rollback()
+        try:
+            c.execute((Path(__file__).resolve().parents[2]/'internal/db/gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql').read_text(),prepare=False)
+        except psycopg.errors.RaiseException as exc:
+            check('GM_actual_binding_bridge_prerequisite_refused',exc.diag.message_primary,'GM late exact prior body differs')
+            c.rollback()
+        else:
+            c.rollback()
+            raise AssertionError('incomplete authority catalog unexpectedly installed GM bridge')
+        check('GM_actual_binding_bridge_no_partial_table_or_reader',c.execute("SELECT to_regclass('snapshot_v1.managed_gm_actual_review_binding') IS NULL,to_regprocedure('snapshot_v1.attest_actual_gm_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)') IS NULL").fetchone(),(True,True))
+        check('GM_actual_old_metadata_binding_unchanged_after_refusal',c.execute("SELECT (SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_review_binding b),(SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_a01_review_binding b WHERE b.stage='A01')").fetchone(),prior)
+        check('GM_initial_immutable_late_seed_exact',c.execute("""SELECT envelope->'GM'->>'source_version_sha'=encode(sha256(convert_to(jsonb_build_array('smarton-managed-late-source-v1',tenant_id,subject,request_key,'GM')::text,'UTF8')),'hex') FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(t,s,root)).fetchone(),(True,))
+
+def after(admin,t,s,root,check):
+    found=accepted_bytes(admin,t,s,root)
+    check('GM_actual_four_accepted_protected_files_available',found is not None,True)
+    rows,store,raw=found
+    check('GM_exact_four_distinct_accepted_source_identities',len({r[3] for r in rows}),4)
+    check('GM_actual_four_retained_source_digests',sorted((r[0],r[2]) for r in rows),sorted((kind,sha256(data).hexdigest()) for kind,data in raw.items()))
+    # All four exist, but no bundle/profile authorization has been supplied
+    # by this fixture. Do not synthesize either to pass the next checkpoint.
+    check('GM_no_independent_bundle_no_six_source_projection',project(admin,t,s,root),None)
+    with admin() as c:
+        check('GM_original_manifest_not_refined',c.execute("""SELECT envelope->'GM'->>'source_version_sha'=encode(sha256(convert_to(jsonb_build_array('smarton-managed-late-source-v1',tenant_id,subject,request_key,'GM')::text,'UTF8')),'hex') FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(t,s,root)).fetchone(),(True,))
+        check('GM_no_hold_grant_attempt_dispatch',c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.gm_hold_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(root,)*4).fetchone(),(0,0,0,0))
+    # Wrong bytes, same inode: reject rather than using any public fallback.
+    k,digest,_,_,_=custody_case_capture()[rows[0][0][:3]]
+    name=store._name(k,digest)
+    fd=os.open(name,os.O_RDWR|os.O_NOFOLLOW,dir_fd=store._dir)
+    try:
+        original=os.read(fd,65537);assert sha256(original).hexdigest()==digest
+        try:
+            os.pwrite(fd,b'X' if original[:1]!=b'X' else b'Y',0)
+            check('GM_tampered_retained_actual_source_denied',accepted_bytes(admin,t,s,root),None)
+        finally:os.pwrite(fd,original,0)
+    finally:os.close(fd)
+    check('GM_exact_retained_four_restored',accepted_bytes(admin,t,s,root) is not None,True)
+
+def custody_case_capture():
+    from openai_actual_upstream_custody_case import _CAPTURE
+    return dict(_CAPTURE)
+
+def install():
+    assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY')=='yes'
+    positive.install()
+    folder=Path(__file__).resolve().parent
+    manifest=folder/'customer_strategy_manifest_a01_openai_case.py'
+    raw=manifest.read_text();line=[x for x in raw.splitlines() if "env['A14']['source_version_sha']=c.execute" in x];assert len(line)==1
+    seed=line[0].replace("env['A14']","env['GM']").replace("'A14')","'GM')")
+    assert seed!=line[0]
+    manifest.write_text(raw.replace(line[0],line[0]+'\n'+seed,1))
+    path=folder/'openai_managed_a13_stage_positive_case.py'
+    data=path.read_text()
+    mark="        continue_a14(factory,admin,t,s,root,key,digest,proof,verdict,receipt,check)"
+    assert data.count(mark)==1
+    data=data.replace(mark,"        from gm_actual_four_source_case import before as gm_before,after as gm_after\n        gm_before(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_PRECHECK_ONLY')=='yes':return\n"+mark+"\n        gm_after(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes':\n            from gm_actual_setup_case import run as actual_setup\n            actual_setup(factory,admin,t,s,root,check)",1)
+    path.write_text(data)
+    if os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes':
+        def edit(name,old,new):
+            f=folder/name;content=f.read_text();assert content.count(old)==1,(name,old)
+            f.write_text(content.replace(old,new,1))
+        # Genuine versioned inputs before the owner manifest; keep source
+        # fixture flow intact. No late rewrite of its existing config or cap.
+        edit('full_chain_055_a02.py',"    run.begin(factory,admin,expect,tenant,subject,d);jobid=run.job('A01',jobid)","    run.begin(factory,admin,expect,tenant,subject,d);jobid=run.job('A01',jobid)\n    from gm_actual_setup_case import profiles\n    profiles(factory,admin,expect,tenant,subject,d)")
+        edit('customer_strategy_manifest_a01_openai_case.py',"    env['A01']['execution_plan_sha']=commit","    from gm_actual_setup_case import config as actual_gm_config\n    actual_gm_config(factory,admin,tenant,subject,root,reviewed_cfg,env,check)\n    env['A01']['execution_plan_sha']=commit")
+        # These schemas must be installed empty before the actual late
+        # refinement/current plan. Reuse them instead of reinstalling later.
+        edit('gm_openai_materialize_case.py',"authority.max_input_tokens==10000","authority.max_input_tokens==9000")
+        edit('gm_openai_materialize_case.py',"            _logins(c,(custody,))","            assert 'gm_openai_storage_reader' in pg.ROLES")
+        edit('gm_openai_materialize_case.py',"            c.execute((mig/'gm_openai_materialize_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_materialize_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_materialize_case.py',"            if durable:c.execute((mig/'gm_openai_commitment_record_v1.proposal.sql').read_text(),prepare=False);c.commit()","            if durable:assert c.execute(\"SELECT to_regnamespace('gm_openai_commitment_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_materialize_case.py',"                c.execute((mig/'gm_openai_payload_custody_v1.proposal.sql').read_text(),prepare=False);c.commit()","                assert c.execute(\"SELECT to_regnamespace('gm_openai_payload_custody_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_commit_hold_case.py',"        _logins(c,(reviewer,))\n        c.execute((pg.ROOT/'internal/db/gm_openai_commit_hold_v1.proposal.sql').read_text(),prepare=False);c.commit()","        assert c.execute(\"SELECT to_regnamespace('gm_openai_hold_review_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_commit_hold_case.py',"            c.execute((pg.ROOT/'internal/db/gm_openai_phase_current_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_phase_review_v1') IS NOT NULL\").fetchone()==(True,)")
+if __name__=='__main__':install()
