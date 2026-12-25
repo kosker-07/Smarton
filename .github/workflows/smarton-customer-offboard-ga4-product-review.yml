@@ -1,0 +1,43 @@
+name: SMARTon fresh combined GA4 and offboarding customer product
+on:
+  push:
+    branches: ['ci/roky-offboard-ga4-combined-1740']
+permissions: {}
+jobs:
+  customer-vault-pair:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "7b5eaa40d1b7f10f2fdbbd39a12745bb05a80013"
+          bash -n deploy/smarton/railway-pg-customer-offboard-ga4-entry.sh
+          python3 -m py_compile deploy/smarton/customer_db_offboard_operator.py deploy/smarton/customer_db_ga4_core_operator.py tests/deploy/railway_customer_offboard_ga4_pair_ci.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/vault-pair"
+          "$RUNNER_TEMP/vault-pair/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual combined fresh database, customer reader and key service images
+        run: |
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f deploy/smarton/Dockerfile.railway-postgres-customer-offboard-ga4 -t smarton-customer-vault-db-test .
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-customer-vault-app-test .
+          docker build -q -f Dockerfile.customer-key-enrollment -t smarton-customer-vault-key-test .
+      - name: Actual combined isolated product, GA4 private roles and signed customer offboarding
+        env:
+          SMARTON_CUSTOMER_OFFBOARD_GA4_PAIR_DISPOSABLE_ONLY: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+          PGPASSWORD: 'fixture-import-only-never-used'
+        run: |
+          set -euo pipefail
+          sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=443
+          "$RUNNER_TEMP/vault-pair/bin/python" -B tests/deploy/railway_customer_offboard_ga4_pair_ci.py smarton-customer-vault-db-test smarton-customer-vault-app-test smarton-customer-vault-key-test
