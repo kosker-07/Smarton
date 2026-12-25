@@ -194,7 +194,7 @@ def main():
         app=program();google.during[DATA]=end;result,asked,stored=went(read);expect('permission_ended_before_the_receipt',(result.decision is Decision.OK,result.data,asked,stored),(False,None,[OAUTH,ADMIN,OAUTH,DATA],(0,0)))
         result,asked,stored=went(read);expect('permission_ended_asks_nobody',(result.decision is Decision.OK,asked,stored),(False,[],(0,0)))
     # Neither a raw answer nor a token, an address or a key is anywhere in the database, plain or as bytes.
-    tables=[t for t,in rows("SELECT format('%I.%I',schemaname,tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')")]
+    tables=[t for t,in rows("SELECT quote_ident(schemaname)||'.'||quote_ident(tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')")]
     needles=[x.lower() for word in (MARK,email,'com.fixture.app','PRIVATE KEY') for x in (word,word.encode().hex())]
     found=[(t,n) for t in tables for n in needles if rows('SELECT EXISTS(SELECT 1 FROM '+t+' x WHERE position(%s in lower(x::text))>0)',(n,))[0][0]]
     expect('no_raw_answer_token_or_key_stored',(len(tables)>20,found),(True,[]));expect('old_receipt_still_byte_same',rows(kept)[:1],before)
