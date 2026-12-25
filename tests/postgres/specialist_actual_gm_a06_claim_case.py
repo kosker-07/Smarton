@@ -35,6 +35,11 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes" and os.getenv("SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY")=="yes"
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==("127.0.0.1",55432,"smarton_ci","smarton_w07_service")
     a,db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
+    def diag(label):
+        if os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes":
+            from gm_actual_specialist_parent_custody_case import diagnostic
+            diagnostic(a,db,label)
+    if not prepared and role=="A06":diag("after_original_GM_specialist_map")
     parent=ctx["parent"];j=ctx["jobs"][role];worker="fixture-actual-specialist-"+role; reviewer="fixture-actual-specialist-A15"
     assert j=="sp1-"+parent+"-"+role
     checks=[]
@@ -59,10 +64,13 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
         assert vault is not None
         ref,credential_generation=vault
         owner=c.execute("""SELECT encode(sha256(convert_to(jsonb_build_array('smarton-specialist-owner-decision-v1',tenant_id::text,subject::text,request_key::text,owner_actor::text,gm_sha256,gm_review_id,(extract(epoch FROM approved_at)*1000000)::bigint,(extract(epoch FROM expires_at)*1000000)::bigint)::text,'UTF8')),'hex') FROM snapshot_v1.customer_strategy_specialist_policy WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(t,s,parent)).fetchone()[0]
+    if not prepared and role=="A06":diag("after_new_current_rpc")
     wire_enabled=os.getenv("SMARTON_SPECIALIST_GM_A06_WIRE_ONLY")=="yes"
     if wire_enabled:
         from specialist_actual_gm_a06_wire_case import prepare as wire_prepare, invoke as wire_invoke
-        if not prepared:ctx['wire_pins']=wire_prepare(ctx)
+        if not prepared:
+            ctx['wire_pins']=wire_prepare(ctx)
+            diag("after_new_wire_copy_install")
         wire_pins=ctx['wire_pins']
     manifest,content=reviewed_bytes();loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     entry=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role]);contract=loader.load(role,entry["skill"],entry["version"],entry["digest"])
@@ -171,6 +179,7 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
         # independently attested source window is never extended for this fixture.
         dependent_enabled=os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes"
         if dependent_enabled:
+            diag("after_actual_A06_child")
             assert wire_enabled and os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes"
             with a() as con:
                 prior=pins(con)

@@ -40,6 +40,41 @@ def _descriptor(kind,receipt,digest,role,actor,reviewer=None,target=None):
 def _current(db,key,parent,reviewer):
     return GMFinalReview(lambda:db('gm_final_review_writer'),expected_database=pg.DB).accepted_current(key,parent,reviewer)
 
+def diagnostic(admin,db,label):
+    """Read-only exact old writer acceptance diagnostics; no source bytes printed."""
+    _guard()
+    if _CAPTURE is None:raise ValueError('capture absent')
+    _,key,parent,_,_,reviewer,_=_CAPTURE
+    t,s,j,g=key.tenant,key.subject,key.job_id,key.lease_generation
+    result={'checkpoint':label,'adapter_current':_current(db,key,parent,reviewer)}
+    sigs=list(GMFinalReview._SIGS)
+    try:
+        with db('gm_final_review_writer') as c:
+            c.execute("SET LOCAL search_path=pg_catalog,pg_temp;SET LOCAL lock_timeout='3s';SET LOCAL statement_timeout='8s';SET LOCAL jit=off")
+            ident=c.execute("""SELECT current_database(),current_user,session_user,pg_my_temp_schema()=0,
+              rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
+              NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid) FROM pg_roles r WHERE rolname=current_user""").fetchone()
+            result['identity']=ident==(pg.DB,'gm_final_review_writer','gm_final_review_writer',True,True,True)
+            result['allowed_rpc_exact']=c.execute("""SELECT count(*)=3 FROM pg_proc p WHERE p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x)) AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v' AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(current_user,p.oid,'EXECUTE')""",(sigs,)).fetchone()[0]
+            result['unexpected_rpc']=[r[0] for r in c.execute("""SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND NOT(p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x))) AND has_function_privilege(current_user,p.oid,'EXECUTE') ORDER BY 1""",(sigs,)).fetchall()]
+            result['unexpected_table']=[r[0] for r in c.execute("""SELECT n.nspname||'.'||c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')) ORDER BY 1""").fetchall()]
+            if result['identity'] and result['allowed_rpc_exact'] and not result['unexpected_rpc'] and not result['unexpected_table']:
+                result['exact_current_local_jit_off']=c.execute('SELECT snapshot_v1.gm_final_accepted_current(%s,%s,%s,%s,%s,%s)',(t,s,j,g,parent,reviewer)).fetchone()[0]
+                result['source_row_count']=c.execute('SELECT count(*) FROM snapshot_v1.read_gm_final_sources(%s,%s,%s,%s,%s,%s)',(t,s,j,g,parent,reviewer)).fetchone()[0]
+            c.rollback()
+    except Exception as exc:
+        result['query_error']=type(exc).__name__+':'+str(getattr(exc,'sqlstate','none'))
+    try:
+        with admin() as c:
+            result['queue_accepted_current']=c.execute("""SELECT state='ACCEPTED' AND generation=%s AND draft_sha256=%s AND reviewer=%s FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(g,parent,reviewer,t,s,j)).fetchone()[0]
+            result['bundle_active_fresh']=c.execute("""SELECT active AND model_input_authorized AND expires_at>clock_timestamp(),floor(extract(epoch FROM expires_at-clock_timestamp()))::bigint FROM snapshot_v1.gm_evidence_bundle WHERE (tenant_id,subject,job_id)=(%s,%s,%s)""",(t,s,j)).fetchone()
+            result['queue_grant_fresh']=c.execute("""SELECT active AND expires_at>clock_timestamp(),floor(extract(epoch FROM expires_at-clock_timestamp()))::bigint FROM snapshot_v1.queue_grant WHERE (tenant_id,subject)=(%s,%s)""",(t,s)).fetchone()
+            c.rollback()
+    except Exception as exc:
+        result['metadata_error']=type(exc).__name__+':'+str(getattr(exc,'sqlstate','none'))
+    print('ACTUAL_GM_PARENT_CURRENT_DIAGNOSTIC '+__import__('json').dumps(result,sort_keys=True),flush=True)
+    return result['adapter_current']
+
 def _canonical(admin,key,parent,proof,verdict,reviewer):
     t,s,j,g=key.tenant,key.subject,key.job_id,key.lease_generation
     with admin() as c:
@@ -129,7 +164,7 @@ def approved_fds(admin,db,key,role):
     """
     selected=_select(role);_,root,parent,proof,verdict,reviewer,_=_CAPTURE
     if (key.tenant,key.subject)!=(root.tenant,root.subject) or key.job_id==root.job_id or key.worker_actor in (root.worker_actor,root.subject,reviewer):raise ValueError('specialist parent scope')
-    if not _current(db,root,parent,reviewer):raise ValueError('GM not accepted current')
+    if not diagnostic(admin,db,'dependent_source_fd_before_open'):raise ValueError('GM not accepted current')
     _canonical(admin,root,parent,proof,verdict,reviewer)
     t,s,j,w=key.tenant,key.subject,key.job_id,key.worker_actor
     with admin() as c:
