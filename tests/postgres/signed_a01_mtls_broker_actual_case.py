@@ -76,7 +76,7 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
                     private=value.pop("protected_response",None)
                     diag=value.pop("redacted_diagnostic",None)
                     if (proc.returncode,value)!=(0,{"positive_observed":expected,"broker_exit":78,"private_dsns_denied":True,"ip_denied":True,"no_ipc_payload":True}):
-                        raise AssertionError("wire protected broker expected="+str(expected)+" diag="+str(diag)+" stage="+str(value.get("fixture_setup_failure"))+" line="+str(value.get("line")))
+                        raise AssertionError("wire protected broker expected="+str(expected)+" diag="+str(diag)+" stage="+str(value.get("fixture_setup_failure"))+" line="+str(value.get("line"))+" child_status="+repr({k:value.get(k) for k in ("broker_exit","worker_exit","worker_timeout_hint","worker_empty")}))
                     check("wire_actual_nonroot_protected_broker_"+str(expected),True)
                     check("wire_protected_handoff_present_"+str(expected),type(private) is dict,expected)
                     return private
