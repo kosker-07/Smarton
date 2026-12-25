@@ -15,6 +15,14 @@ BEGIN
   IF NOT FOUND OR r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb
    OR r.rolinherit OR r.rolreplication OR EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
    THEN RAISE EXCEPTION 'independent GM role missing or unsafe'; END IF;
+  IF EXISTS(SELECT 1 FROM pg_catalog.pg_namespace z WHERE z.nspname IN ('snapshot_v1','profile_v1')
+      AND (has_schema_privilege(r.oid,z.oid,'USAGE') OR has_schema_privilege(r.oid,z.oid,'CREATE')))
+   OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace z ON z.oid=p.pronamespace
+      WHERE z.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege(r.oid,p.oid,'EXECUTE'))
+   OR EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace z ON z.oid=c.relnamespace
+      WHERE z.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f')
+      AND (has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE,TRIGGER')))
+   THEN RAISE EXCEPTION 'independent GM role has existing data authority'; END IF;
  END LOOP;
  IF to_regprocedure('snapshot_v1.gm_scoped_input_proof(text,text,text,text,text,bigint,text)') IS NULL
   OR to_regclass('snapshot_v1.a13_result_consent') IS NULL THEN RAISE EXCEPTION 'reviewed GM schema required'; END IF;
