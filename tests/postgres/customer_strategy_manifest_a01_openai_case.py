@@ -5,6 +5,7 @@ import psycopg
 from hashlib import sha256
 from psycopg.types.json import Jsonb
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from internal.skills.role_execution import RoleExecutionCoordinator,REVIEWED_MANIFEST
 from internal.runtime.worker_authority import _reviewed
 from internal.runtime.a01_atomic_hold import A01AtomicHold
