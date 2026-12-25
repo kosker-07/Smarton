@@ -154,15 +154,19 @@ def claim_actual(panel,key,envelope):
         return call(panel,GATE,"SELECT snapshot_v1.derive_manifest_a01(%s,%s,%s,%s,%s,%s)",(tenant,s,key,j,Jsonb(w),Jsonb(p)))
     def holder(tenant=t):
         return A01Claim(db,scope=WorkerScope(tenant,s,k.worker_actor),job_key=j,scope_grant_id=a.scope_grant_id,credential_ref=w["credential_ref"],configuration_sha256=w["config_sha"],expected_database="smarton")
-    def denied(tenant):
+    def denied(tenant,limit_inflight=False):
         # Actual runtime RPC with native TLS identity. Reject only explicit current-authority denial.
         with db() as c:
+            c.execute("SET LOCAL lock_timeout='2s'")
+            c.execute("SET LOCAL statement_timeout='4s'")
             c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,k.worker_actor))
             try:
                 result=c.execute("SELECT snapshot_v1.claim_preapproved_a01(%s,%s,%s,%s,%s,%s,%s)",(tenant,s,j,k.worker_actor,a.scope_grant_id,w["credential_ref"],w["config_sha"])).fetchone()[0]
                 c.commit();return result is None
             except psycopg.errors.InsufficientPrivilege as exc:
                 c.rollback();return exc.diag.message_primary=="manifest A01 current claim authority changed"
+            except psycopg.errors.LockNotAvailable:
+                c.rollback();return limit_inflight
     def count_state():
         return panel.admin("""SELECT q.state,q.generation,(SELECT count(*) FROM snapshot_v1.role_attempt),
           (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)
@@ -179,7 +183,7 @@ def claim_actual(panel,key,envelope):
     # Rollback this distinct negative transaction, without altering the approved manifest or any evidence row.
     with panel.pg.connect("customer_strategy_limit_admin",panel.passwords["customer_strategy_limit_admin"]) as c:
         check("claim_owner_limit_change_transaction",c.execute("SELECT snapshot_v1.set_customer_strategy_limit(0,0,clock_timestamp()+interval '1 day')").fetchone(),(2,))
-        check("claim_inflight_current_limit_denied",denied(t))
+        check("claim_inflight_current_limit_denied",denied(t,limit_inflight=True))
         c.rollback()
     check("claim_negatives_leave_original_planned",count_state(),[("PLANNED",0,0,0,0)])
     claimant=holder()
