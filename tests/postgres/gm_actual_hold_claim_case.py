@@ -79,6 +79,8 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
         check('claim_ordinary_worker_no_schema_or_raw_and_hold_writer_no_direct_queue_update',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_claim_only_v1','USAGE'),NOT has_schema_privilege('role_attempt_runtime','gm_openai_payload_custody_v1','USAGE'),NOT has_table_privilege('gm_hold_writer','snapshot_v1.queue_job','UPDATE')").fetchone(),(True,True,True))
     # Use the unchanged original canonical 15..60-second claim window.
     # The protected broker itself executes locked current-source checks.
+    from gm_actual_launch_wire_case import WireFixture
+    wire=WireFixture()
     remain=remaining('independent_claim_approval_completed')
     time.sleep(max(0,remain-57))
     remain=remaining('original_canonical_claim_window')
@@ -97,4 +99,7 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     issue_provider(admin,db,authority,scope_h,check)
     from gm_actual_attempt_issue_case import issue as issue_attempt
     issue_attempt(admin,db,authority,scope_h,check,broker_key,payload_binding,ca)
-    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=1,provider_approval_rows=1,attempt_rows=1,execution_authorized=False,provider_authorized=False)),flush=True)
+    from gm_actual_launch_wire_case import issue as issue_launch
+    try:issue_launch(admin,db,authority,scope_h,check,broker_key,payload_binding,ca,wire)
+    finally:wire.close()
+    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1,external_provider_calls=0,gm_dispatch_rows=1,wire_started_rows=1,role_grant_rows=1,provider_approval_rows=1,attempt_rows=1,execution_authorized=False,provider_authorized=False)),flush=True)
