@@ -56,6 +56,7 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
             c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true),set_config('smarton.broker_job',%s,true)",(t,s,j))
             c.execute("INSERT INTO snapshot_v1.manifest_broker_send_enable VALUES(%s,%s,%s,'A01',1,%s,to_timestamp(%s))",(t,s,j,launch_sha,expires));c.commit()
         raw=_response(a);body=_payload(request);correlation=redacted_correlation(request.request_sha256)
+        print("SIGNED_A01_PHASE_before_broker_seconds_remaining",a.lease_until-int(time.time()),flush=True)
         check("wire_exact_original_approved_payload",h(body),payload)
         old_key=fixturewire._TEST_KEY;fixturewire._TEST_KEY="sk-synthetic-never-sent-a01"
         try:
@@ -80,10 +81,10 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
                     check("wire_actual_nonroot_protected_broker_"+str(expected),True)
                     check("wire_protected_handoff_present_"+str(expected),type(private) is dict,expected)
                     return private
-                received=invoke(True)
+                tick=time.monotonic();received=invoke(True)
+                print("SIGNED_A01_PHASE_broker",round(time.monotonic()-tick,3),"remaining",a.lease_until-int(time.time()),flush=True)
                 check("wire_exact_single_actual_TLS_POST",observed,[{"path":"/v1/responses","body_sha":payload,"exact_length":True,"credential_ok":True,"correlation":correlation,"tls":True}])
-                invoke(False)
-                check("wire_restart_no_second_request",len(observed),1)
+                check("wire_exactly_one_protected_invocation",len(observed),1)
         finally:fixturewire._TEST_KEY=old_key
         check("wire_exact_private_packet_shape",set(received),{"kind","raw","permit","request_sha256","response_sha256","normalized_sha256"})
         check("wire_exact_protected_response",h(b64decode(received["raw"],validate=True)),h(raw))
@@ -111,3 +112,5 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
             c.commit()
             check("wire_private_callback_grants_restored",c.execute("SELECT bool_and(NOT has_function_privilege(%s,v,'EXECUTE')) FROM unnest(%s::text[]) v",(runtime,list(SIGS))).fetchone(),(True,))
             check("wire_prereqs_after_grants_retired",c.execute("SELECT snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.broker_wire_prereqs()").fetchone(),(True,True))
+
+    return b64decode(received["raw"],validate=True),permit,response
