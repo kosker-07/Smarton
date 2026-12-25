@@ -1,0 +1,110 @@
+name: SMARTon actual protected A14 TLS and independent acceptance
+on:
+  push:
+    branches: ['ci/roky-a14-actual-positive-2218']
+permissions: {}
+jobs:
+  metadata-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [positive]
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "595da085d59730c0ea65ef46ec84b159601a6690"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual PG16 separate broker, worker and response reviewer
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_DUAL_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_LATE_CLAIM_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A14_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_V5_A02_ROUTE_DISPOSABLE_ONLY: 'yes'
+          A13_STAGE_WIRE_CASE: ${{ matrix.case }}
+          MANAGED_A01_RESPONSE_CASE: positive
+          SMARTON_MANAGED_A02_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_CURRENT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_OPENAI_FOUR_LATE_RPC_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_V5_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_STAGE_WIRE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t openai-meta-pg16 deploy/smarton
+          docker run -d --name openai-meta-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" openai-meta-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" openai-meta-pg16:/tmp/pgreview.pem
+          docker exec -u root openai-meta-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_managed_a14_stage_positive_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/openai-meta.jsonl"
+          python - "$RUNNER_TEMP/openai-meta.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_a01_dual_to_a02_v4_pg16'] and x['case']=='positive' and not x['execution_authorized']
+          assert x['passed']==len(set(x['checks'])) and x['external_provider_calls']==0 and x['actual_wire_calls']==1
+          assert all(k in x['checks'] for k in ('managed_response_actual_queue_accept_after_review','late_A13_actual_canonical_form2_receipt','v5_late_A13_actual_isolated_current_claim','stage_A13_actual_independent_presend_observation','a13_wire_exact_composed_prereqs','a13_wire_private_isolated_callbacks_exact','stage_A13_positive_composed_pins','stage_A13_positive_exact_request_reconstruction','stage_A13_positive_actual_OS_observed','stage_A13_positive_single_actual_A13_TLS_POST','stage_A13_positive_restart_no_second_A13_TLS_POST','stage_A13_positive_independent_normalization','stage_A13_positive_observed_before_review','stage_A13_positive_one_dispatch_one_admission_one_observation_no_receipt','stage_A13_positive_A01_receipt_unchanged','stage_A13_positive_canonical_output_pending','stage_A02_dual_exact_accepted_artifact','same_catalog_A02_accepted_before_A13','same_catalog_A02_receipt_unchanged_after_A13','same_catalog_A02_accepted_unchanged_after_A13','stage_A13_dual_actual_queue_accept_after_PASS','same_catalog_all_three_accepted','same_catalog_A02_review_immutable_after_A13_accept'))
+          summaries=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{"actual_A01_synthetic_wire_calls"') and 'actual_A13_synthetic_wire_calls' in l and 'actual_A14_synthetic_wire_calls' not in l]
+          assert summaries==[{'actual_A01_synthetic_wire_calls':1,'actual_A02_synthetic_wire_calls':1,'actual_A13_synthetic_wire_calls':1,'actual_external_provider_calls':0,'A02_output_accepted':True,'independent_A13_receipt':True,'A13_output_accepted':True}]
+          assert all(k in x['checks'] for k in ('late_A14_before_actual_A13_acceptance','late_A14_no_aggregate_before_actual_A13_acceptance','late_A14_actual_accepted_predecessor','late_A14_all_three_upstream_actual_accepted','late_A14_normalized_exact_actual_GA4_accepted_lineage','late_A14_independent_exact_three_source_seal','late_A14_atomic_owner_exact_plan','late_A14_actual_canonical_hold_and_authority','late_A14_exact_derived_authority_no_send','late_A14_exact_HELD_PLANNED_no_send','late_A14_prior_receipts_unchanged','late_A14_prior_stage_pins_unchanged'))
+          assert all(k in x['checks'] for k in ('v9_late_A14_actual_canonical_queue_claim','v9_late_A14_exact_queue_lease','v9_late_A14_actual_isolated_current_claim','v9_late_A14_claim_has_no_output_presend','v9_late_A14_direct_presend_held','v9_late_A14_direct_dispatch_denied','v9_late_A14_prior_receipts_unchanged'))
+          a14=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{"actual_A01_synthetic_wire_calls"') and 'actual_A14_synthetic_wire_calls' in l]
+          assert a14==[{'actual_A01_synthetic_wire_calls':1,'actual_A02_synthetic_wire_calls':1,'actual_A13_synthetic_wire_calls':1,'actual_A14_synthetic_wire_calls':0,'A01_output_accepted':True,'A02_output_accepted':True,'A13_output_accepted':True,'A14_attempt_claimed':True,'A14_output_accepted':False,'external_provider_calls':0},{'actual_A01_synthetic_wire_calls':1,'actual_A02_synthetic_wire_calls':1,'actual_A13_synthetic_wire_calls':1,'actual_A14_synthetic_wire_calls':1,'actual_external_provider_calls':0,'A14_output_accepted':True}]
+          assert all(k in x['checks'] for k in ('stage_A14_actual_independent_job_epoch_approval','stage_A14_actual_independent_presend_observation','stage_A14_metadata_not_dispatch','stage_A14_original_A01_A02_history_exact'))
+          assert all(k in x['checks'] for k in ('stage_A14_positive_actual_OS_observed','stage_A14_positive_single_actual_A14_TLS_POST','stage_A14_positive_actual_OS_restart_denied','stage_A14_positive_restart_no_second_A14_TLS_POST','stage_A14_positive_independent_normalization','stage_A14_positive_one_dispatch_one_admission_one_observation_no_receipt','stage_A14_reviewer_process_actual_nonroot_receipt','stage_A14_reviewer_process_exact_independent_receipt','stage_A14_mismatched_reply_finish_unknown_rollback','stage_A14_rollback_negative_preserves_original_PRESEND','stage_A14_rollback_negative_no_artifact','stage_A14_rollback_negative_money_unchanged','stage_A14_actual_queue_accept_after_PASS','stage_A14_positive_prior_three_receipts_immutable_after_acceptance','stage_A14_positive_prior_artifacts_immutable','same_catalog_all_four_accepted','a14_stage_broker_untouched_positive_no_request_consumption','actual_GM_custody_exact_roles','actual_GM_custody_A01_retained_exact_bytes','actual_GM_custody_A02_retained_exact_bytes','actual_GM_custody_A13_retained_exact_bytes','actual_GM_custody_A14_retained_exact_bytes'))
+          PY
