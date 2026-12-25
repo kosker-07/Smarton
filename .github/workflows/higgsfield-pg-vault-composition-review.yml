@@ -1,0 +1,49 @@
+name: Higgsfield root FD vault plus actual PG16
+on:
+  push:
+    branches: ['review/higgsfield-pg-vault-composition-20261225']
+    paths: ['.github/workflows/higgsfield-pg-vault-composition-review.yml']
+permissions: {}
+jobs:
+  actual-pg16:
+    if: github.repository == 'kosker-07/Smarton' && github.ref == 'refs/heads/review/higgsfield-pg-vault-composition-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [base, composition]
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: postgres
+        ports: [5432/tcp]
+        options: --health-cmd=pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Pin exact source candidate
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 7698eec8dd0310615b1ef95c8579244d56bf36a5
+          test "$(git rev-parse FETCH_HEAD)" = "7698eec8dd0310615b1ef95c8579244d56bf36a5"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^{tree})" = "9e7687a43adacdcec000103d5a0526643fa52f8a"
+      - name: Install local test drivers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-cryptography
+      - name: Actual disposable PG16 and sealed root FD composition
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGPASSWORD: smarton_disposable_test_only
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" = base ]]; then
+            /usr/bin/python3 -IB tests/postgres/higgsfield_media_gateway_case.py
+          else
+            sudo /usr/bin/env PGPORT="$PGPORT" PGPASSWORD="$PGPASSWORD" /usr/bin/python3 -IB tests/postgres/higgsfield_vault_gateway_case.py
+          fi
