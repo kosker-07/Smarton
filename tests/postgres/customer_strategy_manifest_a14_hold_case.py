@@ -353,7 +353,7 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
             check('launch_reapproval_denied',approve_launch(),False)
             with admin() as c:
                 check('launch_approval_only_no_observation',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_launch_approval),(SELECT count(*) FROM snapshot_v1.manifest_launch_observed),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)",(j,)).fetchone(),(1,0,0))
-                check('launch_no_reviewer_direct_source_key_or_provider_access',c.execute("SELECT NOT has_table_privilege(%s,'snapshot_v1.deepseek_vault','SELECT'),NOT has_table_privilege(%s,'snapshot_v1.production_dispatch','INSERT'),NOT has_function_privilege(%s,'snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_launch_observe_presend()','EXECUTE')",(reviewer_role,reviewer_role,reviewer_role)).fetchone(),(True,True,True))
+                check('launch_no_reviewer_direct_source_key_or_provider_access',c.execute("SELECT NOT has_table_privilege(%s,'snapshot_v1.deepseek_vault','SELECT'),NOT has_table_privilege(%s,'snapshot_v1.production_dispatch','INSERT'),NOT has_function_privilege(%s,'snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_launch_observe_presend()','EXECUTE')",(reviewer_role,reviewer_role,reviewer_role)).fetchone(),(True,True,True,True))
             fixture_sql("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s",(t,reviewer_actor))
             check('launch_inactive_reviewer_denies_observation',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
             fixture_sql("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s",(t,reviewer_actor))
@@ -363,7 +363,9 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
             fixture_sql("DELETE FROM snapshot_v1.manifest_launch_revoked WHERE job_id=%s",(j,))
         check('actual_canonical_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),True)
         if launch:
+            repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)) # canonical replay may report historical status, no new observation
             with admin() as c:
+                check('launch_replay_one_observation',c.execute("SELECT count(*) FROM snapshot_v1.manifest_launch_observed WHERE job_id=%s",(j,)).fetchone()[0],1)
                 check('launch_actual_single_current_observation',c.execute("SELECT request_sha,payload_sha FROM snapshot_v1.manifest_launch_observed WHERE job_id=%s",(j,)).fetchone(),(req.request_sha256,p['provider']['payload_sha256']))
                 check('launch_no_provider_dispatch_or_presend',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.deepseek_presend WHERE job_id=%s)",(j,j)).fetchone(),(0,0))
                 try:c.execute(launchdown,prepare=False)
