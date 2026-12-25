@@ -100,7 +100,7 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     other_job=customer._run['jobs']['A13']
     def set_other_state(state):
         with admin() as c:
-            c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job SET state=%s WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(state,tenant,subject,other_job));c.commit()
+            c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job SET state=%s,retry_at=CASE WHEN %s='RETRY_WAIT' THEN clock_timestamp()+interval '5 seconds' ELSE NULL END WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(state,state,tenant,subject,other_job));c.commit()
     for state in ('FAILED','UNKNOWN_EXTERNAL'):
         set_other_state(state)
         try:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True)
