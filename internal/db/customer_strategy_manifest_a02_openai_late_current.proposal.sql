@@ -10,8 +10,9 @@ DO $pre$ BEGIN
  ('snapshot_v1.manifest_a02_runtime_pins()','a383fea98d27152a3e0c9f5cc9ecd8a5b697a936d3a1aa0e99321e2016e3a81a'),
  ('snapshot_v1.manifest_launch_prerequisites()','c069caa88370ef868d3dad10aff02b87c3d37286cba4e8fca5eca9bcd7e0fcf8'),
  ('snapshot_v1.manifest_launch_plan(text,text,text,text)','ec6cab6857409db7e55509fc28d2d9c09334ee52b5de4adf0c855405b45e68be'),
- ('snapshot_v1.broker_metadata_prerequisites()','294a73c6da029f129183531350c694ae6c8f68f415a95b4d04d765030a75b803')
- ) v(sig,digest) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(x.proowner)='snapshot_owner')<>6 THEN RAISE EXCEPTION 'exact late-current previous profile differs';END IF;
+ ('snapshot_v1.broker_metadata_prerequisites()','294a73c6da029f129183531350c694ae6c8f68f415a95b4d04d765030a75b803'),
+ ('snapshot_v1.manifest_launch_observe_presend()','db50e4dd760d822bb75d87a8d0a04564a58062aa170145503a9021e8491fed25')
+ ) v(sig,digest) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(x.proowner)='snapshot_owner' )<>7 THEN RAISE EXCEPTION 'exact late-current previous profile differs';END IF;
  END $pre$;
 CREATE POLICY late_a02_runtime_exact_read ON snapshot_v1.manifest_a02_late_source FOR SELECT TO snapshot_owner
  USING(session_user='role_attempt_runtime' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.late_a02_job',true) AND job_id=current_setting('smarton.manifest_a02_runtime_job',true));
@@ -161,6 +162,40 @@ BEGIN
  IF st='A01' AND p.execution_plan_sha IS DISTINCT FROM w->>'execution_plan_sha' THEN RETURN NULL;END IF;
  RETURN jsonb_build_object('request_key',p.request_key,'plan_sha',p.execution_plan_sha,'source_sha',w->>'source_version_sha','request_sha',v->>'request_sha256','payload_sha',v->>'payload_sha256','configuration_sha',w->>'config_sha','credential_ref',w->>'credential_ref','credential_generation',(w->>'credential_generation')::bigint,'provider',w->>'provider','model',g.model,'cap_micro',g.reserved_microusd,'owner_actor',m.owner_actor,'operator_actor',m.operator_actor,'worker_actor',g.worker_actor,'lease_until',g.lease_until,'generation',g.lease_generation);
 END;$f$;
+CREATE OR REPLACE FUNCTION snapshot_v1.manifest_launch_observe_presend() RETURNS trigger
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE a snapshot_v1.manifest_launch_approval%ROWTYPE;p jsonb;ok boolean;
+BEGIN
+ IF session_user<>'role_attempt_runtime' OR NEW.state<>'PRESEND' OR OLD.state='PRESEND' THEN RETURN NEW;END IF;
+ PERFORM set_config('smarton.run_tenant',NEW.tenant_id,true);PERFORM set_config('smarton.request_subject',NEW.subject,true);PERFORM set_config('smarton.launch_job',NEW.job_id,true);
+ -- An immutable deferred A02 stage has no eligible old singleton launch.
+ -- Even a missing plan/map cannot turn that job into a legacy PRESEND path.
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest mm WHERE (mm.tenant_id,mm.subject)=(NEW.tenant_id,NEW.subject)
+  AND snapshot_v1.customer_strategy_stage_key(mm.request_key,'A02')=NEW.job_id
+  AND mm.envelope->'A02'->>'source_version_sha' IS NOT DISTINCT FROM snapshot_v1.manifest_a02_late_marker(NEW.tenant_id,NEW.subject,mm.request_key))
+ THEN RAISE EXCEPTION 'late A02 stage-specific launch still held' USING ERRCODE='42501';END IF;
+ SELECT * INTO a FROM snapshot_v1.manifest_launch_approval x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id);
+ IF NOT FOUND THEN RETURN NEW;END IF;
+ IF NOT snapshot_v1.manifest_launch_prerequisites() THEN RAISE EXCEPTION 'launch existing runtime/deny prerequisites changed' USING ERRCODE='42501';END IF;
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('manifest_launch:'||NEW.tenant_id||':'||NEW.job_id,0)) THEN RAISE EXCEPTION 'launch observation busy' USING ERRCODE='42501';END IF;
+ IF a.expires_at<=clock_timestamp() OR EXISTS(SELECT 1 FROM snapshot_v1.manifest_launch_revoked x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id)) THEN RAISE EXCEPTION 'independent launch metadata revoked or expired' USING ERRCODE='42501';END IF;
+ PERFORM set_config('smarton.launch_actor',a.reviewer_actor,true);
+ PERFORM 1 FROM snapshot_v1.membership x WHERE (x.tenant_id,x.subject,x.member_role,x.active)=(NEW.tenant_id,a.reviewer_actor,'customer_strategy_launch_approver',true) FOR SHARE NOWAIT;IF NOT FOUND THEN RAISE EXCEPTION 'launch reviewer inactive' USING ERRCODE='42501';END IF;
+ p:=snapshot_v1.manifest_launch_plan(NEW.tenant_id,NEW.subject,NEW.job_id,a.stage);
+ IF p IS NULL OR a.reviewer_actor IN (a.subject,p->>'owner_actor',p->>'operator_actor',p->>'worker_actor') OR
+ (a.request_key,a.plan_sha,a.source_sha,a.request_sha,a.payload_sha,a.configuration_sha,a.credential_ref,a.credential_generation,a.provider,a.model,a.cap_micro)
+ IS DISTINCT FROM (p->>'request_key',p->>'plan_sha',p->>'source_sha',p->>'request_sha',p->>'payload_sha',p->>'configuration_sha',p->>'credential_ref',(p->>'credential_generation')::bigint,p->>'provider',p->>'model',(p->>'cap_micro')::bigint)
+ OR NEW.request_sha256<>a.request_sha THEN RAISE EXCEPTION 'launch metadata differs' USING ERRCODE='42501';END IF;
+ CASE a.stage
+ WHEN 'A01' THEN ok:=snapshot_v1.manifest_a01_runtime_current(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.worker_actor,NEW.lease_generation,NEW.request_sha256);
+ WHEN 'A02' THEN ok:=snapshot_v1.manifest_a02_runtime_current(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.worker_actor,NEW.lease_generation,NEW.request_sha256);
+ WHEN 'A13' THEN ok:=snapshot_v1.manifest_a13_runtime_current(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.worker_actor,NEW.lease_generation,NEW.request_sha256);
+ END CASE;
+ IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'launch stage current authority denied' USING ERRCODE='42501';END IF;
+ INSERT INTO snapshot_v1.manifest_launch_observed(tenant_id,subject,job_id,attempt_id,request_sha,payload_sha) VALUES(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.attempt_id,a.request_sha,a.payload_sha) ON CONFLICT DO NOTHING;
+ IF NOT FOUND THEN RAISE EXCEPTION 'launch observation already used' USING ERRCODE='42501';END IF;
+ RETURN NEW;
+END;$f$;
 CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT count(*)=6 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND r.rolname='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND (NOT v.reviewer_grant OR has_function_privilege('customer_strategy_launch_reviewer',p.oid,'EXECUTE')) AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(v.reviewer_grant AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='customer_strategy_launch_reviewer') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
  AND snapshot_v1.manifest_launch_prerequisites()
@@ -170,7 +205,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS b
 ('snapshot_v1.manifest_launch_reviewer_acl()','7af978255c93950a806ab8971797efa76d5293fe33ea0a12503eec8fe242f38a',false,'s',false),
 ('snapshot_v1.approve_manifest_launch(text,text,text,timestamptz)','2df37586a513b4b178df68aa03f8889d676794aea86bfddb2ea77ac93f01d6fc',true,'v',true),
 ('snapshot_v1.revoke_manifest_launch()','c3122eabd401fcf3109333bf69c0c480d465d659d51fec7487491bf87bfe5cae',true,'v',true),
-('snapshot_v1.manifest_launch_observe_presend()','db50e4dd760d822bb75d87a8d0a04564a58062aa170145503a9021e8491fed25',true,'v',false)) v(sig,digest,definer,volatility,reviewer_grant) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
+('snapshot_v1.manifest_launch_observe_presend()','dfafb93ab1057fee45a761baf70bbe0b0e4c90e6d803031654043b0075a58feb',true,'v',false)) v(sig,digest,definer,volatility,reviewer_grant) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
  $f$;
 DO $post$ BEGIN IF snapshot_v1.manifest_a02_runtime_pins() IS DISTINCT FROM true OR snapshot_v1.manifest_a02_runtime_seams() IS DISTINCT FROM true OR snapshot_v1.manifest_launch_prerequisites() IS DISTINCT FROM true OR snapshot_v1.broker_metadata_prerequisites() IS DISTINCT FROM true OR snapshot_v1.broker_wire_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true THEN RAISE EXCEPTION 'late-current coordinated pins differ';END IF;END $post$;
 COMMIT;

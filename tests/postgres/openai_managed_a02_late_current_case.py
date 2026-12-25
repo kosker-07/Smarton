@@ -81,6 +81,12 @@ def run(factory,admin,t,s,root,key,a,req,p,job,plan,base,check):
     # A01 singleton is never rebound; deferred A02 launch intentionally blocked.
     check('late_A02_current_existing_A01_launch_login_cannot_approve_A02',call('customer_strategy_launch_reviewer','SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,to_timestamp(%s))',(plan_sha,req.request_sha256,p['provider']['payload_sha256'],a.lease_until)),False)
     check('late_A02_current_presend_intentionally_HOLD',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
+    with factory(role)() as c:
+        c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+        try:
+            rows=c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,1,req.request_sha256,p['provider']['payload_sha256'],a.model)).fetchall();c.rollback();blocked=rows==[]
+        except psycopg.errors.InsufficientPrivilege:c.rollback();blocked=True
+        check('late_A02_current_direct_dispatch_denied',blocked,True)
     with admin() as c:
         check('late_A02_current_canonical_A01_A02_progression',c.execute("""SELECT q.state,q.generation,ra.state,o.state,ra.request_sha256
           FROM snapshot_v1.queue_job q JOIN snapshot_v1.role_attempt ra ON (q.tenant_id,q.subject,q.request_key)=(ra.tenant_id,ra.subject,ra.job_id)

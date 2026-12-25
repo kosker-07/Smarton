@@ -8,7 +8,7 @@ PINS=(
  ('snapshot_v1.manifest_a02_runtime_pins()','e21e1b1ed9127851da13219a4e5487336b458989f37ee2b7a1d2255c624f7c49','s'),
  ('snapshot_v1.manifest_launch_prerequisites()','24aebfb20fb25d295de08db00ac5627f620c1f8bb10186379769033c2528b5d7','s'),
  ('snapshot_v1.manifest_launch_plan(text,text,text,text)','ffac07f0478a0b01f6e2450fe4489132c4fbd1c656cbc26204f89e5b910f0e8a','v'),
- ('snapshot_v1.broker_metadata_prerequisites()','4e31ad40719c941b49d62b9ef41bd4de283047cc8ae6ce837fc4266856a58df4','s'),
+ ('snapshot_v1.broker_metadata_prerequisites()','9ae72e01395e8dd657a24a4c434cb77e4929730d9893bd74e8aa24c37894f4a5','s'),
 )
 def verify_late_current_profile(db):
     """Verify exact restricted canonical review login and no direct private access."""
