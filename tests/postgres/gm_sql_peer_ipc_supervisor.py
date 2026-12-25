@@ -3,6 +3,7 @@ No raw data; root-owned inherited descriptor, each child opens only own DSN.
 Invoked only by fixture probe, no production listener or provisioning.
 """
 import json,os,socket,stat,sys,tempfile,time
+from contextlib import contextmanager
 from pathlib import Path
 import psycopg
 from internal.runtime.gm_metadata_peer_proposal import MetadataPeer,_wire,_start_ticks
@@ -43,10 +44,31 @@ def run(config_path,source_path,custody_path):
                     os.write(ready_w,b"y");conn,_=listener.accept();listener.close()
                 else:
                     os.read(ready_r,1);conn=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET);conn.settimeout(20);conn.connect(path)
+                role="gm_plan_projector" if side=="source" else "customer_strategy_gm_custody_reader"
+                with psycopg.connect(dsn,autocommit=False) as pre:
+                    actual=pre.execute("SELECT current_database(),current_user,session_user,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())").fetchone()
+                    if actual!=(original["database"],role,role,True):raise RuntimeError("fixture SQL TLS identity")
                 lock=SQLMetadataPeerLock(side=side,scope=scope,expected_database=original["database"],
                     connections=lambda:psycopg.connect(dsn,autocommit=False),enabled=True,custody_wait_seconds=25)
-                result=MetadataPeer(read,side=side,lock=lock,enabled=True).exchange(conn)
-                report={"side":side,"ok":result is not None,"both_false":result is not None and result.source_access_authorized is False and result.storage_read_authorized is False}
+                diag={"sql_role_tls":True,"lock_called":False,"lock_entered":False,"current_calls":0,"current_ok":0,"lock_exit":False}
+                @contextmanager
+                def instrument(binding):
+                    diag["lock_called"]=True;start=time.monotonic()
+                    try:
+                        with lock(binding) as current:
+                            diag["lock_entered"]=True;diag["enter_ms"]=int((time.monotonic()-start)*1000)
+                            def checked():
+                                t=time.monotonic();v=current();diag["current_calls"]+=1;diag["current_ok"]+=int(v is not None)
+                                diag["current_last_ms"]=int((time.monotonic()-t)*1000);return v
+                            yield checked
+                        diag["lock_exit"]=True
+                    except Exception as exc:
+                        diag["lock_error"]=type(exc).__name__
+                        raise
+                peer=MetadataPeer(read,side=side,lock=instrument,enabled=True)
+                diag["kernel_peer_initial"]=peer._binding is not None and peer._peer(conn,peer._binding)
+                result=peer.exchange(conn)
+                report={"side":side,"ok":result is not None,"both_false":result is not None and result.source_access_authorized is False and result.storage_read_authorized is False,"diagnostic_only":diag}
                 os.write(result_w,(_wire(report)+b"\n"))
             except BaseException as exc:
                 os.write(result_w,(_wire({"side":side,"error":type(exc).__name__})+b"\n"));os._exit(1)
