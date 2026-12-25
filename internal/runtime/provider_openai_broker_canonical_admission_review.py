@@ -1,0 +1,171 @@
+"""Review-only broker-exclusive metadata consume: never a provider or output path.
+
+The broker is the sole holder of two separately authenticated DB connections in
+the disposable proof. The canonical callback is intentionally NOT granted by
+product schema. Temporary grant/enforced independent runtime DB custody are
+prerequisites for the isolated positive test, never a live enable instruction.
+"""
+from contextlib import closing
+from hashlib import sha256
+import os,secrets,socket,stat,sys,time
+from internal.runtime.provider_broker_process_proposal import _load_binding,_peer,_binding_valid,_parse,_wire
+from internal.runtime.provider_broker_startup import (
+    ROLE,DSN,ROOT,CA,ATTEST,_EXPECTED_FUNCTIONS,_PINS as _BASE_PINS,_PIN_SQL,_root_descriptor,parse_plan,
+)
+from internal.runtime.attempt_worker_rpc import _IDENTITY_SQL, ROLE as CANONICAL_ROLE, DSN as CANONICAL_DSN
+from internal.runtime.role_process_preflight import parse_dsn,verify_connection
+
+PURPOSE='managed-openai-broker-canonical-admission-review-v1'
+REVIEW_DB='smarton_w07_service'
+REVIEW_HOST='127.0.0.1'
+REVIEW_PORT='55432'
+CONSUME='snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)'
+CONSUME_DIGEST='9b6a683ff47a3c490d97ab735531e46b5a3380a16f999e144c3865c5ceee2357'
+_PINS=tuple((sig,({"snapshot_v1.broker_metadata_prerequisites()":"89734aaed9f7ab8fb219c3a6005702f0b467ddc9a5d89f9336ab94723cf46ff0","snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)":"9b6a683ff47a3c490d97ab735531e46b5a3380a16f999e144c3865c5ceee2357"}).get(sig,digest),definer,volatility,grant) for sig,digest,definer,volatility,grant in _BASE_PINS)
+
+class Blocked(RuntimeError):pass
+
+def need(ok):
+    if not ok:raise Blocked('broker canonical admission review unavailable')
+
+def plan(raw,binding):
+    v=_parse(raw,4096)
+    need(v.get('purpose')==PURPOSE)
+    db,digest=parse_plan(_wire({**v,'purpose':'managed-broker-metadata-startup-v1'}),binding)
+    need(db==REVIEW_DB)
+    return db,digest
+
+def validate_review_dsns(a,b):
+    # This proof is intentionally incapable of contacting a production
+    # address; any future product gateway must be reviewed separately.
+    want=(REVIEW_HOST,REVIEW_PORT,REVIEW_DB)
+    need(all((cfg.get('host'),cfg.get('port'),cfg.get('dbname'))==want for cfg in (a,b))
+         and a.get('user')==ROLE and b.get('user')==CANONICAL_ROLE
+         and type(a.get('password')) is str and type(b.get('password')) is str
+         and a['password']!=b['password'])
+    return a,b
+
+def load_databases(database,uid):
+    need(database==REVIEW_DB)
+    d=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(d)
+        need(info.st_uid==0 and not info.st_mode&0o022 and set(os.listdir(d))=={CA,DSN,CANONICAL_DSN})
+        def read(name,limit):
+            fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
+            try:
+                a=os.fstat(fd)
+                need(stat.S_ISREG(a.st_mode) and a.st_uid==0 and a.st_nlink==1 and 0<a.st_size<=limit)
+                if name==CA:need(stat.S_IMODE(a.st_mode)==0o444)
+                else:need(a.st_gid==uid and stat.S_IMODE(a.st_mode)==0o440)
+                raw=os.pread(fd,limit+1,0);b=os.fstat(fd)
+                need(len(raw)==a.st_size and (a.st_dev,a.st_ino,a.st_mtime_ns,a.st_ctime_ns,a.st_size,a.st_mode,a.st_uid,a.st_gid,a.st_nlink)==(b.st_dev,b.st_ino,b.st_mtime_ns,b.st_ctime_ns,b.st_size,b.st_mode,b.st_uid,b.st_gid,b.st_nlink))
+                return raw
+            finally:os.close(fd)
+        read(CA,65536)
+        a=parse_dsn(read(DSN,4096),ROLE,database)
+        b=parse_dsn(read(CANONICAL_DSN,4096),CANONICAL_ROLE,database)
+        return validate_review_dsns(a,b)
+    finally:os.close(d)
+
+def setup_tx(db):
+    need(db.autocommit is False and db.info.transaction_status.name=='INTRANS')
+    db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
+    db.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+    db.execute("SET LOCAL lock_timeout='2s'")
+    db.execute("SET LOCAL statement_timeout='5s'")
+
+class CanonicalAdmissionReview:
+    """One-shot source-pinned metadata admission; result is always HOLD.
+
+    No provider API, transport callback, output, raw key, caller challenge or
+    caller-configured scope. Unconfirmed transactions do not retry.
+    """
+    def __init__(self,meta,canonical,database,binding,plan_sha,current,clock=time.time):
+        need(database==REVIEW_DB and callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
+        self.meta=meta;self.canonical=canonical;self.database=database;self.b=binding
+        self.plan_sha=plan_sha;self.current=current;self.clock=clock;self.used=False
+
+    def _active(self):
+        need(self.current() and _binding_valid(self.b,self.clock))
+
+    def _canonical_preflight(self,db):
+        need(db.execute(_IDENTITY_SQL).fetchone()==(self.database,CANONICAL_ROLE,CANONICAL_ROLE,'read committed','off',True,None,None,True,True,True,True,True,'0','0'))
+        need(db.execute(_PIN_SQL,(True,CONSUME)).fetchone()==(CONSUME_DIGEST,True,'v','snapshot_owner',True,True,True))
+
+    def _metadata_pins(self,db):
+        for sig,digest,definer,volatility,grant in _PINS:
+            # Isolated review only: consume remains private to the canonical
+            # login in this fixture. Metadata principal must NEVER acquire it.
+            if sig==CONSUME:
+                row=db.execute("""SELECT encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),
+                    p.prosecdef,p.provolatile::text,pg_get_userbyid(p.proowner),
+                    cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp',
+                    NOT has_function_privilege(session_user,p.oid,'EXECUTE'),
+                    NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(a.grantee=(SELECT oid FROM pg_roles WHERE rolname='role_attempt_runtime') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable)),
+                    has_function_privilege('role_attempt_runtime',p.oid,'EXECUTE')
+                    FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(sig,)).fetchone()
+                need(row==(digest,definer,volatility,'snapshot_owner',True,True,True,True))
+            else:need(db.execute(_PIN_SQL,(grant,sig)).fetchone()==(digest,definer,volatility,'snapshot_owner',True,grant,True))
+
+    def run_once(self):
+        if self.used:return False
+        self.used=True;b=self.b
+        try:
+            self._active()
+            # Check private callback ACL before consuming the broker request.
+            # Default product ACL denies this, leaving no request/consume.
+            with closing(self.canonical()) as db:
+                with db.transaction():setup_tx(db);self._canonical_preflight(db)
+            self._active()
+            challenge=secrets.token_bytes(32);h=sha256(challenge).hexdigest()
+            with closing(self.meta()) as db:
+                verify_connection(db,ROLE,self.database,{ROLE:{'tablePrivilegeException':False,'functions':_EXPECTED_FUNCTIONS,'zeroParameterLogging':True}})
+                with db.transaction():
+                    setup_tx(db);self._metadata_pins(db);self._active()
+                    need(db.execute("SELECT snapshot_v1.attest_broker_launch(%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s))",
+                      (b.tenant,b.subject,b.job_id,b.launch_epoch,b.launch_sha256,self.plan_sha,b.request_sha256,b.payload_sha256,b.expires_at)).fetchone()==(True,))
+                    # Attest and request share the *same* transaction and
+                    # canonical advisory locks, avoiding identity TOCTOU.
+                    self._active()
+                    need(db.execute("SELECT snapshot_v1.request_broker_launch(%s,%s,%s,%s,%s,to_timestamp(%s))",
+                      (b.launch_epoch,self.plan_sha,b.request_sha256,b.payload_sha256,h,b.expires_at)).fetchone()==(True,))
+            self._active()
+            with closing(self.canonical()) as db:
+                with db.transaction():
+                    setup_tx(db);self._canonical_preflight(db)
+                    need(db.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(b.tenant,b.worker_actor)).fetchone()==(b.tenant,b.worker_actor))
+                    self._active()
+                    need(db.execute("SELECT snapshot_v1.broker_consume_launch(%s,%s,%s,%s,%s,%s,%s)",
+                      (b.tenant,b.subject,b.job_id,b.worker_actor,b.generation,b.launch_epoch,challenge)).fetchone()==(True,))
+            # No transport follows; record terminal UNKNOWN. If unconfirmed,
+            # unique request/consume remains and this process never retries.
+            challenge=None
+            with closing(self.meta()) as db:
+                verify_connection(db,ROLE,self.database,{ROLE:{'tablePrivilegeException':False,'functions':_EXPECTED_FUNCTIONS,'zeroParameterLogging':True}})
+                with db.transaction():
+                    setup_tx(db);self._metadata_pins(db)
+                    need(db.execute("SELECT snapshot_v1.broker_mark_unknown(%s,%s)",(b.launch_epoch,h)).fetchone()==(True,))
+            return True
+        except Exception:return False
+
+def startup(binding_fd,peer,plan_fd):
+    need(os.geteuid()!=0 and os.environ.get('SMARTON_PROVIDER_BROKER_ENABLE')=='disposable_openai_canonical_admission_review')
+    need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_','SSL_','LD_','PYTHON')) or k.lower().endswith('_proxy') or k in ('SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ))
+    b=_load_binding(binding_fd,time.time);need(b is not None)
+    current=lambda:_peer(peer,b,'broker',time.time);need(current())
+    database,plan_sha=plan(_root_descriptor(plan_fd),b)
+    a,c=load_databases(database,b.broker_uid);need(current())
+    import psycopg
+    return CanonicalAdmissionReview(lambda:psycopg.connect(**a,autocommit=False),lambda:psycopg.connect(**c,autocommit=False),database,b,plan_sha,current).run_once()
+
+def main():
+    try:
+        need(len(sys.argv)==1)
+        with socket.socket(fileno=4) as conn:
+            if startup(3,conn,5):
+                print('OpenAI provider broker: HOLD (canonical metadata consumed; transport unavailable)',flush=True);return 78
+    except Exception:pass
+    print('OpenAI provider broker: HOLD (canonical admission unavailable)',flush=True);return 78
+
+if __name__=='__main__':sys.exit(main())
