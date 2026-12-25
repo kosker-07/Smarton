@@ -35,7 +35,7 @@ BEGIN
  IF NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.gm_actual_execution_lineage(text,text,text,bigint,text)')
  AND p.prosecdef AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
  AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
- AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='d219a3e14dc4455635254aa679ce9de4be39f9b3466eb1cac4f896fe8dda8442'
+ AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='b493784a3b6b1b09204e7d38da73470e42f71dd67f69e5174aef6739ca1b0526'
  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
  WHERE acl.grantee<>p.proowner AND NOT(acl.grantee=to_regrole('gm_hold_writer')::oid AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable)))
  THEN RETURN;END IF;

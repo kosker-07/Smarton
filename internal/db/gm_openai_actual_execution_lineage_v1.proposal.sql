@@ -66,11 +66,11 @@ BEGIN
  IF NOT FOUND OR m.envelope->'GM'->>'source_version_sha' IS DISTINCT FROM snapshot_v1.manifest_gm_late_marker(t,s,a.run_key) THEN RETURN;END IF;
  w:=snapshot_v1.manifest_gm_late_descriptor(t,s,a.run_key,m.envelope->'GM');
  IF w IS NULL OR w IS DISTINCT FROM a.gm_descriptor OR w->>'source_version_sha' IS DISTINCT FROM c.source_tuple_sha THEN RETURN;END IF;
- IF (SELECT array_agg(y->>0 ORDER BY y->>0 COLLATE "C") FROM jsonb_array_elements(a.sources) y)
+ IF (SELECT array_agg(y->>0 ORDER BY (y->>0) COLLATE "C") FROM jsonb_array_elements(a.sources) y)
  IS DISTINCT FROM ARRAY['A01_competitor_profile','A02_market_matrix','A13_attribution_evidence','A14_performance_report','approved_goals_caps','versioned_brand_facts'] THEN RETURN;END IF;
- IF (SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(y->>0,y->>1,y->>2) ORDER BY y->>0 COLLATE "C")::text,'UTF8')),'hex') FROM jsonb_array_elements(a.sources) y)
+ IF (SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(y->>0,y->>1,y->>2) ORDER BY (y->>0) COLLATE "C")::text,'UTF8')),'hex') FROM jsonb_array_elements(a.sources) y)
  IS DISTINCT FROM c.source_tuple_sha THEN RETURN;END IF;
- FOR item IN SELECT y FROM jsonb_array_elements(a.sources) y WHERE y->>0 LIKE 'A%' ORDER BY y->>0 COLLATE "C" LOOP
+ FOR item IN SELECT y FROM jsonb_array_elements(a.sources) y WHERE y->>0 LIKE 'A%' ORDER BY (y->>0) COLLATE "C" LOOP
  SELECT count(*),min(jsonb_build_array(item->>0,p.receipt_id,p.digest,p.job_key,p.generation,p.actor_id,v.receipt_id,v.digest,f.receipt_id,f.digest,u.request_sha256,u.payload_sha256,u.configuration_sha256,u.response_sha256,u.reply_sha256)::text)::jsonb INTO n,one
  FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job jq
  ON (z.tenant_id,z.subject,z.job_key)=(jq.tenant_id,jq.subject,jq.request_key)
