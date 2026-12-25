@@ -6,9 +6,10 @@ from customer_prospective115_host_compose_ci import main,cmd,ROOT
 HOST="smarton-customer-db.railway.internal"
 IMAGE="smarton-prospective115-runtime:review"
 SPEC=ROOT/"deploy/smarton/compose.customer-prospective115-runtime-review.yaml"
-def actual_runtime(root,project,db,sql,old_dc,creds,profile,check):
+def actual_runtime(root,project,db,sql,old_dc,creds,profile,check,*,before_runtime=None,after_runtime=None):
     assert os.getenv("SMARTON_PROSPECTIVE115_TLS_FIXTURE_ONLY")=="yes"
     m=profile.core; schema=m.SCHEMA
+    if before_runtime is not None:before_runtime(sql,m,check)
     ident=sql(m.ADMIN,"SELECT system_identifier::text FROM pg_control_system()")
     plan=sql(m.ADMIN,"SELECT plan_sha256 FROM "+schema+".marker")
     journal=sql(m.ADMIN,"SELECT encode(sha256(convert_to(string_agg(ordinal::text||'|'||event||'|'||phase||'|'||actor||'|'||source_sha256||'|'||catalog_sha256,E'\\n' ORDER BY ordinal,event),'UTF8')),'hex') FROM "+schema+".journal")
@@ -94,6 +95,7 @@ def actual_runtime(root,project,db,sql,old_dc,creds,profile,check):
             except psycopg.errors.InsufficientPrivilege:allowed=False
         check("runtime_reader_cannot_access_installer_journal",not allowed)
         check("runtime_no_local_peer_socket",subprocess.run(["docker","exec","-u","postgres",rid,"psql","-XAtw","-U",m.ADMIN,"-d","smarton","-c","SELECT 1"],capture_output=True,timeout=10).returncode!=0)
+        if after_runtime is not None:after_runtime(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,issue,creds,check)
         print(json.dumps({"actual_first_current115_TLS_runtime":True,"fresh_volume":True,"public_ports":0,"provider_calls":0,"production":False}),flush=True)
     finally:
         if 'dc' in locals():dc("--profile","prospective115-tls-review","down","--remove-orphans",extra=locals().get("opts",{}))
