@@ -44,6 +44,8 @@ DECLARE plan snapshot_v1.customer_strategy_manifest_a02_plan%ROWTYPE;m snapshot_
 BEGIN
  IF session_user<>'role_attempt_runtime' OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'') OR wactor IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),'') THEN RETURN false;END IF;
  PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
+ -- Existing 043 holds are private to the exact runtime tenant/worker/subject; bind the canonical subject before lookup (no privilege grant).
+ PERFORM set_config('smarton.union_subject',s,true);
  SELECT * INTO plan FROM snapshot_v1.customer_strategy_manifest_a02_plan x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
  IF NOT FOUND THEN
   RETURN NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.customer_strategy_manifest mm USING(tenant_id,subject,request_key) WHERE (x.tenant_id,x.subject,x.job_key,x.stage)=(t,s,j,'A02'));
