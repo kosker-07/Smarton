@@ -1,0 +1,91 @@
+name: SMARTon A02 response composition catalog probe
+on:
+  push:
+    branches: ['ci/roky-openai-a02-response-catalog-probe']
+permissions: {}
+jobs:
+  metadata-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "52cfbbd57f7f84aa19fa06148c2b6f06a81f623d"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual PG16 and metadata-only owner/reader proof
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_DUAL_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_CURRENT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_OPENAI_FOUR_LATE_RPC_DISPOSABLE_ONLY: 'yes'
+          MANAGED_A01_RESPONSE_CASE: positive
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t openai-meta-pg16 deploy/smarton
+          docker run -d --name openai-meta-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" openai-meta-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" openai-meta-pg16:/tmp/pgreview.pem
+          docker exec -u root openai-meta-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          python - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          p=Path('tests/postgres/openai_managed_a02_stage_broker_case.py');raw=p.read_bytes();assert sha256(raw).hexdigest()=="c6090bdec6de13d4669f75ef85eca747a10ba1701ca0b3fe6c27d819f9f6aaa0"
+          marker="            check('stage_broker_final_old_A01_and_stage_pins',c.execute(\"SELECT snapshot_v1.stage_broker_prereqs(),snapshot_v1.stage_launch_prereqs(),snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.broker_wire_prereqs()\").fetchone(),(True,)*4)"
+          extra="\n            c.execute(\"SET LOCAL ROLE snapshot_owner\");c.execute(\"SET LOCAL search_path=pg_catalog,pg_temp\")\n            c.execute(\"-- Exact composed stage UNKNOWN visibility; no direct access to the table.\\nCREATE POLICY stage_a02_response_reviewer_unknown_read ON snapshot_v1.manifest_stage_broker_unknown FOR SELECT TO snapshot_owner\\n USING(session_user='production_usage_reviewer' AND tenant_id=current_setting('smarton.tenant',true) AND subject=current_setting('smarton.receipt_subject',true) AND job_id=current_setting('smarton.receipt_job',true));\\nCREATE POLICY stage_a02_response_metadata_terminal_read ON snapshot_v1.role_attempt FOR SELECT TO snapshot_owner\\n USING(session_user='customer_strategy_stage_transport_broker' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.stage_broker_job',true));\\nCREATE FUNCTION snapshot_v1.stage_a02_response_unknown_after_output_fence() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$\\nBEGIN\\n IF session_user='customer_strategy_stage_transport_broker' AND EXISTS(SELECT 1 FROM snapshot_v1.role_attempt a WHERE (a.tenant_id,a.subject,a.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id) AND a.state='REVIEW_PENDING' AND a.output_sha256 IS NOT NULL)\\n THEN RAISE EXCEPTION 'managed A02 output already independently finalized' USING ERRCODE='42501';END IF;\\n RETURN NEW;\\nEND;$f$;\\nREVOKE ALL ON FUNCTION snapshot_v1.stage_a02_response_unknown_after_output_fence() FROM PUBLIC;\\nCREATE TRIGGER zz_stage_a02_response_unknown_after_output_fence BEFORE INSERT ON snapshot_v1.manifest_stage_broker_unknown FOR EACH ROW EXECUTE FUNCTION snapshot_v1.stage_a02_response_unknown_after_output_fence();\\nCREATE TABLE snapshot_v1.manifest_stage_a02_response_observed(\\n tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,\\n epoch bigint NOT NULL CHECK(epoch>0),worker_actor snapshot_v1.label NOT NULL,generation bigint NOT NULL CHECK(generation>0),\\n attempt_id text NOT NULL,request_sha text NOT NULL CHECK(request_sha~'^[a-f0-9]{64}$'),payload_sha text NOT NULL CHECK(payload_sha~'^[a-f0-9]{64}$'),\\n configuration_sha text NOT NULL CHECK(configuration_sha~'^[a-f0-9]{64}$'),model text NOT NULL,\\n response_id_sha text NOT NULL CHECK(response_id_sha~'^[a-f0-9]{64}$'),response_sha text NOT NULL CHECK(response_sha~'^[a-f0-9]{64}$'),\\n reply_sha text NOT NULL CHECK(reply_sha~'^[a-f0-9]{64}$'),normalized_output_sha text NOT NULL CHECK(normalized_output_sha~'^[a-f0-9]{64}$'),\\n input_tokens bigint NOT NULL CHECK(input_tokens BETWEEN 1 AND 100000),output_tokens bigint NOT NULL CHECK(output_tokens BETWEEN 1 AND 100000),\\n cost_microusd bigint NOT NULL CHECK(cost_microusd BETWEEN 1 AND 1000000000000),\\n observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),PRIMARY KEY(tenant_id,subject,job_id), UNIQUE(response_id_sha),\\n -- FK to existing canonical dispatch, not to the fingerprint-pinned wire\\n -- table. The private witness independently checks the actual wire row.\\n FOREIGN KEY(tenant_id,subject,job_id,request_sha,payload_sha,configuration_sha) REFERENCES snapshot_v1.production_dispatch(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256)\\n);\\nALTER TABLE snapshot_v1.manifest_stage_a02_response_observed ENABLE ROW LEVEL SECURITY;\\nALTER TABLE snapshot_v1.manifest_stage_a02_response_observed FORCE ROW LEVEL SECURITY;\\nREVOKE ALL ON snapshot_v1.manifest_stage_a02_response_observed FROM PUBLIC;\\nCREATE POLICY stage_a02_response_runtime_read ON snapshot_v1.manifest_stage_a02_response_observed FOR SELECT TO snapshot_owner\\n USING(session_user='role_attempt_runtime' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.stage_a02_response_job',true));\\nCREATE POLICY stage_a02_response_runtime_insert ON snapshot_v1.manifest_stage_a02_response_observed FOR INSERT TO snapshot_owner\\n WITH CHECK(session_user='role_attempt_runtime' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.stage_a02_response_job',true));\\nCREATE POLICY stage_a02_response_receipt_read ON snapshot_v1.manifest_stage_a02_response_observed FOR SELECT TO snapshot_owner\\n USING(session_user='production_usage_reviewer' AND tenant_id=current_setting('smarton.tenant',true) AND subject=current_setting('smarton.receipt_subject',true) AND job_id=current_setting('smarton.receipt_job',true));\\n\\n-- Independent reviewer commits the exact independently normalized digest\\n-- before the ordinary production_usage_receipt INSERT. Separate principal,\\n-- immutable witness, no raw response bytes and no alternate receipt API.\\nCREATE TABLE snapshot_v1.manifest_stage_a02_response_reviewed(\\n tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,\\n normalized_output_sha text NOT NULL CHECK(normalized_output_sha~'^[a-f0-9]{64}$'),\\n response_sha text NOT NULL CHECK(response_sha~'^[a-f0-9]{64}$'),\\n reviewer_login name NOT NULL CHECK(reviewer_login='production_usage_reviewer'),\\n reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp(),transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),PRIMARY KEY(tenant_id,subject,job_id),\\n FOREIGN KEY(tenant_id,subject,job_id) REFERENCES snapshot_v1.manifest_stage_a02_response_observed(tenant_id,subject,job_id)\\n);\\nALTER TABLE snapshot_v1.manifest_stage_a02_response_reviewed ENABLE ROW LEVEL SECURITY;\\nALTER TABLE snapshot_v1.manifest_stage_a02_response_reviewed FORCE ROW LEVEL SECURITY;\\nREVOKE ALL ON snapshot_v1.manifest_stage_a02_response_reviewed FROM PUBLIC;\\nCREATE POLICY stage_a02_response_reviewed_receipt_read ON snapshot_v1.manifest_stage_a02_response_reviewed FOR SELECT TO snapshot_owner\\n USING(session_user='production_usage_reviewer' AND tenant_id=current_setting('smarton.tenant',true) AND subject=current_setting('smarton.receipt_subject',true) AND job_id=current_setting('smarton.receipt_job',true));\\nCREATE POLICY stage_a02_response_reviewed_receipt_insert ON snapshot_v1.manifest_stage_a02_response_reviewed FOR INSERT TO snapshot_owner\\n WITH CHECK(session_user='production_usage_reviewer' AND tenant_id=current_setting('smarton.tenant',true) AND subject=current_setting('smarton.receipt_subject',true) AND job_id=current_setting('smarton.receipt_job',true));\\nCREATE POLICY stage_a02_response_reviewed_runtime_read ON snapshot_v1.manifest_stage_a02_response_reviewed FOR SELECT TO snapshot_owner\\n USING(session_user='role_attempt_runtime' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.stage_a02_response_job',true));\\n\\nCREATE FUNCTION snapshot_v1.stage_a02_response_catalog_fingerprint() RETURNS text LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$\\nWITH rel AS(SELECT c.oid,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relname IN ('manifest_stage_a02_response_observed','manifest_stage_a02_response_reviewed') AND c.relkind='r'),\\npieces AS(\\n SELECT 'rel|'||r.relname||'|'||c.relrowsecurity||'|'||c.relforcerowsecurity||'|'||pg_get_userbyid(c.relowner)||'|'||coalesce(c.relacl::text,'<default>') AS item FROM rel r JOIN pg_class c ON c.oid=r.oid\\n UNION ALL SELECT 'col|'||r.relname||'|'||a.attnum||'|'||a.attname||'|'||format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull||'|'||coalesce(a.attacl::text,'<none>')||'|'||coalesce(pg_get_expr(d.adbin,d.adrelid),'<none>') FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attnum>0 AND NOT a.attisdropped\\n UNION ALL SELECT 'constraint|'||r.relname||'|'||c.conname||'|'||c.convalidated||'|'||c.condeferrable||'|'||c.condeferred||'|'||pg_get_constraintdef(c.oid) FROM rel r JOIN pg_constraint c ON c.conrelid=r.oid\\n UNION ALL SELECT 'policy|'||c.relname||'|'||p.polname||'|'||p.polcmd::text||'|'||p.polpermissive||'|'||coalesce((SELECT string_agg(coalesce(pg_get_userbyid(x),'<public>'),',' ORDER BY coalesce(pg_get_userbyid(x),'<public>') COLLATE \\\"C\\\") FROM unnest(p.polroles) x),'<none>')||'|'||coalesce(pg_get_expr(p.polqual,p.polrelid),'<none>')||'|'||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'<none>') FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND (p.polrelid IN (SELECT oid FROM rel) OR p.polname LIKE 'stage_a02_response_%')\\n UNION ALL SELECT 'trigger|'||r.relname||'|'||t.tgname||'|'||t.tgenabled::text||'|'||pg_get_triggerdef(t.oid) FROM rel r JOIN pg_trigger t ON t.tgrelid=r.oid WHERE NOT t.tgisinternal\\n ) SELECT encode(sha256(convert_to(string_agg(item,E'\\\\n' ORDER BY item COLLATE \\\"C\\\"),'UTF8')),'hex') FROM pieces;\\n$f$;\\nREVOKE ALL ON FUNCTION snapshot_v1.stage_a02_response_catalog_fingerprint() FROM PUBLIC;\\n\",prepare=False)\n            fps=c.execute(\"SELECT snapshot_v1.stage_broker_catalog_fingerprint(),snapshot_v1.stage_a02_response_catalog_fingerprint()\").fetchone()\n            print(\"STAGE_A02_RESPONSE_CATALOG_PROBE:\"+str(fps),flush=True)\n            c.rollback()\n            check('stage_A02_response_catalog_composed_probe',all(type(x) is str and len(x)==64 for x in fps),True)"
+          s=raw.decode();assert s.count(marker)==1;p.write_text(s.replace(marker,marker+extra,1))
+          PY
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_managed_a02_stage_broker_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/openai-meta.jsonl"
+          python - "$RUNNER_TEMP/openai-meta.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_a01_dual_to_a02_v4_pg16'] and x['case']=='positive' and not x['execution_authorized']
+          assert x['passed']==len(set(x['checks'])) and x['external_provider_calls']==0 and x['actual_wire_calls']==1
+          assert all(k in x['checks'] for k in ('managed_positive_OS_exact_approved_payload','managed_positive_OS_broker_observed','managed_positive_OS_single_actual_TLS_POST','managed_positive_OS_restart_no_second_wire','managed_positive_OS_observation_committed_before_review','managed_positive_OS_handoff_exact_request_response_normalization','dual_process_distinct_role_uids','dual_process_exact_protected_handoff_fields','dual_process_independent_response_sha','dual_process_independent_normalized_sha','dual_process_independent_exact_request_payload','reviewer_process_actual_nonroot_receipt','reviewer_process_all_private_path_access_denied','reviewer_process_fresh_replay_denied_before_receipt','reviewer_process_exact_independent_receipt','reviewer_process_one_confirmation_one_receipt','managed_response_actual_canonical_finish','managed_response_actual_independent_pass','managed_response_actual_queue_accept_after_review','managed_response_actual_distinct_derived_artifact','managed_response_accepted_role_no_autocharge'))
+          assert all(k in x['checks'] for k in ('late_A02_actual_managed_A01_receipt_predecessor','late_A02_actual_bound_hold','late_A02_actual_derived_OpenAI_authority','late_A02_prior_A01_receipt_pins_still_exact','late_A02_current_actual_durable_attempt','late_A02_current_canonical_A01_A02_progression','late_A02_current_presend_intentionally_HOLD','late_A02_current_A01_accepted_receipt_retained','v4_late_A02_actual_isolated_current_claim','v4_late_A02_duplicate_claim_denied','stage_A02_actual_independent_presend_observation','stage_A02_actual_direct_provider_dispatch_still_denied','stage_A02_A01_receipt_release_exact'))
+          assert all(k in x['checks'] for k in ('stage_broker_exact_new_prerequisites','stage_broker_wrong_independent_actor_denied','stage_broker_owner_revoked_request_denied','stage_broker_stage_launch_revoked_request_denied','stage_broker_independent_disable_denies_request','stage_broker_actual_OS_peer_ungranted','stage_broker_actual_OS_peer_consumed','stage_broker_one_exact_metadata_consume_unknown_no_A02_send','stage_broker_exact_actual_lineage','stage_broker_actual_OS_peer_restart','stage_broker_canonical_A02_still_PRESEND_HELD','stage_broker_old_A01_singleton_exact','stage_broker_private_callback_restored','stage_broker_policy_drift_fingerprint_denied','stage_broker_exact_policy_restored','stage_broker_launch_revoked_consume_denied','stage_broker_owner_revoked_consume_denied','stage_broker_postconsume_A02_cipher_denied','stage_broker_postconsume_A02_reverify_denied'))
+          PY
