@@ -14,7 +14,7 @@ from internal.skills import deepseek_strategy_transport as ds
 def run(stage,factory,admin,key,repo,request,payload_sha):
     assert stage in ('A01','A13') and rp.FRESH and customer.ON and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_TRANSPORT_GUARD_DISPOSABLE_ONLY')=='yes'
     assert (pg.HOST,pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1','smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
-    assert ds.HOST=='api.deepseek.com' and socket.gethostbyname(ds.HOST)=='127.0.0.1'
+    assert ds.HOST=='api.deepseek.com' and {x[4][0] for x in socket.getaddrinfo(ds.HOST,443,type=socket.SOCK_STREAM)}=={'127.0.0.1'}
     checks=[]
     def check(name,value,expected=True):
         assert value==expected,(name,value,expected)
