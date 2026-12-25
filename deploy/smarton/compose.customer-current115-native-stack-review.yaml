@@ -1,0 +1,174 @@
+# Compose overlay used with compose.customer-prospective115-runtime-review.yaml.
+# Scratch-only native realm import; never start-dev on a production host.
+# Every service explicitly profiled, no host/public ports, no owner DB/worker.
+services:
+  stack-reader:
+    profiles: [current115-native-stack-review]
+    image: smarton-host-customer-reader:review
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/run/secrets:uid=65534,gid=65534,mode=0700", "/tmp:mode=1777"]
+    env_file: ['${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/reader.env']
+    volumes:
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/public-identity-ca.pem
+        target: /etc/ssl/certs/ca-certificates.crt
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      current115-private: {}
+      stack-identity-client: {}
+      stack-reader-ingress:
+        aliases: [customer-reader]
+  stack-customer-https:
+    profiles: [current115-native-stack-review]
+    image: smarton-stack-customer-https:review
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    tmpfs: ["/tmp:mode=1777"]
+    environment:
+      SMARTON_CUSTOMER_STACK_HTTPS_REVIEW_ENABLE: "${SMARTON_CUSTOMER_STACK_HTTPS_REVIEW_ENABLE:-0}"
+      SMARTON_CUSTOMER_STACK_HTTPS_APPROVAL_SHA256: "${SMARTON_CUSTOMER_STACK_HTTPS_APPROVAL_SHA256:-}"
+    volumes:
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/customer-https
+        target: /run/smarton-stack-https
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [stack-reader-ingress]
+  stack-identity-edge:
+    profiles: [current115-native-stack-review]
+    image: smarton-two-realm-edge-stack:review
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    tmpfs: ["/tmp:mode=1777"]
+    environment:
+      SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE: "${SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE:-0}"
+      SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256: "${SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256:-}"
+    volumes:
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/identity-edge
+        target: /run/smarton-two-realm-edge
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      stack-customer-issuer: {}
+      stack-consent-issuer: {}
+      stack-identity-client:
+        aliases: [identity.smarton.4you-tech.com]
+  stack-customer-identity-db:
+    profiles: [current115-native-stack-review]
+    image: postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: "no"
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_USER: smarton_identity
+      POSTGRES_DB: smarton_identity
+      POSTGRES_PASSWORD_FILE: /run/fixture/password
+    command: ["-c","listen_addresses=*","-c","ssl=on","-c","ssl_cert_file=/run/fixture/server.pem","-c","ssl_key_file=/run/fixture/server.key","-c","hba_file=/run/fixture/pg_hba.conf","-c","password_encryption=scram-sha-256","-c","log_statement=none","-c","log_min_error_statement=panic","-c","log_parameter_max_length=0","-c","log_parameter_max_length_on_error=0"]
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","smarton_identity","-d","smarton_identity"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - stack-customer-identity-data:/var/lib/postgresql/data
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/customer-identity-db
+        target: /run/fixture
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      stack-customer-identity-db:
+        aliases: [smarton-customer-idp-db]
+  stack-customer-issuer:
+    profiles: [current115-native-stack-review]
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    restart: "no"
+    env_file: ['${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/customer-issuer.env']
+    command: ["start-dev","--import-realm","--hostname=https://identity.smarton.4you-tech.com","--http-enabled=false","--https-certificate-file=/run/fixture/issuer.pem","--https-certificate-key-file=/run/fixture/issuer.key"]
+    depends_on:
+      stack-customer-identity-db:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/customer-issuer
+        target: /run/fixture
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/customer-issuer/realm.json
+        target: /opt/keycloak/data/import/fixture.json
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      stack-customer-issuer:
+        aliases: [smarton-customer-idp]
+      stack-customer-identity-db: {}
+  stack-consent-identity-db:
+    profiles: [current115-native-stack-review]
+    image: postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: "no"
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_USER: smarton_identity
+      POSTGRES_DB: smarton_identity
+      POSTGRES_PASSWORD_FILE: /run/fixture/password
+    command: ["-c","listen_addresses=*","-c","ssl=on","-c","ssl_cert_file=/run/fixture/server.pem","-c","ssl_key_file=/run/fixture/server.key","-c","hba_file=/run/fixture/pg_hba.conf","-c","password_encryption=scram-sha-256","-c","log_statement=none","-c","log_min_error_statement=panic","-c","log_parameter_max_length=0","-c","log_parameter_max_length_on_error=0"]
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","smarton_identity","-d","smarton_identity"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - stack-consent-identity-data:/var/lib/postgresql/data
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/consent-identity-db
+        target: /run/fixture
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      stack-consent-identity-db:
+        aliases: [smarton-ga4-consent-idp-db]
+  stack-consent-issuer:
+    profiles: [current115-native-stack-review]
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    restart: "no"
+    env_file: ['${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/consent-issuer.env']
+    command: ["start-dev","--import-realm","--hostname=https://identity.smarton.4you-tech.com","--http-enabled=false","--https-certificate-file=/run/fixture/issuer.pem","--https-certificate-key-file=/run/fixture/issuer.key"]
+    depends_on:
+      stack-consent-identity-db:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/consent-issuer
+        target: /run/fixture
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_CURRENT115_STACK_ROOT:?protected fixture root required}/consent-issuer/realm.json
+        target: /opt/keycloak/data/import/fixture.json
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      stack-consent-issuer:
+        aliases: [smarton-ga4-consent-idp]
+      stack-consent-identity-db: {}
+volumes:
+  stack-customer-identity-data: {}
+  stack-consent-identity-data: {}
+networks:
+  stack-identity-client: {internal: true}
+  stack-reader-ingress: {internal: true}
+  stack-customer-issuer: {internal: true}
+  stack-consent-issuer: {internal: true}
+  stack-customer-identity-db: {internal: true}
+  stack-consent-identity-db: {internal: true}
