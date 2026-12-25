@@ -50,7 +50,9 @@ BEGIN
  IF NOT FOUND OR EXISTS(SELECT FROM gm_openai_hold_review_v1.revoked z WHERE z.scope_sha=h)
  OR b.commit_sha IS DISTINCT FROM gm_openai_hold_review_v1.commit_sha(c) THEN RETURN;END IF;
  SELECT * INTO v FROM snapshot_v1.gm_hold_approval z WHERE (z.tenant_id,z.subject,z.job_id,z.generation)=(t,s,j,g) FOR SHARE NOWAIT;
- IF NOT FOUND OR gm_openai_hold_review_v1.valid_hold(v) IS DISTINCT FROM true THEN RETURN;END IF;
+ IF NOT FOUND OR (v.worker_actor,v.authority_sha,v.seal_sha,v.source_tuple_sha,v.job_sha,v.lease_until) IS DISTINCT FROM
+ (c.worker,c.authority_sha,c.seal_sha,c.source_tuple_sha,b.role_job_sha,l.lease_until)
+ OR gm_openai_phase_review_v1.held_source_current(t,s,j,g,h,'RUNNING') IS DISTINCT FROM true THEN RETURN;END IF;
  x:=c.authority_body::jsonb;
  IF (x->>'role',x->>'provider',x->>'model',x->'key'->>'tenant',x->'key'->>'subject',x->'key'->>'job_id',x->'key'->>'worker_actor',(x->'key'->>'lease_generation')::bigint)
  IS DISTINCT FROM ('GM','openai',a.model,t,s,j,c.worker,g)
