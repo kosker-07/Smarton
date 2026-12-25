@@ -222,6 +222,21 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
             b=json.loads(p.stdout);assert b["actual_native_customer_chromium"] and b["failed"]==0
             check("stack_actual_native_browser_all_checks",b["passed"]>=30)
             print(json.dumps(b,sort_keys=True),flush=True)
+        if os.getenv("SMARTON_CURRENT115_RESTART_FIXTURE_ONLY")=="yes":
+            from customer_current115_native_restart_ci import restart_stack
+            customer_ip,identity_ip=restart_stack(cmd=cmd,check=check,dc=dc,info=info,ip_for=ip_for,curl=curl,names=names,rid=rid,public_id=public_id,public_app=public_app,identity_ip=identity_ip,customer_ip=customer_ip,dbids=dbids,jwks=jwks,business_volume=volume)
+            browser.update(customer_ip=customer_ip,identity_ip=identity_ip)
+            with tempfile.TemporaryDirectory(prefix="smarton-native-restart-browser-") as bdir:
+                bp=Path(bdir);os.chown(bp,uid,gid);bp.chmod(0o700)
+                f=bp/"plan.json";f.write_bytes(enc(browser));os.chown(f,uid,gid);f.chmod(0o400)
+                p=subprocess.run(["sudo","-n","-u",runner,"env","GITHUB_ACTIONS=true","SMARTON_CURRENT115_RESTART_BROWSER_FIXTURE_ONLY=yes","SMARTON_CURRENT115_BROWSER_PLAN="+str(f),"PLAYWRIGHT_BROWSERS_PATH="+os.environ["PLAYWRIGHT_BROWSERS_PATH"],sys.executable,"-B",str(ROOT/"tests/deploy/customer_current115_native_restart_browser_ci.py")],capture_output=True,timeout=300)
+                if p.returncode:
+                    lines=p.stderr.decode(errors="replace").splitlines()
+                    print(json.dumps({"restart_browser_exit":p.returncode,"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),""),"assertion":next((v.split("AssertionError: ",1)[1] for v in reversed(lines) if v.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",v.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines)}),flush=True)
+                    raise AssertionError("actual native restart browser fixture rejected")
+                restart_result=json.loads(p.stdout)
+                check("stack_actual_native_restart_browser_all_checks",restart_result["actual_restart_native_browser"] and restart_result["passed"]==len(set(restart_result["checks"]))==24 and restart_result["failed"]==restart_result["provider_calls"]==0)
+                print(json.dumps(restart_result,sort_keys=True),flush=True)
         dc("--profile","current115-native-stack-review","stop","stack-reader","stack-customer-https",enable=True)
         cmd("docker","stop",rid)
         # No runtime admin connection was created. Socketless readonly audit
