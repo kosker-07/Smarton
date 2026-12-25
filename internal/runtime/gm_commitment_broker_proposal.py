@@ -9,6 +9,7 @@ to the planner. No provider, claim, hold, grant, or reservation entry exists her
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from hashlib import sha256
+import json
 import time
 from internal.runtime.gm_input_bundle import (
     GMInputSource, bind_gm_sources, _KINDS, _id, _sha, _valid_clock,
@@ -157,6 +158,9 @@ def _valid_enrollment(e, authority, now):
         elif (not _id(s.source_job) or s.source_job == k.job_id or not _id(s.producer)
               or type(s.source_generation) is not int or s.source_generation not in (1,2)):
             return False
+    refs=tuple((s.kind,s.receipt,s.digest) for s in sorted(sources,key=lambda r:r.kind))
+    if sha256(json.dumps(refs,separators=(", ",": "),ensure_ascii=True).encode("ascii")).hexdigest()!=e.source_tuple:return False
+    if len({s.source_job for s in sources if s.source_job is not None})!=4:return False
     return True
 
 
@@ -215,6 +219,7 @@ class GMCommitmentBrokerProposal:
                         !=(e.key.tenant,e.key.subject,e.key.job_id,e.key.worker_actor,e.scope)
                         or r.verified is not True or type(r.expires_at) is not int
                         or r.expires_at<e.expires_at or r.expires_at<=clock()):return None
+                if not valid_proof(locked.proof()):return None
                 consumed=set()
                 def private(k,digest):
                     matches=[s for s in e.source_identities
