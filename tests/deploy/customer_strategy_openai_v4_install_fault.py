@@ -1,0 +1,48 @@
+"""Disposable hosted fixture only; actual V4 install interruption/rollback."""
+import json,os,sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
+import psycopg
+from deploy.smarton import customer_strategy_openai_v4_install_review as profile
+m=profile.core
+class PlannedFault(RuntimeError):pass
+def main():
+    assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SMARTON_V4_INSTALL_FAULT_FIXTURE_ONLY")=="yes"
+    assert (os.getuid(),os.geteuid(),os.getgid(),os.getegid())==(70,70,70,70)
+    assert len(sys.argv)==2 and sys.argv[1] in ("canonical-018","retire-a13-and-provision-strategy-roles")
+    start=sys.argv[1];nonce,pw=m.parse(sys.stdin.buffer.read(16385));m.source_check()
+    target="canonical-018" if start=="canonical-018" else "proposal-customer_strategy_manifest_openai_a02_stage_launch"
+    i=next(i for i,s in enumerate(m.STEPS) if s.name==target);actor=m.STEPS[i].actor
+    def connection():return psycopg.connect(host=m.SOCKET,port=5432,dbname=m.DB,user=actor,sslmode="disable",autocommit=False)
+    with connection() as db:
+        if start=="canonical-018":
+            old=m.append
+            def interrupt(conn,index,event,cat):
+                if index==i and event=="complete":raise PlannedFault()
+                return old(conn,index,event,cat)
+            m.append=interrupt
+        else:
+            old=m.execute_step
+            def interrupt(conn,index,n,p):
+                if index!=i:return old(conn,index,n,p)
+                def after_sql(c,s,passwords):
+                    m.atomic_action(c,s,passwords)
+                    assert c.execute("SELECT to_regclass('snapshot_v1.manifest_stage_launch_binding') IS NOT NULL").fetchone()==(True,)
+                    raise PlannedFault()
+                return profile.prior._exact_execute(conn,index,n,p,atomic=after_sql)
+            m.execute_step=interrupt
+        try:m.run_group(db,start,nonce,pw,connections=connection)
+        except PlannedFault:pass
+        else:raise AssertionError("planned fault not exercised")
+        finally:
+            if start=="canonical-018":m.append=old
+            else:m.execute_step=old
+        with db.transaction():
+            complete,pending=m.journal(db);assert len(complete)==i
+            if start=="canonical-018":
+                assert pending is not None and pending[0]==i and m.history_is(db,17) and m.catalog(db)!=pending[5]
+            else:
+                assert pending is None and m.catalog(db)==complete[-1][5]
+                assert db.execute("SELECT to_regclass('snapshot_v1.manifest_stage_launch_binding') IS NULL").fetchone()==(True,)
+        print(json.dumps({"actualPG16":True,"rollbackOrDurableIntentVerified":True,"production":False},sort_keys=True))
+if __name__=="__main__":main()
