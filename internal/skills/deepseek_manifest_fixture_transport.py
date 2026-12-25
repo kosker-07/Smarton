@@ -6,7 +6,7 @@ fixture permit issuer is a separate authority integration, not established by
 this class or its component tests. Default OFF.
 """
 from dataclasses import dataclass
-import http.client,re,socket,ssl,threading,time
+import http.client,os,re,socket,ssl,threading,time
 from hashlib import sha256
 from internal.contracts.provider_response import json_body_length,verified_body
 from .role_execution import TransportRequest,TransportReply,Usage
@@ -61,7 +61,7 @@ def _exchange(body,timeout,context,peer_sha,before_write):
         if left()<=0 or conn.sock is None:raise TimeoutError()
         sock=conn.sock
         if sock.getpeername()[0]!=FIXTURE_HOST or sha256(sock.getpeercert(binary_form=True)).hexdigest()!=peer_sha:raise ValueError('fixture peer')
-        watchdog=sock.dup()  # response may detach/close original socket on Connection: close
+        watchdog=socket.socket(fileno=os.dup(sock.fileno()))  # duplicate underlying TCP descriptor, not SSL wrapper
         def abort():
             try:watchdog.shutdown(socket.SHUT_RDWR)
             except OSError:pass
