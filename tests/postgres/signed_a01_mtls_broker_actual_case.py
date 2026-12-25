@@ -31,15 +31,17 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
         # Read-only pinpoint of the preserved preflight fingerprints. Public
         # SQL body digests and role/ACL booleans only, no bindings or secrets.
         from internal.runtime import provider_openai_broker_positive_review as legacy
+        from internal.runtime.provider_openai_broker_signed_mtls_review import RESPONSE_PREREQ_PIN
         with connect(panel,runtime) as c:
             with c.transaction():
                 legacy.setup_tx(c)
                 identity=c.execute(legacy._IDENTITY_SQL).fetchone()
                 wanted=("smarton",runtime,runtime,"read committed","off",True,None,None,True,True,True,True,True,"0","0")
                 print("SIGNED_BROKER_IDENTITY_FIELD_MATCHES",tuple(x==y for x,y in zip(identity,wanted)),flush=True)
+                check("wire_all_current_canonical_role_fields_exact",identity,wanted)
                 pins=[(legacy.CONSUME,legacy.CONSUME_DIGEST,True,"v",True),(legacy.WITNESS,legacy.WITNESS_DIGEST,True,"v",True),
                       (legacy.ARM,legacy.ARM_DIGEST,True,"v",True),(legacy.OBSERVE,legacy.OBSERVE_DIGEST,True,"v",True),
-                      ("snapshot_v1.managed_a01_response_prereqs()",legacy.RESPONSE_PREREQ_DIGEST,False,"s",False),
+                      ("snapshot_v1.managed_a01_response_prereqs()",RESPONSE_PREREQ_PIN,False,"s",False),
                       *[(sig,digest,True,"v",True) for sig,digest in legacy.WIRE_PINS],
                       ("snapshot_v1.broker_wire_prereqs()","79fd68ab8c2189a030084c5ab84ed81e565ef6c299faeeded23e03ca48759b2d",False,"s",False),
                       ("snapshot_v1.broker_wire_catalog_fingerprint()","fa1beebf4eb781a7741a9bda6bc300ba4c82bb0910124b069a2d6aae3867f145",False,"s",False)]
@@ -47,6 +49,7 @@ def run(panel,a,request,execution,w,contract,content,policy,enrollment,connect,c
                     current=c.execute(legacy._PIN_SQL,(grant,sig)).fetchone()
                     want=(digest,definer,vol,"snapshot_owner",True,grant,True)
                     print("SIGNED_BROKER_PIN",sig,dict(exact=current==want,body_sha=current[0] if current else None,other_fields_match=current[1:]==want[1:] if current else False),flush=True)
+                    check("wire_current_pin_"+sig,current,want)
         expires=min(int(time.time())+40,a.lease_until-1)
         check("wire_original_lease_sufficient",expires>time.time()+8)
         with panel.pg.connect("snapshot_owner",panel.pg.ROLES["snapshot_owner"]) as c:
