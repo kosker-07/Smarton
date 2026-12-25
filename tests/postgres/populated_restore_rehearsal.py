@@ -54,7 +54,7 @@ def run_restore(label,source_admin,verify_target):
     def sid(c):return c.execute("SELECT system_identifier::text FROM pg_control_system()").fetchone()[0]
     with postgres(55432,source_ca) as c,postgres(55433,target_ca) as r:
         before_roles,members=roles(c)
-        fixture=set(pg.ROLES)|{'smarton_ci','profile_owner'}|({'owner_password_runtime','recovery_operator'} if label=='GATED' else set())
+        fixture=set(pg.ROLES)|{'smarton_ci','profile_owner'}|({'owner_password_runtime','recovery_operator'} if label in ('GATED','BROKER') else set())
         check('only_reviewed_fixture_cluster_roles',set(x[0] for x in before_roles)<=fixture)
         check('ordinary_fixture_roles_not_privileged',all(not any((x[1],x[3],x[4],x[6],x[7])) for x in before_roles if x[0]!='smarton_ci'))
         check('distinct_clusters',sid(c)!=sid(r))
@@ -174,7 +174,7 @@ def run_restore(label,source_admin,verify_target):
     def factory(role):
         assert role in target_passwords
         return lambda:connect(55433,target_ca,role,target_passwords[role])
-    login='customer_strategy_requester' if label in ('COMBINED','GATED') else 'gm_customer_draft_reader'
+    login='customer_strategy_transport_broker' if label=='BROKER' else ('customer_strategy_requester' if label in ('COMBINED','GATED') else 'gm_customer_draft_reader')
     with factory(login)() as c:
         check('restored_actual_customer_login_tls',c.execute("SELECT current_user,session_user,current_database()").fetchone(),(login,login,pg.DB))
         check('restored_login_tls_verified',tls(c)[0])

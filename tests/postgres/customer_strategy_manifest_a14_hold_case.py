@@ -505,4 +505,7 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         except psycopg.errors.RaiseException as exc:check('populated_rollback_refused',exc.diag.message_primary,'manifest A14 authority evidence exists');c.rollback()
         else:raise AssertionError('rollback accepted')
         check('populated_evidence_preserved',counts(),before)
+    if os.getenv('SMARTON_BROKER_POPULATED_RESTORE_ONLY')=='yes':
+        from broker_populated_restore_case import run as restore_broker
+        restore_broker(factory,admin,t,s,j,epoch)
     print(json.dumps(dict(manifest_a14_hold_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=int(derive),canonical_provider_approval_rows=int(derive),external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True,current_form2_lineage=form2,canonical_attempt_path=derive)),flush=True)
