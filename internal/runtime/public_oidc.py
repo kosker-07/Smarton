@@ -401,9 +401,21 @@ class GenerationOIDC(_OIDCComposition):
                 return _fixed(start,303,b"",cookies=(generation_cookie,c.set_cookie),location=self._policy.authorization_endpoint+"?"+params)
             query=env.get("QUERY_STRING","")
             if type(query) is not str or not 1<=len(query)<=4096 or re.search(r"%(?![0-9A-Fa-f]{2})",query):return _fixed(start,400)
-            pairs=parse_qsl(query,strict_parsing=True,keep_blank_values=True,max_num_fields=3,encoding="utf-8",errors="strict")
+            # The independently reviewed native customer issuer includes the
+            # OIDC session_state parameter. It is NOT trusted as any session
+            # credential: accept only its exact canonical UUID shape, and only
+            # with the pinned issuer and correlated state/code. Other providers
+            # retain the original three-field/fail-closed contract.
+            native=(self._policy.issuer=="https://identity.smarton.4you-tech.com/realms/smarton-customers"
+                    and self._policy.client_id=="smarton-customer-panel"
+                    and self._policy.provider_ref=="smarton-customer")
+            pairs=parse_qsl(query,strict_parsing=True,keep_blank_values=True,max_num_fields=4 if native else 3,encoding="utf-8",errors="strict")
             args=dict(pairs)
-            if len(args)!=len(pairs) or set(args) not in ({"state","code"},{"state","code","iss"}):return _fixed(start,403)
+            if len(args)!=len(pairs):return _fixed(start,403)
+            fields=set(args)
+            if fields=={"state","code","iss","session_state"}:
+                if not native or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",args["session_state"]):return _fixed(start,403)
+            elif fields not in ({"state","code"},{"state","code","iss"}):return _fixed(start,403)
             if "iss" in args and args["iss"]!=self._policy.issuer:return _fixed(start,403)
             generation=cookies.get(_GENERATION);challenge=cookies.get(_COOKIE)
             if type(binding) is not str or not _TOKEN.fullmatch(binding) or type(generation) is not str or not re.fullmatch(r"[1-9][0-9]{0,15}",generation) or not isinstance(challenge,str):return _fixed(start,403)

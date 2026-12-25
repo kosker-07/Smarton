@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit,urlencode
+from urllib.parse import urlsplit,urlencode,parse_qsl
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
@@ -461,7 +461,22 @@ def main():
                 require("native_mfa_exact_callback_"+report_name,status in (302,303) and loc is not None and loc.startswith(ORIGIN+"/oidc/callback?"))
                 counters[who]=counter
                 u=urlsplit(loc);target=u.path+"?"+u.query
+                raw_pairs=parse_qsl(u.query,strict_parsing=True)
+                args=dict(raw_pairs)
+                print("NATIVE CALLBACK FIELD NAMES",sorted(args),flush=True)
+                require("native_callback_exact_default_fields_"+report_name,len(raw_pairs)==4 and set(args)=={"state","code","iss","session_state"})
+                # Real native response is retained verbatim for the successful
+                # callback. Every adversarial variant precedes it and must not
+                # consume the legitimate challenge or code.
+                if who=="customer" and label is None:
+                    def variant(pairs):return ask(u.path+"?"+urlencode(pairs),headers=browser_headers("cross-site"))[0]
+                    require("native_malformed_session_hint_denied",variant({**args,"session_state":"not-a-uuid"})==403)
+                    require("native_session_hint_without_issuer_denied",variant({k:v for k,v in args.items() if k!="iss"})==403)
+                    require("native_wrong_issuer_with_session_hint_denied",variant({**args,"iss":"https://other.example.invalid"})==403)
+                    require("native_duplicate_hint_denied",variant(raw_pairs+[("session_state",args["session_state"])]) in (400,403))
+                    require("native_unknown_callback_field_denied",variant({**{k:v for k,v in args.items() if k!="session_state"},"unknown":args["session_state"]})==403)
                 status,h,_=ask(target,headers=browser_headers("cross-site"))
+                print("NATIVE CALLBACK STATUS",status,"EXPECTED",wanted,flush=True)
                 require("native_signed_callback_verdict_"+report_name,status==wanted)
                 status,_,body=ask("/v1/session/status",headers=browser_headers())
                 value=json.loads(body)
