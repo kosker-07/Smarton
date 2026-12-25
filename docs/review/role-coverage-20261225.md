@@ -36,3 +36,19 @@ component handoff only. The broader A06 role still needs a trusted persistent
 registry and model-selection output contract, exact managed authority/worker
 path, and independent runtime proof before activation. Other role content
 contracts, storage, authority and source/review dependencies remain unverified.
+
+Actual independent hosted run:
+[51801061707 / 160144159792](https://github.com/kosker-07/Smarton/actions/runs/51801061707/job/160144159792),
+Ubuntu PG 16.16; **39/39 distinct checks, zero failed**, new disposable cluster,
+no TCP listener, canonical migrations, actual five-language bytes/draft digest,
+receipt/replay, independent evidence and verdict, exact predecessor acceptance,
+wrong role/tenant/target/self-review denials, and revoke-then-read denial. The
+test's exact source commit is `4a2042f2a12136f18cc8a5d8160db429749d3dcb`,
+tree `200f95faf4dc576ea847612a4a0bdadaa47a8579`, CI-only trigger
+`03aab38d02d1b8772155d9a96880cfb3f6369a5e`. The preceding hosted run
+`51800959872` failed on a fixture helper database-name default mismatch;
+corrected without any application-source change. Local Python compile passed;
+local socket creation was sandbox-denied, so no local PG runtime pass is
+claimed. Existing component tests are not a substitute for actual agent
+execution. `role_worker_processes=0`, `role_model_calls=0`,
+`managed_role_added=false`, `actual_customer=false`, `production=false`.
