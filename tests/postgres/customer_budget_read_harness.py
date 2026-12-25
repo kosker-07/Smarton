@@ -1,0 +1,121 @@
+"""Actual disposable PG16: tenant/session budget projection, no provider."""
+import os,sys,secrets,json
+from datetime import datetime,timezone
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import w07_service_harness as pg
+from psycopg import sql,errors
+from internal.db.migration_authority import migrate
+from internal.runtime.customer_budget_reader import CustomerBudgetReader
+from internal.contracts.service import Context,Response
+from internal.budget.authority import BudgetAuthority
+from internal.budget.postgres import Request
+
+if (pg.HOST,pg.ADMIN_USER,pg.ADMIN_PASSWORD)!=('127.0.0.1','smarton_ci','shared_role_union_disposable_test_only'):
+    raise AssertionError('disposable only')
+sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
+from roles import CANONICAL
+pg.ROLES.update({r:'fixture_budget_'+r for r in CANONICAL})
+pg.ensure_roles_and_database()
+def db(role):return pg.connect(role,pg.ROLES[role],db=pg.DB)
+def f(role):return lambda:db(role)
+def admin():return pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB)
+checks=[]
+def expect(n,a,b):
+    if a!=b:raise AssertionError((n,a,b))
+    checks.append(n)
+with admin() as c:expect('real_pg16',c.execute("SELECT current_setting('server_version_num')::int/10000").fetchone(),(16,))
+with db('snapshot_owner') as c:expect('canonical018',migrate(c,expected_database=pg.DB)['applied'][-1],'018_tenant_onboarding')
+proposal=(pg.ROOT/'internal/db/customer_budget_read_v1.proposal.sql').read_text()
+with admin() as c:
+    try:c.execute(proposal,prepare=False)
+    except errors.RaiseException: c.rollback();checks.append('absent_reader_refused')
+    else:raise AssertionError('absent reader accepted')
+    pg.ROLES['customer_budget_reader']='fixture_'+secrets.token_hex(24)
+    c.execute(sql.SQL('CREATE ROLE customer_budget_reader LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS').format(sql.Literal(pg.ROLES['customer_budget_reader'])))
+    c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO customer_budget_reader').format(sql.Identifier(pg.DB)))
+    c.commit();c.execute(proposal,prepare=False);c.commit()
+month=datetime.now(timezone.utc).date().replace(day=1)
+with admin() as c:
+    for t in ('alpha','beta','gamma'):
+        c.execute('INSERT INTO snapshot_v1.tenant VALUES(%s)',(t,))
+        for person,active in [('viewer',True),('unapproved',True),('inactive',False)]:
+            c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'viewer',%s)",(t,person,active))
+    c.execute("INSERT INTO snapshot_v1.owner_monthly_spend_policy(period_start,server_charge_minor,server_receipt_sha256) VALUES(%s,1000,%s)",(month,'a'*64))
+    for t,allocation,cap in [('alpha',4000,4000),('beta',3000,3000),('gamma',1000,1200)]:
+        c.execute('INSERT INTO snapshot_v1.tenant_model_allocation VALUES(%s,%s,%s)',(t,month,allocation))
+        c.execute("INSERT INTO snapshot_v1.budget(tenant_id,kind,period_start,currency,cap) VALUES(%s,'operating',%s,'USD',%s)",(t,month,cap))
+    c.commit()
+def enroll(t,p='viewer'):
+    with db('snapshot_owner') as c:
+        pg.bind(c,t)
+        c.execute("INSERT INTO snapshot_v1.customer_budget_read_approval VALUES(%s,%s,clock_timestamp()+interval '1 hour',true)",(t,p))
+    return True
+def denied(fn):
+    try:fn()
+    except errors.InsufficientPrivilege:return True
+    return False
+expect('inactive_enrollment_denied',denied(lambda:enroll('alpha','inactive')),True)
+def issue(t,p='viewer'):
+    d=secrets.token_bytes(32)
+    with db('session_issuer') as c:
+        pg.bind(c,t)
+        expect('actual_session_'+t+'_'+p,c.execute('SELECT snapshot_v1.issue_customer_session(%s,%s,%s,true,900)',(d,t,p)).fetchone(),(True,))
+    return d
+a=issue('alpha');b=issue('beta');g=issue('gamma');u=issue('alpha','unapproved')
+reader=CustomerBudgetReader(f('customer_budget_reader'),expected_database=pg.DB,enabled=True)
+expect('default_off',CustomerBudgetReader(f('customer_budget_reader'),expected_database=pg.DB).latest(a),Response(503))
+expect('reader_ready',reader.ready(),True)
+expect('not_enrolled',reader.latest(a),Response(404))
+for t in ('alpha','beta','gamma'):expect('enrolled_'+t,enroll(t),True)
+budget=BudgetAuthority(f('budget_runtime'),f('budget_receipt_issuer'),f('budget_reconciler'),expected_database=pg.DB)
+ctx=Context('alpha','viewer',True)
+r=Request('settled-fixture','operating',month,'USD',250)
+expect('reserve_for_settle',budget.reserve(ctx,r,enabled=True).reason,'reserved')
+expect('verified_fixture_receipt',budget.record_verified_receipt(ctx,r,b'r'*32,200,verified=True).reason,'receipt_recorded')
+expect('settled',budget.settle(ctx,r).reason,'settled')
+h=Request('held-fixture','operating',month,'USD',300)
+k=Request('unknown-fixture','operating',month,'USD',400)
+for req in (h,k):expect('reserve_'+req.key,budget.reserve(ctx,req,enabled=True).reason,'reserved')
+expect('actual_unknown',budget.mark_unknown(ctx,k).reason,'marked')
+def projection(cap,held,settled,unknown,count):
+    return Response(200,dict(schemaVersion=1,unit='minor_currency_unit',kind='operating',periodStart=str(month),currency='USD',capMinor=cap,heldMinor=held,settledMinor=settled,unknownHeldMinor=unknown,unknownHoldCount=count,availableMinor=cap-held-settled))
+expect('valid_alpha',reader.latest(a),projection(4000,700,200,400,1))
+expect('valid_beta_scope',reader.latest(b),projection(3000,0,0,0,0))
+expect('stale_ledger_cap_denied',reader.latest(g),Response(404))
+expect('unapproved_other_viewer_denied',reader.latest(u),Response(404))
+expect('bad_digest_denied',reader.latest(b'x'),Response(401))
+expect('unknown_digest_denied',reader.latest(secrets.token_bytes(32)),Response(401))
+def rows():
+    with admin() as c:return [c.execute('SELECT to_jsonb(x) FROM snapshot_v1.'+n+' x ORDER BY to_jsonb(x)::text').fetchall() for n in ('budget','outbox','reservation','owner_monthly_spend_policy','tenant_model_allocation','customer_budget_read_approval')]
+before=rows();reader.latest(a);reader.latest(b);expect('no_write_from_read',rows(),before)
+def raw_write():
+    with db('customer_budget_reader') as c:c.execute("UPDATE snapshot_v1.budget SET cap=0")
+expect('direct_write_denied',denied(raw_write),True)
+def raw_read():
+    with db('customer_budget_reader') as c:c.execute("SELECT * FROM snapshot_v1.owner_monthly_spend_policy")
+expect('global_raw_read_denied',denied(raw_read),True)
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=8000 WHERE period_start=%s",(month,))
+expect('global_overallocation_denied',reader.latest(a),Response(404))
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=10000 WHERE period_start=%s",(month,))
+    c.execute("UPDATE snapshot_v1.tenant_model_allocation SET allocation_minor=800 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+expect('allocation_reduction_below_obligations_denied',reader.latest(a),Response(404))
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.tenant_model_allocation SET allocation_minor=4000 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+    c.execute("UPDATE snapshot_v1.budget SET cap=2000 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+expect('valid_reduction_reflected',reader.latest(a),projection(2000,700,200,400,1))
+with db('session_revoker') as c:
+    pg.bind(c,'alpha');expect('session_revoked',c.execute("SELECT snapshot_v1.revoke_customer_session(%s,'alpha','viewer')",(a,)).fetchone(),(True,))
+expect('revoked_session_denied',reader.latest(a),Response(401))
+with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id='beta' AND subject='viewer'")
+expect('revoked_membership_denied',reader.latest(b),Response(401))
+with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id='beta' AND subject='viewer'")
+with db('snapshot_owner') as c:
+    pg.bind(c,'beta');c.execute("UPDATE snapshot_v1.customer_budget_read_approval SET active=false WHERE tenant_id='beta' AND subject='viewer'")
+expect('revoked_grant_denied',reader.latest(b),Response(404))
+with admin() as c:c.execute("GRANT SELECT ON snapshot_v1.owner_monthly_spend_policy TO customer_budget_reader")
+expect('extra_acl_ready_refused',reader.ready(),False)
+expect('extra_acl_read_refused',reader.latest(g),Response(503))
+print(json.dumps(dict(actual_pg16=True,passed=len(checks),failed=0,checks=checks,external_provider_calls=0)))
