@@ -158,6 +158,9 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     check('actual_canonical_claim_from_derived_rows',holder.claim() is not None,True)
     repository=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
     check('actual_derived_attempt_authority_current',repository.current(key)==a,True)
+    # The real contract loader records its manifest and skill-pin audit before PRECLAIM.
+    _,runtime_request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repository.current,evidence=plan.current,claim=repository.claim,finish=repository.finish,transport=lambda _:None,audit=repository.audit,enable_role_artifact_v2=True,provider='deepseek')._prepare(key,a)
+    check('runtime_loader_pins_and_request_unchanged',runtime_request.request_sha256,request.request_sha256)
     check('actual_preclaim_audit',repository.audit(AuditEvent('PRECLAIM','AUTHORIZED',request.request_sha256)),True)
     check('actual_durable_attempt_created',repository.claim(AttemptBinding(a,request.request_sha256)) is not None,True)
     check('actual_presend_audit',repository.audit(AuditEvent('PRESEND','AUTHORIZED',request.request_sha256)),True)
