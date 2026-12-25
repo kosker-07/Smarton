@@ -116,19 +116,25 @@ class CanonicalAdmissionReview:
     def _active(self):
         need(self.current() and _binding_valid(self.b,self.clock))
 
+    def _response_prerequisite_pin(self):
+        return RESPONSE_PREREQ_DIGEST
+
+    def _metadata_pinset(self):
+        return _PINS
+
     def _canonical_preflight(self,db):
         need(db.execute(_IDENTITY_SQL).fetchone()==(self.database,CANONICAL_ROLE,CANONICAL_ROLE,'read committed','off',True,None,None,True,True,True,True,True,'0','0'))
         need(db.execute(_PIN_SQL,(True,CONSUME)).fetchone()==(CONSUME_DIGEST,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(True,WITNESS)).fetchone()==(WITNESS_DIGEST,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(True,ARM)).fetchone()==(ARM_DIGEST,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(True,OBSERVE)).fetchone()==(OBSERVE_DIGEST,True,'v','snapshot_owner',True,True,True))
-        need(db.execute(_PIN_SQL,(False,'snapshot_v1.managed_a01_response_prereqs()')).fetchone()==(RESPONSE_PREREQ_DIGEST,False,'s','snapshot_owner',True,False,True))
+        need(db.execute(_PIN_SQL,(False,'snapshot_v1.managed_a01_response_prereqs()')).fetchone()==(self._response_prerequisite_pin(),False,'s','snapshot_owner',True,False,True))
         for sig,digest in WIRE_PINS:need(db.execute(_PIN_SQL,(True,sig)).fetchone()==(digest,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(False,'snapshot_v1.broker_wire_prereqs()')).fetchone()==('79fd68ab8c2189a030084c5ab84ed81e565ef6c299faeeded23e03ca48759b2d',False,'s','snapshot_owner',True,False,True))
         need(db.execute(_PIN_SQL,(False,'snapshot_v1.broker_wire_catalog_fingerprint()')).fetchone()==('fa1beebf4eb781a7741a9bda6bc300ba4c82bb0910124b069a2d6aae3867f145',False,'s','snapshot_owner',True,False,True))
 
     def _metadata_pins(self,db):
-        for sig,digest,definer,volatility,grant in _PINS:
+        for sig,digest,definer,volatility,grant in self._metadata_pinset():
             # Isolated review only: consume remains private to the canonical
             # login in this fixture. Metadata principal must NEVER acquire it.
             if sig==CONSUME:
