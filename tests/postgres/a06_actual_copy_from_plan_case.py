@@ -30,6 +30,9 @@ def main():
     assert os.getenv("SMARTON_SPECIALIST_OUTPUT_DISPOSABLE_ONLY")=="yes"
     pre={}
     def enroll(f):
+        with f["admin"]() as c:
+            c.execute((Path(__file__).resolve().parents[2]/"internal/db/specialist_copy_child_guard_v1.proposal.sql").read_text(),prepare=False)
+            c.commit()
         # Synthetic translated approved registry preexists before any A06 response.
         p=reviewed_policy("A06")
         j=replace(p.job,tenant=f["tenant"],actor_id="fixture-producer-A06",
@@ -49,6 +52,9 @@ def main():
         check("approved_registry_matches_original_fact_offer",tuple((x.kind,x.digest) for x in p.job.inputs)==tuple((x.kind,x.digest) for x in pre["policy"].job.inputs))
         ad=f["admin"];cn=f["connect"];factory=lambda r:lambda:cn(r)
         def current():
+            with cn('queue_runtime') as source:
+                source.execute("SELECT set_config('smarton.tenant',%s,true)",(k.tenant,))
+                if source.execute("SELECT snapshot_v1.specialist_job_claim_source_current(%s,%s,%s,'A06',%s)",(k.tenant,k.subject,k.job_id,k.worker_actor)).fetchone()!=(True,):return None
             with ad() as c:
                 row=c.execute("""SELECT x.digest,x.review_id,v.digest,q.producer FROM snapshot_v1.specialist_accepted(%s,%s,%s,'A06','A06_copy_reference_plan') x
                    JOIN snapshot_v1.artifact_receipt v ON v.tenant_id=%s AND v.receipt_id=x.review_id
