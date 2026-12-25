@@ -1,5 +1,23 @@
 # SMARTon AI Growth Engine — V1.6
 
+## Customer connection register — 25 December 2026, 14:02 TRT (latest)
+
+Previous observations below are historical; these are the current verified distinctions. No tokens, private account/resource identifiers, customer data, credentials or invitation URLs are kept in this repository. Only existing connections; no duplicate account, app, property or stream creation.
+
+| Integration | Current verified observation | Remaining delivery gate |
+|---|---|---|
+| Dedicated marketing mailbox | Existing signed-in mail access and approved support correspondence; latest reply transferred Google API work to customer technical team. Google Play read-only report menu was enabled in that reply. No new access response as of 14:02. | Mail is operational only; not application customer login or authorized model key. |
+| GA4 | Existing property's direct human Viewer grant confirmed. Admin/data stream view showed no data streams. | Actual production resource/stream mapping, independent least-privilege service identity and legitimate aggregate Data API response still unverified. No fabricated analytics or new stream. |
+| Firebase | Existing project console access verified and linked to GA4; no registered app shown and existing service identity found; current account cannot create its key. | Existing production app/stream mapping and authorized secure service/API identity; no new key or role expansion without permission. |
+| Google Play | Existing app and statistics accessible; read-only bulk report menu enabled. Specific download attempt returned HTTP 403. | Authorized automatic read-only report downloads/API, not only UI access. |
+| Google Ads | Existing marketing identity's console showed no accessible Ads account; owner believes existing account is same identity. | Customer technical team to bind access to existing correct account; no duplicate account or campaign modification. |
+| Apple App Store Connect / Apple Ads | Invitation re-sent; acceptance requires existing Apple identity authentication. No password is in the invitation. | Authenticate existing account via approved secure flow; verify actual read-only role and data; do not ask for ordinary email credentials. |
+| OpenAI / media provider | Owner handles separate discussions. No actual authorized restricted model key/media access confirmed here. | Secure provider credential and explicit scope/cost consent; monthly combined ceiling USD100, no use by default. No real model or media calls. |
+| Meta/TikTok/YouTube and optional integrations | No new independently verified API access. | Retain existing closed controls; not substitute for the core GA4 read-only gate. |
+
+The consolidated Google follow-up was approved and sent; the technical team responded that remaining API operations were transferred, and received an approved thank-you. Do not repeat a request for user-level access already verified. Continue technical work safely while awaiting API/service identity access. Customer-panel TR/EN remains separate from the five advertising output languages. **No advertising spend, publishing or external writes.**
+
+
 ## Customer connection register — 24 December 2026, 01:31 TRT (current, supersedes older connection descriptions)
 
 Owner authorized acceptance of the existing platform invitations and verification only, with no advertising spend or publication. The dedicated marketing mailbox is now actually accessible and the four supplied invitations were inspected. No mailbox password, activation code, invitation URL, private account/project identifier, token, key, customer data or other private source is stored here.
