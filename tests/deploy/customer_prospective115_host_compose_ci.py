@@ -44,7 +44,13 @@ def main():
             check("no_network_or_public_ports",all(v["network_mode"]=="none" and not v.get("ports") for v in cfg["services"].values()))
             check("operator_read_only_70_no_caps",cfg["services"][OP]["read_only"] is True and cfg["services"][OP]["user"]=="70:70" and cfg["services"][OP]["cap_drop"]==["ALL"])
             check("fresh_volume_slots_not_owner_or_legacy",set(cfg["volumes"])=={"prospective115-business-data","prospective115-local-peer"} and all(not x.get("external") for x in cfg["volumes"].values()))
-            check("protected_review_bind_no_auto_create",any(x.get("target")=="/review" and x.get("read_only") is True and x.get("bind",{}).get("create_host_path") is False for x in cfg["services"][OP]["volumes"]))
+            check("protected_review_bind_no_auto_create",any(x.get("target")=="/review" and x.get("read_only") is True and not x.get("bind",{}).get("create_host_path",False) for x in cfg["services"][OP]["volumes"]))
+            check("source_explicit_bind_no_auto_create",SPEC.read_text().count("bind: {create_host_path: false}")==1)
+            moved=root/"pinned-review-away";source.rename(moved)
+            try:
+                dc("run","--rm","--no-deps","-T",OP,ok=False,data=encoded)
+                check("actual_missing_bind_not_implicitly_created",not source.exists())
+            finally:moved.rename(source)
             dc("--profile","prospective115-peer-review","up","-d",DB)
             db=dc("ps","-q",DB).decode().strip()
             inspect=json.loads(cmd("docker","inspect",db))[0]
