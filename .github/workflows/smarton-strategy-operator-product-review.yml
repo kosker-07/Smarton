@@ -1,0 +1,79 @@
+name: SMARTon exact strategy operator product with actual distinct process and TLS role
+on:
+  push:
+    branches: ['ci/roky-strategy-operator-1706']
+permissions: {}
+jobs:
+  operator:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "c5bc5fa094ebafc3d812c30b54f8f9ba5e475c84"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies and local gate tests
+        run: |
+          python -m venv "$RUNNER_TEMP/role052"
+          "$RUNNER_TEMP/role052/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -B -m unittest discover -s tests/deploy -p 'test_customer_strategy_operator_process.py'
+      - name: Disposable real TLS PostgreSQL16
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role052.key" -out "$RUNNER_TEMP/role052.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1,DNS:smarton-db,DNS:smarton-db.railway.internal,DNS:smarton-customer-db.railway.internal >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=isolated strategy client CA' -addext 'basicConstraints=critical,CA:true' -keyout "$RUNNER_TEMP/strategy-ca.key" -out "$RUNNER_TEMP/strategy-ca.pem" >/dev/null 2>&1
+          printf '%s\n' 'basicConstraints=critical,CA:false' 'extendedKeyUsage=clientAuth' 'keyUsage=digitalSignature,keyEncipherment' > "$RUNNER_TEMP/strategy-client.ext"
+          for pair in start:customer_strategy_starter:171 round:customer_strategy_dispatcher:172; do
+            name=${pair%%:*}; rest=${pair#*:}; role=${rest%%:*}; serial=${rest#*:}
+            openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$role" -keyout "$RUNNER_TEMP/strategy-$name.key" -out "$RUNNER_TEMP/strategy-$name.csr" >/dev/null 2>&1
+            openssl x509 -req -days 1 -in "$RUNNER_TEMP/strategy-$name.csr" -CA "$RUNNER_TEMP/strategy-ca.pem" -CAkey "$RUNNER_TEMP/strategy-ca.key" -set_serial "$serial" -extfile "$RUNNER_TEMP/strategy-client.ext" -out "$RUNNER_TEMP/strategy-$name.pem" >/dev/null 2>&1
+          done
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t role055-pg16 deploy/smarton
+          docker run -d --name role055-pg16 -p 127.0.0.1:55432:5432 -p 127.0.0.1:5432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c pg_stat_statements.track_planning=on >/dev/null
+          for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/role052.key" role055-pg16:/tmp/role052.key
+          docker cp "$RUNNER_TEMP/role052.pem" role055-pg16:/tmp/role052.pem
+          docker cp "$RUNNER_TEMP/strategy-ca.pem" role055-pg16:/tmp/strategy-ca.pem
+          docker exec -u root role055-pg16 sh -ec 'chown postgres:postgres /tmp/role052.key /tmp/role052.pem; chmod 600 /tmp/role052.key; chmod 644 /tmp/role052.pem /tmp/strategy-ca.pem; chown postgres:postgres /tmp/strategy-ca.pem'
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role052.pem'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role052.key'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_ca_file='/tmp/strategy-ca.pem'"
+          docker restart role055-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          # The provider name resolves only to this runner; no request can leave it.
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com smarton-customer-db.railway.internal' '127.41.7.2 fixture-idp.example.invalid' '127.41.7.3 smarton.4you-tech.com' | sudo tee -a /etc/hosts >/dev/null
+          export SMARTON_SIGNED_IN_SCREENSHOTS="$RUNNER_TEMP/signed-in"
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          echo 'STAT port 443 before the tests:'; sudo ss -tanp | grep -E ':443[[:space:]]' || true
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com,DNS:api.deepseek.com,DNS:fixture-idp.example.invalid,DNS:smarton.4you-tech.com >/dev/null 2>&1
+          sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
+          sudo install -d -m 0755 /var/lib/smarton
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts /var/lib/smarton/restore-record
+          export GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
+          export STRATEGY_OPERATOR_CASE=yes GM_CASE=deepseek-fresh CUSTOMER_RUN=yes
+          export STRATEGY_START_CERT="$RUNNER_TEMP/strategy-start.pem" STRATEGY_START_KEY="$RUNNER_TEMP/strategy-start.key" STRATEGY_ROUND_CERT="$RUNNER_TEMP/strategy-round.pem" STRATEGY_ROUND_KEY="$RUNNER_TEMP/strategy-round.key"
+          "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/customer_strategy_operator_product_fixture.py | tee "$RUNNER_TEMP/role052.jsonl"
+          python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
+          import json,sys
+          rows=[json.loads(x) for x in open(sys.argv[1]).read().splitlines() if x.startswith('{')]
+          c=next(x for x in rows if x.get('actual_managed_operator_composition'))
+          assert c['passed']==len(set(c['checks']))==9 and c['failed']==0 and c['actual_root_fd_process'] and c['actual_role_mtls'] and c['actual_five_jobs'] and c['external_calls']==0 and c['provider_calls']==0 and c['production'] is False,c
+          PY
+      - name: Cleanup only disposable fixture
+        if: always()
+        run: |
+          docker exec role055-pg16 psql -U smarton_ci -d postgres -At -F ' | ' -c "SELECT 'STAT',calls,round(total_plan_time) plan_ms,round(total_exec_time) exec_ms,rolname,left(regexp_replace(query,'\\s+',' ','g'),150) FROM pg_stat_statements s JOIN pg_roles r ON r.oid=s.userid ORDER BY total_plan_time+total_exec_time DESC LIMIT 45" || true
+          docker rm -f role055-pg16 || true
+          rm -f "$RUNNER_TEMP/role052.key" "$RUNNER_TEMP/role052.pem" "$RUNNER_TEMP/restore-target.key" "$RUNNER_TEMP/restore-target.pem"
