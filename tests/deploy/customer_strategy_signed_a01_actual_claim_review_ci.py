@@ -165,8 +165,12 @@ def claim_actual(panel,key,envelope):
                 c.commit();return result is None
             except psycopg.errors.InsufficientPrivilege as exc:
                 c.rollback();return exc.diag.message_primary=="manifest A01 current claim authority changed"
-            except psycopg.errors.LockNotAvailable:
-                c.rollback();return limit_inflight
+            except (psycopg.errors.LockNotAvailable,psycopg.errors.QueryCanceled) as exc:
+                # The canonical SQL guard sets its own timeout; exact owner-limit
+                # advisory lock context distinguishes fail-closed from any unrelated timeout.
+                context=exc.diag.context or ""
+                proven_limit=limit_inflight and "pg_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||t,0))" in context and "customer_strategy_run_open" in context
+                c.rollback();return proven_limit
     def count_state():
         return panel.admin("""SELECT q.state,q.generation,(SELECT count(*) FROM snapshot_v1.role_attempt),
           (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)
