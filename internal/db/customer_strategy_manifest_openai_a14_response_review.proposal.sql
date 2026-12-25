@@ -6,10 +6,11 @@ DO $p$ BEGIN
  OR snapshot_v1.stage_a14_wire_prereqs() IS DISTINCT FROM true
  OR snapshot_v1.a14_stage_broker_prereqs() IS DISTINCT FROM true
  OR (SELECT count(*) FROM (VALUES
+ ('snapshot_v1.a14_stage_broker_prereqs()','03fee87ca81dcc3c2ceda00f073dd4a85fdeaf0f0a87f4265b96217b21a3016e'),
  ('snapshot_v1.managed_openai_receipt_fence()','22d2c85551bc75beb2b648a2017e3452e2fd865eb498f8a3090827125a416315'),
  ('snapshot_v1.managed_openai_output_fence()','cacbef392ef563a090520f844ddd19cc41d96712b1926aec8b06bb54b045cbe2'),
  ('snapshot_v1.managed_a13_response_prereqs()','9ad0dacc6fb07c6f9d5e255ab8ca974b25a5e01c267da94706c49ab0bde44fd4')
- ) v(sig,digest) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(p.proowner)='snapshot_owner')<>3
+ ) v(sig,digest) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(p.proowner)='snapshot_owner')<>4
  THEN RAISE EXCEPTION 'exact prior A01/A02/A13 response and A14 wire required';END IF;
 END $p$;
 CREATE TABLE snapshot_v1.manifest_stage_a14_response_observed(
@@ -237,8 +238,8 @@ CREATE OR REPLACE FUNCTION snapshot_v1.managed_a01_response_prereqs() RETURNS bo
 $f$;
 CREATE FUNCTION snapshot_v1.managed_a14_response_prereqs() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT snapshot_v1.managed_a13_response_prereqs() IS TRUE AND snapshot_v1.stage_a14_wire_prereqs() IS TRUE AND snapshot_v1.a14_stage_broker_prereqs() IS TRUE AND snapshot_v1.managed_a02_response_prereqs() IS TRUE AND snapshot_v1.managed_a01_response_prereqs() IS TRUE
- AND snapshot_v1.a14_stage_broker_catalog_fingerprint()='A14_BROKER_CATALOG_PENDING'
- AND snapshot_v1.stage_a14_response_catalog_fingerprint()='A14_RESPONSE_CATALOG_PENDING'
+ AND snapshot_v1.a14_stage_broker_catalog_fingerprint()='b5bb395d134aa1097c9c456bb5f179a18764620b757b0ff511e835fca28b2a8c'
+ AND snapshot_v1.stage_a14_response_catalog_fingerprint()='5c97d4bde3d58abc38b9ae9b5196a0a8b99903ed502b6866330bc703f0585d72'
  AND (SELECT count(*)=5 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(v.grant_role<>'none' AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname=v.grant_role) AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
  FROM (VALUES

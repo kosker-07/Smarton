@@ -82,6 +82,13 @@ def one(root,app,python,wrapper,packet,raw,kind):
     pw=os.open(plan_path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
     pr=os.open(plan_path,os.O_RDONLY|os.O_NOFOLLOW);os.fchmod(pw,0o400)
     target_raw=raw+b' ' if kind=='wrong_raw' else raw
+    if kind=='missing_unknown':
+        envelope=json.loads(raw)
+        part=envelope['output'][0]['content'][0]
+        reply=json.loads(part['text'])
+        for x in reply['artifact']['limitations']:x['en']='Experiment details withheld.'
+        part['text']=json.dumps(reply,sort_keys=True,separators=(',',':'))
+        target_raw=json.dumps(envelope,sort_keys=True,separators=(',',':')).encode()
     write(response_path,target_raw,0,0,0o400);rr=os.open(response_path,os.O_RDONLY|os.O_NOFOLLOW)
     start_r,start_w=os.pipe();out_r,out_w=os.pipe()
     pid=os.fork()
@@ -103,6 +110,7 @@ def one(root,app,python,wrapper,packet,raw,kind):
     for fd in (pr,rr,start_r,out_w):os.close(fd)
     p={**packet,'reviewer_uid':REVIEWER if kind!='wrong_uid' else BROKER,
        'reviewer_pid':pid,'reviewer_start':_start_ticks(pid)}
+    if kind=='missing_unknown':p['response_sha']=sha256(target_raw).hexdigest()
     if kind=='wrong_request':p['request_sha']='0'*64
     if kind=='wrong_payload':p['payload_sha']='1'*64
     if kind=='wrong_policy':
@@ -152,7 +160,7 @@ def execute(inp):
         with tempfile.TemporaryDirectory(prefix='managed-reviewer-custody-') as td:
             root=Path(td);os.chmod(root,0o755)
             app,python,wrapper=staged_python(root)
-            results=[one(root,app,python,wrapper,packet,raw,k) for k in ('wrong_uid','wrong_raw','wrong_request','wrong_payload','wrong_policy','wrong_campaign_receipt')]
+            results=[one(root,app,python,wrapper,packet,raw,k) for k in ('wrong_uid','wrong_raw','wrong_request','wrong_payload','wrong_policy','wrong_campaign_receipt','missing_unknown')]
             write(ROOT/'unexpected-fixture',b'unexpected-for-custody-test',0,0,0o400)
             try:results.append(one(root,app,python,wrapper,packet,raw,'extra_mount'))
             finally:(ROOT/'unexpected-fixture').unlink()

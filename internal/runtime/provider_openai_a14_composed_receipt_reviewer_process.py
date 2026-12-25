@@ -29,7 +29,7 @@ PINS=(
  (A01_CONFIRM,'88efba1b54e5b0be6d5787c0f6fee6e790bf86dcf4acd2abb4907a7a565bea1f',True,'v',True),
  (A02_CONFIRM,'6a378321657c276f5a8cd8d5b02fb05adf67d2e69c22e8f7aa71af33289f4709',True,'v',True),
  (A14_CONFIRM,'0bc6be5769e914ded5254cf974b64d52aa0f3e44c83db921e62b58a02817034a',True,'v',True),
- ('snapshot_v1.managed_a14_response_prereqs()','A14_PREREQ_PIN_PENDING',False,'s',False),
+ ('snapshot_v1.managed_a14_response_prereqs()','77aa6ec8717369ac3d263f7208757e4fa4b0061dd545d6d2ad5d6cdb9af71f08',False,'s',False),
  (A13_CONFIRM,'3d410cf72b132ca6adf81718e1cc6816261c6ae237058efa78c012e6217c2339',True,'v',True),
  ('snapshot_v1.managed_openai_receipt_fence()','1a97c4b4e9e3c73d8654a1d4f24aac8e46fcd3d2d894555376be63db080844c4',True,'v',False),
  ('snapshot_v1.managed_openai_output_fence()','ce65b1b22e6ffafdda37595c272c0bd7173bd36fbb7cfb331ce66d07100401da',True,'v',False),
@@ -86,6 +86,17 @@ def scoped_a14_review(plan_raw,raw):
     permit=DispatchPermit(request.request_sha256,p['payload_sha'],a.model,'ref-redacted-review',**d)
     response=review_managed_a14_response(request,policy,permit,raw)
     need(response.evidence.response_sha256==p['response_sha'] and response.evidence.payload_sha256==p['payload_sha'])
+    # Definitions are not experiment outcomes. Missing outcome evidence
+    # must stay UNKNOWN; require the three explicit source-bound classes.
+    normalized=json.loads(response.normalized)
+    classes={}
+    for item in normalized['artifact']['items']:
+        classes.setdefault(item['classification'],set()).update(item['evidence_ids'])
+    ids={r.kind:r.id for r in job.inputs}
+    need(ids[AGGREGATE] in classes.get('observed_metric',set())
+         and ids[CAMPAIGNS] in classes.get('matched_period_interpretation',set())
+         and ids[EXPERIMENTS] in classes.get('experiment_hypothesis',set())
+         and any('UNKNOWN' in x['en'].upper() for x in normalized['artifact']['limitations']))
     identity(p)
     return p,key,response
 

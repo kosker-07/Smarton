@@ -34,6 +34,12 @@ def complete(factory,admin,t,s,key,a,req,repo,attempt,independent,plan,check):
     check('stage_A14_sources_current_before_finish',plan.all_current(key),True)
     bind=AttemptBinding(a,req.request_sha256)
     check('stage_A14_canonical_precommit',repo.audit(AuditEvent('PRECOMMIT','REVIEW_PENDING',req.request_sha256,digest)),True)
+    from internal.skills.role_attempts import AttemptUnavailable
+    bad=Completion(State.REVIEW_PENDING,req.request_sha256,digest,raw,'0'*64,u)
+    try:denied=repo.finish(attempt,bind,bad) is None
+    except AttemptUnavailable:denied=True
+    check('stage_A14_mismatched_reply_finish_denied',denied,True)
+    with admin() as c:check('stage_A14_mismatched_reply_no_mutation',c.execute("SELECT state,output_sha256 FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone(),('PRESEND',None))
     completion=Completion(State.REVIEW_PENDING,req.request_sha256,digest,raw,e.reply_sha256,u)
     check('stage_A14_exact_canonical_review_pending',repo.finish(attempt,bind,completion),State.REVIEW_PENDING)
     check('stage_A14_replay_finish_denied',repo.finish(attempt,bind,completion),None)
