@@ -64,6 +64,7 @@ def worker_entry(endpoint):
     print(json.dumps({'private_dsns_denied':all(denied),'ip_denied':ip_denied,'no_ipc_payload':no_reply},sort_keys=True),flush=True)
 
 def execute(inp):
+    from signed_a01_supervisor_status import diagnostic,worker_status,setup_status
     assert os.getuid()==0 and inp['fixture']=='disposable-signed-a01-mtls-broker-review'
     assert inp['host']=='127.0.0.1' and inp['database']=='smarton'
     assert inp['port']==5432 and not ROOT.exists()
@@ -188,17 +189,13 @@ def execute(inp):
             worker_raw=read(work_r)
             broker_code=os.waitstatus_to_exitcode(os.waitpid(bp,0)[1])
             worker_code=os.waitstatus_to_exitcode(os.waitpid(wp,0)[1])
-            try:worker_result=json.loads(worker_raw)
-            except (json.JSONDecodeError,UnicodeDecodeError):
-                import re
-                diag=re.search(rb"REVIEW_BLOCKED ([a-z_]+) ([A-Za-z0-9_]+)",message)
-                # No raw process output, response, credentials or plan fields.
+            worker_result=worker_status(worker_raw)
+            if worker_result is None:
                 return {"fixture_setup_failure":"worker_status_unparseable","broker_exit":broker_code,"worker_exit":worker_code,
                         "worker_timeout_hint":b"TimeoutError" in worker_raw,"worker_empty":not worker_raw,
-                        "redacted_diagnostic":" ".join(x.decode() for x in diag.groups()) if diag else None}
+                        "redacted_diagnostic":diagnostic(message)}
             if worker_code!=0 or broker_code!=78:
-                try:broker_failure=json.loads(message)
-                except (json.JSONDecodeError,UnicodeDecodeError):broker_failure={'broker_output':'unexpected'}
+                broker_failure=setup_status(message)
                 return dict(canonical_metadata_consumed=False,broker_exit=broker_code,worker_exit=worker_code,
                     worker_result=worker_result,broker_failure=broker_failure)
             outcome={b'OpenAI provider broker: HOLD (single loopback request, reply unknown)\n':'lost-reply',
@@ -212,9 +209,8 @@ def execute(inp):
                 assert protected==b''
                 packet=None
             result=dict(positive_observed=observed,protected_response=packet,broker_exit=broker_code,**worker_result)
-            import re
-            diag=re.search(rb'REVIEW_BLOCKED ([a-z_]+) ([A-Za-z0-9_]+)',message)
-            if diag:result['redacted_diagnostic']=' '.join(x.decode() for x in diag.groups())
+            diag=diagnostic(message)
+            if diag:result['redacted_diagnostic']=diag
             return result
     finally:
         # Strictly the two locally created disposable fixture files.
