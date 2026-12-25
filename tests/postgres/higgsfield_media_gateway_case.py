@@ -33,7 +33,7 @@ def setup():
         d.autocommit=True
         for name in ("002_snapshot_v1_up.sql","003_snapshot_revocation_up.sql","004_snapshot_queue_up.sql","009_artifact_receipts_up.sql","higgsfield_media_gateway.proposal.sql"):
             d.execute((ROOT/"internal/db"/name).read_text())
-def ensure_tenant(tenant,funds=10_000_000):
+def ensure_tenant(tenant,funds=10_000_000,enrollment_sha256=None):
     with admin() as d:
         d.execute("INSERT INTO snapshot_v1.tenant VALUES(%s)",(tenant,))
         for sub,role in (("subject-test","operator"),("worker-A04","artifact_producer_A04"),("worker-A05","artifact_producer_A05"),("worker-A06","artifact_producer_A06"),("reviewer","artifact_reviewer_A15"),("evidence","artifact_evidence")):
@@ -42,7 +42,7 @@ def ensure_tenant(tenant,funds=10_000_000):
         for i in range(1,6):
             d.execute("INSERT INTO snapshot_v1.source VALUES(%s,%s,'verified')",(tenant,"src"+str(i)))
         d.execute("""INSERT INTO media_v1.account VALUES(%s,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,1,%s,%s,0,%s,%s,clock_timestamp()+interval '20 minutes',true)""",(tenant,10_000_000,funds,H("cap"),H("fund")))
-        d.execute("INSERT INTO media_v1.credential VALUES(%s,'subject-test','development',1,%s,true)",(tenant,H("enrollment")))
+        d.execute("INSERT INTO media_v1.credential VALUES(%s,'subject-test','development',1,%s,true)",(tenant,enrollment_sha256 or H("enrollment")))
 def job(tenant,name,role="A04",digests=None,**flags):
     digests=tuple(digests or (H(name+str(i)) for i in range(4 if role=="A04" else 5)))
     req=MediaRequest(tenant,"subject-test",name,role,"Synthetic geometric object","idem-"+name,digests,NOW+600)
@@ -78,7 +78,7 @@ def snapshot(t,j):
         return d.execute("""SELECT (SELECT held_microusd FROM media_v1.account WHERE tenant_id=%s),
          (SELECT state FROM media_v1.hold WHERE tenant_id=%s AND job_id=%s),
          (SELECT state FROM media_v1.operation WHERE tenant_id=%s AND job_id=%s AND operation='submit')""",(t,t,j,t,j)).fetchone()
-def main():
+def main(credential_fixture=None):
     setup()
     checks=[]
     def check(name,actual,expected):
@@ -87,7 +87,11 @@ def main():
         checks.append(name);print("PASS "+name,flush=True)
     with admin() as d:check("actual_pg16",d.execute("SHOW server_version_num").fetchone()[0][:2],"16")
     for t,f in (("zero",0),("paid",10_000_000),("race",500_000),("video",10_000_000),("revoke",10_000_000),("cred-rev",10_000_000),("cap-rev",10_000_000)):
-        ensure_tenant(t,f)
+        enrollment=None if credential_fixture is None else credential_fixture.enroll(MediaCredentialScope(t,"subject-test","development",1))
+        ensure_tenant(t,f,enrollment)
+        if credential_fixture is not None:
+            with admin() as d:
+                check("fd_ciphertext_enrollment_binding_"+t,d.execute("SELECT enrollment_sha256 FROM media_v1.credential WHERE tenant_id=%s AND generation=1",(t,)).fetchone()[0],enrollment)
     wires=[];resolved=[]
     def resolver(scope):
         assert type(scope) is MediaCredentialScope
@@ -100,8 +104,28 @@ def main():
         if path.endswith("/status"):return 200,json.dumps({"status":"completed","request_id":RID,"images":[{"url":"https://example.invalid/output"}]}).encode()
         return 200,json.dumps({"status":"queued","request_id":RID,"status_url":ORIGIN+"/requests/"+RID+"/status","cancel_url":ORIGIN+"/requests/"+RID+"/cancel"}).encode()
     def adapter(g,**kwargs):
-        return HiggsfieldMediaAdapter(gateway=g(),load_credential=resolver,send_once=kwargs.get("wire",wire),
-           generation_enabled=True,quote_enabled=True,status_enabled=True)
+        if credential_fixture is None:
+            return HiggsfieldMediaAdapter(gateway=g(),load_credential=resolver,send_once=kwargs.get("wire",wire),
+                generation_enabled=True,quote_enabled=True,status_enabled=True)
+        gateway=g()
+        selected_wire=kwargs.get("wire",wire)
+        # Test-only operation binding. The real adapter invokes the private
+        # resolver, which checks the same actual current PG authority again.
+        class BoundFixtureAdapter:
+            def inner(self,req,operation,handle):
+                def open_scoped(scope):
+                    resolved.append(scope)
+                    return credential_fixture.resolve(gateway,req,operation,handle,scope)
+                def checked_wire(method,path,body,headers,timeout,presend):
+                    credential_fixture.verify_auth(req,headers)
+                    return selected_wire(method,path,body,headers,timeout,presend)
+                return HiggsfieldMediaAdapter(gateway=gateway,load_credential=open_scoped,
+                    send_once=checked_wire,generation_enabled=True,quote_enabled=True,status_enabled=True)
+            def execute(self,req,operation,handle_id=None):
+                return self.inner(req,operation,handle_id).execute(req,operation,handle_id)
+            def readiness(self,req):
+                return self.inner(req,"submit",None).readiness(req)
+        return BoundFixtureAdapter()
     req,g,res,b=job("zero","zero-job")
     a=adapter(g)
     with patch("socket.create_connection",side_effect=AssertionError("actual provider/network forbidden")):
@@ -109,6 +133,9 @@ def main():
         check("zero_funding_submit_no_secret",a.execute(req,"submit").state,"NOT_SENT")
         check("zero_funding_wire_count",len(wires),0)
         check("zero_funding_resolution_count",len(resolved),0)
+        if credential_fixture is not None:
+            check("zero_funding_actual_vault_open_count",credential_fixture.opens,0)
+            check("zero_funding_actual_auth_count",credential_fixture.auth_checks,0)
     # A mock estimate explicitly authorized by fixture; no live estimate.
     check("zero_quote_mock",a.execute(req,"estimate").state,"QUOTED")
     check("zero_reserve_deny",res().reserve_exact(req),False)
@@ -128,6 +155,14 @@ def main():
     check("typed_credential_scope",p.credential_scope,MediaCredentialScope("paid","subject-test","development",1))
     check("wrong_permit_funds",g().consume_presend(req,d,replace(p,funded_microusd=p.funded_microusd+1)),False)
     check("wrong_generation",g().consume_presend(req,d,replace(p,credential_scope=MediaCredentialScope("paid","subject-test","development",2))),False)
+    if credential_fixture is not None:
+        wrong=MediaCredentialScope("paid","subject-test","development",2)
+        credential_fixture.enroll(wrong)
+        before=credential_fixture.opens
+        check("wrong_generation_ciphertext_stored",credential_fixture.has_ciphertext(wrong),True)
+        check("wrong_generation_actual_vault_denied",credential_fixture.denied(g(),req,"submit",None,wrong),True)
+        check("cross_tenant_actual_vault_denied",credential_fixture.denied(g(),req,"submit",None,MediaCredentialScope("zero","subject-test","development",1)),True)
+        check("wrong_scope_actual_vault_no_open",credential_fixture.opens,before)
     # Concurrent actual PG consume after TLS simulation; one winner only.
     with ThreadPoolExecutor(max_workers=2) as pool:
         out=list(pool.map(lambda _:g().consume_presend(req,d,p),range(2)))
@@ -181,6 +216,12 @@ def main():
     check("credential_revoke_after_tls",adapter(g,wire=revoke_cred).execute(req,"submit").state,"NOT_SENT")
     check("credential_revoked_no_wire",len(wires),before)
     check("credential_revoked_hold_retained",snapshot("cred-rev",req.job_id),(500000,"HELD",None))
+    if credential_fixture is not None:
+        revoked=MediaCredentialScope("cred-rev","subject-test","development",1)
+        before=credential_fixture.opens
+        check("revoked_ciphertext_still_stored",credential_fixture.has_ciphertext(revoked),True)
+        check("revoked_actual_vault_denied",credential_fixture.denied(g(),req,"submit",None,revoked),True)
+        check("revoked_actual_vault_no_open",credential_fixture.opens,before)
     req,g,res,_=job("cap-rev","cap-revoke")
     check("cap_revoke_quote",adapter(g).execute(req,"estimate").state,"QUOTED")
     check("cap_revoke_reserve",res().reserve_exact(req),True)
@@ -209,5 +250,13 @@ def main():
             check("no_table_acl_"+role,c.execute("SELECT has_table_privilege(%s,'media_v1.launch','SELECT'),has_table_privilege(%s,'media_v1.hold','UPDATE'),has_table_privilege(%s,'snapshot_v1.membership','SELECT')",(role,role,role)).fetchone(),(False,False,False))
         check("gateway_cannot_reserve",c.execute("SELECT has_function_privilege('media_gateway_runtime','media_v1.reserve(text,text,text,text,bigint,text,text,text,text[],bigint,text)','EXECUTE')").fetchone(),(False,))
         check("reserver_cannot_consume",c.execute("SELECT has_function_privilege('media_budget_reserver','media_v1.consume(text,text,text,text,bigint,text,text,text,text[],bigint,text,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,bigint)','EXECUTE')").fetchone(),(False,))
-    print("MEDIA_GATEWAY_RESULT "+str(len(checks))+" unique checks PASS; external=0 paid=0 actual_customer=false",flush=True)
+    if credential_fixture is not None:
+        check("root_fd_enrollment_count",len(credential_fixture.enrolled),8)
+        check("actual_vault_opened_for_mock_wire",credential_fixture.opens>0,True)
+        check("all_actual_vault_opens_header_checked",credential_fixture.auth_checks,credential_fixture.opens)
+        check("distinct_tenant_auth",len(credential_fixture.auth_tenants)>=7,True)
+        check("actual_provider_socket_zero",credential_fixture.network_zero(),True)
+        print("MEDIA_VAULT_GATEWAY_RESULT "+str(len(checks))+" unique checks PASS; external=0 paid=0 actual_customer=false",flush=True)
+    else:
+        print("MEDIA_GATEWAY_RESULT "+str(len(checks))+" unique checks PASS; external=0 paid=0 actual_customer=false",flush=True)
 if __name__=="__main__":main()
