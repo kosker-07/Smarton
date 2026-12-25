@@ -304,7 +304,7 @@ def gm_fixture(shared,second,accepted,store):
     gm_authority_hash=_digest(gm_authority)
     if os.getenv('GM_ENROLLMENT_GATE_ONLY')=='yes':
         from gm_locked_enrollment_probe import run as enrollment_probe
-        enrollment_probe(admin,db,binding,planned,gm_authority,accepted,shared['producers'])
+        enrollment_probe(admin,db,binding,planned,gm_authority,accepted,shared['producers'],session_digest=d)
         return
     gm_repo=RoleAttemptRepository(factory('role_attempt_runtime'),gm_key,lambda _:gm_job_typed,expected_database=pg.DB,production_mode=True,provider_mode=provider)
     def expected_ev(k,i):
