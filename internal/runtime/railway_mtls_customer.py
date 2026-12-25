@@ -7,8 +7,9 @@ must forward only to this runtime, with HTTPS and real peer mTLS evidence.
 from types import MappingProxyType
 from contextlib import closing
 
-ORIGINS=frozenset(("https://smarton.4you-tech.com",
-                   "https://smarton-app-production.up.railway.app"))
+# Customer service has its own public identity. The owner Railway origin is
+# deliberately not an alternate customer configuration, even in fixtures.
+ORIGINS=frozenset(("https://smarton.4you-tech.com",))
 GATE="SMARTON_RAILWAY_CUSTOMER_MTLS_ENABLE"
 # This read-only customer runtime receives only dedicated reader/session roles.
 FLAGS=frozenset(("SMARTON_ORIGIN","SMARTON_DATABASE","SMARTON_OIDC_ENABLE",
