@@ -16,7 +16,7 @@ from internal.runtime.customer_strategy_dispatch import CustomerStrategyStart
 from internal.runtime.customer_budget_reader import CustomerBudgetReader
 from internal.runtime.gm_customer_draft_repository import GMCustomerDraftRepository
 
-APP=('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','owner_password_v1')
+APP=('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1','owner_password_v1')
 FIXTURE='shared_role_union_disposable_test_only'
 def safety():
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_POPULATED_RESTORE_ONLY')=='yes'
@@ -286,8 +286,20 @@ def combined(factory,admin,expect,*,gated=False):
         return digest,other,key
     run_restore('COMBINED',admin,verify)
 
+def stale_full_witness_fixture(admin,db,expect):
+    """Privileged disposable historical row shape only. No actual witness or approval.
+    The existing offline source_row is genuinely created by the recovery fixture.
+    Populate a separately expired observation to test retention/nonreuse, not authorization.
+    """
+    from hashlib import sha256
+    with admin() as c:
+        digest=c.execute("SELECT enrollment_sha FROM gm_full_witness_v1.source_row").fetchone()[0]
+        expect('restore_fixture_no_prior_full_observation',c.execute("SELECT count(*) FROM gm_full_witness_v1.observation").fetchone()[0],0)
+        c.execute("INSERT INTO gm_full_witness_v1.observation VALUES(pg_current_xact_id(),pg_backend_pid(),%s,%s,%s,floor(extract(epoch FROM clock_timestamp()))::bigint-60,pg_current_xact_id()::text::xid,pg_backend_pid())",(digest,sha256(b'fixture historical custody, NOT approved').hexdigest(),sha256(b'fixture historical private commitment, NOT source').hexdigest()));c.commit()
+    with db('customer_strategy_gm_custody_reader') as c:
+        expect('restore_fixture_expired_observation_not_reusable_before_quarantine',c.execute('SELECT * FROM gm_full_witness_v1.observe_finish()').fetchall(),[])
 def gated_after_quarantine(admin,prepared):
-    """Latest all-four 378 gate case already installed exact recovery guards and
+    """Latest all-four full-witness and launch gate case already installed exact recovery guards and
     irreversibly quarantined the populated synthetic source. Restore that state
     into another cluster and prove all latest write fences still reject."""
     from internal.recovery.fenced_restore import gate_problems
@@ -310,14 +322,20 @@ def gated_after_quarantine(admin,prepared):
                 except psycopg.Error as e:c.rollback();return e.diag.message_primary=='recovery quarantine'
                 return False
         check('gated_target_independent_metadata_revoke_denied',denied('gm_plan_owner_approver',"SELECT gm_commitment_v1.decide(%s,'revoke')",(gm_digest,)))
-        tables=(('gm_commitment_v1','enrollment'),('gm_commitment_v1','decision'),('gm_custody_v1','enrollment'),('gm_custody_v1','decision'),('gm_witness_v1','source_row'),('gm_witness_v1','observation'))
+        with target_admin() as c:
+            check('gated_target_full_witness_historical_rows_expired',c.execute("SELECT (SELECT count(*) FROM gm_full_witness_v1.source_row),(SELECT count(*) FROM gm_full_witness_v1.observation),(SELECT count(*) FROM gm_full_witness_v1.observation WHERE expires_at<floor(extract(epoch FROM clock_timestamp())))").fetchone(),(1,1,1))
+            check('gated_target_no_launch_approval_manufactured',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_launch_binding),(SELECT count(*) FROM snapshot_v1.manifest_launch_approval),(SELECT count(*) FROM snapshot_v1.manifest_launch_revoked),(SELECT count(*) FROM snapshot_v1.manifest_launch_observed)").fetchone(),(0,0,0,0))
+        check('gated_target_historical_full_observation_not_reusable',denied('customer_strategy_gm_custody_reader',"SELECT * FROM gm_full_witness_v1.observe_finish()"),True)
+        with target_factory('gm_plan_projector')() as c:check('gated_target_full_source_does_not_publish',c.execute("SELECT * FROM gm_full_witness_v1.publish()").fetchall(),[])
+        with target_factory('customer_strategy_launch_reviewer')() as c:check('gated_target_unbound_launch_reviewer_denied',c.execute("SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,clock_timestamp()+interval '1 minute'),snapshot_v1.revoke_manifest_launch()",('0'*64,'1'*64,'2'*64)).fetchone(),(False,False))
+        tables=(('gm_commitment_v1','enrollment'),('gm_commitment_v1','decision'),('gm_custody_v1','enrollment'),('gm_custody_v1','decision'),('gm_witness_v1','source_row'),('gm_witness_v1','observation'),('gm_full_witness_v1','source_row'),('gm_full_witness_v1','observation'),('snapshot_v1','manifest_launch_binding'),('snapshot_v1','manifest_launch_approval'),('snapshot_v1','manifest_launch_revoked'),('snapshot_v1','manifest_launch_observed'))
         def counts():
             with target_admin() as c:return tuple(c.execute(sql.SQL('SELECT count(*) FROM {}.{}').format(sql.Identifier(ns),sql.Identifier(tab))).fetchone()[0] for ns,tab in tables)
         before=counts()
         for ns,tab in tables:
             with target_admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",(ns+'.'+tab,)).fetchone()[0]
             rel=sql.SQL('{}.{}').format(sql.Identifier(ns),sql.Identifier(tab));field=sql.Identifier(col)
-            for verb,stmt in (('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),('truncate',sql.SQL('TRUNCATE {}').format(rel))):
+            for verb,stmt in (('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),('truncate',sql.SQL('TRUNCATE {}, snapshot_v1.manifest_launch_revoked, snapshot_v1.manifest_launch_observed').format(rel) if (ns,tab)==('snapshot_v1','manifest_launch_approval') else sql.SQL('TRUNCATE {}').format(rel))):
                 check('gated_target_'+ns+'_'+tab+'_'+verb+'_denied',denied('snapshot_owner',stmt))
         check('gated_target_metadata_records_retained',counts(),before)
         with target_admin() as c:check('gated_target_catalog_remains_complete',gate_problems(c),[])
