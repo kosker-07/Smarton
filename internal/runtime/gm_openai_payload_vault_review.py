@@ -4,7 +4,8 @@ An offline launcher must bind the broker-owned private directory identity.
 The durable DB receipt is separate; a file alone confers no execution.
 """
 from hashlib import sha256
-import os,re,stat
+import os,re,stat,fcntl
+from contextlib import contextmanager
 
 _MAX=1024*1024
 _HEX=re.compile(r'^[0-9a-f]{64}$')
@@ -40,7 +41,25 @@ class ProtectedPayloadVault:
             if (a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns,a.st_ctime_ns)!=(b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns,b.st_ctime_ns) or len(actual)!=a.st_size or sha256(actual).hexdigest()!=digest:raise ValueError('payload custody changed')
             return (a.st_dev,a.st_ino,a.st_size,a.st_uid)
         finally:os.close(fd)
+    @contextmanager
+    def locked_receipt(self,digest):
+        # Keep exact descriptor open across SQL claim; no bytes returned.
+        # Revalidate inode/digest/path before transaction success.
+        if not _HEX.fullmatch(digest):raise ValueError('payload custody digest')
+        fd=os.open(self.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
+        def measure():
+            a=os.fstat(fd)
+            if not stat.S_ISREG(a.st_mode) or a.st_uid!=self.owner or stat.S_IMODE(a.st_mode)!=0o400 or a.st_nlink!=1 or not 0<a.st_size<=_MAX:raise ValueError('payload custody file')
+            b=os.pread(fd,_MAX+1,0);z=os.fstat(fd);path=os.stat(self.name,dir_fd=self.fd,follow_symlinks=False)
+            identity=lambda q:(q.st_dev,q.st_ino,q.st_size,q.st_mtime_ns,q.st_ctime_ns)
+            if identity(a)!=identity(z) or identity(a)!=identity(path) or len(b)!=a.st_size or sha256(b).hexdigest()!=digest:raise ValueError('payload custody changed')
+            return (a.st_dev,a.st_ino,a.st_size,a.st_uid),identity(a)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB);before,identity=measure();yield before
+            if measure()!=(before,identity):raise ValueError('payload custody changed during claim')
+        finally:os.close(fd)
     def discard(self):
         if self.created:
             os.unlink(self.name,dir_fd=self.fd);os.fsync(self.fd);self.created=False
     def close(self):os.close(self.fd)
+
