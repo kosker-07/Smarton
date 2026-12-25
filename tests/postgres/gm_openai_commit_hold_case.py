@@ -67,6 +67,28 @@ def run(admin,db,authority,scope_h,prior_checks):
          (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),
          (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),
          (SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(k.tenant,period,k.tenant,k.job_id,k.tenant,authority.reservation_id,k.job_id,k.job_id,k.job_id,k.job_id)).fetchone(),(before+authority.reserved_microusd//10000,1,'HELD',0,0,0,0))
+    if os.getenv('SMARTON_GM_OPENAI_PHASE_CURRENT_ONLY')=='yes':
+        with admin() as c:
+            c.execute((pg.ROOT/'internal/db/gm_openai_phase_current_v1.proposal.sql').read_text(),prepare=False);c.commit()
+        phase_stmt='SELECT gm_openai_phase_review_v1.held_source_current(%s,%s,%s,%s,%s,%s)'
+        phase_args=(k.tenant,k.subject,k.job_id,k.lease_generation,scope_h)
+        check('actual_held_PLANNED_source_phase_current',call('gm_hold_writer',phase_stmt,phase_args+('PLANNED',)),[(True,)])
+        check('actual_PLANNED_not_RUNNING_phase_denied',call('gm_hold_writer',phase_stmt,phase_args+('RUNNING',)),[(False,)])
+        check('wrong_phase_commitment_denied',call('gm_hold_writer',phase_stmt,phase_args[:-1]+('0'*64,'PLANNED')),[(False,)])
+        # Recognized state exercise only: admin mutates exact synthetic queue
+        # fixture inside a rollback-only transaction. Not a canonical claim.
+        def inspect_running(worker,lease,which):
+            with admin() as c:
+                rev=c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',revision=revision+1,generation=%s,lease_owner=%s,lease_until=to_timestamp(%s) WHERE (tenant_id,subject,request_key)=(%s,%s,%s) RETURNING revision",(k.lease_generation,worker,lease,k.tenant,k.subject,k.job_id)).fetchone()[0]
+                c.execute("INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(%s,%s,%s,%s,'RUNNING')",(k.tenant,k.subject,k.job_id,rev))
+                c.execute("SET LOCAL SESSION AUTHORIZATION gm_hold_writer")
+                actual=c.execute(phase_stmt,phase_args+(which,)).fetchall()
+                c.rollback();return actual
+        check('exact_fixture_RUNNING_lease_phase_recognized_no_claim',inspect_running(k.worker_actor,authority.lease_until,'RUNNING'),[(True,)])
+        check('fixture_RUNNING_wrong_worker_denied',inspect_running('different-worker',authority.lease_until,'RUNNING'),[(False,)])
+        check('fixture_RUNNING_wrong_lease_denied',inspect_running(k.worker_actor,authority.lease_until+1,'RUNNING'),[(False,)])
+        check('fixture_RUNNING_not_PLANNED_denied',inspect_running(k.worker_actor,authority.lease_until,'PLANNED'),[(False,)])
+        with admin() as c:check('phase_fixture_rolled_back_no_canonical_claim',c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(k.tenant,k.subject,k.job_id)).fetchone(),('PLANNED',0))
     # Exact canonical role grant is deliberately still prohibited, despite hold.
     a=authority
     row=(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,'GM',a.skill,a.version,a.skill_sha256,a.envelope_sha256,a.manifest_sha256,_digest(a.role_job),_digest(a),a.policy_version,a.scope_grant_id,a.scope_generation,a.reservation_id,a.reservation_generation,a.reserved_microusd,a.model,a.route,a.idempotency_key,a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at,a.max_input_tokens,a.max_output_tokens,False,True,True,True)
@@ -78,6 +100,8 @@ def run(admin,db,authority,scope_h,prior_checks):
     else:raise AssertionError('GM grant unexpectedly allowed')
     check('actual_independent_final_approval_revoked',call(reviewer,'SELECT gm_openai_hold_review_v1.revoke()'),[(True,)])
     check('revoked_final_reviewer_stops_canonical_hold_replay',call('gm_hold_writer',sql,intent._args()),[('stopped',None)])
+    if os.getenv('SMARTON_GM_OPENAI_PHASE_CURRENT_ONLY')=='yes':check('revocation_denies_held_phase_current',call('gm_hold_writer',phase_stmt,phase_args+('PLANNED',)),[(False,)])
     with admin() as c:
         check('held_but_no_execution_authority',c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_provider_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(k.job_id,)*4).fetchone(),(0,0,0,0))
     print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=0,execution_authorized=False,provider_authorized=False)),flush=True)
+
