@@ -37,6 +37,7 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
         assert n not in checks and a==b,(n,a,b)
         checks.append(n)
     mig=pg.ROOT/'internal/db';source='gm_plan_projector';custody='gm_openai_storage_reader';durable=os.getenv('SMARTON_GM_OPENAI_DURABLE_COMMIT_ONLY')=='yes'
+    payload_binding=None
     try:
         with admin() as c:
             _logins(c,(custody,))
@@ -46,6 +47,10 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
             c.commit()
             c.execute((mig/'gm_openai_materialize_v1.proposal.sql').read_text(),prepare=False);c.commit()
             if durable:c.execute((mig/'gm_openai_commitment_record_v1.proposal.sql').read_text(),prepare=False);c.commit()
+            if os.getenv('SMARTON_GM_OPENAI_PAYLOAD_CUSTODY_ONLY')=='yes':
+                assert durable;payload_binding=supervisor('--prepare-payload',{})
+                c.execute((mig/'gm_openai_payload_custody_v1.proposal.sql').read_text(),prepare=False);c.commit()
+                c.execute('INSERT INTO gm_openai_payload_custody_v1.binding VALUES(%s,%s,%s,%s)',(raw_scope,payload_binding['device'],payload_binding['inode'],payload_binding['uid']));c.commit()
             check('actual_exact_materialize_prerequisites',c.execute('SELECT gm_openai_materialize_v1.pins()').fetchone(),(True,))
             raw=c.execute('SELECT plan_sha,base_sha,custody_sha,tenant,expiry,source_uid,storage_uid,store_device,store_inode,seal,source_tuple,authority_sha,sources FROM gm_raw_openai_purpose_v1.enrollment').fetchone()
             assert (raw[0],raw[1],raw[2],raw[3],raw[5:9])==(plan[0],base_sha,custody_sha,k.tenant,(42001,42002,material['device'],material['inode']))
@@ -83,7 +88,7 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
         assert expiry>time.time()+45
         e=Enrollment(k,authority.scope_grant_id,source,'source-'+raw_scope,'owner-'+raw_scope,'storage-'+raw_scope,'openai',authority.model,raw[9],raw[10],expiry,tuple(SourceIdentity(*x) for x in raw[12]),_digest(authority))
         ca=Path(os.environ['ROLE052_TEST_CA']).read_text()
-        scope=dict(record_commitment=durable,database=pg.DB,host=pg.HOST,port=int(pg.PORT),scope_sha=raw_scope,expiry=raw[4],enrollment=asdict(e),authority=asdict(authority),store_path=material['path'],ca_sha256=sha256(ca.encode('ascii')).hexdigest(),
+        scope=dict(record_commitment=durable,payload_binding=payload_binding,database=pg.DB,host=pg.HOST,port=int(pg.PORT),scope_sha=raw_scope,expiry=raw[4],enrollment=asdict(e),authority=asdict(authority),store_path=material['path'],ca_sha256=sha256(ca.encode('ascii')).hexdigest(),
           metadata=dict(base_sha=base_sha,plan_sha=plan[0],source_uid=42001,custody_uid=42002,store_device=material['device'],store_inode=material['inode']),
           custody=dict(storage_approver='gm_openai_raw_storage_approver',source_approver='gm_openai_raw_source_approver',owner_approver='gm_openai_raw_owner_approver',custodian_principal=custody,store_device=material['device'],store_inode=material['inode'],store_uid=42002,expires_at=raw[4]))
         result=supervisor('--run',dict(scope=scope,source_password=pg.ROLES[source],custody_password=pg.ROLES[custody],ca=ca))
@@ -104,6 +109,13 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
                 check('worker_no_durable_commitment_schema',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_commitment_v1','USAGE')").fetchone(),(True,))
         with db(source) as c:check('actual_new_source_transaction_replay_denied',c.execute('SELECT gm_openai_materialize_v1.source_enter(%s)',(raw_scope,)).fetchone(),(False,))
         with db(custody) as c:check('actual_registration_replay_denied',c.execute('SELECT gm_openai_materialize_v1.custody_register(%s)',(raw_scope,)).fetchone(),(False,))
+        if payload_binding is not None:
+            check('protected_broker_payload_committed',s['payload_custody_recorded'],True)
+            probe=supervisor('--verify-payload',dict(binding=payload_binding,scope=raw_scope,digest=expected_payload))
+            check('fresh_broker_uid_exact_payload_and_worker_custody_denial',(probe['custody'],probe['worker']),('denied','denied'))
+            with admin() as c:
+                check('actual_durable_payload_custody_receipt',c.execute('SELECT payload_sha,device,inode,size_bytes,owner_uid FROM gm_openai_payload_custody_v1.receipt WHERE scope_sha=%s',(raw_scope,)).fetchone(),(expected_payload,*probe['receipt']))
+                check('worker_no_payload_receipt_schema',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_payload_custody_v1','USAGE')").fetchone(),(True,))
         if os.getenv('SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY')=='yes':
             from gm_openai_commit_hold_case import run as positive_hold
             positive_hold(admin,db,authority,raw_scope,checks)
@@ -111,4 +123,6 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
         print(json.dumps(dict(gm_openai_materialize_pg16=True,passed=len(checks),checks=checks,prior_raw_checks=len(raw_checks),actual_source_profile_rows=2,actual_private_file_rows=4,external_provider_calls=0,gm_dispatch_rows=0,hold_authorized=False,execution_authorized=False,raw_emitted_to_worker=False)),flush=True)
     finally:
         # Only this disposable root-owned copy, original historical store preserved.
+        if payload_binding is not None:supervisor('--cleanup-payload',dict(binding=payload_binding),timeout=30)
         if os.path.exists(material['path']):supervisor('--cleanup',{'path':material['path']},timeout=30)
+

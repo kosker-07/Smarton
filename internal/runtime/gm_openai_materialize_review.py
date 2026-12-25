@@ -17,6 +17,7 @@ from internal.runtime.gm_private_store_custody_proposal import (
     CustodyEnrollment,CustodyAttestation,LockedCustodyAuthority,CustodyAuthorityGateway,
     OwnerLocalPrivateStoreCustody,
 )
+from internal.runtime.gm_openai_payload_vault_review import ProtectedPayloadVault
 from internal.runtime.gm_input_bundle import GMInputSource,_VALID_BYTES
 from internal.runtime.gm_preclaim import GMScopedProof
 from internal.runtime.gm_metadata_peer_proposal import _start_ticks
@@ -101,9 +102,12 @@ class Projection(LockedSourceProjection):
         return self._rows if self.current() else ()
 
 class SQLSourceGateway(SourceAuthorityGateway):
-    def __init__(self,e,scope_sha,expiry,db_factory,sock,binding,metadata,authority,record_enabled):
+    def __init__(self,e,scope_sha,expiry,db_factory,sock,binding,metadata,authority,record_enabled,vault=None):
         self.e,self.h,self.expiry,self.factory,self.sock,self.binding=e,scope_sha,expiry,db_factory,sock,binding
-        self.used=False;self.completed=False;self.metadata=metadata;self.phase='start';self.authority=authority;self.record_enabled=record_enabled is True;self.staged=None;self.recorded=False
+        self.used=False;self.completed=False;self.metadata=metadata;self.phase='start';self.authority=authority;self.record_enabled=record_enabled is True;self.staged=None;self.recorded=False;self.vault=vault;self.payload_receipt=None
+    def stage_payload(self,result,payload,projection):
+        if self.vault is None or self.payload_receipt is not None or projection.proof() is None or result.execution_authorized is not False:return False
+        self.payload_receipt=self.vault.stage(payload,result.payload_sha256);return True
     def stage_commitment(self,result,schema_sha,projection):
         if not self.record_enabled or self.staged is not None or projection.proof() is None or result.execution_authorized is not False or (result.projected_authority_sha256,result.source_tuple_sha256,result.seal_sha256,result.expires_at)!=(self.e.projected_authority_sha,self.e.source_tuple,self.e.seal,self.e.expires_at):return False
         self.staged=(result,schema_sha);return True
@@ -136,6 +140,9 @@ class SQLSourceGateway(SourceAuthorityGateway):
                     need(db.execute('SELECT gm_openai_commitment_v1.record_exact(%s,%s,%s,%s,%s,%s)',
                         (self.h,body,schema,result.request_sha256,result.payload_sha256,result.expires_at)).fetchone()==(True,))
                     self.recorded=True
+                    if self.vault is not None:
+                        self.phase='protected_payload_receipt';need(self.payload_receipt==self.vault.verify(result.payload_sha256))
+                        need(db.execute('SELECT gm_openai_payload_custody_v1.record_exact(%s,%s,%s,%s,%s,%s,%s,%s)',(self.h,result.payload_sha256,self.vault.device,self.vault.inode,*self.payload_receipt)).fetchone()==(True,))
             self.phase='commit_complete';_msg(self.sock,self.binding,'source',{'op':'ack'})
             self.completed=True
 
@@ -209,16 +216,23 @@ def run_custody(e,record,h,expiry,sock,binding,factory,store_path,metadata):
         need(_recv(sock,binding,'custody')=={'op':'ack'})
     return {'custody_files':count,'private_store_owner':True,'raw_emitted_to_worker':False}
 
-def run_source(e,authority,h,expiry,sock,binding,factory,store_path,metadata,record_enabled=False):
+def run_source(e,authority,h,expiry,sock,binding,factory,store_path,metadata,record_enabled=False,payload_binding=None):
     need(_valid_enrollment(e,authority,time.time()) and _peer(sock,binding,'source'))
     try:fd=os.open(store_path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     except PermissionError:isolated=True
     else:os.close(fd);isolated=False
     need(isolated)
-    source=SQLSourceGateway(e,h,expiry,factory,sock,binding,metadata,authority,record_enabled)
+    vault=None
+    if payload_binding is not None:
+        need(record_enabled)
+        vault=ProtectedPayloadVault(payload_binding['path'],payload_binding['device'],payload_binding['inode'],payload_binding['uid'],h)
+    source=SQLSourceGateway(e,h,expiry,factory,sock,binding,metadata,authority,record_enabled,vault)
     remote=RemoteCustody(e,sock,binding)
     manifest,content=_reviewed()
-    result=GMCommitmentBrokerProposal(enrollment=e,projected_authority=authority,source_gateway=source,storage_gateway=remote,manifest=manifest,content=content,enabled=True,commitment_observer=source.stage_commitment if record_enabled else None).commitment()
+    result=GMCommitmentBrokerProposal(enrollment=e,projected_authority=authority,source_gateway=source,storage_gateway=remote,manifest=manifest,content=content,enabled=True,commitment_observer=source.stage_commitment if record_enabled else None,payload_custody_observer=source.stage_payload if vault is not None else None).commitment()
     if result is None or result.execution_authorized is not False or not source.completed or len(remote.used)!=4:
+        if vault is not None:vault.discard();vault.close()
         ex=Denied('GM commitment denied');ex.phase=source.phase;raise ex
-    return {'commitment':asdict(result),'source_profile_rows':2,'custody_files':len(remote.used),'private_store_denied':True,'raw_emitted_to_worker':False,'durable_commitment':source.recorded}
+    if vault is not None:vault.close()
+    return {'payload_custody_recorded':source.payload_receipt is not None,'commitment':asdict(result),'source_profile_rows':2,'custody_files':len(remote.used),'private_store_denied':True,'raw_emitted_to_worker':False,'durable_commitment':source.recorded}
+

@@ -176,7 +176,7 @@ class GMCommitmentBrokerProposal:
 
     def __init__(self, *, enrollment=None, projected_authority=None,
                  source_gateway=None, storage_gateway=None, manifest=None,
-                 content=None, clock=time.time, enabled=False, commitment_observer=None):
+                 content=None, clock=time.time, enabled=False, commitment_observer=None, payload_custody_observer=None):
         self._enrollment=enrollment
         self._authority=projected_authority
         self._source=source_gateway
@@ -186,6 +186,7 @@ class GMCommitmentBrokerProposal:
         self._clock=clock
         self._enabled=enabled is True
         self._commitment_observer=commitment_observer
+        self._payload_custody_observer=payload_custody_observer
 
     def commitment(self) -> Commitment | None:
         # No caller-selectable tenant, source, model, or arbitrary file path.
@@ -257,8 +258,12 @@ class GMCommitmentBrokerProposal:
                 if locked.proof()!=first or not valid_proof(first):return None
                 # Optional private metadata-only review recorder. No raw bytes,
                 # provider, or hold authority; default behavior unchanged.
+                # Raw payload custody only in a specifically enabled broker-owned sink.
+                # Metadata-only observers and default DeepSeek remain unchanged.
+                if self._payload_custody_observer is not None and (e.provider!='openai' or not callable(self._payload_custody_observer) or self._payload_custody_observer(result,payload,locked) is not True):return None
                 if self._commitment_observer is not None and (e.provider!='openai' or self._commitment_observer(result,sha256(request.schema_json).hexdigest(),locked) is not True):return None
             # Return only after successful transaction/context exit. No source bytes,
             # no executed grant, no credential, no transport or provider action.
             return result if _valid_clock(clock()) and clock()<e.expires_at else None
         except Exception:return None
+
