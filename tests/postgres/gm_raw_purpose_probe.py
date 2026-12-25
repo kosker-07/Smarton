@@ -38,6 +38,8 @@ def run(admin,db,authority,base_sha,custody_sha,expiry):
         conf=c.execute("SELECT configuration_sha256 FROM snapshot_v1.deepseek_execution_configuration WHERE tenant_id=%s AND active AND expires_at>clock_timestamp() ORDER BY configuration_sha256 LIMIT 1",(k.tenant,)).fetchone()[0]
         sources=c.execute("SELECT sources FROM gm_commitment_v1.enrollment").fetchone()[0]
     env={s:dict(provider="deepseek",model="deepseek-flash",config_sha=conf,credential_ref=key_ref,credential_generation=generation,source_version_sha=next((x[2] for x in sources if x[0].startswith(s+"_")),base_sha),purpose="strategy-draft:"+s,cap_micro=10000) for s in ("A01","A02","A13","A14","GM")}
+    live=os.getenv("GM_RAW_LIVE_WITNESS_ONLY")=="yes"
+    source_uid,storage_uid=(42001,42002) if live else (12345,12346)
     till=min(expiry,int(time.time())+180)
     check("actual_independent_managed_manifest_approval",execute("customer_strategy_limit_admin","SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,to_timestamp(%s),50000,%s)",(k.subject,root,till+2,Jsonb(env)))==[(True,)])
     up="gm_raw_purpose_v1.proposal.sql";down="gm_raw_purpose_v1_down.proposal.sql"
@@ -63,8 +65,8 @@ def run(admin,db,authority,base_sha,custody_sha,expiry):
           source_uid,storage_uid,store_device,store_inode,expiry)
         SELECT 'GM_PRECLAIM_DIGEST_ONLY',%s,%s,e.tenant,e.subject,%s,e.job,e.worker,e.generation,
           %s,%s,'fixture-independent-source-owner','fixture-independent-storage-owner',%s,%s,%s,
-          %s,e.provider,e.model,e.seal,e.source_tuple,e.authority_sha,e.sources,%s,'gm_plan_projector','customer_strategy_gm_custody_reader',12345,12346,1,2,%s
-        FROM gm_commitment_v1.enrollment e""",(base_sha,custody_sha,root,r[0],r[1],r[4],r[2],r[3],Jsonb(env["GM"]),Jsonb(files),till))
+          %s,e.provider,e.model,e.seal,e.source_tuple,e.authority_sha,e.sources,%s,'gm_plan_projector','customer_strategy_gm_custody_reader',%s,%s,1,2,%s
+        FROM gm_commitment_v1.enrollment e""",(base_sha,custody_sha,root,r[0],r[1],r[4],r[2],r[3],Jsonb(env["GM"]),Jsonb(files),source_uid,storage_uid,till))
         digest=c.execute("SELECT gm_raw_purpose_v1.record_sha(e) FROM gm_raw_purpose_v1.enrollment e").fetchone()[0];c.commit()
     check("metadata_projector_cannot_approve_raw",denied(PLAN,decide,(digest,"approve")))
     check("metadata_custodian_cannot_approve_raw",denied(READ,decide,(digest,"approve")))
@@ -82,11 +84,19 @@ def run(admin,db,authority,base_sha,custody_sha,expiry):
     def complete():
         with admin() as c:return c.execute("SELECT gm_raw_purpose_v1.record_approved(e) FROM gm_raw_purpose_v1.enrollment e").fetchone()[0]
     check("private_quorum_default_deny",complete() is False)
+    if live:
+        from gm_raw_live_witness_probe import prepare as prepare_live
+        marker=prepare_live(admin,db,authority,digest,base_sha,custody_sha,expiry,till,check)
     for i,role in enumerate(ROLES,1):
         check(role+"_explicit_independent_exact_approval",execute(role,decide,(digest,"approve"))==[(True,)])
         check(role+"_distinct_append_only_decision",count()==i)
         check(role+"_quorum_exact",complete() is (i==3))
         check(role+"_replay_denied",execute(role,decide,(digest,"approve"))==[(False,)])
+    if live:
+        from gm_raw_live_witness_probe import run as live_probe
+        result=live_probe(admin,db,authority,marker,check)
+        print(json.dumps(dict(result,checks=checks,passed=len(checks))))
+        return
     # Existing canonical proof remains false/false even all THREE new approvals.
     with db(PLAN) as c:
         rows=c.execute("SELECT * FROM gm_full_witness_v1.publish()").fetchall()
