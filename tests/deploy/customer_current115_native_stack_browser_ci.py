@@ -15,6 +15,27 @@ def check(n,v):
 def otp(secret,counter):
     digest=hmac.new(secret.encode(),struct.pack(">Q",counter),sha1).digest();i=digest[-1]&15
     return f"{(int.from_bytes(digest[i:i+4],'big')&0x7fffffff)%1000000:06d}"
+def native_login_entry(page,lang,copy,label):
+    """Actual UI only. One explicit read-only refresh if login is closed."""
+    step=lambda s:print("STACK_BROWSER_STEP "+label+"_"+s,file=__import__("sys").stderr,flush=True)
+    button=lambda x:page.get_by_role("button",name=x,exact=True)
+    page.goto(ORIGIN+"/customer/",wait_until="domcontentloaded");step("panel_loaded")
+    button(copy[0]).click()
+    page.wait_for_function("lang=>document.documentElement.lang===lang",arg=lang);step("language_selected")
+    translated=lambda k:page.evaluate("async ([l,k])=>(await import('/customer/locale.mjs')).text(l,k)",[lang,k])
+    closed=translated("auth.sign_in_closed")
+    page.wait_for_function("""([opened,closed])=>{const m=document.querySelector('main[aria-busy]'),b=document.querySelector('button.action.primary');return !!m&&m.getAttribute('aria-busy')==='false'&&!!b&&[opened,closed].includes(b.textContent)}""",arg=[copy[1],closed])
+    if button(closed).count()==1:
+        # Safe redacted status probe and actual customer's Refresh control,
+        # not a direct /login call, credential replay, or strategy submission.
+        status=page.evaluate("""async()=>{const r=await fetch('/login/status',{credentials:'same-origin',cache:'no-store',redirect:'error'});let available=null;try{const j=await r.json();if(typeof j.available==='boolean')available=j.available}catch{}return {status:r.status,available}}""")
+        print("STACK_BROWSER_LOGIN_PROBE "+json.dumps({"label":label,"status":status["status"],"available":status["available"]}),file=__import__("sys").stderr,flush=True)
+        step("login_closed_refresh_requested")
+        button(translated("action.refresh")).click()
+        page.wait_for_function("""opened=>{const m=document.querySelector('main[aria-busy]'),b=document.querySelector('button.action.primary');return !!m&&m.getAttribute('aria-busy')==='false'&&!!b&&!b.disabled&&b.textContent===opened}""",arg=copy[1])
+    step("login_button_ready")
+    button(copy[1]).click();step("login_clicked")
+    page.wait_for_url(ISSUER+"/protocol/openid-connect/auth?**");step("native_authorize_url")
 def main():
     assert os.geteuid()!=0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_STACK_BROWSER_FIXTURE_ONLY")=="yes"
     args=json.loads(Path(os.environ["SMARTON_CURRENT115_BROWSER_PLAN"]).read_text())
@@ -29,9 +50,7 @@ def main():
                 page=ctx.new_page();page.set_default_timeout(25000)
                 try:
                     button=lambda x:page.get_by_role("button",name=x,exact=True)
-                    page.goto(ORIGIN+"/customer/",wait_until="domcontentloaded")
-                    button(text[0]).click();button(text[1]).click()
-                    page.wait_for_url(ISSUER+"/protocol/openid-connect/auth?**")
+                    native_login_entry(page,lang,text,label)
                     q=urlsplit(page.url);check(label+"_actual_native_auth",q.scheme=="https" and q.netloc==IDP)
                     page.locator("input[name=username]").fill(creds["username"])
                     page.locator("input[name=password]").fill(creds["password"])
