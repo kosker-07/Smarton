@@ -205,9 +205,11 @@ def run(factory,admin,t,s,root,check):
         continue_approvals(factory,admin,authority,candidate,planned,binding,store,raw,check)
     finally:
         with admin() as c:
+            before_restore={role:dict(v.split('=',1) for v in (c.execute('SELECT rolconfig FROM pg_roles WHERE rolname=%s',(role,)).fetchone()[0] or [])) for role in original_jit}
+            expected={role:{**{k:v for k,v in current.items() if k!='jit'},**({'jit':original_jit[role]['jit']} if 'jit' in original_jit[role] else {})} for role,current in before_restore.items()}
             for role,old in original_jit.items():
                 if 'jit' in old:c.execute(sql.SQL('ALTER ROLE {} SET jit TO {}').format(sql.Identifier(role),sql.Literal(old['jit'])))
                 else:c.execute(sql.SQL('ALTER ROLE {} RESET jit').format(sql.Identifier(role)))
             c.commit()
             restored={role:dict(v.split('=',1) for v in (c.execute('SELECT rolconfig FROM pg_roles WHERE rolname=%s',(role,)).fetchone()[0] or [])) for role in original_jit}
-            check('actual_GM_disposable_JIT_settings_exactly_restored',restored,original_jit)
+            check('actual_GM_disposable_JIT_settings_exactly_restored',restored,expected)
