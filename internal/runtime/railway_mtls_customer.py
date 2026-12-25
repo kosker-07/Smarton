@@ -22,7 +22,7 @@ FLAGS=frozenset(("SMARTON_ORIGIN","SMARTON_DATABASE","SMARTON_OIDC_ENABLE",
     "SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1",
     "SMARTON_CUSTOMER_STRATEGY_REQUEST_ENABLE","SMARTON_CUSTOMER_STRATEGY_REQUEST_AUTHORIZED",
     "SMARTON_PLAY_COUNTRY_STATUS_ENABLE","SMARTON_PLAY_COUNTRY_STATUS_READ_AUTHORIZED",
-    "SMARTON_APPLE_CUSTOMER_ENABLE","SMARTON_APPLE_CUSTOMER_READ_AUTHORIZED",GATE))
+    "SMARTON_APPLE_CUSTOMER_ENABLE","SMARTON_APPLE_CUSTOMER_READ_AUTHORIZED","SMARTON_CUSTOMER_BUDGET_READ_ENABLE","SMARTON_CUSTOMER_BUDGET_READ_AUTHORIZED",GATE))
 IDENTITY_ROLES=frozenset(("oidc_challenge_runtime","browser_session_runtime"))
 PROOF_SQL="""SELECT current_database(),current_user,session_user,s.ssl,s.client_dn,s.client_serial,
  NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
@@ -86,11 +86,11 @@ class CustomerReadOnlyBoundary:
     endpoint is routed here; customer logout remains an explicit supported write.
     Asking for one strategy draft is a second one, closed unless may_ask is True.
     """
-    def __init__(self,runtime,origin,assets,*,may_ask=False):
+    def __init__(self,runtime,origin,assets,*,may_ask=False,may_budget=False):
         if origin not in ORIGINS or not callable(runtime):
             raise ValueError("customer ingress origin")
         self.runtime=runtime;self.host=origin.removeprefix("https://")
-        self.assets=frozenset(assets);self.may_ask=may_ask is True
+        self.assets=frozenset(assets);self.may_ask=may_ask is True;self.may_budget=may_budget is True
     def __call__(self,env,start):
         from .railway_owner_ingress_081 import route_ok,STRATEGY_REQUEST,STRATEGY_STATE
         def deny(status):
@@ -101,12 +101,13 @@ class CustomerReadOnlyBoundary:
             or any(k in env for k in ("HTTP_FORWARDED","HTTP_AUTHORIZATION","HTTP_X_SMARTON_GATEWAY"))):
             return deny("403 Forbidden")
         path=env.get("PATH_INFO","");query=env.get("QUERY_STRING","");method=env.get("REQUEST_METHOD")
-        if not isinstance(path,str) or not isinstance(query,str) or not route_ok(path+("?" +query if query else ""),method,self.assets,False):
+        if not isinstance(path,str) or not isinstance(query,str) or not route_ok(path+("?" +query if query else ""),method,self.assets,False,self.may_budget):
             return deny("404 Not Found")
         if path in (STRATEGY_REQUEST,STRATEGY_STATE) and not self.may_ask:return deny("404 Not Found")
         if path not in ("/customer/","/customer/index.html"):return self.runtime(env,start)
         said=[];page=b"".join(self.runtime(env,lambda status,headers,exc_info=None:said.append((status,headers))))
         status,headers=said[-1];marked=_MAY_ASK if self.may_ask else _READ_ONLY
+        if self.may_budget:marked=marked.replace(b'></div>',b' data-budget-read="1"></div>')
         if status.startswith("200"):
             if method=="GET":
                 if page.count(_ROOT)!=1:return deny("503 Service Unavailable")
@@ -127,6 +128,6 @@ def create_application():
         runtime=compose_application(config,factory,None)
         if type(runtime) is not GenerationOIDC:
             raise ValueError("customer identity composition")
-        return CustomerReadOnlyBoundary(runtime,config.origin,_ASSETS,may_ask=config.strategy_request_enabled)
+        return CustomerReadOnlyBoundary(runtime,config.origin,_ASSETS,may_ask=config.strategy_request_enabled,may_budget=config.customer_budget_enabled)
     except Exception:
         raise RuntimeError("SMARTon customer mTLS runtime rejected") from None

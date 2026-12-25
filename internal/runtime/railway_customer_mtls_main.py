@@ -30,7 +30,7 @@ class Bounded:
 class CustomerPrivate(Bounded,ThreadingMixIn,PrivateApp):
     def __init__(self,bind,ctx,pin,runtime,assets):
         self.slots=threading.BoundedSemaphore(8)
-        super().__init__(bind,ctx,pin,runtime,assets,owner_only=False)
+        super().__init__(bind,ctx,pin,runtime,assets,owner_only=False,budget_read=getattr(runtime,'may_budget',False))
         # PrivateApp wraps the listening socket. Accept raw here instead so
         # even an idle unauthenticated loopback connection has a handshake
         # deadline and cannot indefinitely block retirement of a generation.
@@ -135,7 +135,7 @@ class CustomerEdgeRequest(PublicRequest):
         edge=self.server
         # Handler-local routing snapshot. No shared mutation on concurrent
         # requests, and the matching listener cannot retire mid-request.
-        self.server=SimpleNamespace(owner_only=False,assets=edge.assets,
+        self.server=SimpleNamespace(owner_only=False,assets=edge.assets,budget_read=edge.budget_read,
             app_address=edge.app_address,app_port=g.server.server_port,
             app_sni=SNI,app_tls=g.client_tls)
         try:return self._forward_untrusted()
@@ -143,12 +143,12 @@ class CustomerEdgeRequest(PublicRequest):
     do_GET=_forward;do_HEAD=_forward;do_POST=_forward
 
 class CustomerEdge(Bounded,ThreadingHTTPServer):
-    def __init__(self,bind,origin,port,ctx,assets,*,generations=None):
+    def __init__(self,bind,origin,port,ctx,assets,*,generations=None,budget_read=False):
         if origin not in ORIGINS or (generations is None and not _tls_client(ctx)) or (generations is not None and (port is not None or ctx is not None)):
             raise ValueError("customer edge configuration")
         self.public_host=origin.removeprefix("https://");self.slots=threading.BoundedSemaphore(16)
         self.app_address="127.0.0.1";self.app_port=port;self.app_sni=SNI;self.app_tls=ctx
-        self.assets=frozenset(assets);self.owner_only=False
+        self.assets=frozenset(assets);self.owner_only=False;self.budget_read=budget_read is True
         self.generations=generations
         super().__init__(bind,CustomerEdgeRequest)
 
@@ -159,7 +159,7 @@ def main():
     if origin not in ORIGINS:raise ValueError("customer origin")
     runtime=create_application()
     generations=PrivateGenerations(runtime,_ASSETS)
-    try:public=CustomerEdge(("0.0.0.0",8080),origin,None,None,_ASSETS,generations=generations)
+    try:public=CustomerEdge(("0.0.0.0",8080),origin,None,None,_ASSETS,generations=generations,budget_read=runtime.may_budget)
     except BaseException:generations.close();raise
     def stop(*_):raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,stop)

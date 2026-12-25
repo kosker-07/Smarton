@@ -182,6 +182,7 @@ class GenerationOIDC(_OIDCComposition):
         ga4_customer=path=="/v1/observations/ga4/latest"
         ga4_extended=re.fullmatch(r"/v1/observations/ga4/reports/(overview|channels|daily)",path,re.ASCII)
         a13_customer=path=="/v1/observations/a13/latest"
+        budget_path=re.fullmatch(r'/v1/budgets/operating/([0-9]{4}-(?:0[1-9]|1[0-2])-01)/USD',path,re.ASCII)
         gm_readiness=path=="/v1/observations/gm/readiness"
         gm_final_status=path=="/v1/customer/strategy/final-status"
         gm_customer_draft=path=="/v1/customer/strategy/approved-draft"
@@ -284,6 +285,18 @@ class GenerationOIDC(_OIDCComposition):
                 body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
                 def gm_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])
                 return _fixed(gm_start,result.status,body)
+            if budget_path and getattr(self._runtime,'_budget_reader',None) is not None:
+                if any(k in env for k in ("HTTP_X_ACCOUNT","HTTP_X_SUBJECT","HTTP_X_TENANT","HTTP_X_BUDGET","HTTP_X_PERIOD","HTTP_X_CURRENCY","HTTP_X_SMARTON_REQUEST_KEY")):return _fixed(start,400)
+                if env.get("QUERY_STRING","") or _decode_body(env,method) is not None:return _fixed(start,400)
+                context=self._current(binding,pointer)
+                if type(context) is not Context or context.mfa is not True:return _fixed(start,401)
+                result=self._runtime._budget_reader.latest(pointer.session_digest)
+                if self._current(binding,pointer)!=context:return _fixed(start,401)
+                def budget_start(code,headers):return start(code,[*headers,(VIEW_HEADER,tag)])
+                if result.status==200 and result.body.get("periodStart")!=budget_path.group(1):
+                    return _fixed(budget_start,404)
+                body=json.dumps(result.body,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+                return _fixed(budget_start,result.status,body)
             if a13_customer:
                 if any(k in env for k in ("HTTP_X_JOB","HTTP_X_JOB_ID","HTTP_X_REQUEST_KEY","HTTP_X_ARTIFACT","HTTP_X_ARTIFACT_ID","HTTP_X_RECEIPT","HTTP_X_RECEIPT_ID","HTTP_X_ACCOUNT","HTTP_X_SUBJECT","HTTP_X_WORKER")):return _fixed(start,400)
                 if _decode_body(env,method) is not None:return _fixed(start,400)

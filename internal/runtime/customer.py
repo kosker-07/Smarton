@@ -150,6 +150,7 @@ from .gm_readiness_repository import GMReadinessRepository
 from .gm_final_status_repository import GMFinalStatusRepository
 from .gm_customer_draft_repository import GMCustomerDraftRepository
 from .customer_strategy_request import CustomerStrategyRequest
+from .customer_budget_reader import CustomerBudgetReader
 from .play_country_status_repository import PlayCountryStatusRepository
 from .apple_customer_repository import CustomerAppleRepository
 
@@ -157,7 +158,7 @@ from .apple_customer_repository import CustomerAppleRepository
 class CustomerRuntime:
     """WSGI callable; session management methods are trusted server-only APIs."""
     def __init__(self, factories, *, expected_database, allowed_origin, identity_provider_ready=None,
-                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None,profile_repository=None,ga4_customer_repository=None,a13_customer_repository=None,gm_readiness_repository=None,ga4_extended_repository=None,gm_final_status_repository=None,play_country_status_repository=None,apple_customer_repository=None,gm_customer_draft_repository=None,strategy_request=None):
+                 snapshot_clock=None, oidc_verifier=None,budget_adapter=None,ga4_broker_factory=None,vault_admin=None,profile_repository=None,ga4_customer_repository=None,a13_customer_repository=None,gm_readiness_repository=None,ga4_extended_repository=None,gm_final_status_repository=None,play_country_status_repository=None,apple_customer_repository=None,gm_customer_draft_repository=None,strategy_request=None,budget_reader=None):
         if (type(factories) is not ConnectionFactories or not all(callable(getattr(factories,name))
                 for name in ConnectionFactories.__dataclass_fields__) or type(expected_database) is not str
                 or not 1<=len(expected_database)<=63 or "\x00" in expected_database
@@ -173,6 +174,7 @@ class CustomerRuntime:
                 or (gm_final_status_repository is not None and type(gm_final_status_repository) is not GMFinalStatusRepository)
                 or (gm_customer_draft_repository is not None and type(gm_customer_draft_repository) is not GMCustomerDraftRepository)
                 or (strategy_request is not None and type(strategy_request) is not CustomerStrategyRequest)
+                or (budget_reader is not None and type(budget_reader) is not CustomerBudgetReader)
                 or (apple_customer_repository is not None and type(apple_customer_repository) is not CustomerAppleRepository)
                 or (play_country_status_repository is not None and type(play_country_status_repository) is not PlayCountryStatusRepository)
                 or (ga4_extended_repository is not None and type(ga4_extended_repository) is not CustomerGA4ExtendedRepository)):
@@ -190,6 +192,7 @@ class CustomerRuntime:
         self._gm_final_status=gm_final_status_repository
         self._gm_customer_draft=gm_customer_draft_repository
         self._strategy_request=strategy_request
+        self._budget_reader=budget_reader
         self._play_country_status=play_country_status_repository
         self._apple_customer=apple_customer_repository
         self._ga4_extended=ga4_extended_repository
@@ -213,6 +216,7 @@ class CustomerRuntime:
                     and (self._gm_final_status is None or self._gm_final_status.ready())
                     and (self._gm_customer_draft is None or self._gm_customer_draft.ready())
                     and (self._strategy_request is None or self._strategy_request.ready())
+                    and (self._budget_reader is None or self._budget_reader.ready())
                     and (self._play_country_status is None or self._play_country_status.ready())
                     and (self._apple_customer is None or self._apple_customer.ready())
                     and (self._ga4_extended is None or self._ga4_extended.ready()))
