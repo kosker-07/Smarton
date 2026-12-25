@@ -30,6 +30,7 @@ DO $p$ DECLARE tab text;BEGIN
  END LOOP;
  CREATE POLICY manifest_a01_runtime_read ON snapshot_v1.customer_strategy_manifest_a01_prepared FOR SELECT TO snapshot_owner USING(session_user='role_attempt_runtime' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),'') AND job_id=nullif(current_setting('smarton.manifest_a01_runtime_job',true),''));
 END $p$;
+CREATE POLICY manifest_a01_runtime_gate_lookup ON snapshot_v1.customer_strategy_manifest_gate_binding FOR SELECT TO snapshot_owner USING(session_user='role_attempt_runtime' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),'') AND request_key=nullif(current_setting('smarton.manifest_a01_runtime_plan',true),''));
 CREATE POLICY manifest_a01_runtime_principal_lock ON snapshot_v1.customer_strategy_principal FOR UPDATE TO snapshot_owner USING(session_user='role_attempt_runtime' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'')) WITH CHECK(false);
 CREATE FUNCTION snapshot_v1.manifest_a01_runtime_current(t text,s text,j text,wactor text,gen bigint,req text) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
@@ -40,6 +41,8 @@ BEGIN
  IF session_user<>'role_attempt_runtime' OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'') OR wactor IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),'') THEN RETURN false;END IF;
  PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
  PERFORM set_config('smarton.manifest_a01_runtime_job',j,true);
+ -- Existing union hold rows are visible only under this exact subject setting; A01 claim does not set it itself.
+ PERFORM set_config('smarton.union_subject',s,true);
  SELECT * INTO plan FROM snapshot_v1.customer_strategy_manifest_a01_prepared x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
  IF NOT FOUND THEN
   RETURN NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.customer_strategy_manifest mm USING(tenant_id,subject,request_key) WHERE (x.tenant_id,x.subject,x.job_key,x.stage)=(t,s,j,'A01') AND mm.envelope->'A01'?'execution_plan_sha');
@@ -50,6 +53,10 @@ BEGIN
  IF NOT FOUND OR NOT snapshot_v1.customer_strategy_manifest_map_exact(t,s,plan.request_key) OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x WHERE (x.tenant_id,x.subject,x.request_key,x.job_key,x.stage)=(t,s,plan.request_key,j,'A01')) OR NOT snapshot_v1.customer_strategy_run_open(t,s,j)
  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,plan.request_key))
  OR m.envelope->'A01'->>'execution_plan_sha' IS DISTINCT FROM plan.execution_plan_sha OR encode(sha256(convert_to(plan.execution_plan::text,'UTF8')),'hex') IS DISTINCT FROM plan.execution_plan_sha THEN RETURN false;END IF;
+ IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_gate_binding x WHERE x.gate_login='customer_strategy_manifest_gate' AND (x.tenant_id,x.subject,x.request_key)=(t,s,plan.request_key))
+ OR NOT EXISTS(SELECT 1 FROM pg_roles x WHERE x.rolname='customer_strategy_manifest_gate' AND x.rolcanlogin AND NOT(x.rolsuper OR x.rolbypassrls OR x.rolcreaterole OR x.rolcreatedb OR x.rolinherit OR x.rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members y WHERE y.member=x.oid OR y.roleid=x.oid))
+ OR EXISTS(SELECT 1 FROM pg_proc f JOIN pg_namespace ns ON ns.oid=f.pronamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND NOT(f.oid=ANY(ARRAY[to_regprocedure('snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)')::oid,to_regprocedure('snapshot_v1.prepare_manifest_a01(text,text,text,text,jsonb,jsonb)')::oid,to_regprocedure('snapshot_v1.derive_manifest_a01(text,text,text,text,jsonb,jsonb)')::oid])) AND has_function_privilege('customer_strategy_manifest_gate',f.oid,'EXECUTE'))
+ OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege('customer_strategy_manifest_gate',c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege('customer_strategy_manifest_gate',c.oid,'DELETE,TRUNCATE,TRIGGER'))) THEN RETURN false;END IF;
  w:=m.envelope->'A01'; IF NOT snapshot_v1.customer_strategy_manifest_valid(m.envelope,m.total_cap_micro) THEN RETURN false; END IF;
  g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,plan.execution_plan->'grant');provider:=plan.execution_plan->'provider';
  IF (g.tenant_id,g.subject,g.job_id,g.worker_actor,g.lease_generation,g.role) IS DISTINCT FROM (t,s,j,wactor,gen,'A01'::text) OR g.reserved_microusd>(w->>'cap_micro')::bigint OR (req IS NOT NULL AND req IS DISTINCT FROM provider->>'request_sha256') THEN RETURN false;END IF;
@@ -105,41 +112,27 @@ BEGIN
 END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.manifest_a01_attempt_fence() FROM PUBLIC;
 CREATE TRIGGER manifest_a01_attempt_fence BEFORE INSERT OR UPDATE OF state ON snapshot_v1.role_attempt FOR EACH ROW EXECUTE FUNCTION snapshot_v1.manifest_a01_attempt_fence();
--- Preserve original mapped dispatch fence and independently deny any durable prepared A01 even after map loss.
-CREATE FUNCTION snapshot_v1.manifest_a01_prepared_dispatch_stopped() RETURNS trigger
- LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-BEGIN
- IF session_user='role_attempt_runtime' THEN
- PERFORM set_config('smarton.run_tenant',NEW.tenant_id,true);PERFORM set_config('smarton.request_subject',NEW.subject,true);PERFORM set_config('smarton.manifest_a01_runtime_job',NEW.job_id,true);
- IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_a01_prepared x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id)) THEN RAISE EXCEPTION 'manifest A01 send remains disabled' USING ERRCODE='42501';END IF;
- END IF;
- RETURN NEW;
-END;$f$;
-REVOKE ALL ON FUNCTION snapshot_v1.manifest_a01_prepared_dispatch_stopped() FROM PUBLIC;
-CREATE TRIGGER manifest_a01_prepared_dispatch_stopped BEFORE INSERT ON snapshot_v1.production_dispatch FOR EACH ROW EXECUTE FUNCTION snapshot_v1.manifest_a01_prepared_dispatch_stopped();
 CREATE FUNCTION snapshot_v1.manifest_a01_runtime_seams() RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT (
- SELECT count(*)=7 FROM (VALUES
+ SELECT count(*)=6 FROM (VALUES
  ('snapshot_v1.a01_hold_binding','manifest_a01_hold_binding_fence','snapshot_v1.manifest_a01_hold_binding_fence()',7,false),
  ('snapshot_v1.production_dispatch','manifest_a01_dispatch_stopped','snapshot_v1.manifest_a01_dispatch_stopped()',7,false),
  ('snapshot_v1.role_attempt_grant','a01_require_bound_hold','snapshot_v1.a01_require_bound_hold()',7,false),
  ('snapshot_v1.production_provider_approval','a01_require_bound_provider','snapshot_v1.a01_require_bound_provider()',7,false),
  ('snapshot_v1.queue_job','manifest_a01_claim_fence','snapshot_v1.manifest_a01_claim_fence()',19,true),
- ('snapshot_v1.role_attempt','manifest_a01_attempt_fence','snapshot_v1.manifest_a01_attempt_fence()',23,true),
- ('snapshot_v1.production_dispatch','manifest_a01_prepared_dispatch_stopped','snapshot_v1.manifest_a01_prepared_dispatch_stopped()',7,false)
+ ('snapshot_v1.role_attempt','manifest_a01_attempt_fence','snapshot_v1.manifest_a01_attempt_fence()',23,true)
  ) v(rel,n,sig,typ,has_state)
  JOIN pg_trigger x ON x.tgrelid=to_regclass(v.rel) AND x.tgname=v.n AND x.tgfoid=to_regprocedure(v.sig) AND x.tgtype=v.typ
  WHERE x.tgenabled='O' AND NOT x.tgisinternal AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text=CASE WHEN v.has_state THEN (SELECT a.attnum::text FROM pg_attribute a WHERE a.attrelid=x.tgrelid AND a.attname='state' AND NOT a.attisdropped) ELSE '' END
  ) AND (
- SELECT count(*)=6 AND coalesce(bool_and(r.rolname='snapshot_owner' AND x.prosecdef=v.definer AND x.provolatile::text=v.volatility AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee<>x.proowner)),false)
+ SELECT count(*)=5 AND coalesce(bool_and(r.rolname='snapshot_owner' AND x.prosecdef=v.definer AND x.provolatile::text=v.volatility AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee<>x.proowner)),false)
  FROM (VALUES
  ('snapshot_v1.manifest_a01_runtime_pins()',false,'s'),
  ('snapshot_v1.manifest_a01_runtime_seams()',false,'s'),
  ('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)',false,'v'),
  ('snapshot_v1.manifest_a01_claim_fence()',true,'v'),
- ('snapshot_v1.manifest_a01_attempt_fence()',true,'v'),
- ('snapshot_v1.manifest_a01_prepared_dispatch_stopped()',true,'v')
+ ('snapshot_v1.manifest_a01_attempt_fence()',true,'v')
  ) v(sig,definer,volatility) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
  );
  $f$;

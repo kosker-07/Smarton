@@ -84,7 +84,7 @@ jobs:
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert result['manifest_a01_pg16'] is True and result['runtime_guard'] is True and result['passed']==74 and len(set(result['checks']))==74 and result['canonical_hold_rows']==1 and result['canonical_attempt_grant_rows']==1 and result['canonical_provider_approval_rows']==1 and result['execution_authorized'] is False and result['external_provider_calls']==0 and result['dispatch_rows']==0,result
+          assert result['manifest_a01_pg16'] is True and result['runtime_guard'] is True and result['passed']==75 and len(set(result['checks']))==75 and result['canonical_hold_rows']==1 and result['canonical_attempt_grant_rows']==1 and result['canonical_provider_approval_rows']==1 and result['execution_authorized'] is False and result['external_provider_calls']==0 and result['dispatch_rows']==0,result
           PY
       - name: Save the signed-in customer screens (fictional data)
         if: always() && matrix.case == 'normal'
