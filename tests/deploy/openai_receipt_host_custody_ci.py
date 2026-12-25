@@ -119,9 +119,15 @@ def scenario(root):
         for name,data in (('binding.json',bind),('plan.json',blob(plan)),('bundle.json',blob(bundle)),('raw.json',raw),('permit.json',blob({'values':values}))):
             root_file(root/'broker-launch',name,data,B)
         root_file(root/'worker-launch','binding.json',bind,W)
-        check('actual_broker_hold_exit',run('docker','wait',bid,timeout=50)=='78')
         check('actual_worker_hold_exit',run('docker','wait',wid,timeout=50)=='78')
-        bresult,wresult=log(bid),log(wid)
+        until=time.monotonic()+15
+        while time.monotonic()<until:
+            bresult=log(bid)
+            if bresult:break
+            assert inspect(bid)['State']['Running']
+            time.sleep(.05)
+        wresult=log(wid)
+        check('broker_alive_after_durable_handoff',inspect(bid)['State']['Running'] is True)
         check('actual_broker_exact_writeonly_handoff',bresult=={'role':'broker','hold':True,'sourcePins':40,'peerVerified':True,'privateMountsVerified':True,'writeOnlyHandoff':True,'responseSha':response.evidence.response_sha256,'normalizedSha':response.normalized_sha256,'databaseConnected':False,'providerCalls':0,'receiptCommitted':False})
         check('actual_worker_no_raw_secret_ip_or_ipc_payload',wresult=={'role':'worker','hold':True,'sourcePins':40,'peerVerified':True,'ipDenied':True,'rawAndSecretsDenied':True,'crossProcDenied':True,'noIpcPayload':True,'providerCalls':0})
         sink=root/'handoff'/'packet';st=sink.stat();check('root_only_durable_handoff_inode',st.st_uid==0 and st.st_gid==0 and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1 and 0<st.st_size<=384000)
@@ -137,7 +143,7 @@ def scenario(root):
             rid=compose('ps','-a','-q','reviewer');assert rid;ri=inspect(rid)
             check_container(mode+'_reviewer',ri,{'/run/secrets','/run/smarton-review-input'},set())
             rp,rt=await_uid(ri['State']['Pid'],R);rns=os.readlink('/proc/'+str(ri['State']['Pid'])+'/ns/pid')
-            check(mode+'_reviewer_distinct_actual_pid_namespace',rp==1 and rns!=broker_ns and rns!=os.readlink('/proc/self/ns/pid') and not ri['HostConfig']['PidMode'])
+            check(mode+'_reviewer_distinct_actual_pid_namespace',rp==1 and rns!=broker_ns and rns!=os.readlink('/proc/self/ns/pid') and ri['HostConfig']['PidMode'] in ('','private') and inspect(bid)['State']['Running'])
             packet={'purpose':'disposable-managed-openai-a01-independent-receipt-v1','database':'smarton_w07_service',
                 'reviewer_uid':R,'reviewer_pid':rp,'reviewer_start':rt,'expires_at':min(int(time.time())+40,req.deadline-1),
                 'authority':asdict(a),'authority_sha':h(blob(asdict(a))),'request_sha':req.request_sha256,
@@ -154,6 +160,8 @@ def scenario(root):
             check(mode+'_reviewer_actual_independent_scope',result==expected)
             output=run('docker','logs',rid);check(mode+'_reviewer_stdout_no_raw_or_credential',raw.decode() not in output and b64encode(raw).decode() not in output and values[0] not in output)
             compose('rm','-f','reviewer')
+        root_file(root/'broker-launch','review-complete',b'done',B)
+        check('actual_broker_hold_exit',run('docker','wait',bid,timeout=50)=='78')
     except Exception:
         for service in ('broker','worker','reviewer'):
             try:

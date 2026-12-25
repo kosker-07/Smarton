@@ -89,6 +89,11 @@ def broker():
         print(json.dumps({'role':'broker','hold':True,'sourcePins':40,'peerVerified':True,'privateMountsVerified':True,
           'writeOnlyHandoff':True,'responseSha':response.evidence.response_sha256,'normalizedSha':response.normalized_sha256,
           'databaseConnected':False,'providerCalls':0,'receiptCommitted':False},sort_keys=True),flush=True)
+        # Keep the no-network review process alive while the independent
+        # reviewer starts in a different actual namespace. Root alone can
+        # acknowledge completed custody after both isolated reviewer cases.
+        wait_inventory(launch,('binding.json','plan.json','bundle.json','raw.json','permit.json','review-complete'))
+        need(read_file(launch,'review-complete',BROKER,0o440,32)==b'done','review_complete')
     finally:
         os.close(6);os.close(launch);os.close(secrets)
         try:SOCKET.unlink()

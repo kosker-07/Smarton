@@ -16,8 +16,10 @@ drops IDs; the worker cannot open its path, the broker secret/raw launch files,
 or the broker's /proc root/memory/environment/descriptor paths. The broker
 reconstructs the exact reviewed synthetic A01 authority/request/bundle and
 independently normalizes one synthetic response (no network). The existing
-`write_handoff` writes only to FD6, never worker IPC. The root supervisor verifies
-exact response, request, normalized hashes and permit, strips the synthetic
+`write_handoff` writes only to FD6, never worker IPC. The broker remains in its no-network review process until a root-only completion
+marker so the reviewer private PID namespace is proven while the broker is
+still alive (not by potentially reused namespace inode after exit). The root
+supervisor verifies exact response, request, normalized hashes and permit, strips the synthetic
 credential reference, and supplies the independent reviewer **only** root-owned
 0400 immutable plan/raw FDs 3/4 and its own private reviewer DSN/CA. The reviewer
 cannot reopen raw paths and runs the existing exact scoped pure review. Positive
