@@ -135,6 +135,12 @@ def main():
                          text=True,capture_output=True,timeout=20)
         if p.stderr:
             raise AssertionError("diagnostic leaked")
+        # CI-only traceback for the known positive fixture. Normal program
+        # continues to redact all diagnostics.
+        if enabled=="1" and not extra and p.stdout.strip()=="HOLD":
+            code="from internal.runtime.ga4_core_preflight import inspect; print(inspect())"
+            d=subprocess.run([sys.executable,"-B","-c",code],cwd=ROOT,env=env,text=True,capture_output=True,timeout=20)
+            print("DIAGNOSTIC",d.returncode,d.stderr)
         return p.returncode,p.stdout.strip()
     expect("entry_default_disabled",startup("0"),(0,"DISABLED"))
     expect("entry_missing_review",startup(),(2,"HOLD"))
