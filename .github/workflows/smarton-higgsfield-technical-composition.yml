@@ -1,0 +1,33 @@
+name: SMARTon technical Higgsfield media connection (no external calls)
+on:
+  push:
+    branches: ['ci/roky-higgsfield-technical-composition-20261225']
+permissions: {}
+jobs:
+  media-technical:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "ab9de15883bf778a50817b598d54fd2d0e14552e"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned existing fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/media-review"
+          "$RUNNER_TEMP/media-review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Network isolated root FD enrollment, private encrypted vault, typed adapter
+        run: |
+          set -euo pipefail
+          sudo -n unshare -n env PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/media-review/bin/python" -B -m unittest discover -s tests/runtime -p 'test_higgsfield*.py' -v |& tee "$RUNNER_TEMP/higgsfield-technical-results.txt"
+          grep -Fx 'Ran 13 tests' <(sed -E 's/ in [0-9.]+s$//' "$RUNNER_TEMP/higgsfield-technical-results.txt")
+          grep -Fx 'OK' "$RUNNER_TEMP/higgsfield-technical-results.txt"
+          ! grep -E 'skipped|FAIL|ERROR' "$RUNNER_TEMP/higgsfield-technical-results.txt"
+          printf '%s\n' '{"higgsfield_technical_composition_fixture":true,"checks":13,"provider_calls":0,"actual_key_enrolled":false,"funds_verified":false,"generation_authorized":false,"production":false}'
