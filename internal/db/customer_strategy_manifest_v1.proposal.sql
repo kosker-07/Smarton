@@ -132,7 +132,7 @@ DECLARE bound snapshot_v1.customer_strategy_manifest_gate_binding%ROWTYPE;m snap
 BEGIN
  IF session_user<>'customer_strategy_manifest_gate' OR t IS NULL OR s IS NULL OR k IS NULL OR j IS NULL OR stage_value IS NULL OR witness IS NULL OR cap IS NULL OR cap<=0 OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles p WHERE p.rolname=session_user AND p.rolcanlogin AND NOT(p.rolsuper OR p.rolbypassrls OR p.rolcreaterole OR p.rolcreatedb OR p.rolinherit OR p.rolreplication)
- AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=p.oid OR m.roleid=p.oid)) THEN RETURN false;END IF;
+ AND NOT EXISTS(SELECT 1 FROM pg_auth_members am WHERE am.member=p.oid OR am.roleid=p.oid)) THEN RETURN false;END IF;
  IF EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1')
  AND p.oid<>to_regprocedure('snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)')::oid AND has_function_privilege(session_user,p.oid,'EXECUTE'))
  OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f')
