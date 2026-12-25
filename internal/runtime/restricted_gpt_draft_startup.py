@@ -20,7 +20,7 @@ ENABLE='SMARTON_RESTRICTED_GPT_PREFLIGHT'
 PLAN_FD,DSN_FD,CA_FD=3,4,5
 ROLE='role_attempt_runtime'
 SIG='snapshot_v1.inspect_restricted_gpt_a13(text,text,text,text,text,bigint,text,text,text,text,text,bigint,text,text,text,bigint,text)'
-PIN='fc3e127d6aadc799a42c1633aad1f781a6478c5115af3829ceffd162d84256e0'
+PIN='3d9eaa2e1155f97cd990fb5e96f0c72420abf39c6e5ac0b7eb7e5a84da011a47'
 CAP=100_000_000 # USD100 in microdollars; not an authorization to spend.
 CODES=frozenset({'HOLD_SCOPE','HOLD_CATALOG','HOLD_UNBOUND_CUSTOMER_REQUEST',
     'HOLD_CURRENT_AUTHORITY','HOLD_BUDGET','HOLD_GPT_PROVIDER_REQUIRED',

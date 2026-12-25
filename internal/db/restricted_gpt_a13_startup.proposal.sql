@@ -23,7 +23,7 @@ CREATE FUNCTION snapshot_v1.inspect_restricted_gpt_a13(t text,s text,rq text,j t
 DECLARE plan snapshot_v1.customer_strategy_manifest_a13_plan%ROWTYPE;
  m snapshot_v1.customer_strategy_manifest%ROWTYPE;
  c snapshot_v1.a13_provider_consent%ROWTYPE;
- p snapshot_v1.owner_monthly_spend_policy%ROWTYPE;
+ monthly_policy snapshot_v1.owner_monthly_spend_policy%ROWTYPE;
  f snapshot_v1.role_attempt_grant%ROWTYPE;
  provider jsonb; envelope jsonb;
 BEGIN
@@ -50,7 +50,7 @@ BEGIN
   ) v(sig,digest,vol) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig))
  OR NOT snapshot_v1.manifest_a13_runtime_pins() OR NOT snapshot_v1.manifest_a13_runtime_seams()
  THEN RETURN 'HOLD_CATALOG';END IF;
- PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
+ PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);PERFORM set_config('smarton.union_subject',s,true);
  SELECT * INTO plan FROM snapshot_v1.customer_strategy_manifest_a13_plan x
   WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha)=(t,s,rq,j,plan_sha);
  IF NOT FOUND THEN RETURN 'HOLD_UNBOUND_CUSTOMER_REQUEST';END IF;
@@ -70,8 +70,8 @@ BEGIN
  -- receipt/credential, exact request+payload approval, bound HELD UTC reservation,
  -- source consent and current lease; never mint or consume any authority here.
  IF NOT snapshot_v1.manifest_a13_runtime_current(t,s,j,w,g,request_sha) THEN RETURN 'HOLD_CURRENT_AUTHORITY';END IF;
- SELECT * INTO p FROM snapshot_v1.owner_monthly_spend_policy x WHERE x.period_start=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date FOR SHARE;
- IF NOT FOUND OR p.cap_minor IS NULL OR p.cap_minor<1 OR p.cap_minor>10000 OR p.server_charge_minor IS NULL OR p.server_receipt_sha256 IS NULL
+ SELECT * INTO monthly_policy FROM snapshot_v1.owner_monthly_spend_policy x WHERE x.period_start=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date FOR SHARE;
+ IF NOT FOUND OR monthly_policy.cap_minor IS NULL OR monthly_policy.cap_minor<1 OR monthly_policy.cap_minor>10000 OR monthly_policy.server_charge_minor IS NULL OR monthly_policy.server_receipt_sha256 IS NULL
  OR NOT snapshot_v1.owner_model_cap_current(t)
  THEN RETURN 'HOLD_BUDGET';END IF;
  -- A managed current DeepSeek stage MUST NOT be relabeled GPT or sent through
