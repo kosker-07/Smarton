@@ -1,0 +1,5 @@
+# Prospective provider writer separation review
+
+The exact strategy union intentionally changes the old OpenAI vault write body to share the owner-wide budget with DeepSeek; this must not be reverted. Proposed additive SQL moves DeepSeek generation/write privileges to a separately provisioned dormant role and checks exact prior function bodies/ACLs. It preserves the exact union OpenAI and DeepSeek write bodies and adds role-scoped identity, browser/session locks and current UTC allocation policies for the new role; restrictive RLS prevents cross-provider writes and audit inserts. No grants of CONNECT/password/network/provider execution. Old profile remains untouched.
+
+Proposed fixture runs the existing strict combined strategy schema and then checks provider isolation, shared caps and independent grants in a disposable synthetic PostgreSQL 16 database. Results pending; a separate fixed product key service adapter and actual mTLS role/HTTP proof remain required. No production activation.
