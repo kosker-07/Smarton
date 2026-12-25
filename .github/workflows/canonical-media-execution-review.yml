@@ -1,0 +1,35 @@
+name: Canonical development media execution review
+on:
+  push:
+    branches: ['review/canonical-higgsfield-fixture-execution-strict-20261225']
+    paths: ['.github/workflows/canonical-media-execution-review.yml']
+permissions: {}
+jobs:
+  pg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports: ['55443:5432']
+        options: --health-cmd=pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Pin source
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 653e171e0bfd6d51ea8e9433edcddbf904c23df0
+          test "$(git rev-parse FETCH_HEAD)" = "653e171e0bfd6d51ea8e9433edcddbf904c23df0"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^{tree})" = "55a778f203134c8311c61107e19a3611ad0e76f1"
+      - name: Install disposable drivers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-cryptography python3-jwt ffmpeg
+      - name: Actual canonical root-FD PG16 synthetic execution
+        run: |
+          sudo /usr/bin/env SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY=yes SMARTON_SPECIALIST_DAG_DISPOSABLE_ONLY=yes SMARTON_MEDIA_EXECUTION_DISPOSABLE_ONLY=yes PGPORT=55443 /usr/bin/python3 -IB tests/postgres/customer_strategy_media_execution_case.py
