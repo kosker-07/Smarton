@@ -1,0 +1,47 @@
+name: SMARTon exact customer key mount materialization review
+on:
+  push:
+    branches: ['ci/roky-customer-key-mount-materialization-1743']
+permissions: {}
+jobs:
+  customer-key-mount-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "d9c13e962f5ca0f640141e3b5f5e29a6c844d93a"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/smarton-customer-key-mount-materialization-review.yml"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD)" = "d9c13e962f5ca0f640141e3b5f5e29a6c844d93a"
+          test "$(git rev-parse HEAD^{tree})" = "30cfc46cdaef94621d59d6412a12cbb1b9bedbad"
+          test "$(git hash-object Dockerfile.railway-customer-mtls)" = "1007070e532dc8667d5940c3372169358f27add3"
+          test "$(git hash-object Dockerfile.customer-key-enrollment)" = "77b9e6d66b25edca1185c67e202adbcca620f1ae"
+          python3 -m py_compile deploy/smarton/customer_key_mount_review.py tests/deploy/customer_key_mount_materialization_ci.py
+      - name: Pinned synthetic fixture dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/key-mount-review"
+          "$RUNNER_TEMP/key-mount-review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Unchanged actual two nonroot customer images
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-mount-review-app .
+          docker build -q -f Dockerfile.customer-key-enrollment -t smarton-mount-review-key .
+      - name: Strict actual root mount materialization and isolated consumer preflight
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin GITHUB_ACTIONS=true SMARTON_KEY_MOUNT_MATERIALIZATION_REVIEW=synthetic-fixture-only "$RUNNER_TEMP/key-mount-review/bin/python" -B tests/deploy/customer_key_mount_materialization_ci.py smarton-mount-review-app smarton-mount-review-key | tee "$RUNNER_TEMP/key-mount-review-result.json"
+          python3 - "$RUNNER_TEMP/key-mount-review-result.json" <<'PY'
+          import json,sys
+          value=json.load(open(sys.argv[1]))
+          assert value["passed"]==len(value["checks"])==len(set(value["checks"]))==29
+          assert value["failed"]==0 and value["providerCalls"]==0 and value["actualConsumerImages"]==2
+          assert all(value[k] is False for k in ("realCredentials","realCustomer","actualProductEntrypointStartup","managedRailwayMountVerified","activationAuthorized"))
+          print("ROOT_MOUNT_MATERIALIZATION_29_OF_29_ACTUAL_CONSUMER_IMAGES; MANAGED_DEPLOYMENT_HOLD")
+          PY
