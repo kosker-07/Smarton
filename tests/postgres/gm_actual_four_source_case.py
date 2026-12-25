@@ -69,6 +69,6 @@ def install():
     data=path.read_text()
     mark="        continue_a14(factory,admin,t,s,root,key,digest,proof,verdict,receipt,check)"
     assert data.count(mark)==1
-    data=data.replace(mark,"        from gm_actual_four_source_case import before,after\n        before(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_PRECHECK_ONLY')=='yes':return\n"+mark+"\n        after(admin,t,s,root,check)",1)
+    data=data.replace(mark,"        from gm_actual_four_source_case import before as gm_before,after as gm_after\n        gm_before(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_PRECHECK_ONLY')=='yes':return\n"+mark+"\n        gm_after(admin,t,s,root,check)",1)
     path.write_text(data)
 if __name__=='__main__':install()
