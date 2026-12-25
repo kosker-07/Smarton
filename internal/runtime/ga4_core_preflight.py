@@ -123,12 +123,12 @@ def _current_role(db, database, peer):
       AND NOT has_schema_privilege(current_user,'snapshot_v1','CREATE')
       AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
-       AND n.nspname NOT LIKE 'pg_temp_%' AND n.nspname NOT LIKE 'pg_toast_temp_%'
+       AND left(n.nspname,8)<>'pg_temp_' AND left(n.nspname,14)<>'pg_toast_temp_'
        AND has_function_privilege(current_user,p.oid,'EXECUTE')
        AND p.oid NOT IN (to_regprocedure(%s),to_regprocedure('snapshot_v1.ga4_core_peer_sha256()')))
       AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
-       AND n.nspname NOT LIKE 'pg_temp_%' AND n.nspname NOT LIKE 'pg_toast_temp_%'
+       AND left(n.nspname,8)<>'pg_temp_' AND left(n.nspname,14)<>'pg_toast_temp_'
        AND c.relkind IN ('r','p','v','m','f')
        AND (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
             OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""", (_STATUS,)).fetchone() != (True,):
