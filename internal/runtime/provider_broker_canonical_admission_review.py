@@ -6,9 +6,8 @@ product schema. Temporary grant/enforced independent runtime DB custody are
 prerequisites for the isolated positive test, never a live enable instruction.
 """
 from contextlib import closing
-from dataclasses import asdict
 from hashlib import sha256
-import json,os,secrets,socket,stat,sys,time
+import os,secrets,socket,stat,sys,time
 from internal.runtime.provider_broker_process_proposal import _load_binding,_peer,_binding_valid,_parse,_wire
 from internal.runtime.provider_broker_startup import (
     ROLE,DSN,ROOT,CA,ATTEST,_EXPECTED_FUNCTIONS,_PINS,_PIN_SQL,_root_descriptor,parse_plan,
@@ -17,6 +16,9 @@ from internal.runtime.attempt_worker_rpc import _IDENTITY_SQL, ROLE as CANONICAL
 from internal.runtime.role_process_preflight import parse_dsn,verify_connection
 
 PURPOSE='managed-broker-canonical-admission-review-v1'
+REVIEW_DB='smarton_w07_service'
+REVIEW_HOST='127.0.0.1'
+REVIEW_PORT='55432'
 CONSUME='snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)'
 CONSUME_DIGEST='f4a0b5ed6f6f7a5e543356fa89ae412055bfe05f2938a4a2148308ffd992190a'
 
@@ -28,9 +30,22 @@ def need(ok):
 def plan(raw,binding):
     v=_parse(raw,4096)
     need(v.get('purpose')==PURPOSE)
-    return parse_plan(_wire({**v,'purpose':'managed-broker-metadata-startup-v1'}),binding)
+    db,digest=parse_plan(_wire({**v,'purpose':'managed-broker-metadata-startup-v1'}),binding)
+    need(db==REVIEW_DB)
+    return db,digest
+
+def validate_review_dsns(a,b):
+    # This proof is intentionally incapable of contacting a production
+    # address; any future product gateway must be reviewed separately.
+    want=(REVIEW_HOST,REVIEW_PORT,REVIEW_DB)
+    need(all((cfg.get('host'),cfg.get('port'),cfg.get('dbname'))==want for cfg in (a,b))
+         and a.get('user')==ROLE and b.get('user')==CANONICAL_ROLE
+         and type(a.get('password')) is str and type(b.get('password')) is str
+         and a['password']!=b['password'])
+    return a,b
 
 def load_databases(database,uid):
+    need(database==REVIEW_DB)
     d=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         info=os.fstat(d)
@@ -49,8 +64,7 @@ def load_databases(database,uid):
         read(CA,65536)
         a=parse_dsn(read(DSN,4096),ROLE,database)
         b=parse_dsn(read(CANONICAL_DSN,4096),CANONICAL_ROLE,database)
-        need((a['host'],a.get('port','5432'))==(b['host'],b.get('port','5432')) and a['password']!=b['password'])
-        return a,b
+        return validate_review_dsns(a,b)
     finally:os.close(d)
 
 def setup_tx(db):
@@ -67,7 +81,7 @@ class CanonicalAdmissionReview:
     caller-configured scope. Unconfirmed transactions do not retry.
     """
     def __init__(self,meta,canonical,database,binding,plan_sha,current,clock=time.time):
-        need(callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
+        need(database==REVIEW_DB and callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
         self.meta=meta;self.canonical=canonical;self.database=database;self.b=binding
         self.plan_sha=plan_sha;self.current=current;self.clock=clock;self.used=False
 
