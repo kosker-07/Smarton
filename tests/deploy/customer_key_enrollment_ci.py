@@ -12,6 +12,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from contextlib import closing
@@ -33,6 +34,8 @@ from internal.vault.customer_keys import VaultAdminRepository,VaultCipher,VaultS
 from internal.contracts.service import Context,Response
 from internal.budget.authority import BudgetAuthority
 from internal.budget.postgres import Request
+from internal.runtime.customer_key_gateway import KeyGateway,SNI
+from internal.runtime.railway_customer_mtls_main import CustomerEdge
 
 PG_IMAGE="postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea"
 APP_IMAGE="smarton-key-enrollment:local"
@@ -89,13 +92,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="smarton-key-enrollment-fixture-") as td:
       root=Path(td);root.chmod(0o755)
       private=root/"service-private";private.mkdir()
+      edge=None
       try:
         STAGE="private fixture PKI"
         ca(root,"db-ca");ca(root,"gateway-ca")
         leaf(root,"db-server",DB_HOST,"db-ca","serverAuth","DNS:"+DB_HOST)
         leaf(root,"db-client","vault_writer","db-ca","clientAuth")
-        leaf(root,"server","smarton-key-enrollment.internal","gateway-ca","serverAuth","DNS:smarton-key-enrollment.internal,IP:"+APP_IP+"")
-        gateway=leaf(root,"gateway","fixture-gateway","gateway-ca","clientAuth")
+        service_cert=leaf(root,"server",SNI,"gateway-ca","serverAuth","DNS:"+SNI+",IP:"+APP_IP)
+        gateway=leaf(root,"gateway","customer-key-gateway","gateway-ca","clientAuth")
         leaf(root,"wrong-gateway","fixture-gateway","gateway-ca","clientAuth")
         master=secrets.token_bytes(32);view=secrets.token_bytes(32)
         scope={"tenant":"Lale","subject":"Okur","masterKeyVersion":"fixture-v1","privateBind":APP_IP,
@@ -217,6 +221,36 @@ def main():
             pg.bind(db,"Lale");db.execute("INSERT INTO snapshot_v1.vault_admin_grant VALUES('Lale','Okur',clock_timestamp()+interval '1 hour',true)")
         with factory("vault_admin_issuer")() as db:
             pg.bind(db,"Çam");db.execute("INSERT INTO snapshot_v1.vault_admin_grant VALUES('Çam','Okur',clock_timestamp()+interval '1 hour',true)")
+        # Actual branded edge forwards only the separate authenticated key service.
+        edge_tls=ssl.create_default_context(cafile=str(root/"gateway-ca.pem"));edge_tls.minimum_version=ssl.TLSVersion.TLSv1_2
+        edge_tls.load_cert_chain(str(root/"gateway.pem"),str(root/"gateway.key"))
+        pin=hashlib.sha256(service_cert.public_bytes(ser.Encoding.DER)).hexdigest()
+        gateway_route=KeyGateway(APP_IP,edge_tls,pin)
+        edge=CustomerEdge(("127.0.0.1",0),ORIGIN,9999,edge_tls,(),key_gateway=gateway_route)
+        threading.Thread(target=edge.serve_forever,daemon=True).start()
+        def edge_request(path=PREFIX+"status",method="GET",cookie=None,data=None,tag=None,origin=None,extra=None):
+            c=http.client.HTTPConnection("127.0.0.1",edge.server_port,timeout=10)
+            h={"Host":HOST,"Sec-Fetch-Site":"same-origin"}
+            if cookie is not None:h["Cookie"]=COOKIE+"="+cookie
+            if tag is not None:h["X-SMARTON-Key-View"]=tag
+            if origin is not None:h["Origin"]=origin
+            if method=="POST":h.update({"Content-Type":"application/json","X-SMARTON-Key-CSRF":"1"})
+            h.update(extra or {})
+            try:
+                c.request(method,path,None if data is None else json.dumps(data).encode(),h)
+                r=c.getresponse();return r.status,r.read()
+            finally:c.close()
+        expect("edge_missing_cookie_denied",edge_request()[0],403)
+        expect("edge_wrong_customer_denied",edge_request(cookie=other)[0],403)
+        expect("edge_unknown_path_denied",edge_request(PREFIX+"unknown",cookie=a)[0],404)
+        expect("edge_wrong_host_denied",edge_request(cookie=a,extra={"Host":"wrong.invalid"})[0],421)
+        expect("edge_authenticated_settings",edge_request(PREFIX,cookie=a)[0],200)
+        edge_status,edge_body=edge_request(cookie=a)
+        expect("edge_actual_vault_status",edge_status,200)
+        expect("edge_exact_initial_status",json.loads(edge_body)["configured"],False)
+        gateway_route.pin="0"*64
+        expect("edge_wrong_server_pin_denied",edge_request(cookie=a)[0],503)
+        gateway_route.pin=pin
         # Hostname verification from host must use the real service alias with explicit hostaddr.
         def writer():
             return psycopg.connect(host=DB_HOST,hostaddr=pg.HOST,port=pg.PORT,dbname=pg.DB,user="vault_writer",password=pg.ROLES["vault_writer"],
@@ -264,11 +298,16 @@ def main():
         other_repo=VaultAdminRepository(writer,cipher,expected_database=pg.DB,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
         expect("actual_other_tenant_allocation",other_repo.handle(Context("Çam","Okur",True),"rotate",{"apiKey":other_fake,"monthlyCapMinor":2000},VaultSessionBinding(_digest(other),op.generation,op.session_digest)),Response(200,{"configured":True}))
         expect("aggregate_with_server_and_other_tenant_denied",post("rotate",rotate(5001)),403)
-        expect("actual_current_headroom_accepted",post("rotate",rotate(5000)),200)
+        expect("edge_no_cross_origin_write",edge_request(PREFIX+"rotate","POST",cookie=a,data=rotate(5000),tag=tag,origin="https://evil.invalid")[0],403)
+        expect("edge_missing_verified_view_denied",edge_request(PREFIX+"rotate","POST",cookie=a,data=rotate(5000),origin=ORIGIN)[0],403)
+        expect("edge_overcap_denied",edge_request(PREFIX+"rotate","POST",cookie=a,data=rotate(5001),tag=tag,origin=ORIGIN)[0],403)
+        expect("actual_current_headroom_accepted",edge_request(PREFIX+"rotate","POST",cookie=a,data=rotate(5000),tag=tag,origin=ORIGIN)[0],200)
         row=stored();expect("stored_actual_limit",row[-1],5000);expect("cipher_not_plaintext",fake.encode() not in row[4])
         expect("cipher_tenant_correct",cipher.decrypt("Lale",EncryptedSecret(*row[:5])),fake)
         latest=json.loads(request()[1]);expect("status_real_cap_and_configured",(latest["configured"],latest["monthlyCapMinor"]),(True,5000))
         expect("status_never_returns_secret",fake.encode() not in request()[1] and row[0].encode() not in request()[1])
+        st,edge_after=edge_request(cookie=a)
+        expect("edge_cipher_status_only",st==200 and fake.encode() not in edge_after and row[0].encode() not in edge_after and json.loads(edge_after)["monthlyCapMinor"]==5000)
         expect("cap_over_owner_ceiling_denied",post("cap",{"monthlyCapMinor":5001,"consent":True}),403)
         expect("cap_valid_update",post("cap",{"monthlyCapMinor":4000,"consent":True}),200)
         # Explicit local fixture hold through canonical authority. No provider.
@@ -292,6 +331,7 @@ def main():
             pg.bind(db,"Lale");db.execute("UPDATE snapshot_v1.vault_admin_grant SET active=false WHERE subject='Okur'")
         expect("independent_admin_grant_revocation",code(),403)
         expect("revoked_admin_write_denied",post("rotate",rotate(4000),tag=tag2),403)
+        expect("edge_revoked_admin_status_denied",edge_request(cookie=a)[0],403)
         STAGE="actual privilege and drift denial"
         # Reader cannot invoke helper; vault_writer has no table plaintext access.
         with factory("snapshot_reader")() as db:
@@ -311,9 +351,10 @@ def main():
             log+=result.stdout+result.stderr
         expect("no_key_cookie_password_diagnostic",all(x not in log for x in (fake.encode(),other_fake.encode(),a.encode(),token.encode(),pg.ROLES["vault_writer"].encode())))
         print(json.dumps({"actual_pg16":True,"actual_nonroot_key_image":True,"actual_private_gateway_mtls":True,
-          "actual_fixture_signed_mfa_session":True,"actual_customer_key":False,"actual_customer_identity":False,
+          "actual_fixture_signed_mfa_session":True,"actual_brand_edge_route":True,"actual_customer_key":False,"actual_customer_identity":False,
           "provider_calls":0,"external_calls":0,"production":False,"passed":len(CHECKS),"failed":0,"checks":CHECKS}))
       finally:
+        if edge is not None:edge.shutdown();edge.server_close()
         for n in (APP,DB):subprocess.run(["docker","rm","-f",n],capture_output=True,timeout=30)
         subprocess.run(["docker","network","rm",NET],capture_output=True,timeout=30)
         subprocess.run(["sudo","chown","-R",str(os.getuid())+":"+str(os.getgid()),str(private)],capture_output=True,timeout=15)
@@ -325,3 +366,4 @@ if __name__=="__main__":
         label=exc.args[0] if type(exc) is AssertionError and exc.args and isinstance(exc.args[0],str) and re.fullmatch(r'[A-Za-z0-9_ -]{1,100}',exc.args[0]) else ""
         print("FAIL stage="+STAGE+" class="+type(exc).__name__+" sqlstate="+str(getattr(exc,"sqlstate",None))+" checked="+str(len(CHECKS))+" label="+label,file=sys.stderr)
         raise SystemExit(1)
+

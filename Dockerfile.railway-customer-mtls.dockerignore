@@ -47,6 +47,7 @@
 !internal/runtime/railway_mtls_customer.py
 !internal/runtime/railway_customer_db_params.py
 !internal/runtime/customer_private_tls.py
+!internal/runtime/customer_key_gateway.py
 !internal/runtime/railway_customer_mtls_main.py
 !web/
 !web/customer/

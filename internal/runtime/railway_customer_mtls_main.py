@@ -14,6 +14,7 @@ from .railway_mtls_customer import create_application, ORIGINS
 from .railway_owner_ingress_081 import PrivateApp, PublicRequest, _tls_client
 from .customer_private_tls import tls_contexts,SNI
 from .customer import _ASSETS
+from .customer_key_gateway import KeyGateway,GATE as KEY_GATE,load_key_gateway,PREFIX as KEY_PREFIX
 
 class Bounded:
     daemon_threads=True
@@ -128,6 +129,10 @@ class CustomerEdgeRequest(PublicRequest):
             self.send_header("Cache-Control","no-store");self.send_header("Connection","close")
             self.end_headers();self.close_connection=True;return
         if hosts!=[self.server.public_host]:return self._reject(421)
+        # Key paths are partitioned before the customer-reader route.
+        if self.path.startswith(KEY_PREFIX):
+            if self.server.key_gateway is None:return self._reject(404)
+            return self.server.key_gateway.serve(self)
         manager=self.server.generations
         if manager is None:return self._forward_untrusted()
         try:g=manager.acquire()
@@ -143,13 +148,15 @@ class CustomerEdgeRequest(PublicRequest):
     do_GET=_forward;do_HEAD=_forward;do_POST=_forward
 
 class CustomerEdge(Bounded,ThreadingHTTPServer):
-    def __init__(self,bind,origin,port,ctx,assets,*,generations=None,budget_read=False):
+    def __init__(self,bind,origin,port,ctx,assets,*,generations=None,budget_read=False,key_gateway=None):
         if origin not in ORIGINS or (generations is None and not _tls_client(ctx)) or (generations is not None and (port is not None or ctx is not None)):
             raise ValueError("customer edge configuration")
         self.public_host=origin.removeprefix("https://");self.slots=threading.BoundedSemaphore(16)
         self.app_address="127.0.0.1";self.app_port=port;self.app_sni=SNI;self.app_tls=ctx
         self.assets=frozenset(assets);self.owner_only=False;self.budget_read=budget_read is True
-        self.generations=generations
+        if key_gateway is not None and (type(key_gateway) is not KeyGateway or self.public_host!="smarton.4you-tech.com"):
+            raise ValueError("distinct branded key gateway required")
+        self.key_gateway=key_gateway;self.generations=generations
         super().__init__(bind,CustomerEdgeRequest)
 
 def main():
@@ -157,9 +164,12 @@ def main():
         raise ValueError("customer edge activation")
     origin=os.environ.get("SMARTON_ORIGIN")
     if origin not in ORIGINS:raise ValueError("customer origin")
+    key_gate=os.environ.pop(KEY_GATE,None)
+    if key_gate not in (None,"0","1"):raise ValueError("key gateway activation")
+    key_gateway=load_key_gateway() if key_gate=="1" else None
     runtime=create_application()
     generations=PrivateGenerations(runtime,_ASSETS)
-    try:public=CustomerEdge(("0.0.0.0",8080),origin,None,None,_ASSETS,generations=generations,budget_read=runtime.may_budget)
+    try:public=CustomerEdge(("0.0.0.0",8080),origin,None,None,_ASSETS,generations=generations,budget_read=runtime.may_budget,key_gateway=key_gateway)
     except BaseException:generations.close();raise
     def stop(*_):raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,stop)
