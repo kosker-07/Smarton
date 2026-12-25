@@ -129,6 +129,12 @@ def create_application():
         runtime=compose_application(config,factory,None)
         if type(runtime) is not GenerationOIDC:
             raise ValueError("customer identity composition")
+        # Reuse the actual login readiness predicate before opening the public
+        # listener. A valid certificate alone does not establish that this
+        # database has the vetted functions and ACLs needed for login. This
+        # verifies local capabilities, not real IdP/provider availability.
+        if runtime._ready() is not True:
+            raise ValueError("customer login readiness")
         return CustomerReadOnlyBoundary(runtime,config.origin,_ASSETS,may_ask=config.strategy_request_enabled,may_budget=config.customer_budget_enabled)
     except Exception:
         raise RuntimeError("SMARTon customer mTLS runtime rejected") from None

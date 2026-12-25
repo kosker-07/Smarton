@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "serviceScope": "distinct SMARTon customer-only service",
+  "reviewOnly": true,
+  "activationAuthorized": false,
+  "productionReady": false,
+  "serviceSettings": {
+    "rootDirectory": "/",
+    "build": {
+      "builder": "DOCKERFILE",
+      "dockerfilePath": "Dockerfile.railway-customer-mtls"
+    },
+    "deploy": {
+      "startCommand": null,
+      "healthcheckPath": "/health",
+      "healthcheckTimeout": 300,
+      "restartPolicyType": "ON_FAILURE",
+      "restartPolicyMaxRetries": 3,
+      "multiRegionConfig": {
+        "ams": {
+          "numReplicas": 1
+        }
+      }
+    }
+  },
+  "requiredNonSecretRuntime": {
+    "PORT": "8080",
+    "RAILWAY_RUN_UID": "65534"
+  },
+  "publicNetworking": {
+    "requestedCustomDomain": "smarton.4you-tech.com",
+    "targetPort": 8080,
+    "generatedDomain": false,
+    "applyOnlyAfterIndependentAcceptance": true
+  },
+  "notes": [
+    "Not an importable whole-project Railway IaC file; copy exact service settings only after independent approval.",
+    "Do not set a start-command override, predeploy migration, cron or automatic branch deployment.",
+    "Requires full separate authorization and the customer-only entrypoint; /health is liveness after local ACL readiness, not real customer/provider acceptance."
+  ]
+}

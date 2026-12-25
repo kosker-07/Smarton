@@ -103,6 +103,10 @@ def materialize(root,ca,pairs,identity):
     for name,value in identity.items():protected_file(root/name,value)
 
 def main():
+    # Railway permits a service-level UID override. Reject it before reading
+    # credentials, even if an operator accidentally prepares root-owned files.
+    if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(65534,65534,65534,65534):
+        raise ValueError("customer runtime identity")
     sys.path.insert(0,'/app')
     from psycopg.conninfo import conninfo_to_dict
     from internal.runtime.launch import load_configuration
