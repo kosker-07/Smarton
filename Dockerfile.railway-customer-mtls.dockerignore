@@ -44,6 +44,7 @@
 !internal/runtime/owner_asset_store.py
 !internal/runtime/railway_owner_ingress_081.py
 !internal/runtime/railway_mtls_customer.py
+!internal/runtime/railway_customer_db_params.py
 !internal/runtime/customer_private_tls.py
 !internal/runtime/railway_customer_mtls_main.py
 !web/

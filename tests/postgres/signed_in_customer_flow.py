@@ -82,7 +82,7 @@ def served(address,app,cert,key):
         try:yield
         finally:server.shutdown();thread.join(timeout=5)
 
-IMAGE='smarton-customer-mtls:local';NET='smarton-customer-net';BOX='smarton-customer-box';DB_HOST='smarton-db.railway.internal'
+IMAGE='smarton-customer-mtls:local';NET='smarton-customer-net';BOX='smarton-customer-box';DB_HOST='smarton-customer-db.railway.internal'
 # Every reader the customer program can have today; the 046 reports are not installed in this fixture.
 ON=('PROFILE','GA4_CUSTOMER','A13_CUSTOMER','GM_READINESS','GM_FINAL_STATUS','GM_CUSTOMER_DRAFT')
 READERS=('oidc_challenge_runtime','browser_session_runtime','profile_reader','ga4_customer_reader','a13_customer_reader','gm_readiness_reader','gm_final_status_reader','gm_customer_draft_reader')
