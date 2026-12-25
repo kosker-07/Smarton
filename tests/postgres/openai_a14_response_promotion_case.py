@@ -84,14 +84,28 @@ def complete(factory,admin,t,s,key,a,req,repo,attempt,independent,plan,check):
                 assert linked(sources[CAMPAIGNS],sources[EXPERIMENTS])
                 return h(_json({'kind':'A14-managed-three-source-check-v1','output':digest,'inputDigests':sorted(x.digest for x in a.role_job.inputs),'sourceArtifact':aggregate['sourceArtifactSHA256'],'experimentResults':'UNKNOWN'}))
             persisted=next(x.read_bytes() for x in Path(directory).glob('*.json') if h(x.read_bytes())==digest)
-            proof=verify_exact(persisted)
+            # Keep the additional managed A14 semantic (UNKNOWN experiment)
+            # test; the committed artifact review must also use the exact
+            # canonical 042/048 independently read three-source digest domain,
+            # otherwise the later GM seal rightly rejects this handoff.
+            managed_proof=verify_exact(persisted)
+            from internal.runtime.a02_a14_review import ReviewSources,verify_content,pass_digest
+            review_sources=ReviewSources(factory('a02a14_review_reader'),expected_database=pg.DB)
+            kind='A14_performance_report'
+            source_rows=review_sources.sources(key,kind,digest,tester)
+            check('stage_A14_canonical_independent_exact_three_source_rows',sorted((r[0],r[1],r[2]) for r in source_rows),sorted((r.kind,r.id,r.digest) for r in refs.values()))
+            check('stage_A14_canonical_independent_source_bytes_match_request',all(sources[r[0]]==r[3] for r in source_rows),True)
+            canonical=verify_content(persisted,digest,kind,source_rows)
+            proof=canonical.proof_sha
             check('stage_A14_actual_independent_test',arts.record_verified_test(ev,job,'test-'+proof,proof,target,verified_test=True),'registered')
             proof_ref=arts.read(a15,job,'test-'+proof)
-            check('stage_A14_A15_recheck_exact_persisted',verify_exact(persisted),proof)
-            verdict=h(_json({'kind':'A14-managed-independent-PASS-v1','target':digest,'evidence':proof,'reviewer':reviewer}))
+            check('stage_A14_A15_recheck_exact_persisted',verify_exact(persisted),managed_proof)
+            check('stage_A14_A15_independent_canonical_source_recheck',verify_content(persisted,digest,kind,review_sources.sources(key,kind,digest,reviewer)),canonical)
+            verdict=pass_digest(canonical,reviewer)
             check('stage_A14_actual_A15_PASS',arts.record_independent_review(a15,job,'review-'+verdict,verdict,target,proof_ref,'PASS',independently_verified=True),'registered')
             queue=PostgresQueue(factory('queue_runtime'),factory('queue_reviewer'))
             check('stage_A14_actual_queue_accept_after_PASS',queue.accept(t,s,j,reviewer,digest),True)
+            check('stage_A14_actual_canonical_accepted_current_for_GM',review_sources.accepted(key,kind,digest),True)
             with admin() as c:
                 check('stage_A14_exact_accepted_artifact',c.execute("SELECT state,draft_sha256 FROM snapshot_v1.queue_job WHERE request_key=%s",(j,)).fetchone(),('ACCEPTED',digest))
                 check('stage_A14_money_unchanged',c.execute("""SELECT r.amount,b.held,b.settled,(SELECT count(*) FROM snapshot_v1.budget_receipt e WHERE e.tenant_id=r.tenant_id AND e.request_key=r.request_key) FROM snapshot_v1.reservation r JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency) WHERE r.tenant_id=%s AND r.request_key=%s""",(t,a.reservation_id)).fetchone(),money_before)
