@@ -1,0 +1,45 @@
+name: Isolated combined PostgreSQL migration rehearsal
+on:
+  push:
+    branches: ['review/roky-combined-gm-full-witness-ci']
+    paths: ['tests/postgres/combined_adoption_harness.py','.github/workflows/smarton-combined-adoption-review.yml']
+permissions: {}
+jobs:
+  combined-adoption:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/combined"
+          "$RUNNER_TEMP/combined/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Combined isolated PG16 adoption-order evidence, no providers
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t smarton-combined-pg16 deploy/smarton
+          docker run -d --name smarton-combined-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres smarton-combined-pg16
+          for i in $(seq 1 30); do docker exec smarton-combined-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec smarton-combined-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com oauth2.googleapis.com analyticsadmin.googleapis.com analyticsdata.googleapis.com' | sudo tee -a /etc/hosts >/dev/null
+          export SMARTON_COMBINED_A02_RUNTIME=yes SMARTON_COMBINED_DISPOSABLE_ONLY=1 GM_CASE=deepseek-fresh PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only PYTHONPATH=.
+          "$RUNNER_TEMP/combined/bin/python" -B tests/postgres/combined_adoption_harness.py | tee "$RUNNER_TEMP/combined.jsonl"
+          python - "$RUNNER_TEMP/combined.jsonl" <<'PY'
+          import sys,json
+          d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert d['combined_disposable_pg16'] and d['passed']==len(set(d['checks'])) and d['passed']==362 and d['gm_full_source_parity_metadata_only'] and d['gm_full_witness_metadata_only'] and d['gm_full_source_profile_scope_restored'] and d['gm_profile_parity_digest_only'] and d['gm_transaction_witness_metadata_only'] and d['gm_internal_owner_acl_exact'] and d['fixture_roles']==121 and d['accepted_display_overlay'] and d['display_approver_unbound'] and d['display_old009_067_unchanged'] and d['runtime_stages']==['A01','A02','A13','A14'] and d['shared_send_deny'] and d['gm_enrollment_metadata_only'] and d['gm_custody_metadata_only'] and not d['gm_source_access_authorized'] and not d['gm_storage_read_authorized'] and d['existing_login_acl_unchanged'] and d['stage_fences']==['A01','A02','A13','A14'] and d['a14_derivation_fenced'] and d['a14_no_direct_derive'] and d['a14_form2_fence'] and d['ordered_proposals'] and d['canonical_unchanged'] and d['existing_seed_rows_retained'] and d['provider_calls']==0 and not d['canonical_adopted'] and not d['production_ready'],d
+          PY
+      - name: Cleanup disposable cluster
+        if: always()
+        run: docker rm -f smarton-combined-pg16 || true
