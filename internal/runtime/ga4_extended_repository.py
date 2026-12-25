@@ -6,8 +6,10 @@ from internal.connectors.ga4_live import _proof_ok
 from internal.contracts.service import Context
 
 class ExtendedReports:
-    def __init__(self,factory,*,expected_database,current_scope,client,setup_verifier):
+    def __init__(self,factory,*,expected_database,current_scope,client,setup_verifier,strict_definition=False):
         if not callable(factory) or not callable(current_scope) or type(client) is not ReportClient or type(setup_verifier) is not GA4AdminStreamVerifier:raise ValueError('report setup')
+        if type(strict_definition) is not bool:raise ValueError('report setup')
+        self._strict_definition=strict_definition
         self._setup=setup_verifier
         self._db=factory;self._database=expected_database;self._scope=current_scope;self._client=client
     def _query(self,sql,args):
@@ -27,6 +29,17 @@ class ExtendedReports:
                         NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND NOT(p.oid=ANY(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) u(x))) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
                         NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(sigs,sigs)).fetchone()
                     if acl!=(True,True,True):return None
+                    if self._strict_definition:
+                        pins=("152c22cf4a60494a02cdbe0c6fe064467c30c0252678807a2eb4aadaccf8d916",
+                              "398a21bfe7cfa1a39723a5e5a03a9d8ed0d0315cee0abadea0a7f514c3c015af")
+                        for sig,pin in zip(sigs,pins):
+                            exact=db.execute("""SELECT encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s
+                                AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                                    WHERE a.privilege_type='EXECUTE' AND
+                                      (a.grantee NOT IN (p.proowner,(SELECT oid FROM pg_roles WHERE rolname='ga4_report_writer'))
+                                       OR (a.grantee<>p.proowner AND a.is_grantable)))
+                                FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(pin,sig)).fetchone()
+                            if exact!=(True,):return None
                     return db.execute(sql,args).fetchone()
         except Exception:return None
     def _authority(self,context,binding,kind):
