@@ -38,6 +38,10 @@ DO $rls$ DECLARE tab text; p constant text:='tenant_id=nullif(current_setting(''
  FOREACH tab IN ARRAY ARRAY['customer_strategy_principal','membership','queue_grant','customer_strategy_limit','queue_job'] LOOP
  EXECUTE format('CREATE POLICY manifest_scope_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user IN (''customer_strategy_limit_admin'',''customer_strategy_manifest_gate'') AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
  END LOOP;
+ FOREACH tab IN ARRAY ARRAY['customer_api_vault','deepseek_vault'] LOOP
+ EXECUTE format('CREATE POLICY manifest_current_key ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''customer_strategy_manifest_gate'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
+ EXECUTE format('CREATE POLICY manifest_current_key_lock ON snapshot_v1.%I FOR UPDATE TO snapshot_owner USING(session_user=''customer_strategy_manifest_gate'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''')) WITH CHECK(false)',tab);
+ END LOOP;
  FOREACH tab IN ARRAY ARRAY['customer_strategy_principal','membership','queue_grant','queue_job'] LOOP
  EXECUTE format('CREATE POLICY manifest_scope_lock ON snapshot_v1.%I FOR UPDATE TO snapshot_owner USING(session_user IN (''customer_strategy_limit_admin'',''customer_strategy_manifest_gate'') AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''')) WITH CHECK(false)',tab);
  END LOOP;
@@ -113,6 +117,13 @@ BEGIN
  IF NOT FOUND OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job a JOIN snapshot_v1.queue_job b ON (b.tenant_id,b.subject,b.request_key)=(a.tenant_id,a.subject,a.job_key) WHERE (a.tenant_id,a.subject,a.request_key)=(t,s,k) AND b.state IN ('UNKNOWN_EXTERNAL','FAILED','RETRY_WAIT')) THEN RETURN false;END IF;
  -- For future downstream derivation, existing independently accepted predecessors remain mandatory.
  IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job a JOIN snapshot_v1.queue_job b ON (b.tenant_id,b.subject,b.request_key)=(a.tenant_id,a.subject,a.job_key) WHERE (a.tenant_id,a.subject,a.request_key)=(t,s,k) AND ((stage_value='A02' AND a.stage='A01') OR (stage_value='A14' AND a.stage='A13') OR (stage_value='GM' AND a.stage<>'GM')) AND b.state<>'ACCEPTED') THEN RETURN false;END IF;
+ -- Current credential identity only; no ciphertext is selected or exposed.
+ IF witness->>'provider'='deepseek' THEN
+  PERFORM 1 FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t AND v.key_ref=witness->>'credential_ref' AND v.generation=(witness->>'credential_generation')::bigint FOR SHARE;
+ ELSE
+  PERFORM 1 FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t AND v.key_ref=witness->>'credential_ref' AND v.generation=(witness->>'credential_generation')::bigint FOR SHARE;
+ END IF;
+ IF NOT FOUND THEN RETURN false;END IF;
  stage_cap:=(witness->>'cap_micro')::bigint;
  IF cap>stage_cap OR cap+coalesce((SELECT sum(x.cap_micro) FROM snapshot_v1.customer_strategy_manifest_used x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k)),0)>m.total_cap_micro THEN RETURN false;END IF;
  INSERT INTO snapshot_v1.customer_strategy_manifest_used VALUES(t,s,k,stage_value,clock_timestamp(),cap) ON CONFLICT DO NOTHING;RETURN FOUND;

@@ -14,7 +14,8 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
             row=c.execute(stmt,args).fetchone();c.commit();return row[0]
     def h(s):return sha256(s.encode()).hexdigest()
     stages=('A01','A02','A13','A14','GM')
-    env={stage:dict(provider='deepseek',model='deepseek-flash',config_sha=h('configuration'),credential_ref='fixture-credential',credential_generation=1,source_version_sha=h('version-'+stage),purpose='strategy-draft:'+stage,cap_micro=100) for stage in stages}
+    with admin() as c:ref,generation=c.execute('SELECT key_ref,generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(tenant,)).fetchone()
+    env={stage:dict(provider='deepseek',model='deepseek-flash',config_sha=h('configuration'),credential_ref=ref,credential_generation=generation,source_version_sha=h('version-'+stage),purpose='strategy-draft:'+stage,cap_micro=100) for stage in stages}
     def approve(value,cap=500,s=subject,k=key,delta='10 minutes'):
         return call(owner,"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+%s::interval,%s,%s)",(s,k,delta,cap,Jsonb(value)))
     def gate(stage='A01',t=tenant,s=subject,k=key,j=None,w=None,cap=100):
@@ -35,7 +36,7 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
     check('wrong_job',gate(j=jobs['A13']),False)
     check('wrong_owner_request',gate(k='wrong'),False)
     check('wrong_source_version',gate(w={**env['A01'],'source_version_sha':h('new-source')}),False)
-    check('wrong_credential_generation',gate(w={**env['A01'],'credential_generation':2}),False)
+    check('wrong_credential_generation',gate(w={**env['A01'],'credential_generation':generation+1}),False)
     check('wrong_configuration',gate(w={**env['A01'],'config_sha':h('new-config')}),False)
     check('wrong_model',gate(w={**env['A01'],'model':'wrong-model'}),False)
     check('over_stage_cap',gate(cap=101),False)
@@ -51,6 +52,15 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
     check('elapsed_manifest_denied',gate(),False)
     with admin() as c:
         c.execute("UPDATE snapshot_v1.customer_strategy_manifest SET expires_at=%s,approved_at=%s WHERE tenant_id=%s AND subject=%s AND request_key=%s",(*expiry,tenant,subject,key));c.commit()
+    with admin() as c:
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy(tenant_id,version,max_minutes,set_by,set_at,valid_until) SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(tenant,));c.commit()
+    check('new_window_version_closes_old_manifest',gate(),False)
+    with admin() as c:c.execute('DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2',(tenant,));c.commit()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica');c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s',(tenant,));c.commit()
+    check('actual_vault_generation_rotation_denied',gate(),False)
+    with admin() as c:
+        c.execute('SET session_replication_role=replica');c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s',(generation,tenant));c.commit()
     check('exact_stage_admitted',gate(),True)
     check('stage_replay_denied',gate(),False)
     check('owner_revocation',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(subject,key)),True)

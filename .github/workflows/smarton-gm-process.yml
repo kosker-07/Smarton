@@ -34,7 +34,7 @@ jobs:
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
           PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/unit/test_a13_hold_desk.py
       - name: Pinned Chromium for the final review screens
-        if: contains(fromJSON('["normal","deepseek","deepseek-only","deepseek-fresh","deepseek-run"]'), matrix.case)
+        if: false
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/role052/bin/python" -m playwright install --with-deps chromium
@@ -84,7 +84,7 @@ jobs:
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert result['manifest_metadata_pg16'] is True and result['passed']==26 and len(set(result['checks']))==26 and result['execution_authorized'] is False and result['external_provider_calls']==0,result
+          assert result['manifest_metadata_pg16'] is True and result['passed']==29 and len(set(result['checks']))==29 and result['execution_authorized'] is False and result['external_provider_calls']==0,result
           PY
       - name: Save the signed-in customer screens (fictional data)
         if: always() && matrix.case == 'normal'
