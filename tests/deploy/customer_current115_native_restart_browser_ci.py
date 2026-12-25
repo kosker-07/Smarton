@@ -3,7 +3,7 @@ import json,os,time
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from customer_current115_native_stack_browser_ci import HOST,ORIGIN,IDP,ISSUER,TEXT,otp,check,CHECKS
+from customer_current115_native_stack_browser_ci import HOST,ORIGIN,IDP,ISSUER,TEXT,otp,check,CHECKS,native_login_entry
 
 def main():
     assert os.geteuid()!=0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_RESTART_BROWSER_FIXTURE_ONLY")=="yes"
@@ -22,8 +22,7 @@ def main():
                 page=ctx.new_page();page.set_default_timeout(25000)
                 try:
                     button=lambda x:page.get_by_role("button",name=x,exact=True)
-                    page.goto(ORIGIN+"/customer/",wait_until="domcontentloaded")
-                    button(copy[0]).click();button(copy[1]).click();page.wait_for_url(ISSUER+"/protocol/openid-connect/auth?**")
+                    native_login_entry(page,lang,copy,prefix)
                     check(prefix+"_actual_native_auth_after_restart",urlsplit(page.url).netloc==IDP)
                     page.locator("input[name=username]").fill(creds["username"]);page.locator("input[name=password]").fill(creds["password"])
                     page.locator("input[type=submit],button[type=submit]").first.click();page.locator("input[name=otp]").wait_for()

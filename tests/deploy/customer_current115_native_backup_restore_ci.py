@@ -88,9 +88,17 @@ def fresh_browser(root,browser,runner,uid,gid,script,check):
         d=Path(bdir);os.chown(d,uid,gid);d.chmod(0o700)
         f=d/"plan.json";f.write_text(json.dumps(browser,separators=(",",":")));os.chown(f,uid,gid);f.chmod(0o400)
         p=subprocess.run(["sudo","-n","-u",runner,"env","GITHUB_ACTIONS=true","SMARTON_CURRENT115_RESTART_BROWSER_FIXTURE_ONLY=yes","SMARTON_CURRENT115_BROWSER_PLAN="+str(f),"PLAYWRIGHT_BROWSERS_PATH="+os.environ["PLAYWRIGHT_BROWSERS_PATH"],sys.executable,"-B",str(script)],capture_output=True,timeout=300)
+        lines=p.stderr.decode(errors="replace").splitlines()
+        probes=[]
+        for line in lines:
+            if line.startswith("STACK_BROWSER_LOGIN_PROBE "):
+                try:
+                    x=json.loads(line.removeprefix("STACK_BROWSER_LOGIN_PROBE "))
+                    if set(x)=={"label","status","available"} and x["label"] in {"customer","other_tenant","other_person"} and type(x["status"]) is int and (type(x["available"]) is bool or x["available"] is None):probes.append(x)
+                except (ValueError,TypeError):pass
+        if probes:print(json.dumps({"restored_browser_readonly_login_probes":probes}),flush=True)
         if p.returncode:
-            lines=p.stderr.decode(errors="replace").splitlines()
-            print(json.dumps({"backup_browser_exit":p.returncode,"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),""),"assertion":next((s.split("AssertionError: ",1)[1] for s in reversed(lines) if s.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",s.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines)}),flush=True)
+            print(json.dumps({"backup_browser_exit":p.returncode,"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),""),"assertion":next((s.split("AssertionError: ",1)[1] for s in reversed(lines) if s.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",s.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines),"last_step":next((s.removeprefix("STACK_BROWSER_STEP ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_STEP [A-Za-z0-9_]+",s)),"")}),flush=True)
             raise AssertionError("backup_restored_browser_rejected")
         result=json.loads(p.stdout)
         assert result.pop("actual_restart_native_browser") is True
