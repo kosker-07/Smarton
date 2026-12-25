@@ -97,6 +97,10 @@ def run(admin,db,repo,planned,authority,accepted,producers,session_digest=None):
           (k.tenant,k.subject,sj,gen,digest,k.job_id,k.lease_generation,authority.model,expiry+30)).fetchone()[0]
     check("independent_exact_a13_downstream_model_consent",ok is True)
     check("sealed_planned_exact_enrollment_metadata_only",gate()==[(sha,planned.seal_sha256,planned.source_tuple_sha256,expiry,False)])
+    if os.getenv("GM_TX_WITNESS_ONLY")=="yes":
+        from gm_tx_witness_probe import run as witness_probe
+        witness_probe(admin,db,authority,sha)
+        return
     if profile_only:
         with db(roles[0]) as c:
             acl=c.execute("""SELECT NOT has_schema_privilege(current_user,'profile_v1','USAGE'),
