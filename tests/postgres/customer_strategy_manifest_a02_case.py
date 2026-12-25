@@ -87,10 +87,11 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
     check('actual_source_revoked',phase('prepare'),False)
     with admin() as c:c.execute("DELETE FROM snapshot_v1.a02_source_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt));c.commit()
     with admin() as c:
-        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,));c.commit()
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1,key_ref=%s WHERE tenant_id=%s",('deepseek-ref-'+'a'*32,t));c.commit()
     check('actual_key_rotated_before_prepare',phase('prepare'),False)
     with admin() as c:
-        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t));c.commit()
+        c.execute('SET session_replication_role=replica')
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=%s,key_ref=%s WHERE tenant_id=%s",(generation,vref,t));c.commit()
         c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(t,));c.commit()
     check('actual_policy_version_stale',phase('prepare'),False)
     with admin() as c:c.execute("DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2",(t,));c.commit()
@@ -122,6 +123,11 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         fixture_sql("UPDATE snapshot_v1.membership SET active=false WHERE (tenant_id,subject)=(%s,%s)",(t,actor))
         check('post_prepare_'+label+'_denies_actual_hold',hold_denied(),True)
         fixture_sql("UPDATE snapshot_v1.membership SET active=true WHERE (tenant_id,subject)=(%s,%s)",(t,actor))
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1,key_ref=%s WHERE tenant_id=%s",('deepseek-ref-'+'b'*32,t));c.commit()
+    check('actual_new_reference_rotation_before_hold_denied',hold_denied(),True)
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s,key_ref=%s WHERE tenant_id=%s",(generation,vref,t))
+    # Deliberate privileged corruption: canonical vault trigger disallows same-ref rotation.
     fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
     try:actual_hold()
     except psycopg.errors.InsufficientPrivilege as exc:check('same_reference_rotation_exact_hold_fence',exc.diag.message_primary,'manifest A02 hold credential generation changed')
@@ -134,6 +140,23 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         other_state(state)
         check('post_prepare_sibling_'+state+'_hold_denied',hold_denied(),True)
         other_state('PLANNED')
+    with admin() as c:
+        queue_exp=c.execute("SELECT expires_at FROM snapshot_v1.queue_grant WHERE (tenant_id,subject)=(%s,%s)",(t,s)).fetchone()[0]
+        config_exp=c.execute("SELECT expires_at FROM snapshot_v1.deepseek_execution_configuration WHERE (tenant_id,configuration_sha256)=(%s,%s)",(t,config)).fetchone()[0]
+    fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject)=(%s,%s)",(t,s))
+    check('shortened_queue_grant_before_hold_denied',hold_denied(),True)
+    fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=%s WHERE (tenant_id,subject)=(%s,%s)",(queue_exp,t,s))
+    fixture_sql("UPDATE snapshot_v1.deepseek_execution_configuration SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,configuration_sha256)=(%s,%s)",(t,config))
+    check('shortened_config_before_hold_denied',hold_denied(),True)
+    fixture_sql("UPDATE snapshot_v1.deepseek_execution_configuration SET expires_at=%s WHERE (tenant_id,configuration_sha256)=(%s,%s)",(config_exp,t,config))
+    # A corrupted missing mapping must never make the existing immutable plan look unmanaged.
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        c.execute("CREATE TEMP TABLE kept_a02_mapping AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j))
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j));c.commit()
+        check('missing_actual_stage_map_hold_denied',hold_denied(),True)
+        check('missing_actual_stage_map_derivation_denied',phase('derive'),False)
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM kept_a02_mapping");c.commit()
     check('post_prepare_all_negatives_no_money',money(),(0,0))
     check('post_prepare_all_negatives_no_authority',counts(),(1,0,0,0,0,0))
     check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
