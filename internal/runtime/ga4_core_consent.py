@@ -21,6 +21,7 @@ from internal.auth.oidc_identity import OIDCIdentityVerifier, SubjectBinding, _o
 from internal.auth.session import VerifiedIdentity
 from internal.runtime.public_oidc import ProviderPolicy, PinnedTokenExchange
 from internal.runtime.ga4_core_preflight import _mount_file, _json, _PINS as PREFLIGHT_PINS
+from internal.runtime.ga4_core_consent_metadata import VerifiedConsentMetadata,STATUS
 
 ROLE="ga4_core_consent_operator"
 HOST="smarton-customer-db.railway.internal"
@@ -28,7 +29,6 @@ ISSUER="https://identity.smarton.4you-tech.com/realms/smarton-ga4-consent"
 CLIENT="smarton-ga4-consent"
 REDIRECT="https://consent.smarton.4you-tech.com/ga4/callback"
 PURPOSE="ga4:read:sessions"
-STATUS="VERIFIED_DELEGATION_EXECUTION_HOLD"
 PEER="snapshot_v1.ga4_core_consent_peer()"
 TRANSITION="snapshot_v1.ga4_core_consent_transition(bytea,text,bytea,bytea,bytea,bytea)"
 PINS={
@@ -80,14 +80,6 @@ class PendingConsent:
     @property
     def challenge(self):
         return AuthorizationChallenge(self.state,self.nonce,self.verifier).code_challenge
-
-@dataclass(frozen=True,repr=False,slots=True)
-class VerifiedConsentMetadata:
-    action_sha256: bytes
-    state_sha256: bytes
-    token_sha256: bytes
-    status: str = STATUS
-    execution_authorized: bool = False
 
 class GA4ConsentDB:
     """Exact separate operator role, current challenge transitions only."""
