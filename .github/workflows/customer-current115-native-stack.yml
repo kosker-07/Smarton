@@ -1,0 +1,38 @@
+name: Actual current115 native customer branded TR EN stack
+on:
+  push:
+    branches: [ci/customer-current115-native-stack-importfix-20261226]
+    paths: ['.github/workflows/customer-current115-native-stack.yml']
+permissions: {}
+jobs:
+  peer115:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "372d696b98c235d839b85580ce77fc09ff163176"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Install exact Playwright Chromium
+        run: |
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" "$RUNNER_TEMP/review/bin/python" -m playwright install --with-deps chromium
+      - name: Actual immutable current115 and native customer stack
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/exact-115-installer"
+          git init -q "$installer"
+          git -C "$installer" fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e
+          git -C "$installer" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$installer" rev-parse HEAD^{tree})" = "e5c37349c0cb251977e2feaf560e21ae508090b8"
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-host-customer-reader:review .
+          sudo -n env GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" SMARTON_CURRENT115_NATIVE_STACK_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE115_TLS_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE_INSTALLER_SOURCE="$installer" "$RUNNER_TEMP/review/bin/python" -B tests/deploy/customer_current115_native_stack_ci.py
