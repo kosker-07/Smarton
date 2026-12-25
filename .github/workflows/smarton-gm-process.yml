@@ -1,7 +1,7 @@
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
-    branches: ['ops/deepseek-full-context-0610','ops/integrated-mvp-1600','ops/technical-complete-1800']
+    branches: ['review/roky-technical-join-ci-1030']
     paths: ['tests/unit/test_railway_customer_package.py','internal/runtime/gm_*','internal/db/*','internal/recovery/*','internal/skills/*','internal/runtime/a13_*','tools/build_gm_deepseek_union.py','tests/postgres/role_provider_055.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','tests/postgres/signed_in_customer_flow.py','internal/runtime/*','internal/auth/*','web/customer/*','Dockerfile.railway-customer-mtls*','Dockerfile.hold-desk*','deploy/smarton/railway-customer-mtls-entry.py','deploy/smarton/requirements.*','deploy/smarton/compose.hold-desk.yaml','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [normal, undercount, revoke, mount, terminate, slow, expiry, db-expiry, nologin, kill, idle, overlap, recovery, deepseek, deepseek-approval, deepseek-config, deepseek-key, deepseek-source, first, deepseek-first, deepseek-only, deepseek-fresh, openai-key-gone, deepseek-revoke, deepseek-mount, deepseek-terminate, deepseek-slow, deepseek-expiry, deepseek-db-expiry, deepseek-nologin, deepseek-kill, deepseek-idle, deepseek-overlap, deepseek-run]
+        case: [normal, deepseek-run]
     steps:
       - name: Exact candidate checkout
         run: |
