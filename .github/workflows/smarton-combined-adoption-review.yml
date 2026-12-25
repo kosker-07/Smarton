@@ -33,12 +33,12 @@ jobs:
           for i in $(seq 1 30); do docker exec smarton-combined-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
           docker exec smarton-combined-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
           printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com oauth2.googleapis.com analyticsadmin.googleapis.com analyticsdata.googleapis.com' | sudo tee -a /etc/hosts >/dev/null
-          export SMARTON_COMBINED_DISPOSABLE_ONLY=1 SMARTON_GM_RECOVERY_GATE_ONLY=1 GM_CASE=deepseek-fresh PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only PYTHONPATH=.
+          export SMARTON_COMBINED_DISPOSABLE_ONLY=1 SMARTON_GM_RECOVERY_GATE_ONLY=1 SMARTON_COMBINED_A02_RUNTIME=yes GM_CASE=deepseek-fresh PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only PYTHONPATH=.
           "$RUNNER_TEMP/combined/bin/python" -B tests/postgres/combined_adoption_harness.py | tee "$RUNNER_TEMP/combined.jsonl"
           python - "$RUNNER_TEMP/combined.jsonl" <<'PY'
           import sys,json
           d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert d['combined_disposable_pg16'] and d['passed']==len(set(d['checks'])) and d['fixture_roles']>=115 and d['stage_fences']==['A01','A02','A13','A14'] and d['a14_derivation_fenced'] and d['a14_no_direct_derive'] and d['a14_form2_fence'] and d['ordered_proposals'] and d['canonical_unchanged'] and d['existing_seed_rows_retained'] and d['provider_calls']==0 and not d['canonical_adopted'] and not d['production_ready'],d
+          assert d['combined_disposable_pg16'] and d['passed']==378 and d['passed']==len(set(d['checks'])) and d['runtime_stages']==['A01','A02','A13','A14'] and d['fixture_roles']>=115 and d['stage_fences']==['A01','A02','A13','A14'] and d['a14_derivation_fenced'] and d['a14_no_direct_derive'] and d['a14_form2_fence'] and d['ordered_proposals'] and d['canonical_unchanged'] and d['existing_seed_rows_retained'] and d['provider_calls']==0 and not d['canonical_adopted'] and not d['production_ready'],d
           assert all(k in d['checks'] for k in ['gm_recovery_exact_missing_six','gm_recovery_full_inventory_gated','gm_recovery_actual_independent_revoke_denied','gm_recovery_full_catalog_post_quarantine','gm_recovery_quarantine_rollback_denied']) and sum(k.endswith('_statement_denied') and k.startswith('gm_recovery_') for k in d['checks'])==24 and not d['gm_source_access_authorized'] and not d['gm_storage_read_authorized'],d
           PY
       - name: Cleanup disposable cluster
