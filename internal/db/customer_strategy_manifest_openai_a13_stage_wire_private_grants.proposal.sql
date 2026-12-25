@@ -1,0 +1,27 @@
+-- Disposable isolated private A13 callback profile; default draft ungranted, no enable or send.
+BEGIN;
+SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+DO $pre$ BEGIN IF snapshot_v1.stage_a13_wire_prereqs() IS DISTINCT FROM true OR NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.stage_a13_wire_prereqs()') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='406da0bb2e4b1188cd6186a67f368b891afea48ee61b4d185e172b081adf4668' AND pg_get_userbyid(p.proowner)='snapshot_owner') THEN RAISE EXCEPTION 'exact ungranted A13 wire profile required';END IF;END $pre$;
+CREATE OR REPLACE FUNCTION snapshot_v1.stage_a13_wire_prereqs() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT snapshot_v1.a13_stage_broker_prereqs() IS TRUE
+ AND EXISTS(SELECT FROM pg_roles r WHERE r.rolname='customer_strategy_a13_stage_transport_broker' AND r.rolcanlogin AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication) AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
+ AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1') AND has_function_privilege('customer_strategy_a13_stage_transport_broker',p.oid,'EXECUTE') AND p.oid NOT IN (to_regprocedure('snapshot_v1.request_stage_a13_broker(text,text,text,bigint,text,text,text,text,text,text,timestamptz)')))
+ AND NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege('customer_strategy_a13_stage_transport_broker',p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege('customer_strategy_a13_stage_transport_broker',p.oid,'DELETE,TRUNCATE,TRIGGER')))
+ AND EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.a13_stage_broker_prereqs()') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='34ffd2ef90aba9b112c754c6b1e621795aa8e997e8cc47f54ecd59a2e630af21')
+ AND (SELECT count(*)=7 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+ AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(v.grantable AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='role_attempt_runtime') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
+ FROM (VALUES
+ ('snapshot_v1.stage_a13_wire_authority(text,text,text,text,bigint,bigint,bytea,text,text,text)','55b6f3830e29fe8afe11e418e0eafc759874bca991f28c075dcfd5fab478dfab',false,'v',false),
+ ('snapshot_v1.stage_a13_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text)','b4e4af9ca67e5f4a86f97fc3fb4d86d584ff656c200bb8f169f06f13f1e6e68c',true,'v',true),
+ ('snapshot_v1.stage_a13_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','4f5596e7e0477a6a44bd8e15f1bf1b67ebb613adb3eaa138224ba9a42db2d676',false,'v',false),
+ ('snapshot_v1.stage_a13_admit_wire(text,text,text,text,bigint,bigint,bytea,text,text,text)','f791f4bc98c1ad4a644b394e13473fb27770dcac94872b98a9fc6731c5b45415',true,'v',true),
+ ('snapshot_v1.stage_a13_committed_wire_current(text,text,text,text,bigint,bigint,bytea,text,text,text)','7602cf545bf3bb77d462237cf43f59a0bdd5f53c5ace8aceaf656c23cda45ea8',true,'v',true),
+ ('snapshot_v1.stage_a13_finish_wire_unknown(text,text,text,text,bigint,bigint,bytea,text,text,text)','64597dcb67a443b7355619c8921c9a23208ac86180b6c40991592a5ecae2bcb9',true,'v',true),
+ ('snapshot_v1.stage_a13_wire_catalog_fingerprint()','6893fb5375a858fa0113e3e1dd2747c17978f50835e3de703c272b8c7d175a73',false,'s',false)
+ ) v(sig,digest,definer,volatility,grantable) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig))
+ AND (SELECT count(*)=3 FROM pg_class c WHERE c.oid IN ('snapshot_v1.manifest_stage_a13_send_enable'::regclass,'snapshot_v1.manifest_stage_a13_dispatch_scope'::regclass,'snapshot_v1.manifest_stage_a13_wire_admission'::regclass) AND c.relrowsecurity AND c.relforcerowsecurity AND pg_get_userbyid(c.relowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner))
+ AND snapshot_v1.stage_a13_wire_catalog_fingerprint() IS NOT DISTINCT FROM 'e5fc83eccc481c0118e242dc6db1ba260042fc461a09225ee85b095be4119389';
+$f$;
+GRANT EXECUTE ON FUNCTION snapshot_v1.stage_a13_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a13_admit_wire(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a13_committed_wire_current(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a13_finish_wire_unknown(text,text,text,text,bigint,bigint,bytea,text,text,text) TO role_attempt_runtime;
+DO $post$ BEGIN IF snapshot_v1.stage_a13_wire_prereqs() IS DISTINCT FROM true THEN RAISE EXCEPTION 'exact isolated A13 wire private callback profile required';END IF;END $post$;
+COMMIT;
