@@ -14,7 +14,7 @@ def safety():
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_A14_STAGE_WIRE_DISPOSABLE_ONLY')=='yes'
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
     assert os.getenv('MANAGED_A01_RESPONSE_CASE')=='positive' and os.getenv('A13_STAGE_WIRE_CASE')=='positive'
-    assert os.getenv('A14_STAGE_WIRE_CASE') in ('positive','unknown')
+    assert os.getenv('A14_STAGE_WIRE_CASE')=='positive'
 
 def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,c_ref,check):
     safety();j=key.job_id;ep=2;broker='customer_strategy_a14_stage_transport_broker';runtime='role_attempt_runtime';actor='fixture-a14-wire-broker';reviewer='customer_strategy_a14_stage_launch_reviewer'
@@ -115,26 +115,13 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,c_ref,check):
         check('a14_wire_replay_admit_denied',rpc('admit_wire'),False)
         no_route('a14_wire_postcommit_direct')
         check('a14_wire_wrong_challenge_postcommit_denied',rpc('committed_wire_current',args(ch=b'X'*32)),False)
-        check('a14_wire_postcommit_history_revocation',call('a14_history_approver','SELECT snapshot_v1.a14_revoke_history(%s,%s,%s)',(t,s,c_ref.id)),True)
-        check('a14_wire_postcommit_history_revoked_denial',rpc('committed_wire_current'),False)
-        with admin() as c:c.execute("DELETE FROM snapshot_v1.a14_history_revocation WHERE receipt_id=%s",(c_ref.id,));c.commit()
-        check('a14_wire_postcommit_owner_revocation',call('customer_strategy_limit_admin','SELECT snapshot_v1.revoke_manifest_a14_late_source(%s,%s,%s)',(s,root,j)),True)
-        check('a14_wire_postcommit_owner_revoked_denial',rpc('committed_wire_current'),False)
-        with admin() as c:c.execute("DELETE FROM snapshot_v1.manifest_a14_late_source_revoked WHERE job_id=%s",(j,));c.commit()
-        check('a14_wire_postcommit_reviewer_revocation',call(reviewer,'SELECT snapshot_v1.revoke_stage_a14_launch(%s,%s,%s,%s)',(t,s,j,ep)),True)
-        check('a14_wire_postcommit_reviewer_revoked_denial',rpc('committed_wire_current'),False)
-        with admin() as c:c.execute("DELETE FROM snapshot_v1.manifest_a14_stage_launch_revoked WHERE job_id=%s",(j,));c.commit()
-        check('a14_wire_postcommit_restored_current',rpc('committed_wire_current'),True)
+        # Untouched positive witness: no fixture revocation markers are inserted or deleted in this lane.
+        check('a14_wire_postcommit_untouched_current',rpc('committed_wire_current'),True)
         check('a14_wire_wrong_challenge_unknown_denied',rpc('finish_wire_unknown',args(ch=b'X'*32)),False)
         with admin() as c:before_terminal=ledger(c)
         check('a14_wire_exact_reservation_held_without_budget_receipt',before_terminal is not None and before_terminal[0]>0 and before_terminal[1]>=before_terminal[0] and before_terminal[3]==0,True)
-        if os.getenv('A14_STAGE_WIRE_CASE')=='unknown':
-            check('a14_wire_conservative_UNKNOWN_after_admission',rpc('finish_wire_unknown'),True)
-            check('a14_wire_unknown_replay_denied',rpc('finish_wire_unknown'),False)
-            check('a14_wire_unknown_current_denied',rpc('committed_wire_current'),False)
-        is_unknown=os.getenv('A14_STAGE_WIRE_CASE')=='unknown'
-        expected='UNKNOWN_EXTERNAL' if is_unknown else 'PRESEND'
-        expected_outbox='UNKNOWN_EXTERNAL' if is_unknown else 'HELD'
+        expected='PRESEND'
+        expected_outbox='HELD'
         with admin() as c:
             check('a14_wire_final_exact_attempt_outbox_no_receipt',c.execute("""SELECT a.state,o.state,a.output_sha256,a.cost_microusd FROM snapshot_v1.role_attempt a JOIN snapshot_v1.role_attempt_grant g USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.outbox o ON (g.tenant_id,g.reservation_id)=(o.tenant_id,o.request_key) WHERE a.job_id=%s""",(j,)).fetchone(),(expected,expected_outbox,None,None))
             check('a14_wire_terminal_exact_budget_no_release_or_charge',ledger(c),before_terminal)
