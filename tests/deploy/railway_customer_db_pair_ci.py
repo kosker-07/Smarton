@@ -217,15 +217,21 @@ def main():
             state,_,body=ask("/v1/session/status")
             require("not_signed_in_initially",state==401 and json.loads(body)=={"authenticated":False})
             STAGE="actual customer local browser generation"
-            cookies={}
+            cookies={};strict_names=set()
             def remember(headers):
                 for name,value in headers:
                     if name.lower()=="set-cookie":
                         jar=SimpleCookie();jar.load(value)
-                        for k,m in jar.items():cookies[k]=m.value
+                        for k,m in jar.items():
+                            cookies[k]=m.value
+                            if m["samesite"].lower()=="strict":strict_names.add(k)
             def browser_headers(site="same-origin"):
-                return {"Sec-Fetch-Site":site,"Cookie":"; ".join(k+"="+v for k,v in cookies.items())}
+                values="; ".join(k+"="+v for k,v in cookies.items() if site!="cross-site" or k not in strict_names)
+                # Browsers omit Cookie entirely for an empty jar; the strict
+                # server correctly refuses the malformed empty header.
+                return {"Sec-Fetch-Site":site,**({"Cookie":values} if values else {})}
             status,headers,_=ask("/login",headers=browser_headers("none"))
+            print("PAIR browser bootstrap status",status,flush=True)
             require("actual_browser_generation_bootstrap",status==303 and next((v for k,v in headers if k.lower()=="location"),"")=="/login")
             remember(headers)
             status,headers,_=ask("/login",headers=browser_headers())
@@ -254,6 +260,7 @@ def main():
             u=urlsplit(loc);target=u.path+"?"+u.query
             STAGE="actual app valid but unenrolled identity callback"
             status,_,_=ask(target,headers=browser_headers("cross-site"))
+            print("PAIR unenrolled fixture callback status",status,"exchanges",len(idp.exchanges),flush=True)
             require("valid_fixture_identity_not_enrolled_denied",status==403)
             require("actual_valid_pkce_exchange_no_customer_cookie",idp.visits==[(True,False)] and idp.exchanges==[True])
             status,_,body=ask("/v1/session/status",headers=browser_headers())
