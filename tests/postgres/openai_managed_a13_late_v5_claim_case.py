@@ -15,7 +15,7 @@ from internal.runtime.managed_openai_four_late_attempt_worker_rpc import pin_spe
 from internal.runtime.a13_claim import A13Claim
 from internal.runtime.worker import WorkerScope
 from internal.skills.role_attempts import RoleAttemptRepository,AttemptUnavailable
-from internal.skills.role_execution import AuditEvent
+from internal.skills.role_execution import AuditEvent,RoleExecutionCoordinator,REVIEWED_MANIFEST
 from internal.skills.role_attempts import _digest
 from internal.skills.role_execution import AttemptClaim
 
@@ -24,7 +24,7 @@ def safety():
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
     assert os.getenv('MANAGED_A01_RESPONSE_CASE')=='positive'
 
-def isolated_claim(factory,admin,t,s,root,key,a,req,base,check):
+def isolated_claim(factory,admin,t,s,root,key,a,req,base,contract,content,evidence,check):
     safety();assert a.role=='A13' and a.provider=='openai'
     role='role_attempt_runtime';owner='customer_strategy_limit_admin';settings=('log_parameter_max_length','log_parameter_max_length_on_error')
     migration=Path(__file__).resolve().parents[2]/'internal/db'
@@ -76,6 +76,8 @@ def isolated_claim(factory,admin,t,s,root,key,a,req,base,check):
             row=c.execute("SELECT state,generation,lease_owner,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE request_key=%s",(key.job_id,)).fetchone()
             check('v5_late_A13_exact_queue_lease',row,('RUNNING',1,key.worker_actor,a.lease_until))
         check('v5_late_A13_exact_current_before_audit',strict_probe(),1)
+        _,actual=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repo.current,evidence=evidence,claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,provider='openai')._prepare(key,a)
+        check('v5_late_A13_actual_skill_load_and_request_exact',actual,req)
         event=AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)
         with factory(role)() as c:
             c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
@@ -124,7 +126,7 @@ def install():
     p=Path(__file__).with_name('openai_managed_a13_late_source_case.py')
     s=p.read_text()
     marker="        check('late_A13_prior_A01_A02_profiles_exact',c.execute(\"SELECT snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.stage_launch_prereqs(),snapshot_v1.broker_wire_prereqs(),snapshot_v1.manifest_a13_runtime_pins()\").fetchone(),(True,)*4)"
-    extra="\n    from openai_managed_a13_late_v5_claim_case import isolated_claim\n    isolated_claim(factory,admin,t,s,root,key,authority,req,base,check)"
+    extra="\n    from openai_managed_a13_late_v5_claim_case import isolated_claim\n    isolated_claim(factory,admin,t,s,root,key,authority,req,base,contract,content,evidence,check)"
     assert s.count(marker)==1
     s=s.replace(marker,marker+extra,1).replace('clock_timestamp()))::bigint+50','clock_timestamp()))::bigint+55',1).replace('ddl,lease,now+60,now+60','ddl,lease,now+65,now+65',1)
     p.write_text(s)
