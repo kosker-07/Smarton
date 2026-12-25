@@ -2,6 +2,7 @@
 import base64
 import hmac
 import http.server
+import http.client
 import json
 import os
 import secrets
@@ -264,7 +265,6 @@ def main():
         server.shutdown();server.server_close();thread.join(timeout=3)
         # Real revocation at the DATA TLS handshake, after OAUTH and ADMIN but
         # before any report body; conservative consumed stage, no append/retry.
-        import http.client
         original=http.client.HTTPSConnection.connect
         def revoke_after_tls(conn):
             original(conn)
