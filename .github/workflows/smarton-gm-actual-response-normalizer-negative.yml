@@ -1,0 +1,19 @@
+name: SMARTon GM true strategy v2 normalizer negative-only
+on:
+  push:
+    branches: ['ci/roky-gm-actual-response-normalizer']
+permissions: {}
+jobs:
+  negative:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact source-only checkout and no-authority entry
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "5bfbcd02642b9d8e3c624613b99c79af857f0d54"
+          python -B -m unittest discover -v -s tests/postgres -p 'gm_actual_response_review_negative_case.py'
