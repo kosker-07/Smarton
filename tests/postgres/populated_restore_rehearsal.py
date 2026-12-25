@@ -75,7 +75,7 @@ def run_restore(label,source_admin,verify_target):
         'constraints':"SELECT n.nspname,coalesce(c.relname,''),p.conname,p.contype,CASE WHEN p.contype='c' THEN '' ELSE pg_get_constraintdef(p.oid) END,p.convalidated,p.condeferrable,p.condeferred,p.connoinherit FROM pg_constraint p LEFT JOIN pg_class c ON c.oid=p.conrelid JOIN pg_namespace n ON n.oid=p.connamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2,3,4",
         'indexes':"SELECT n.nspname,c.relname,i.relname,pg_get_indexdef(x.indexrelid),x.indisunique,x.indisvalid,x.indisready FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2,3",
         'triggers':"SELECT n.nspname,c.relname,t.tgname,pg_get_triggerdef(t.oid),t.tgenabled FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) AND NOT t.tgisinternal ORDER BY 1,2,3",
-        'policies':"SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check FROM pg_policies WHERE schemaname=ANY(%s) ORDER BY 1,2,3",
+        'policies':"SELECT schemaname,tablename,policyname,permissive,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname=ANY(%s) ORDER BY 1,2,3",
         'sequences':"SELECT schemaname,sequencename,sequenceowner,data_type::text,start_value,min_value,max_value,increment_by,cycle,cache_size,last_value FROM pg_sequences WHERE schemaname=ANY(%s) ORDER BY 1,2",
         }
         got={name:c.execute(st,(list(schemas),)).fetchall() for name,st in q.items()}
@@ -120,9 +120,35 @@ def run_restore(label,source_admin,verify_target):
     with target() as c:
         check('restored_db_verified_tls',tls(c)[0])
         after=inventory(c)
+        check('exact_all_populated_and_empty_table_rows',after['rows'],source_before['rows'])
+        check('exact_ledger',after['ledger'],source_before['ledger'])
+        print('RESTORE_ROWS_AND_LEDGER_MATCH',label,len(after['rows']),sum(n for n,d in after['rows'].values()),flush=True)
         for part in source_before:
-            if part=='rows':
-                check('exact_all_populated_and_empty_table_rows',after[part],source_before[part])
+            if part in ('rows','ledger'):continue
+            if part=='policies':
+                before_policy={tuple(x[:3]):x[3:] for x in source_before[part]}
+                after_policy={tuple(x[:3]):x[3:] for x in after[part]}
+                check('exact_policy_identities_and_roles',
+                      {k:(v[0],tuple(v[1]),v[2]) for k,v in before_policy.items()},
+                      {k:(v[0],tuple(v[1]),v[2]) for k,v in after_policy.items()})
+                # Reparse exact source policy expression against the restored
+                # table in a rollback-only transaction. PostgreSQL dump/reparse
+                # can flatten nested AND nodes, as with reviewed CHECK reparse.
+                with c.transaction(force_rollback=True):
+                    for (ns,tab,name),v in before_policy.items():
+                        after_v=after_policy[(ns,tab,name)]
+                        if v==after_v:continue
+                        perm,rr,cmd,qual,withcheck=v
+                        assert perm in ('PERMISSIVE','RESTRICTIVE') and cmd in ('ALL','SELECT','INSERT','UPDATE','DELETE')
+                        targets=sql.SQL(',').join(sql.SQL('PUBLIC') if r.lower()=='public' else sql.Identifier(r) for r in rr)
+                        stmt=sql.SQL('CREATE POLICY zz_restore_policy_probe ON {}.{} AS {} FOR {} TO {}').format(sql.Identifier(ns),sql.Identifier(tab),sql.SQL(perm),sql.SQL(cmd),targets)
+                        if qual is not None:stmt+=sql.SQL(' USING ('+qual+')')
+                        if withcheck is not None:stmt+=sql.SQL(' WITH CHECK ('+withcheck+')')
+                        c.execute(stmt)
+                        got=c.execute("SELECT permissive,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname=%s AND tablename=%s AND policyname='zz_restore_policy_probe'",(ns,tab)).fetchone()
+                        assert got==after_v,('policy semantic mismatch',ns,tab,name)
+                        c.execute(sql.SQL('DROP POLICY zz_restore_policy_probe ON {}.{}').format(sql.Identifier(ns),sql.Identifier(tab)))
+                check('exact_policy_parser_semantics',True)
             elif part=='checks':
                 # The same exact recovery-inventory rule: pg_restore can regroup
                 # CHECK syntax on parse. Reparse the source definition on target
