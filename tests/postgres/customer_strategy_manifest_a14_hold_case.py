@@ -107,7 +107,20 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
     check('revoked_A13_lineage_blocks_hold',holder.reserve(plan,enabled=True).reason,'stopped')
     check('revoked_A13_lineage_no_financial_side_effect',money(),(0,0))
     with admin() as c:c.execute("UPDATE snapshot_v1.connector_grant SET active=true WHERE tenant_id=%s AND subject=%s AND source='ga4_firebase' AND account='acct-a13-fixture' AND generation=1",(t,s));c.commit()
-    result=holder.reserve(plan,enabled=True);check('canonical_A14_hold',(result.reason,result.state),('reserved','HELD'))
+    try:result=holder.reserve(plan,enabled=True)
+    except StorageError:
+        # Disposable diagnostic only after transaction rollback; no provider.
+        assert money()==(0,0)
+        with factory('a14_hold_writer')() as c:
+            try:
+                c.execute("SET LOCAL lock_timeout='3s'");c.execute("SET LOCAL statement_timeout='5s'")
+                why=c.execute("SELECT * FROM snapshot_v1.reserve_a14_operating(%s,%s,%s,%s,%s,%s,%s,%s)",plan._args()).fetchall()
+                print("A14_FIXTURE_HOLD_DIAGNOSTIC",why,flush=True)
+                c.rollback()
+            except psycopg.Error as exc:
+                print("A14_FIXTURE_HOLD_DIAGNOSTIC",exc.sqlstate,exc.diag.message_primary,flush=True);c.rollback()
+        raise
+    check('canonical_A14_hold',(result.reason,result.state),('reserved','HELD'))
     result=holder.reserve(plan,enabled=True);check('canonical_A14_hold_replay',(result.reason,result.state),('replay','HELD'))
     check('no_A14_attempt_provider_or_dispatch',counts(),(1,1,0,0,0,0))
     check('one_A14_reservation_outbox',money(),(1,1))
