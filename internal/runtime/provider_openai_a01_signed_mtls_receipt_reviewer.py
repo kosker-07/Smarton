@@ -39,8 +39,8 @@ PURPOSE='disposable-signed-a01-mtls-independent-receipt-v1'
 CONFIRM='snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)'
 PINS=(
  (CONFIRM,'88efba1b54e5b0be6d5787c0f6fee6e790bf86dcf4acd2abb4907a7a565bea1f',True,'v',True),
- ('snapshot_v1.managed_openai_receipt_fence()','e57409ea151e5d43f7ce5d89b40f52fcdb5663396d81ef50bcc8c2c69a462f18',True,'v',False),
- ('snapshot_v1.managed_a01_response_prereqs()','043c4973acecee7be4ab77d799cefd0a101e667bd1070d830bc5b62aae7cac32',False,'s',False),
+ ('snapshot_v1.managed_openai_receipt_fence()','7d041d4700a27a7349872ffcd3cf4da0e91aca264211903b4f4717acf0724fa5',True,'v',False),
+ ('snapshot_v1.managed_a01_response_prereqs()','0c07cf9aa5e217253769a8948ea3995f6d681cb798bf163b06b17720c559d70c',False,'s',False),
 )
 
 class Blocked(RuntimeError):pass

@@ -101,12 +101,26 @@ class CanonicalAdmissionReview:
     caller-configured scope. Unconfirmed transactions do not retry.
     """
     def __init__(self,meta,canonical,database,binding,plan_sha,current,wire,body,policy,req,clock=time.time):
-        need(database==REVIEW_DB and callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
+        need(self._catalog_allowed(database) and callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
         self.meta=meta;self.canonical=canonical;self.database=database;self.b=binding
         self.plan_sha=plan_sha;self.current=current;self.clock=clock;self.used=False;self.wire=wire;self.body=body;self.policy=policy;self.req=req
 
+    @staticmethod
+    def _catalog_allowed(database):
+        # The historical entrypoint remains restricted to its exact old scratch DB.
+        return database==REVIEW_DB
+
+    def _decrypt_fixture_credential(self,tenant,record):
+        return VaultCipher(lambda v:b'z'*32 if v=='fixture-v1' else None,'fixture-v1').decrypt(tenant,EncryptedSecret(*record))
+
     def _active(self):
         need(self.current() and _binding_valid(self.b,self.clock))
+
+    def _response_prerequisite_pin(self):
+        return RESPONSE_PREREQ_DIGEST
+
+    def _metadata_pinset(self):
+        return _PINS
 
     def _canonical_preflight(self,db):
         need(db.execute(_IDENTITY_SQL).fetchone()==(self.database,CANONICAL_ROLE,CANONICAL_ROLE,'read committed','off',True,None,None,True,True,True,True,True,'0','0'))
@@ -114,13 +128,13 @@ class CanonicalAdmissionReview:
         need(db.execute(_PIN_SQL,(True,WITNESS)).fetchone()==(WITNESS_DIGEST,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(True,ARM)).fetchone()==(ARM_DIGEST,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(True,OBSERVE)).fetchone()==(OBSERVE_DIGEST,True,'v','snapshot_owner',True,True,True))
-        need(db.execute(_PIN_SQL,(False,'snapshot_v1.managed_a01_response_prereqs()')).fetchone()==(RESPONSE_PREREQ_DIGEST,False,'s','snapshot_owner',True,False,True))
+        need(db.execute(_PIN_SQL,(False,'snapshot_v1.managed_a01_response_prereqs()')).fetchone()==(self._response_prerequisite_pin(),False,'s','snapshot_owner',True,False,True))
         for sig,digest in WIRE_PINS:need(db.execute(_PIN_SQL,(True,sig)).fetchone()==(digest,True,'v','snapshot_owner',True,True,True))
         need(db.execute(_PIN_SQL,(False,'snapshot_v1.broker_wire_prereqs()')).fetchone()==('79fd68ab8c2189a030084c5ab84ed81e565ef6c299faeeded23e03ca48759b2d',False,'s','snapshot_owner',True,False,True))
         need(db.execute(_PIN_SQL,(False,'snapshot_v1.broker_wire_catalog_fingerprint()')).fetchone()==('fa1beebf4eb781a7741a9bda6bc300ba4c82bb0910124b069a2d6aae3867f145',False,'s','snapshot_owner',True,False,True))
 
     def _metadata_pins(self,db):
-        for sig,digest,definer,volatility,grant in _PINS:
+        for sig,digest,definer,volatility,grant in self._metadata_pinset():
             # Isolated review only: consume remains private to the canonical
             # login in this fixture. Metadata principal must NEVER acquire it.
             if sig==CONSUME:
@@ -200,7 +214,7 @@ class CanonicalAdmissionReview:
                     records=db.execute("SELECT * FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,%s,%s,%s)",key_args).fetchall()
                     need(len(records)==1 and records[0][0]==permit[0][0] and records[0][2]=='fixture-v1')
                     # Only the exact synthetic fixture key may cross the loopback TLS socket.
-                    credential=VaultCipher(lambda v:b'z'*32 if v=='fixture-v1' else None,'fixture-v1').decrypt(b.tenant,EncryptedSecret(*records[0]))
+                    credential=self._decrypt_fixture_credential(b.tenant,records[0])
                     need(credential=='sk-synthetic-never-sent-a01');records=None
                     need(db.execute(consume_sql,args).fetchall()==[])
                     step='durable_wire_admission'
