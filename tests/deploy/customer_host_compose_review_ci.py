@@ -101,11 +101,12 @@ def main():
         require("only_edge_bridges_networks",set(ss["identity-edge"]["networks"])=={"business","identity"})
         require("literal_key_private_ipv4",ss["key-enrollment"]["networks"]["business"]["ipv4_address"]=="172.30.199.17")
         require("volumes_distinct",set(full["volumes"])=={"customer-business-data","customer-identity-data","customer-local-peer"})
+        require("source_explicit_no_auto_create_bind",SPEC.read_text().count("bind: {create_host_path: false}")==10)
         require("db_volume_and_peer_socket_only",set(x["source"] for x in ss["customer-db"]["volumes"])=={"customer-business-data","customer-local-peer"})
         require("idp_db_distinct_volume_only",set(x["source"] for x in ss["identity-db"]["volumes"])=={"customer-identity-data"})
         for name,target,uid in (("customer-reader","/run/smarton-key-gateway","65534:65534"),("key-enrollment","/run/secrets/smarton-key-enrollment","65534:65534"),("identity-issuer","/run/smarton-customer-idp","1000:0"),("identity-edge","/run/smarton-customer-idp-edge","101:101")):
             x=ss[name];m=x["volumes"][0]
-            require("protected_exact_mount_"+name,x["user"]==uid and m["target"]==target and m["read_only"] and not m["bind"]["create_host_path"])
+            require("protected_exact_mount_"+name,x["user"]==uid and m["target"]==target and m["read_only"] and not m.get("bind",{}).get("create_host_path",False))
         for name,(uid,role) in ROLES.items():
             x=ss[name];mounts={m["target"]:m for m in x["volumes"]}
             require("operator_isolated_topology_"+name,x["network_mode"]=="none" and x["user"]==f"{uid}:{uid}" and x["read_only"] and x["cap_drop"]==["ALL"] and
