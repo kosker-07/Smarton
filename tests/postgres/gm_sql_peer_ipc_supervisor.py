@@ -7,8 +7,9 @@ from contextlib import contextmanager
 from pathlib import Path
 import psycopg
 from internal.runtime.gm_metadata_peer_proposal import MetadataPeer,_wire,_start_ticks
-from internal.runtime.gm_sql_metadata_peer_proposal import ScopeMetadata,SQLMetadataPeerLock,static_peer_fields,MetadataLockDenied
-from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata,SQLRawPurposePeerLock,raw_peer_fields
+from internal.runtime.gm_sql_metadata_peer_proposal import ScopeMetadata,SQLMetadataPeerLock,static_peer_fields
+from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata,raw_peer_fields
+from internal.runtime.gm_raw_metadata_launch import run_once as raw_launch
 
 def read_root(path,limit):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
@@ -19,18 +20,20 @@ def read_root(path,limit):
         return os.read(fd,limit+1)
     finally:os.close(fd)
 
-def run(config_path,source_path,custody_path):
+def run(config_path,source_path,custody_path,ca_path=None):
     assert os.geteuid()==0
     original=json.loads(read_root(config_path,4096))
-    assert original.keys() in ({"scope","database"},{"scope","database","raw_witness"}) and original["database"]=="smarton_w07_service"
-    raw=original.get("raw_witness",False)
-    assert type(raw) is bool
+    raw=original.get("kind")=="gm-raw-live-metadata-v1"
+    assert original["database"]=="smarton_w07_service"
+    if raw:
+        assert original.keys()=={"kind","scope","database","host","port","ca_sha256"} and ca_path is not None
+    else:
+        assert original.keys()=={"scope","database"} and ca_path is None
     scope=(RawScopeMetadata if raw else ScopeMetadata)(**original["scope"])
     if raw:
         assert (scope.source_uid,scope.custody_uid)==(42001,42002)
     else:
         assert type(scope.require_form2) is bool
-    adapter=SQLRawPurposePeerLock if raw else SQLMetadataPeerLock
     fields=raw_peer_fields if raw else static_peer_fields
     with tempfile.TemporaryDirectory() as tmp:
         os.chmod(tmp,0o755)
@@ -41,9 +44,15 @@ def run(config_path,source_path,custody_path):
         def child(side,uid,secret):
             try:
                 os.close(write)
-                # Root supervisor doesn't read either credential. Only this
-                # child reads its own root-owned read-only DSN before setuid.
-                dsn=read_root(secret,4096).decode("ascii")
+                # Raw product entry opens only the role's own inherited
+                # descriptors as root, then reads its DSN after setuid and
+                # successful actual kernel-peer auth. Legacy path unchanged.
+                if raw:
+                    scope_fd=os.open(config_path,os.O_RDONLY|os.O_NOFOLLOW)
+                    dsn_fd=os.open(secret,os.O_RDONLY|os.O_NOFOLLOW)
+                    ca_fd=os.open(ca_path,os.O_RDONLY|os.O_NOFOLLOW)
+                else:
+                    dsn=read_root(secret,4096).decode("ascii")
                 os.setgroups([]);os.setgid(uid);os.setuid(uid)
                 os.read(start_r,1)
                 if side=="custody":
@@ -52,11 +61,18 @@ def run(config_path,source_path,custody_path):
                     os.write(ready_w,b"y");conn,_=listener.accept();listener.close()
                 else:
                     os.read(ready_r,1);conn=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET);conn.settimeout(20);conn.connect(path)
-                role="gm_plan_projector" if side=="source" else ("gm_raw_storage_witness" if raw else "customer_strategy_gm_custody_reader")
+                if raw:
+                    result=raw_launch(side=side,binding_fd=read,scope_fd=scope_fd,dsn_fd=dsn_fd,ca_fd=ca_fd,connected=conn,enabled=True)
+                    diag={"actual_raw_product_launch_entry":True}
+                    report={"side":side,"ok":result is not None,"both_false":result is not None and result.source_access_authorized is False and result.storage_read_authorized is False,"diagnostic_only":diag}
+                    os.write(result_w,(_wire(report)+b"\n"))
+                    for fd in (scope_fd,dsn_fd,ca_fd):os.close(fd)
+                    os._exit(0)
+                role="gm_plan_projector" if side=="source" else "customer_strategy_gm_custody_reader"
                 with psycopg.connect(dsn,autocommit=False) as pre:
                     actual=pre.execute("SELECT current_database(),current_user,session_user,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())").fetchone()
                     if actual!=(original["database"],role,role,True):raise RuntimeError("fixture SQL TLS identity")
-                lock=adapter(side=side,scope=scope,expected_database=original["database"],
+                lock=SQLMetadataPeerLock(side=side,scope=scope,expected_database=original["database"],
                     connections=lambda:psycopg.connect(dsn,autocommit=False),enabled=True,custody_wait_seconds=25)
                 diag={"sql_role_tls":True,"lock_called":False,"lock_entered":False,"current_calls":0,"current_ok":0,"lock_exit":False}
                 @contextmanager
@@ -72,7 +88,6 @@ def run(config_path,source_path,custody_path):
                         diag["lock_exit"]=True
                     except Exception as exc:
                         diag["lock_error"]=type(exc).__name__
-                        if raw and isinstance(exc,MetadataLockDenied):diag["fixed_denial_reason"]=str(exc)
                         raise
                 peer=MetadataPeer(read,side=side,lock=instrument,enabled=True)
                 diag["kernel_peer_initial"]=peer._binding is not None and peer._peer(conn,peer._binding)
@@ -100,5 +115,5 @@ def run(config_path,source_path,custody_path):
         finally:
             for fd in (read,start_r,start_w,ready_r,ready_w):os.close(fd)
 if __name__=="__main__":
-    if len(sys.argv)!=4:raise SystemExit(2)
+    if len(sys.argv) not in (4,5):raise SystemExit(2)
     run(*sys.argv[1:])

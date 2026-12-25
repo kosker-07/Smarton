@@ -4,7 +4,8 @@ No raw profile/store access, no provider dispatch. The existing real kernel
 peer supervisor is reused with distinct offline fixture role credentials.
 """
 from dataclasses import asdict
-import json, os, shutil, subprocess, sys, tempfile, time
+from hashlib import sha256
+import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 import psycopg
 from psycopg.conninfo import make_conninfo
@@ -153,21 +154,23 @@ def run(admin,db,authority,marker,check):
         # fixture TLS DB passwords, exact root-owned inherited binding.
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp,0o755)
-            ca=str(Path(tmp)/"fixture-db-ca.pem");shutil.copyfile(os.environ["ROLE052_TEST_CA"],ca);os.chmod(ca,0o644)
-            def root_file(name,value):
+            ca_text=Path(os.environ["ROLE052_TEST_CA"]).read_text()
+            def root_file(name,value,mode="0400"):
                 staging=Path(tmp)/(name+".staging");target=Path(tmp)/name
                 fd=os.open(staging,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
                 with os.fdopen(fd,"w") as out:out.write(value)
-                try:subprocess.run(["sudo","-n","install","-m","0400","-o","root","-g","root",str(staging),str(target)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                try:subprocess.run(["sudo","-n","install","-m",mode,"-o","root","-g","root",str(staging),str(target)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 finally:staging.unlink()
                 return str(target)
-            config=root_file("scope.json",json.dumps({"scope":asdict(scope),"database":pg.DB,"raw_witness":True},sort_keys=True,separators=(",",":")))
+            ca=root_file("fixture-db-ca.pem",ca_text,mode="0444")
+            config=root_file("scope.json",json.dumps({"kind":"gm-raw-live-metadata-v1","scope":asdict(scope),"database":pg.DB,
+                "host":pg.HOST,"port":int(pg.PORT),"ca_sha256":sha256(ca_text.encode("ascii")).hexdigest()},sort_keys=True,separators=(",",":")))
             def secret(role,name):
-                return root_file(name,make_conninfo(host=pg.HOST,port=pg.PORT,dbname=pg.DB,user=role,password=pg.ROLES[role],sslmode="verify-full",sslrootcert=ca,connect_timeout=5))
-            cmd=["sudo","-n","env","-i","PATH=/usr/bin:/bin",f"PYTHONPATH={pg.ROOT}",sys.executable,str(pg.ROOT/"tests/postgres/gm_sql_peer_ipc_supervisor.py"),config,secret(PLAN,"source.dsn"),secret(CUSTODY,"custody.dsn")]
+                return root_file(name,make_conninfo(host=pg.HOST,port=pg.PORT,dbname=pg.DB,user=role,password=pg.ROLES[role],sslmode="verify-full",connect_timeout=5))
+            cmd=["sudo","-n","env","-i","PATH=/usr/bin:/bin",f"PYTHONPATH={pg.ROOT}",sys.executable,str(pg.ROOT/"tests/postgres/gm_sql_peer_ipc_supervisor.py"),config,secret(PLAN,"source.dsn"),secret(CUSTODY,"custody.dsn"),ca]
             proc=subprocess.run(cmd,timeout=90,check=True,capture_output=True,text=True)
             result=json.loads(proc.stdout.strip().splitlines()[-1])
-            ok=(result.get("actual_separate_uid_sql_metadata_peer") is True and result.get("exit_success") is True and result.get("raw") is False and {x.get("side") for x in result["results"]}=={"source","custody"} and all(x.get("ok") is True and x.get("both_false") is True for x in result["results"]))
+            ok=(result.get("actual_separate_uid_sql_metadata_peer") is True and result.get("exit_success") is True and result.get("raw") is False and {x.get("side") for x in result["results"]}=={"source","custody"} and all(x.get("ok") is True and x.get("both_false") is True and x.get("diagnostic_only",{}).get("actual_raw_product_launch_entry") is True for x in result["results"]))
             if not ok:print(json.dumps({"raw_live_peer_diagnostic_only":result}))
             check("raw_live_actual_kernel_peer_sql_metadata",ok)
         with admin() as c:
