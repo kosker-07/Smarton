@@ -1,0 +1,12 @@
+name: GM broker contract review only
+on:
+  push:
+    branches: [review/roky-gm-independent-commitment-broker-ci]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B -m unittest discover -s tests -p gm_commitment_broker_contract_test.py -v
