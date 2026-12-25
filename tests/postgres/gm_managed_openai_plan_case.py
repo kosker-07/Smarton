@@ -109,7 +109,16 @@ def install():
         # New disposable projected GM authority, BEFORE independent enrollment;
         # no existing lease is extended. Actual evidence/run deadlines still cap it.
         replace('full_chain_055_harness.py','b465de5205ab8863185b2f3931f31a837777cd4d38f08fea384c995f4e7949e9',
-          '    expires=int(time.time())+55','    expires=int(time.time())+180')
+          '    expires=int(time.time())+55','    expires=int(time.time())+'+('420' if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes' else '180'))
+    if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes':
+        path=root/'full_chain_055_harness.py';b=path.read_text()
+        old="gm_tokens=1048576 if deepseek else 1000 if os.getenv('GM_CASE')=='undercount' else 20000"
+        assert b.count(old)==1
+        b=b.replace(old,old.replace('20000','10000'),1)
+        marker='        enrollment_probe(admin,db,binding,planned,gm_authority,accepted,shared[\'producers\'],session_digest=d)'
+        assert b.count(marker)==1
+        b=b.replace(marker,'        from gm_openai_materialize_case import fixture as material_fixture\n        material_fixture(store,expected_raw)\n'+marker,1)
+        path.write_text(b)
     if os.getenv('SMARTON_GM_OPENAI_RAW_FAST_FIXTURE')=='yes':
         # The original plan-only run proved the >5 minute customer run. This
         # targeted raw-scope follow-up still runs four actual accepted workers
