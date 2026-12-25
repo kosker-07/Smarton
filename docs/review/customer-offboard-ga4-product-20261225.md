@@ -5,7 +5,10 @@ vault/offboarding and GA4 product database profiles without adopting or
 changing either earlier volume or profile. It requires the reviewed offboarding
 installer in the local vault-admin phase, then the dedicated local GA4 schema
 UID 1184 and exact three pinned SQL proposals. Both catalog fences run before
-network runtime. Runtime permits exactly 26 private mTLS DB logins (19 existing
+network runtime. Every reviewed catalog boolean must be explicitly TRUE,
+including function proconfig; a NULL function configuration cannot be skipped
+by PostgreSQL boolean aggregation. The disposable fixture resets a reviewed
+function search path, requires phase denial, then restores the exact setting. Runtime permits exactly 26 private mTLS DB logins (19 existing
 customer roles, vault writer, six GA4 roles), plus three distinct offboarding
 local peers; there is no remote offboarding login and no local GA4 schema
 administrator in runtime. GA4 roles cannot offboard and offboarding peers

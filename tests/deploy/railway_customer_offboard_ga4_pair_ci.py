@@ -241,6 +241,18 @@ def main():
         start_db("ga4-schema")
         peer_sql(1184,"smarton_admin","REVOKE SELECT ON snapshot_v1.ga4_core_execution_audit FROM ga4_core_execution_source")
         require("ga4_exact_catalog_restored",json.loads(ga4_operator(request))=={**result,"applied":False})
+        # A NULL proconfig used to be ignored by PostgreSQL bool_and. A
+        # reviewed function with RESET ALL must now fail the actual catalog
+        # guard and keep the next product phase closed.
+        reviewed="snapshot_v1.ga4_core_execution_source(bytea,bytea,bytea,text,bytea,bigint,text,bytea)"
+        peer_sql(1184,"smarton_admin","ALTER FUNCTION "+reviewed+" RESET ALL")
+        require("ga4_nullable_proconfig_mutation_actual",peer_sql(1184,"smarton_admin","SELECT proconfig IS NULL FROM pg_proc WHERE oid=to_regprocedure('"+reviewed+"')")=="t")
+        ga4_operator(request,ok=False);require("ga4_null_proconfig_denies_install",True)
+        stop(db)
+        start_db("enrollment",ok=False);require("ga4_null_proconfig_denies_product_phase",True)
+        start_db("ga4-schema")
+        peer_sql(1184,"smarton_admin","ALTER FUNCTION "+reviewed+" SET search_path=pg_catalog,pg_temp")
+        require("ga4_search_path_exact_restore",json.loads(ga4_operator(request))=={**result,"applied":False})
         stop(db)
         STAGE="explicit enrollment phase cannot be skipped or implicitly approved"
         start_db("runtime",ok=False)

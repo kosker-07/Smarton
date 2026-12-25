@@ -25,7 +25,7 @@ PINS=(
  ('ga4_core_collector_preflight_v1','82eb785a7d639154f416b6d1f54c3313889ba022042db1e789d8986d78a030e5'),
  ('ga4_core_consent_operator_v1','e1397ed7abf181b666ec6c1177d7c5cf7aa552e2a54ec2a5583389133a03a49e'),
  ('ga4_core_execution_v1','3598f5d2da7943981e8e65253ae7e1392f06c86ae27d4dafd87c61129b19bb4e'))
-GUARD='6aaf0e8f28556e7332890b949074c63caa6dda2228f910164818bc1e51aef0aa'
+GUARD='5ee1d132f80c90fde7785c004a7bc0fe74115007428ea86a2cce70f695a050d8'
 HEX=re.compile(r'[0-9a-f]{64}',re.ASCII)
 
 def parse(raw):
