@@ -1,0 +1,23 @@
+name: SMARTon A07 A08 controlled draft contract hardened
+on:
+  push:
+    branches: ['review/roky-a07-a08-gpt-draft-hardened-20261225']
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '60155b2121aff51882ea6f5e9584cdad151b5e00'
+          persist-credentials: false
+      - name: Verify exact source and isolated synthetic tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '60155b2121aff51882ea6f5e9584cdad151b5e00'
+          sudo unshare -n -- env PYTHONPATH="$PWD" python3 -m unittest discover -s tests/skills -p test_seo_aso_draft.py -v
+          sudo unshare -n -- env PYTHONPATH="$PWD" python3 -c "from internal.skills import seo_aso_draft; assert not hasattr(seo_aso_draft,'fixture_reply')"
+          echo 'A07_A08_CONTRACT_RESULT external=0 paid=0 actual_customer=false deployment=false synthetic_runtime_fallback=false'
