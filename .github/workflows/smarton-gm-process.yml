@@ -90,7 +90,11 @@ jobs:
               assert result['case']==case and result['attempt_state']==states[base] and result['request_bodies']==int(base in ('slow','kill','overlap'))
               assert result['passed']==459+2*(base in ('slow','kill','overlap','idle'))+3*(case.startswith('deepseek') or case=='openai-key-gone')+(case in ('deepseek-key','deepseek-source')),result['passed']
               assert result['failed']==0 and result['external_provider_calls']==0;sys.exit(0)
-          assert result['passed']=={'normal':715,'first':680,'deepseek':707,'deepseek-first':728,'deepseek-only':709,'deepseek-fresh':923,'deepseek-run':931,'recovery':677}['${{ matrix.case }}'],result['passed']
+          assert result['passed']=={'normal':712,'first':680,'deepseek':707,'deepseek-first':728,'deepseek-only':709,'deepseek-fresh':923,'deepseek-run':931,'recovery':677}['${{ matrix.case }}'],result['passed']
+          customer=[json.loads(line) for line in open(sys.argv[1]) if line.startswith('{"customer_strategy_request":')]
+          assert len(customer)==1 and customer[0]['customer_strategy_request']==239 and customer[0]['failed']==0 and customer[0]['provider_calls']==0,customer
+          assert {'window_step_ends_it','window_closed_run_running_blocks_new_wish','window_running_stage_ends_unknown','window_closed_run_unknown_still_blocks_new_wish','window_reconciled_stage_releases_request'} <= set(customer[0]['checks'])
+          print('unknown-stage customer projection: 239/239; three new actual checks; 0 external')
           assert result['actual_pg16'] and result['failed']==0 and result['gm_dispatched'] and result['gm_six_actual_backlinks']
           assert result['synthetic_gm_callbacks']==1 and result['synthetic_role_callbacks']==4 and result['external_provider_calls']==0 and not result['canonical_adopted']
           checks=set(result['checks'])
