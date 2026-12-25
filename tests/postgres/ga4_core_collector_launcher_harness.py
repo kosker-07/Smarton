@@ -288,12 +288,20 @@ def main():
             return r
         def docker(*args,**kw):return cmd('docker',*args,**kw)
         def status(name):return json.loads(docker('inspect',name).stdout)[0]
-        # Exact image's system OpenSSL CA file, not an env override or a
-        # production trust change. The earlier fixture mounted a guessed
-        # Alpine path; the fixed product client correctly uses default trust.
-        cafile=docker('run','--rm','--network','none','--entrypoint','/usr/local/bin/python3',image,
-            '-I','-c','import ssl;print(ssl.get_default_verify_paths().openssl_cafile)').stdout.decode().strip()
-        expect('image_default_cafile_is_system_path',cafile in ('/etc/ssl/cert.pem','/etc/ssl/certs/ca-certificates.crt','/usr/lib/ssl/cert.pem','/usr/lib/ssl/certs/ca-certificates.crt','/usr/local/ssl/cert.pem','/usr/local/ssl/certs/ca-certificates.crt'),True)
+        # Local fixture-only trust layer, never used on a deployed image.
+        # It derives from the exact already-built product launcher and adds
+        # only the newly generated test CA; the /app source tree must match.
+        base_image=image
+        image='smarton-ga4-collector-fixture-'+secrets.token_hex(5)
+        with tempfile.TemporaryDirectory(prefix='ga4-test-trust-layer-') as temp:
+            context=Path(temp)
+            (context/'fixture-ca.crt').write_bytes((PEM/'ca.pem').read_bytes())
+            (context/'Dockerfile').write_text('FROM '+base_image+'\nUSER 0:0\nCOPY fixture-ca.crt /usr/local/share/ca-certificates/smarton-fixture.crt\nRUN update-ca-certificates\nUSER 1185:1185\n')
+            docker('build','--network','none','-q','-t',image,str(context),timeout=80)
+        hash_script="import hashlib,pathlib; p=pathlib.Path('/app'); h=hashlib.sha256(); [h.update(str(f.relative_to(p)).encode()+b'\\0'+f.read_bytes()) for f in sorted(p.rglob('*')) if f.is_file()]; print(h.hexdigest())"
+        def app_hash(tag):return docker('run','--rm','--network','none','--entrypoint','/usr/local/bin/python3',tag,'-I','-c',hash_script).stdout.strip()
+        base_hash=app_hash(base_image)
+        expect('fixture_trust_layer_preserves_exact_app',app_hash(image),base_hash)
         def make_file(path,raw,uid):
             src=path.parent.parent/(path.parent.name+'-'+path.name+'-'+secrets.token_hex(4))
             src.write_bytes(raw);src.chmod(0o600)
@@ -314,7 +322,6 @@ def main():
                 p=plan(meta,expires=int(time.time())-1 if variant=='expired' else None,
                        token='ab'*32 if variant=='wrong-token' else None)
                 ipc=root/'ipc';cmd('sudo','install','-d','-o','0','-g',str(IPC_GID),'-m','0750',str(ipc))
-                trust=root/'ca-bundle.pem';trust.write_bytes((PEM/'ca.pem').read_bytes());trust.chmod(0o444)
                 for kind,role in bykind.items():
                     uid=UIDS[kind];folder=root/kind
                     cmd('sudo','install','-d','-o','0','-g',str(uid),'-m','0550',str(folder))
@@ -344,7 +351,6 @@ def main():
                           '--mount',f'type=bind,src={ipc},dst=/run/smarton-ga4-ipc'+(',readonly' if kind=='source' else '')]
                     if kind=='source':
                         for h in (OAUTH,ADMIN,DATA):args.extend(('--add-host',h+':127.0.0.1'))
-                        args.extend(('--mount',f'type=bind,src={trust},dst={cafile},readonly'))
                     return args
                 def create(kind,uid=None):
                     name='ga4-collector-'+kind+'-'+secrets.token_hex(5)
@@ -352,7 +358,7 @@ def main():
                     box=status(name)
                     expected_uid=UIDS[kind] if uid is None else uid
                     destinations={m['Destination'] for m in box['Mounts']}
-                    expected={'/run/smarton-ga4-role','/run/smarton-ga4-ipc'}|({cafile} if kind=='source' else set())
+                    expected={'/run/smarton-ga4-role','/run/smarton-ga4-ipc'}
                     if box['Config']['User']!=f'{expected_uid}:{expected_uid}' or destinations!=expected:
                         raise AssertionError('actual container identity or mount inventory')
                     if not box['HostConfig']['ReadonlyRootfs'] or box['HostConfig']['CapDrop']!=['ALL']:
@@ -405,21 +411,24 @@ def main():
         disabled=docker('run','--rm','--network','none','--read-only','--cap-drop','ALL',image)
         expect('packaged_default_off_no_mount',disabled.stdout.strip(),b'DISABLED')
         with mock_google():
-            with tempfile.TemporaryDirectory(prefix='ga4-launcher-trust-') as temp:
-                trust=Path(temp)/'fixture-ca.pem';trust.write_bytes((PEM/'ca.pem').read_bytes());trust.chmod(0o444)
-                probe="""import socket,ssl
+            probe="""import socket,ssl
 ctx=ssl.create_default_context()
 for h in ('oauth2.googleapis.com','analyticsadmin.googleapis.com','analyticsdata.googleapis.com'):
     assert {a[4][0] for a in socket.getaddrinfo(h,443,type=socket.SOCK_STREAM)}=={'127.0.0.1'}
     with ctx.wrap_socket(socket.create_connection((h,443),timeout=3),server_hostname=h) as c:
         assert c.version() in ('TLSv1.2','TLSv1.3')
 print('TLS_ONLY')"""
-                args=['run','--rm','--network','host','--read-only','--cap-drop','ALL','--user','1185:1185','--group-add',str(IPC_GID),
-                      '--mount',f'type=bind,src={trust},dst={cafile},readonly']
-                for h in (OAUTH,ADMIN,DATA):args.extend(('--add-host',h+':127.0.0.1'))
-                args.extend(('--entrypoint','/usr/local/bin/python3',image,'-I','-c',probe))
-                expect('packaged_fixed_local_tls_no_http',docker(*args).stdout.strip(),b'TLS_ONLY')
-                expect('tls_probe_no_provider_bytes',len(google.calls),0)
+            args=['run','--rm','--network','host','--read-only','--cap-drop','ALL','--user','1185:1185','--group-add',str(IPC_GID)]
+            for h in (OAUTH,ADMIN,DATA):args.extend(('--add-host',h+':127.0.0.1'))
+            args.extend(('--entrypoint','/usr/local/bin/python3',image,'-I','-c',probe))
+            result=subprocess.run(['docker',*args],capture_output=True,timeout=30)
+            if result.returncode!=0:
+                # No provider/credential material is available to this probe;
+                # only a fixed local TLS failure class/line may be reported.
+                print('TLS fixture probe failed',result.returncode,result.stderr.decode(errors='replace').splitlines()[-1:],flush=True)
+            expect('packaged_fixed_local_tls_probe_exit',result.returncode,0)
+            expect('packaged_fixed_local_tls_no_http',result.stdout.strip(),b'TLS_ONLY')
+            expect('tls_probe_no_provider_bytes',len(google.calls),0)
             for variant in ('expired','writable-key','symlink-plan','wrong-source-cert'):
                 with mounts(proof,variant) as (source,worker,finish,wrong_peer):
                     source('HOLD')
@@ -464,4 +473,5 @@ print('TLS_ONLY')"""
             'customer_data':False,'production':False},sort_keys=True))
     finally:
         server.shutdown();server.server_close();thread.join(timeout=3)
+        if "base_image" in locals() and image!=base_image:subprocess.run(["docker","image","rm","-f",image],capture_output=True,timeout=30)
 if __name__=="__main__":main()
