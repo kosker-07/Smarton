@@ -1,8 +1,7 @@
 # Isolated host-supervised Compose topology (review candidate)
 
 The six base customer services remain default-off under an explicit reviewed
-runtime profile. A separate offboarding-only peer profile admits exactly the
-three independently reviewed OS UIDs with network mode none, no capability or
+runtime profile. Three independent offboarding peer profiles admit exactly one reviewed OS UID each with network mode none, no capability or
 privilege escalation, root-approved per-actor mount, pinned reviewed source
 mount, and dedicated local PostgreSQL socket volume. Reader/key mounts are
 separate protected bindings, not shared credentials. Identity database and
@@ -18,7 +17,7 @@ reviewed phase markers, validate root-owned protected file inventories/PKI,
 local socket identities, subnet collision and literal private IPv4, and use
 the existing reviewed offline bootstrap/migration/business/vault/admin/
 enrollment phases before runtime. Do not set arbitrary env values or start
-the runtime profile from this fixture. No public TLS or real identity issuer/
+the runtime profile from this fixture. Never use a shared or wildcard profile to start all offboard actors. A trusted supervisor must invoke the independently approved approver, executor and auditor separately, in that order, using one exact actor profile and single-service one-shot run; actor expiry and database gates remain authoritative. No public TLS or real identity issuer/
 customer acceptance is created here. The current protected mounts, local peer
 operator, six-service native fixture and current internal strategy/GA4 work have
 separate evidence; they cannot by themselves authorize actual deployment.
