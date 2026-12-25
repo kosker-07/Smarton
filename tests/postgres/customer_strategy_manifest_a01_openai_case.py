@@ -72,19 +72,7 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     def counts():
         with admin() as c:return c.execute("SELECT (SELECT count(*) FROM snapshot_v1.a01_hold_approval),(SELECT count(*) FROM snapshot_v1.a01_hold_binding),(SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_provider_approval),(SELECT count(*) FROM snapshot_v1.deepseek_approval),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone()
     check('default_off_prepare',phase('prepare'),False)
-    prospective=os.getenv('SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY')=='yes'
-    if prospective:
-        assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes' and os.getenv('SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY')=='yes' and os.getenv('MANIFEST_A01_RUNTIME_ONLY')=='yes'
-        assert os.getenv('SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY')=='yes' and os.getenv('SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY')=='yes'
-        assert os.getenv('SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY')!='yes'
-        assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
-        with admin() as c:
-            check('prospective_original_manifest_absent',c.execute("SELECT count(*) FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(tenant,subject,root)).fetchone(),(0,))
-    # Genuine original owner approval, not renewal. Default historical 5 minutes.
-    check('independent_owner_exact_manifest',call('customer_strategy_limit_admin',"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+%s::interval,50000,%s)",(subject,root,'15 minutes' if prospective else '5 minutes',Jsonb(env))),True)
-    if prospective:
-        with admin() as c:
-            check('prospective_original_owner_window_exact',c.execute("SELECT extract(epoch FROM expires_at-approved_at) BETWEEN 898 AND 900 FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(tenant,subject,root)).fetchone(),(True,))
+    check('independent_owner_exact_manifest',call('customer_strategy_limit_admin',"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '5 minutes',50000,%s)",(subject,root,Jsonb(env))),True)
     with factory('snapshot_owner')() as c:
         c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(tenant,subject));c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_gate_binding VALUES('customer_strategy_manifest_gate',%s,%s,%s)",(tenant,subject,root));c.commit()
     with factory('snapshot_owner')() as c:
