@@ -82,7 +82,9 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     check('actual_window_changed_denied',phase('prepare'),False)
     with admin() as c:c.execute('DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2',(tenant,));c.commit()
     check('all_negative_no_authority',counts(),(0,0,0,0,0,0))
+    with admin() as c:check('no_preparation_receipt_before_stage',c.execute('SELECT count(*) FROM snapshot_v1.customer_strategy_manifest_a01_prepared').fetchone()[0],0)
     check('canonical_hold_approval_derived',phase('prepare'),True)
+    with admin() as c:check('atomic_preparation_exact_plan_receipt',c.execute('SELECT execution_plan_sha,execution_plan FROM snapshot_v1.customer_strategy_manifest_a01_prepared WHERE tenant_id=%s AND subject=%s AND request_key=%s',(tenant,subject,root)).fetchone(),(commit,execution))
     check('prepare_replay_denied',phase('prepare'),False)
     check('still_no_provider_before_reservation',counts(),(1,0,0,0,0,0))
     check('derive_rejects_unbound_hold',phase('derive'),False)
@@ -97,6 +99,13 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     with admin() as c:
         check('revoked_hold_rolls_back_reservation_outbox_and_binding',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE tenant_id=%s AND request_key=%s),(SELECT count(*) FROM snapshot_v1.outbox WHERE tenant_id=%s AND request_key=%s),(SELECT count(*) FROM snapshot_v1.a01_hold_binding)",(tenant,a.reservation_id,tenant,a.reservation_id)).fetchone(),(0,0,0))
     fixture_restore_revoke()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica');c.execute("CREATE TEMP TABLE kept_prepare AS SELECT * FROM snapshot_v1.customer_strategy_manifest_a01_prepared")
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_a01_prepared");c.commit()
+        try:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True)
+        except StorageError:check('metadata_receipt_without_preparation_cannot_hold',True,True)
+        else:raise AssertionError('hold without preparation provenance accepted')
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a01_prepared SELECT * FROM kept_prepare");c.commit()
     other_job=customer._run['jobs']['A13']
     def set_other_state(state):
         with admin() as c:
@@ -133,6 +142,11 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
         c.execute("UPDATE snapshot_v1.reservation SET amount=amount-1,period_start=period_start-interval '1 month' WHERE (tenant_id,request_key)=(%s,%s)",(tenant,a.reservation_id));c.commit()
         check('reservation_month_mismatch_denied',phase('derive'),False)
         c.execute("UPDATE snapshot_v1.reservation SET period_start=%s WHERE (tenant_id,request_key)=(%s,%s)",(period,tenant,a.reservation_id));c.commit()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica');c.execute("CREATE TEMP TABLE kept_prepare2 AS SELECT * FROM snapshot_v1.customer_strategy_manifest_a01_prepared")
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_a01_prepared");c.commit()
+        check('bound_hold_without_preparation_cannot_derive',phase('derive'),False)
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a01_prepared SELECT * FROM kept_prepare2");c.commit()
     check('derive_exact_attempt_and_provider_rows',phase('derive'),True)
     check('derive_replay_denied',phase('derive'),False)
     check('one_each_no_dispatch',counts(),(1,1,1,1,1,0))
@@ -142,12 +156,12 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
         check('send_fence_installed',c.execute("SELECT tgenabled FROM pg_trigger WHERE tgname='manifest_a01_dispatch_stopped' AND tgrelid='snapshot_v1.production_dispatch'::regclass").fetchone()[0],'O')
     with admin() as c:
         before=counts()
-        evidence_before=c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_used x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a01_hold_binding x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x)").fetchone()
+        evidence_before=c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_used x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_a01_prepared x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a01_hold_binding x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x)").fetchone()
         try:c.execute(down,prepare=False)
         except __import__('psycopg').errors.RaiseException as exc:check('populated_derivation_rollback_refused',exc.diag.message_primary,'manifest A01 authority evidence exists');c.rollback()
         else:raise AssertionError('populated derivation rollback accepted')
         check('populated_derivation_preserved_authority',counts(),before)
-        check('populated_derivation_preserved_exact_receipt_and_hold',c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_used x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a01_hold_binding x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x)").fetchone(),evidence_before)
+        check('populated_derivation_preserved_exact_receipt_and_hold',c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_used x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_a01_prepared x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a01_hold_binding x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x)").fetchone(),evidence_before)
     # Actual canonical claim and attempt creation, then exact genuine dispatch procedure; no transport is instantiated.
     from internal.runtime.a01_claim import A01Claim
     from internal.runtime.worker import WorkerScope

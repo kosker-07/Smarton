@@ -3,6 +3,20 @@
 -- Provider send remains explicitly disabled for auto-derived rows pending a separate complete send-time guard.
 BEGIN;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+-- A durable prepare receipt is created atomically with the canonical hold approval.
+-- A generic metadata admission receipt alone cannot authorize a hold, nor a later provider grant.
+CREATE TABLE snapshot_v1.customer_strategy_manifest_a01_prepared(
+ tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,
+ execution_plan_sha text NOT NULL CHECK(execution_plan_sha~'^[a-f0-9]{64}$'),execution_plan jsonb NOT NULL,prepared_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,subject,request_key),UNIQUE(tenant_id,subject,job_id),
+ FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_manifest(tenant_id,subject,request_key),
+ FOREIGN KEY(tenant_id,subject,job_id) REFERENCES snapshot_v1.customer_strategy_run_job(tenant_id,subject,job_key),
+ CHECK(execution_plan_sha=encode(sha256(convert_to(execution_plan::text,'UTF8')),'hex')));
+ALTER TABLE snapshot_v1.customer_strategy_manifest_a01_prepared ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.customer_strategy_manifest_a01_prepared FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.customer_strategy_manifest_a01_prepared FROM PUBLIC;
+CREATE POLICY manifest_a01_prepared_read ON snapshot_v1.customer_strategy_manifest_a01_prepared FOR SELECT TO snapshot_owner USING(session_user IN ('customer_strategy_manifest_gate','a01_hold_writer') AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
+CREATE POLICY manifest_a01_prepared_add ON snapshot_v1.customer_strategy_manifest_a01_prepared FOR INSERT TO snapshot_owner WITH CHECK(session_user='customer_strategy_manifest_gate' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),'') AND job_id=nullif(current_setting('smarton.manifest_a01_job',true),''));
 DO $pol$ DECLARE tab text; BEGIN
  FOREACH tab IN ARRAY ARRAY['a01_public_approval','a01_public_snapshot','a01_public_revocation','a01_hold_approval','a01_hold_binding','role_attempt_grant','production_provider_approval','deepseek_approval','reservation','outbox'] LOOP
  EXECUTE format('CREATE POLICY manifest_a01_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''customer_strategy_manifest_gate'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
@@ -106,6 +120,7 @@ BEGIN
  PERFORM set_config('smarton.manifest_a01_job',j,true);PERFORM set_config('smarton.tenant',t,true);
  INSERT INTO snapshot_v1.a01_hold_approval(tenant_id,subject,job_id,worker_actor,generation,scope_id,scope_generation,job_sha,authority_sha,reservation_id,amount,period_start,model,config_sha,credential_ref,grant_expiry,reservation_expiry,lease_until)
  VALUES(t,s,j,g.worker_actor,1,g.scope_grant_id,g.scope_generation,g.role_job_sha256,g.authority_sha256,g.reservation_id,g.reserved_microusd/10000,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,g.model,w->>'config_sha',w->>'credential_ref',g.grant_expires_at,g.reservation_expires_at,g.lease_until);
+ INSERT INTO snapshot_v1.customer_strategy_manifest_a01_prepared(tenant_id,subject,request_key,job_id,execution_plan_sha,execution_plan) VALUES(t,s,k,j,w->>'execution_plan_sha',p);
  RETURN true;
 END;$f$;
 CREATE FUNCTION snapshot_v1.derive_manifest_a01(t text,s text,k text,j text,w jsonb,p jsonb) RETURNS boolean
@@ -114,7 +129,8 @@ DECLARE g snapshot_v1.role_attempt_grant%ROWTYPE;h snapshot_v1.a01_hold_approval
 BEGIN
  IF NOT snapshot_v1.manifest_a01_plan_current(t,s,k,j,w,p) THEN RETURN false;END IF;
  g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p->'grant');provider:=p->'provider';
- IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_used x WHERE (x.tenant_id,x.subject,x.request_key,x.stage,x.cap_micro)=(t,s,k,'A01',g.reserved_microusd)) THEN RETURN false;END IF;
+ IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_a01_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha,x.execution_plan)=(t,s,k,j,w->>'execution_plan_sha',p))
+ OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_used x WHERE (x.tenant_id,x.subject,x.request_key,x.stage,x.cap_micro)=(t,s,k,'A01',g.reserved_microusd)) THEN RETURN false;END IF;
  SELECT a.* INTO h FROM snapshot_v1.a01_hold_approval a JOIN snapshot_v1.a01_hold_binding b USING(tenant_id,subject,job_id,generation,reservation_id)
  WHERE (a.tenant_id,a.subject,a.job_id,a.generation)=(t,s,j,1);
  IF NOT FOUND OR (h.worker_actor,h.scope_id,h.scope_generation,h.job_sha,h.authority_sha,h.reservation_id,h.amount*10000,h.model,h.config_sha,h.credential_ref,h.grant_expiry,h.reservation_expiry,h.lease_until)
@@ -143,7 +159,7 @@ END $p$;
 CREATE POLICY manifest_a01_holder_principal_lock ON snapshot_v1.customer_strategy_principal FOR UPDATE TO snapshot_owner USING(session_user='a01_hold_writer' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'')) WITH CHECK(false);
 CREATE FUNCTION snapshot_v1.manifest_a01_hold_binding_fence() RETURNS trigger
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE m snapshot_v1.customer_strategy_manifest%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;w jsonb;h snapshot_v1.a01_hold_approval%ROWTYPE;
+DECLARE m snapshot_v1.customer_strategy_manifest%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;w jsonb;h snapshot_v1.a01_hold_approval%ROWTYPE;p snapshot_v1.customer_strategy_manifest_a01_prepared%ROWTYPE;g snapshot_v1.role_attempt_grant%ROWTYPE;
 BEGIN
  IF session_user<>'a01_hold_writer' THEN RETURN NEW;END IF;
  PERFORM set_config('smarton.run_tenant',NEW.tenant_id,true);PERFORM set_config('smarton.request_subject',NEW.subject,true);
@@ -171,8 +187,13 @@ BEGIN
  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=NEW.tenant_id AND x.active AND x.generation=(w->>'credential_generation')::bigint AND x.key_ref=w->>'credential_ref')
  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_execution_configuration x WHERE x.tenant_id=NEW.tenant_id AND x.configuration_sha256=w->>'config_sha' AND x.active AND x.expires_at>clock_timestamp())
  THEN RAISE EXCEPTION 'manifest A01 hold authority changed' USING ERRCODE='42501';END IF;
+ SELECT * INTO p FROM snapshot_v1.customer_strategy_manifest_a01_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha)=(NEW.tenant_id,NEW.subject,m.request_key,NEW.job_id,w->>'execution_plan_sha');
+ IF NOT FOUND THEN RAISE EXCEPTION 'manifest A01 preparation receipt missing' USING ERRCODE='42501';END IF;
+ g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p.execution_plan->'grant');
  SELECT * INTO h FROM snapshot_v1.a01_hold_approval x WHERE (x.tenant_id,x.subject,x.job_id,x.generation,x.reservation_id)=(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.generation,NEW.reservation_id);
- IF NOT FOUND OR h.amount*10000>(w->>'cap_micro')::bigint OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_used u WHERE
+ IF NOT FOUND OR (h.worker_actor,h.scope_id,h.scope_generation,h.job_sha,h.authority_sha,h.reservation_id,h.amount*10000,h.model,h.config_sha,h.credential_ref,h.grant_expiry,h.reservation_expiry,h.lease_until)
+ IS DISTINCT FROM (g.worker_actor,g.scope_grant_id,g.scope_generation,g.role_job_sha256,g.authority_sha256,g.reservation_id,g.reserved_microusd,g.model,w->>'config_sha',w->>'credential_ref',g.grant_expires_at,g.reservation_expires_at,g.lease_until)
+ OR h.amount*10000>(w->>'cap_micro')::bigint OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_used u WHERE
  (u.tenant_id,u.subject,u.request_key,u.stage,u.cap_micro)=(NEW.tenant_id,NEW.subject,m.request_key,'A01',h.amount*10000))
  THEN RAISE EXCEPTION 'manifest A01 hold receipt mismatch' USING ERRCODE='42501';END IF;
  RETURN NEW;
