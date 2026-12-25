@@ -47,6 +47,11 @@ def main():
         k=a.key
         if a.role=="A03":
             check("actual_A03_same_run_accepted",target.digest==h(stored) and store.contains(k,target.digest))
+            parent=pre["parent"]
+            with f["connect"]("snapshot_owner") as c:
+                c.execute("SELECT set_config('smarton.specialist_source_tenant',%s,true),set_config('smarton.specialist_source_subject',%s,true),set_config('smarton.specialist_source_job',%s,true)",(parent.tenant,parent.subject,parent.job_id))
+                c.execute("INSERT INTO snapshot_v1.specialist_source_revoked(tenant_id,subject,job_id) VALUES(%s,%s,%s)",(parent.tenant,parent.subject,parent.job_id))
+            check("actual_parent_source_revoked_no_new_copy_authority",pre["parent_current"]() is None)
             return
         check("actual_A06_plan_not_materialized_copy",a.role=="A06" and target.kind=="immutable_artifact_version"
               and target.digest==h(stored) and store.contains(k,target.digest))
@@ -129,6 +134,7 @@ sys.stdout.write(hashlib.sha256((x['plan']+x['plan_review']+x['digest']).encode(
         check("parent_review_still_exact",current()==proof)
         # Separate mapped A03 gate must not admit the old reference plan.
         check("mapped_A03_without_exact_source_binding_denied",qa.claim(k.tenant,k.subject,f["jobs"]["A03"],"fixture-producer-A03",seconds=60) is None)
+        pre["parent"]=k;pre["parent_current"]=current
         pre["copy"]={"copy_id":rid,"copy_bytes":actual,"verdict_id":"verdict-"+vd,"verdict_bytes":verdict_bytes,"producer":k.worker_actor,"reviewer":rv.actor_id}
     case.main(selected_roles={"A06","A03"},after_accepted=accepted,before_roles=enroll,same_run_copy=lambda:pre["copy"])
     print("A06_ACTUAL_PLAN_COPY_RESULT "+str(len(CHECKS))+" unique checks PASS; materialized_child=true A03_same_run_accepted=true external=0 paid=0 actual_customer=false",flush=True)

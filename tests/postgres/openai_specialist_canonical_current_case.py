@@ -117,6 +117,45 @@ def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False,s
                 VALUES(%s,%s,%s,%s,%s,'fixture-independent-A15',%s,%s,%s,clock_timestamp()+interval '10 minutes')""",
                 (tenant,subject,j,role,worker,_digest(job),source_sha,Jsonb(rows)))
             check(role+"_sql_exact_source_tuple",c.execute("SELECT snapshot_v1.specialist_source_tuple_sha(%s)",(Jsonb(rows),)).fetchone()==(source_sha,))
+        if role=="A03" and callable(same_run_copy):
+            # Disposable catalog negative ONLY: swap the exact reviewed child
+            # reference to the original accepted reference PLAN, with a valid
+            # digest, exact plan A15 PASS and matching forged source tuple.
+            # Restore the legitimate immutable binding before positive claim.
+            with a() as c:
+                parent=jobs["A06"]
+                wrong=c.execute("""SELECT d.receipt_id,d.digest,d.actor_id,v.receipt_id,v.digest,v.actor_id
+                    FROM snapshot_v1.artifact_receipt d JOIN snapshot_v1.artifact_receipt v
+                      ON (v.tenant_id,v.job_subject,v.job_key,v.generation,v.target_id)=(d.tenant_id,d.job_subject,d.job_key,d.generation,d.receipt_id)
+                    WHERE (d.tenant_id,d.job_subject,d.job_key)=(%s,%s,%s) AND d.kind='A06_copy_reference_plan'
+                     AND v.kind='A15_exact_artifact_verdict' AND v.verdict='PASS'""",(tenant,subject,parent)).fetchone()
+                check("A03_negative_exact_accepted_original_plan_exists",wrong is not None)
+                bad=[]
+                for row in rows:
+                    row=dict(row)
+                    if row["kind"]=="A06_fact_checked_copy":
+                        row.update(id=wrong[0],digest=wrong[1],producer_actor=wrong[2],receipt_id=wrong[0])
+                    if row["kind"]=="A15_exact_artifact_verdict":
+                        row.update(id=wrong[3],digest=wrong[4],producer_actor=wrong[2],reviewer_actor=wrong[5],target_sha=wrong[1],receipt_id=wrong[3])
+                    bad.append(row)
+                badrefs=[]
+                for item,row in zip(job.inputs,bad):
+                    badrefs.append(replace(item,id=row["id"],digest=row["digest"],producer_id=row["producer_actor"],reviewer_id=row["reviewer_actor"],target_sha256=row["target_sha"]))
+                badjob=replace(job,inputs=tuple(badrefs))
+                bad_source=specialist_tuple_sha(badjob)
+                check("A03_negative_distinct_plan_source_tuple",bad_source!=source_sha and c.execute("SELECT snapshot_v1.specialist_source_tuple_sha(%s)",(Jsonb(bad),)).fetchone()==(bad_source,))
+                c.execute("""UPDATE snapshot_v1.specialist_source_binding SET role_job_sha=%s,source_sha=%s,inputs=%s
+                  WHERE (tenant_id,subject,job_id)=(%s,%s,%s)""",(_digest(badjob),bad_source,Jsonb(bad),tenant,subject,j))
+            try:
+                check("A03_accepted_reference_plan_substitution_denied",queue.claim(tenant,subject,j,worker,seconds=60) is None)
+                with a() as c:
+                    check("A03_negative_no_claim_attempt_or_dispatch",c.execute("""SELECT q.state,q.generation,
+                      (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)
+                      FROM snapshot_v1.queue_job q WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)""",(j,j,tenant,subject,j)).fetchone()==("PLANNED",0,0,0))
+            finally:
+                with a() as c:
+                    c.execute("""UPDATE snapshot_v1.specialist_source_binding SET role_job_sha=%s,source_sha=%s,inputs=%s
+                      WHERE (tenant_id,subject,job_id)=(%s,%s,%s)""",(_digest(job),source_sha,Jsonb(rows),tenant,subject,j))
         lease=queue.claim(tenant,subject,j,worker,seconds=60)
         check(role+"_canonical_queue_claim",lease is not None and lease.generation==1)
         key=ExecutionKey(tenant,subject,j,worker,1)
