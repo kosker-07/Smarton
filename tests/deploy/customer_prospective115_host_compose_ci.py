@@ -103,6 +103,6 @@ def main(runtime_test=None):
             check("actual_no_provider_attempt_dispatch_usage",sql(m.ADMIN,"SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant)||'|'||(SELECT count(*) FROM snapshot_v1.production_dispatch)||'|'||(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0|0|0")
             check("actual_runtime_listener_remains_off",sql(m.ADMIN,"SHOW listen_addresses")=="")
             if runtime_test is not None:runtime_test(root,project,db,sql,dc,creds,profile,check)
-            print(json.dumps({"actual_current115_compose_peer_install":True,"phases":completed,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"production":False,"runtime_started":False,"external_provider_calls":0},sort_keys=True),flush=True)
+            print(json.dumps({"actual_current115_compose_peer_install":True,"phases":completed,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"production":False,"runtime_started":runtime_test is not None,"external_provider_calls":0},sort_keys=True),flush=True)
         finally:dc("--profile","prospective115-peer-review","--profile","prospective115-operator-review","down","-v","--remove-orphans",ok=True)
 if __name__=="__main__":main()
