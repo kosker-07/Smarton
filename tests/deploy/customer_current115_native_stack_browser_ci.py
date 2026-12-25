@@ -70,6 +70,13 @@ def main():
                         # in Chromium JS, never replay the prior key.
                         denial=page.evaluate("""async key=>{const s=await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json());const r=await fetch('/v1/customer/strategy/request',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'x-smarton-session-view':s.viewTag,'x-smarton-csrf':'1','x-smarton-request-key':key}});return [r.status,await r.json()]}""",os.urandom(24).hex())
                         check(label+"_independent_denial_exact_body",denial==[403,{}])
+                        # Current UI intentionally discards the prior displayed
+                        # read after denied submission. Only explicit refresh
+                        # re-establishes authoritative NONE.
+                        page.locator(".strategy-block [role=status]").get_by_text(say("strategy.state.DENIED"),exact=True).wait_for()
+                        check(label+"_denial_clears_stale_display",row.get_attribute("data-strategy-request-state")=="")
+                        with page.expect_response(lambda r:urlsplit(r.url).path==path) as fresh:button(say("strategy.request_state.read")).click()
+                        check(label+"_explicit_refresh_200",fresh.value.status==200)
                         shown("NONE",label+"_after_denial")
                     if label=="own_tr":
                         with page.expect_response(lambda r:urlsplit(r.url).path=="/v1/customer/strategy/request" and r.request.method=="POST") as event:button(say("strategy.request")).click()
