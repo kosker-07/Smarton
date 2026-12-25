@@ -1,7 +1,7 @@
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
-    branches: ['review/roky-gm-sql-peer-adapter-ci']
+    branches: ['review/roky-gm-form2-sql-peer-ci']
     paths: ['tests/unit/test_railway_customer_package.py','internal/runtime/gm_*','internal/db/*','internal/recovery/*','internal/skills/*','internal/runtime/a13_*','tools/build_gm_deepseek_union.py','tests/postgres/role_provider_055.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','tests/postgres/signed_in_customer_flow.py','internal/runtime/*','internal/auth/*','web/customer/*','Dockerfile.railway-customer-mtls*','Dockerfile.hold-desk*','deploy/smarton/railway-customer-mtls-entry.py','deploy/smarton/requirements.*','deploy/smarton/compose.hold-desk.yaml','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
@@ -78,13 +78,13 @@ jobs:
           sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
           sudo install -d -m 0755 /var/lib/smarton
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts /var/lib/smarton/restore-record
-          export GM_ENROLLMENT_GATE_ONLY=yes GM_FULL_SOURCE_PARITY_ONLY=yes GM_FULL_PROOF_WITNESS_ONLY=yes GM_SQL_PEER_CALLBACK_ONLY=yes RESTORE_PGPORT=55433 GM_CASE=${{ matrix.case == 'deepseek-run' && 'deepseek-fresh' || matrix.case }} CUSTOMER_RUN=${{ matrix.case == 'deepseek-run' && 'yes' || 'no' }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          export GM_ENROLLMENT_GATE_ONLY=yes GM_FULL_SOURCE_PARITY_ONLY=yes GM_FULL_PROOF_WITNESS_ONLY=yes GM_SQL_PEER_CALLBACK_ONLY=yes GM_SQL_PEER_FORM2_ONLY=yes RESTORE_PGPORT=55433 GM_CASE=${{ matrix.case == 'deepseek-run' && 'deepseek-fresh' || matrix.case }} CUSTOMER_RUN=${{ matrix.case == 'deepseek-run' && 'yes' || 'no' }} GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
           export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
           "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert result['gm_sql_metadata_peer_pg16'] is True and result['passed']==20 and len(set(result['checks']))==20 and result['actual_separate_uid_peer'] is True and result['legacy_canonical_metadata_only'] is True and result['source_access_authorized'] is False and result['storage_read_authorized'] is False and result['external_provider_calls']==0,result
+          assert result['gm_sql_metadata_peer_pg16'] is True and result['passed']==22 and len(set(result['checks']))==22 and result['actual_separate_uid_peer'] is True and result['legacy_canonical_metadata_only'] is False and result['current_form2_metadata_only'] is True and result['managed_manifest_authorized'] is False and result['source_access_authorized'] is False and result['storage_read_authorized'] is False and result['external_provider_calls']==0,result
           PY
       - name: Save the signed-in customer screens (fictional data)
         if: always() && matrix.case == 'normal'
