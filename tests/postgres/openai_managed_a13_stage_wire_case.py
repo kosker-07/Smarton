@@ -25,6 +25,9 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
     def prior(c):
         names=('manifest_launch_binding','manifest_launch_approval','manifest_launch_observed','manifest_broker_binding','manifest_broker_request','manifest_broker_consumed','manifest_broker_wire_admission','manifest_broker_response_observed','manifest_broker_response_reviewed','manifest_stage_launch_binding','manifest_stage_launch_approval','manifest_stage_launch_revoked','manifest_stage_launch_observed','manifest_stage_broker_binding','manifest_stage_broker_request','manifest_stage_broker_consumed','manifest_stage_broker_unknown','manifest_stage_a02_send_enable','manifest_stage_a02_dispatch_scope','manifest_stage_a02_wire_admission')
         return tuple(c.execute("SELECT jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text) FROM snapshot_v1."+name+" x").fetchone()[0] for name in names)
+    def ledger(c):
+        return c.execute("""SELECT r.amount,b.held,b.settled,(SELECT count(*) FROM snapshot_v1.budget_receipt e WHERE e.tenant_id=r.tenant_id AND e.request_key=r.request_key)
+          FROM snapshot_v1.reservation r JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency) WHERE r.tenant_id=%s AND r.request_key=%s""",(t,a.reservation_id)).fetchone()
     def counts(c):
         return c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.manifest_a13_stage_broker_request WHERE job_id=%s),
           (SELECT count(*) FROM snapshot_v1.manifest_a13_stage_broker_consumed WHERE job_id=%s),
@@ -129,13 +132,18 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
         with admin() as c:c.execute("DELETE FROM snapshot_v1.manifest_a13_stage_launch_revoked WHERE job_id=%s",(j,));c.commit()
         check('a13_wire_postcommit_restored_current',rpc('committed_wire_current'),True)
         check('a13_wire_wrong_challenge_unknown_denied',rpc('finish_wire_unknown',args(ch=b'X'*32)),False)
+        with admin() as c:before_terminal=ledger(c)
+        check('a13_wire_exact_reservation_held_without_budget_receipt',before_terminal is not None and before_terminal[0]>0 and before_terminal[1]>=before_terminal[0] and before_terminal[3]==0,True)
         if os.getenv('A13_STAGE_WIRE_CASE')=='unknown':
             check('a13_wire_conservative_UNKNOWN_after_admission',rpc('finish_wire_unknown'),True)
             check('a13_wire_unknown_replay_denied',rpc('finish_wire_unknown'),False)
             check('a13_wire_unknown_current_denied',rpc('committed_wire_current'),False)
-        expected='UNKNOWN_EXTERNAL' if os.getenv('A13_STAGE_WIRE_CASE')=='unknown' else 'PRESEND'
+        is_unknown=os.getenv('A13_STAGE_WIRE_CASE')=='unknown'
+        expected='UNKNOWN_EXTERNAL' if is_unknown else 'PRESEND'
+        expected_outbox='UNKNOWN_EXTERNAL' if is_unknown else 'HELD'
         with admin() as c:
-            check('a13_wire_final_ATTEMPT_HELD_no_receipt',c.execute("""SELECT a.state,o.state,a.output_sha256,a.cost_microusd FROM snapshot_v1.role_attempt a JOIN snapshot_v1.role_attempt_grant g USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.outbox o ON (g.tenant_id,g.reservation_id)=(o.tenant_id,o.request_key) WHERE a.job_id=%s""",(j,)).fetchone(),(expected,'HELD',None,None))
+            check('a13_wire_final_exact_attempt_outbox_no_receipt',c.execute("""SELECT a.state,o.state,a.output_sha256,a.cost_microusd FROM snapshot_v1.role_attempt a JOIN snapshot_v1.role_attempt_grant g USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.outbox o ON (g.tenant_id,g.reservation_id)=(o.tenant_id,o.request_key) WHERE a.job_id=%s""",(j,)).fetchone(),(expected,expected_outbox,None,None))
+            check('a13_wire_terminal_exact_budget_no_release_or_charge',ledger(c),before_terminal)
             check('a13_wire_final_one_admission_no_receipt',counts(c),(1,1,1,1,1,0))
             check('a13_wire_A01_A02_history_exact',prior(c),old)
             check('a13_wire_A01_A02_catalogs_exact',c.execute("SELECT snapshot_v1.broker_wire_catalog_fingerprint(),snapshot_v1.stage_a02_wire_catalog_fingerprint()").fetchone(),wirefp)
