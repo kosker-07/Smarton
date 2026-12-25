@@ -174,6 +174,7 @@ def run_media(ctx, *, actual_parent=False):
     return {"unique":len(checks),"actual_parent_same_catalog":actual_parent}
 
 def main():
+    if os.getenv("SMARTON_MEDIA_EXECUTION_DISPOSABLE_ONLY")!="yes" or os.geteuid()!=0:raise RuntimeError("disposable root fixture only")
     ctx=base.main(setup_only=True)
     ctx["synthetic_history"]("A06",ctx["jobs"]["A06"])
     return run_media(ctx)
