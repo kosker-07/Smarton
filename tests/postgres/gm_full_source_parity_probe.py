@@ -68,7 +68,22 @@ def run(admin,db,repo,authority,sha,accepted,session_digest):
             c.execute("SET LOCAL session_replication_role=replica")
             c.execute("UPDATE snapshot_v1."+table+" SET "+field+"=%s WHERE "+where,(old,*args))
         check(name+"_restored",proof()==expected)
-    mutate("selected_vault_inactive","deepseek_vault" if authority.provider=="deepseek" else "customer_api_vault","active","tenant_id=%s",(k.tenant,),False)
+    # Valid inactive-row shape; encrypted synthetic fixture fields are never
+    # logged or decrypted. Restore exact old ciphertext only inside disposable DB.
+    vault="deepseek_vault" if authority.provider=="deepseek" else "customer_api_vault"
+    fields="key_ref,encryption_key_version,nonce,ciphertext,active,monthly_cap_minor"
+    with admin() as c:
+        original=c.execute("SELECT "+fields+" FROM snapshot_v1."+vault+" WHERE tenant_id=%s",(k.tenant,)).fetchone()
+        c.execute("SET LOCAL session_replication_role=replica")
+        try:changed=c.execute("UPDATE snapshot_v1."+vault+" SET ("+fields+")=ROW(NULL,NULL,NULL,NULL,false,NULL) WHERE tenant_id=%s",(k.tenant,)).rowcount
+        except psycopg.Error:raise AssertionError("valid inactive fixture vault update") from None
+        assert changed==1
+    check("selected_vault_inactive_denies",proof()==[])
+    with admin() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        try:c.execute("UPDATE snapshot_v1."+vault+" SET ("+fields+")=ROW(%s,%s,%s,%s,%s,%s) WHERE tenant_id=%s",(*original,k.tenant))
+        except psycopg.Error:raise AssertionError("exact synthetic fixture vault restore") from None
+    check("selected_vault_inactive_restored",proof()==expected)
     with admin() as c:
         cap=c.execute("SELECT cap_minor FROM snapshot_v1.owner_monthly_spend_policy WHERE period_start=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()[0]
     mutate("owner_cap_changed","owner_monthly_spend_policy","cap_minor","period_start=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date",(),cap+1)
