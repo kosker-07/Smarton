@@ -71,6 +71,10 @@ def run(admin,db,authority,sha,accepted):
         check("independent_custody_approval_still_required",call(READ,BEGIN)==[])
     with db(APP) as r:
         check("actual_independent_storage_approval",r.execute("SELECT gm_custody_v1.decide(%s,%s,'approve')",(sha,cs)).fetchone()==(True,))
+    if os.getenv("GM_RAW_PURPOSE_ONLY")=="yes":
+        from gm_raw_purpose_probe import run as raw_probe
+        raw_probe(admin,db,authority,sha,cs,expiry)
+        return
     if os.getenv("GM_SQL_PEER_CALLBACK_ONLY")=="yes":
         from gm_sql_peer_callback_probe import run as callback_probe
         callback_probe(admin,db,authority,sha,cs,privsha,expiry,e[8],e[9],refs)
