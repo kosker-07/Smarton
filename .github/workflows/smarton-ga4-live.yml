@@ -1,7 +1,7 @@
 name: SMARTon GA4 read-only live transport and proposed receipt authority
 on:
   push:
-    branches: ['ops/integrated-mvp-1600','ops/ga4-setup-proof','ops/technical-complete-1800']
+    branches: ['review/roky-ga4-current-authority-ci-1505']
   pull_request:
     branches: [main, 'recovery/**']
     paths:
@@ -53,6 +53,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           /usr/bin/python3 -m unittest discover -s tests/connectors -q
+          /usr/bin/python3 -m unittest discover -s tests/unit -p 'test_ga4_current_authority.py' -v
           /usr/bin/python3 tests/postgres/ga4_observation_harness.py
           docker exec "${{ job.services.postgres.id }}" psql -v ON_ERROR_STOP=1 -U smarton_ci -d postgres -c 'DROP DATABASE IF EXISTS smarton_w07_service WITH (FORCE)'
           /usr/bin/python3 tests/postgres/ga4_answer_stream_harness.py
