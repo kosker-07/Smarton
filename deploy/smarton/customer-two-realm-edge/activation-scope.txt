@@ -1,0 +1,5 @@
+SMARTon prospective customer and GA4 consent identity edge review v1
+identity.smarton.4you-tech.com
+smarton-customers:smarton-customer-panel
+smarton-ga4-consent:smarton-ga4-consent
+no-admin-no-wildcard-no-production-activation
