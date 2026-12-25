@@ -86,6 +86,10 @@ def run(admin,db,authority,sha,source_expected):
     mutate('wrong_exact_source_commitment','managed_openai_review_binding','source_sha',"reader_login='customer_strategy_openai_metadata_reader'",(),'0'*64)
     mutate('reviewer_revocation','membership','active','tenant_id=%s AND subject=%s',(k.tenant,reviewer),False)
     mutate('key_generation_rotation','customer_api_vault','generation','tenant_id=%s',(k.tenant,),gen+1)
+    if os.getenv('SMARTON_GM_OPENAI_RAW_ONLY')=='yes':
+        from gm_raw_openai_purpose_case import run as raw_purpose
+        raw_purpose(admin,db,authority,got[0],reviewer,checks)
+        return
     with db('customer_strategy_limit_admin') as c:
         check('independent_owner_manifest_revoked',c.execute('SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(k.subject,k.job_id)).fetchone(),(True,));c.commit()
     check('revoked_manifest_denies',read(),[])
@@ -101,6 +105,17 @@ def install():
     replace('full_chain_055_a14.py','76859de719587fa6fd0679d0bc14e18931343f3891ada164948f54d4f5c7e55d',
       "assert rp.FRESH and run.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'",
       "assert (rp.FRESH or (os.getenv('SMARTON_GM_OPENAI_PLAN_ONLY')=='yes' and rp.PROVIDER=='openai')) and run.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'")
+    if os.getenv('SMARTON_GM_OPENAI_RAW_FAST_FIXTURE')=='yes':
+        # The original plan-only run proved the >5 minute customer run. This
+        # targeted raw-scope follow-up still runs four actual accepted workers
+        # and exact six-source parity; it does not repeat or count the wait.
+        import re
+        path=root/'customer_run_case.py';b=path.read_bytes()
+        assert sha256(b).hexdigest()=='1f4ee4a9cc263cafc4e8efe0ad132814b6742b1b779978b8261f5e43dc253f0e'
+        lines=b.decode().splitlines(keepends=True)
+        assert sum('time.sleep(max(0,_run[\'began\']+310-time.time()))' in line for line in lines)==1
+        assert sum('run_is_older_than_five_minutes' in line for line in lines)==1
+        path.write_text(''.join(line for line in lines if 'time.sleep(max(0,_run[\'began\']+310-time.time()))' not in line and 'run_is_older_than_five_minutes' not in line))
     replace('gm_full_source_parity_probe.py','4b1595794f2dc3bdb21ad7ef6ef7bb24efa0de1a3a97be6c5182f3abda4e4daf',
       '    if os.getenv("GM_GA4_FORM2_PARITY_ONLY")=="yes":',
       '    if os.getenv("SMARTON_GM_OPENAI_PLAN_ONLY")=="yes":\n        from gm_managed_openai_plan_case import run as managed_plan\n        managed_plan(admin,db,authority,sha,expected)\n        return\n    if os.getenv("GM_GA4_FORM2_PARITY_ONLY")=="yes":')
