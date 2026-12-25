@@ -415,6 +415,10 @@ def produce_a01_a02():
                 role_job_sha256=role_plan_sha,authority_sha256=_digest(a2),scope_grant_id=a02scope,reservation_id=a2.reservation_id,idempotency_key=a2.idempotency_key,
                 deadline=ddl,lease_until=lease,grant_expires_at=a2.grant_expires_at,reservation_expires_at=a2.reservation_expires_at)
             config2=h('fixture-a02-config')
+            if __import__('os').getenv('MANIFEST_A02_ONLY')=='yes':
+                import customer_strategy_manifest_a02_case as proof
+                proof.run(factory,db,admin,tenant,subject,target_key,role_plan,plan2,a2,vals2,config2,vref,period)
+                raise SystemExit(0)
             hold=A02AtomicHold(factory('a02_hold_writer'),expected_database=pg.DB)
             with db('production_grant_issuer') as c:
                 pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.a02_hold_approval VALUES("+",".join(["%s"]*18)+")",

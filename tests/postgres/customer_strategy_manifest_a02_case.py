@@ -1,0 +1,124 @@
+"""A02 exact later owner plan; existing independent A01/A15 and typed sources. Disposable only."""
+import copy,json
+from hashlib import sha256
+from pathlib import Path
+from psycopg.types.json import Jsonb
+import psycopg
+from internal.skills.role_execution import RoleExecutionCoordinator,REVIEWED_MANIFEST,AttemptBinding,AuditEvent
+from internal.runtime.worker_authority import _reviewed
+from internal.runtime.a02_atomic_hold import A02AtomicHold
+from internal.runtime.a02_claim import A02Claim
+from internal.runtime.worker import WorkerScope
+from internal.skills.role_attempts import RoleAttemptRepository
+from internal.budget.postgres import StorageError
+import w07_service_harness as pg
+import customer_run_case as customer
+import role_provider_055 as rp
+
+def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
+    tests=[]
+    def check(name,actual,wanted):
+        assert actual==wanted,(name,actual,wanted)
+        tests.append(name)
+    def h(v):return sha256(v.encode() if isinstance(v,str) else v).hexdigest()
+    def call(role,stmt,args):
+        with factory(role)() as c:
+            r=c.execute(stmt,args).fetchone()[0];c.commit();return r
+    assert rp.FRESH and customer.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
+    mig=Path(__file__).resolve().parents[2]/'internal/db'
+    up=(mig/'customer_strategy_manifest_a02_derivation.proposal.sql').read_text();down=(mig/'customer_strategy_manifest_a02_derivation_down.proposal.sql').read_text()
+    with admin() as c:
+        customer._logins(c,('customer_strategy_manifest_gate','customer_strategy_manifest_a02_gate'))
+        c.execute((mig/'customer_strategy_manifest_v1.proposal.sql').read_text(),prepare=False);c.commit()
+        c.execute(up,prepare=False);c.commit()
+        c.execute(down,prepare=False);c.commit()
+        check('empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a02(text,text,text,text,jsonb,jsonb)') IS NULL").fetchone()[0],True)
+        c.execute(up,prepare=False);c.commit()
+    contract,content=_reviewed()
+    _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
+    with db('production_provider_approver') as c:
+        pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true)",(t,config,rp.TOKENIZER,rp.PRICE,rp.ds.RATE));c.commit()
+    p={'grant':vals,'provider':{'request_sha256':request.request_sha256,'payload_sha256':h(rp._payload(request)),'evidence_sha256':[x.sha256 for x in request.evidence]}}
+    root=customer._run['key'];j=key.job_id
+    with admin() as c:
+        generation=c.execute('SELECT generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(t,)).fetchone()[0]
+        source=c.execute("""SELECT encode(sha256(convert_to(((SELECT jsonb_agg(jsonb_build_array(to_jsonb(a),v.normalized_sha256,v.imported_at) ORDER BY a.receipt_id)
+          FROM snapshot_v1.a02_source_approval a JOIN snapshot_v1.a02_source_snapshot v USING(tenant_id,subject,receipt_id)
+          WHERE (a.tenant_id,a.subject,a.job_id,a.generation)=(%s,%s,%s,1))||(SELECT jsonb_build_array(jsonb_build_array(to_jsonb(c),to_jsonb(d)-'content'))
+          FROM snapshot_v1.a01_public_derived_consent c JOIN snapshot_v1.a01_public_derived d USING(tenant_id,subject,derived_id)
+          WHERE (c.tenant_id,c.subject,c.target_job,c.target_generation)=(%s,%s,%s,1)))::text,'UTF8')),'hex')""",(t,s,j,t,s,j)).fetchone()[0]
+        check('actual_accepted_predecessor',c.execute("SELECT state FROM snapshot_v1.queue_job WHERE request_key=%s",(customer._run['jobs']['A01'],)).fetchone()[0],'ACCEPTED')
+    env={stage:dict(provider='deepseek',model='deepseek-flash',config_sha=config,credential_ref=vref,credential_generation=generation,source_version_sha=source if stage=='A02' else h('fixture-'+stage),purpose='strategy-draft:'+stage,cap_micro=10000) for stage in ('A01','A02','A13','A14','GM')}
+    gate='customer_strategy_manifest_a02_gate';owner='customer_strategy_limit_admin'
+    def phase(which,other=None,w=None,execution=None):
+        return call(gate,'SELECT snapshot_v1.'+which+'_manifest_a02(%s,%s,%s,%s,%s,%s)',(t,s,root,other or j,Jsonb(w or env['A02']),Jsonb(execution or p)))
+    def counts():
+        with admin() as c:return c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.a02_hold_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.a02_hold_binding WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_provider_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.deepseek_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(j,)*6).fetchone()
+    check('default_off',phase('prepare'),False)
+    check('owner_manifest',call(owner,"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '5 minutes',50000,%s)",(s,root,Jsonb(env))),True)
+    check('later_independent_owner_exact_plan',call(owner,'SELECT snapshot_v1.approve_manifest_a02_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(p))),True)
+    check('immutable_plan_no_replay',call(owner,'SELECT snapshot_v1.approve_manifest_a02_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(p))),False)
+    check('unbound_stage_no_prepare',phase('prepare'),False)
+    with factory('snapshot_owner')() as c:
+        c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(t,s))
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_gate_binding VALUES('customer_strategy_manifest_gate',%s,%s,%s)",(t,s,root))
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a02_binding VALUES(%s,%s,%s,%s,%s)",(gate,t,s,root,j));c.commit()
+    check('no_generic_receipt_no_prepare',phase('prepare'),False)
+    check('generic_admission_exact_cap',call('customer_strategy_manifest_gate',"SELECT snapshot_v1.admit_customer_strategy_manifest_stage(%s,%s,%s,%s,'A02',%s,%s)",(t,s,root,j,Jsonb(env['A02']),10000)),True)
+    check('separate_gate_exact_job',phase('prepare',other=customer._run['jobs']['A13']),False)
+    with admin() as c:
+        check('no_cross_gate_function_acl',c.execute("SELECT NOT has_function_privilege('customer_strategy_manifest_gate','snapshot_v1.prepare_manifest_a02(text,text,text,text,jsonb,jsonb)','EXECUTE'),NOT has_function_privilege(%s,'snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)','EXECUTE'),NOT has_table_privilege(%s,'snapshot_v1.role_attempt_grant','INSERT')",(gate,gate)).fetchone(),(True,True,True))
+    bad=copy.deepcopy(p);bad['grant']['reserved_microusd']=20000
+    check('forged_plan',phase('prepare',execution=bad),False)
+    check('forged_source',phase('prepare',w={**env['A02'],'source_version_sha':h('forged')}),False)
+    check('forged_key_generation',phase('prepare',w={**env['A02'],'credential_generation':generation+1}),False)
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.deepseek_execution_configuration SET active=false WHERE tenant_id=%s AND configuration_sha256=%s",(t,config));c.commit()
+    check('configuration_revoked',phase('prepare'),False)
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.deepseek_execution_configuration SET active=true WHERE tenant_id=%s AND configuration_sha256=%s",(t,config));c.commit()
+        receipt,kind=c.execute("SELECT receipt_id,kind FROM snapshot_v1.a02_source_approval WHERE (tenant_id,subject,job_id)=(%s,%s,%s) ORDER BY receipt_id LIMIT 1",(t,s,j)).fetchone()
+        c.execute("INSERT INTO snapshot_v1.a02_source_revocation(tenant_id,subject,receipt_id,kind) VALUES(%s,%s,%s,%s)",(t,s,receipt,kind));c.commit()
+    check('actual_source_revoked',phase('prepare'),False)
+    with admin() as c:c.execute("DELETE FROM snapshot_v1.a02_source_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt));c.commit()
+    check('all_negatives_no_a02_authority',counts(),(0,0,0,0,0,0))
+    check('derive_before_hold',phase('derive'),False)
+    check('exact_hold_approval_derived',phase('prepare'),True)
+    check('prepare_replay',phase('prepare'),False)
+    check('only_hold_approval',counts(),(1,0,0,0,0,0))
+    check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+    holder=A02AtomicHold(factory('a02_hold_writer'),expected_database=pg.DB)
+    try:holder.reserve(plan,enabled=True)
+    except StorageError:check('revoked_hold_rolled_back',True,True)
+    else:raise AssertionError('revoked A02 hold')
+    check('no_binding_or_grant_after_revoke',counts(),(1,0,0,0,0,0))
+    with admin() as c:
+        check('no_financial_side_effect',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key=%s),(SELECT count(*) FROM snapshot_v1.outbox WHERE request_key=%s)",(a.reservation_id,a.reservation_id)).fetchone(),(0,0))
+        # Fixture-only restoration of test rights, not runtime recovery/backup.
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root));c.commit()
+    result=holder.reserve(plan,enabled=True);check('canonical_hold',(result.reason,result.state),('reserved','HELD'))
+    check('actual_derived_grants',phase('derive'),True)
+    check('derive_replay',phase('derive'),False)
+    check('no_A02_dispatch',counts(),(1,1,1,1,1,0))
+    with admin() as c:
+        before=counts()
+        try:c.execute(down,prepare=False)
+        except psycopg.errors.RaiseException as exc:check('populated_rollback_refused',exc.diag.message_primary,'manifest A02 authority evidence exists');c.rollback()
+        else:raise AssertionError('rollback accepted')
+        check('populated_evidence_preserved',counts(),before)
+    claim=A02Claim(factory('role_attempt_runtime'),scope=WorkerScope(t,s,key.worker_actor),job_key=j,scope_grant_id=a.scope_grant_id,credential_ref=vref,configuration_sha256=config,expected_database=pg.DB)
+    check('canonical_claim',claim.claim() is not None,True)
+    repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
+    check('canonical_current',repo.current(key)==a,True)
+    _,req=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repo.current,evidence=plan.current,claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,enable_role_artifact_v2=True,provider='deepseek')._prepare(key,a)
+    check('same_request',req.request_sha256,request.request_sha256)
+    check('preclaim',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
+    check('durable_attempt',repo.claim(AttemptBinding(a,req.request_sha256)) is not None,True)
+    check('presend_audit',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),True)
+    with factory('role_attempt_runtime')() as c:
+        c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+        try:c.execute("SELECT * FROM snapshot_v1.deepseek_dispatch(%s,%s,%s,%s,%s,%s,%s,false)",(t,s,j,key.worker_actor,1,req.request_sha256,p['provider']['payload_sha256'])).fetchall()
+        except psycopg.errors.InsufficientPrivilege as exc:check('actual_dispatch_stop',exc.diag.message_primary,'manifest A02 send remains disabled');c.rollback()
+        else:raise AssertionError('A02 send authorized')
+    check('final_A02_no_dispatch',counts(),(1,1,1,1,1,0))
+    print(json.dumps(dict(manifest_a02_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=1,canonical_provider_approval_rows=1,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True)),flush=True)
