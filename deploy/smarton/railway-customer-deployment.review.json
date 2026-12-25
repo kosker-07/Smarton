@@ -24,8 +24,7 @@
     }
   },
   "requiredNonSecretRuntime": {
-    "PORT": "8080",
-    "RAILWAY_RUN_UID": "65534"
+    "PORT": "8080"
   },
   "publicNetworking": {
     "requestedCustomDomain": "smarton.4you-tech.com",
@@ -34,6 +33,7 @@
     "applyOnlyAfterIndependentAcceptance": true
   },
   "notes": [
+    "Leave RAILWAY_RUN_UID unset; verify the immutable image actually runs UID:GID 65534:65534.",
     "Not an importable whole-project Railway IaC file; copy exact service settings only after independent approval.",
     "Do not set a start-command override, predeploy migration, cron or automatic branch deployment.",
     "Requires full separate authorization and the customer-only entrypoint; /health is liveness after local ACL readiness, not real customer/provider acceptance."
