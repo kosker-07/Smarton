@@ -27,7 +27,7 @@ from internal.db.ga4_customer_migration import migrate_ga4_customer
 from internal.db.migration_authority import migrate
 from internal.db.profile_migration import migrate_profile
 from internal.queue.postgres import PostgresQueue
-from internal.runtime import launch
+from internal.runtime import launch,ga4_extended_launch
 from internal.runtime.ga4_customer_repository import CustomerGA4Repository
 from internal.runtime.ga4_extended_repository import ExtendedReports
 SECRETS=Path('/run/secrets');CA='/etc/ssl/certs/ca-certificates.crt'
@@ -172,21 +172,41 @@ def main():
         approve();no('older_credential_generation_asks_nobody',read,[]);app=program();google.sessions=23;expect('new_generation_works',went(read)[0].decision,Decision.OK)
         google.during[ADMIN]=lambda:approve(False);no('withdrawn_after_the_stream_before_the_report',read,[OAUTH,ADMIN]);no('stays_closed',read,[]);approve();app=program()
         google.during[DATA]=lambda:approve(False);no('withdrawn_after_the_report_before_the_receipt',read,[OAUTH,ADMIN,OAUTH,DATA]);approve();app=program()
-        # The three fixed reports: the same clients and servers. No deployed program starts this collector yet.
+        # The three fixed reports via a separate operator startup, never a customer route.
         def permit(kind):
             with db('ga4_report_approver') as c:return c.execute('SELECT snapshot_v1.ga4_ext_approve(%s,%s,%s,%s,1,1,1,%s,%s,%s,true)',(tenant,subject,'acct',kind,inventory.fingerprint,b'a'*32,int(time.time())+600)).fetchone()[0]
-        tokens=GoogleServiceAccountTokens(lambda _:json.loads((SECRETS/'smarton-ga4-service-account.json').read_text()))
-        collect=lambda kind:ExtendedReports(factory('ga4_report_writer'),expected_database=pg.DB,current_scope=lambda _:(Binding(inventory,subject,ref,generation[0]),broker._grant(ctx,tenant,subject,GOOGLE,'acct')),client=ReportClient(tokens,enabled=True),setup_verifier=GA4AdminStreamVerifier(tokens,writer.authorize,enabled=True)).collect(ctx,kind)
+        def extended_program(enabled='1',authorized='1',run=False):
+            put('smarton-ga4-binding.json',json.dumps({'subject':subject,'inventory':{f:getattr(inventory,f) for f in MarketingBinding.__dataclass_fields__},'credentialRef':ref,'credentialGeneration':generation[0]}))
+            put('smarton-ga4-extended-reader-dsn',dsn('connector_reader'))
+            put('smarton-ga4-extended-writer-dsn',dsn('ga4_report_writer'))
+            old=dict(os.environ)
+            try:
+                for k in [k for k in os.environ if k.startswith('PG') or k.startswith('SMARTON_DB_')]:del os.environ[k]
+                os.environ.update({'SMARTON_DATABASE':pg.DB,'SMARTON_GA4_EXTENDED_COLLECT_ENABLE':enabled,'SMARTON_GA4_EXTENDED_COLLECT_AUTHORIZED':authorized})
+                return ga4_extended_launch.main() if run else ga4_extended_launch.create_collector()
+            finally:os.environ.clear();os.environ.update(old)
+        google.calls.clear()
+        expect('extended_start_disabled',extended_program('0','0'),None)
+        expect('extended_disabled_no_google',google.calls,[])
+        expect('extended_start_requires_authorization',extended_program('1','0',run=True),1)
+        expect('extended_unauthorized_no_google',google.calls,[])
+        collector=extended_program()
+        expect('extended_start_composes_program',type(collector),ga4_extended_launch.Collector)
+        collect=lambda kind:collector.collect(kind)
         def reports():return rows('SELECT (SELECT count(*) FROM snapshot_v1.ga4_report_receipt),(SELECT count(*) FROM snapshot_v1.ga4_report_setup_proof)')[0]
         def shown(kind):
             with db('ga4_report_reader') as c:return c.execute('SELECT * FROM snapshot_v1.read_customer_ga4_report(%s,%s)',(_digest(session),kind)).fetchone()[0]
         for kind in CATALOG:
-            expect('report_needs_its_own_permission_'+kind,(went(lambda:collect(kind))[:2],permit(kind)),((None,[]),True));had=reports();value,asked,_=went(lambda:collect(kind))
-            expect('report_'+kind,(type(value),asked[:3],set(asked[3:]),tuple(b-a for a,b in zip(had,reports())),shown(kind)),(str,[OAUTH,ADMIN,OAUTH],{DATA},(1,1),200))
+            expect('report_needs_its_own_permission_'+kind,(went(lambda:collect(kind))[:2],permit(kind)),((None,[]),True))
+        had=reports();value,asked,_=went(lambda:extended_program(run=True))
+        expect('extended_main_collects_all_three',(value,asked,tuple(b-a for a,b in zip(had,reports()))),(0,[OAUTH,ADMIN,OAUTH,DATA,DATA]*len(CATALOG),(3,3)))
+        for kind in CATALOG:
+            expect('report_'+kind,shown(kind),200)
         last=list(CATALOG)[-1];had=reports()
         credential('wrong');expect('report_wrong_key',went(lambda:collect(last))[:2],(None,[OAUTH]));credential('right')
-        google.during[ADMIN]=lambda:approve(False);expect('report_withdrawn_after_the_stream',went(lambda:collect(last))[:2],(None,[OAUTH,ADMIN]));approve()
-        google.during[DATA]=lambda:approve(False);value,asked,_=went(lambda:collect(last));expect('report_withdrawn_before_the_receipt',(value,DATA in asked),(None,True));approve()
+        approve();expect('report_old_generation_asks_nobody',went(lambda:collect(last))[:2],(None,[]));collector=extended_program()
+        google.during[ADMIN]=lambda:approve(False);expect('report_withdrawn_after_the_stream',went(lambda:collect(last))[:2],(None,[OAUTH,ADMIN]));approve();collector=extended_program()
+        google.during[DATA]=lambda:approve(False);value,asked,_=went(lambda:collect(last));expect('report_withdrawn_before_the_receipt',(value,asked),(None,[OAUTH,ADMIN,OAUTH,DATA]));approve()
         expect('report_refusals_stored_nothing',reports(),had)
         # Last: the customer's own permission for the source ends while the report is on its way.
         def end():
