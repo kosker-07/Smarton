@@ -247,7 +247,15 @@ def main():
     v4.extend_panel=extend_panel
     path="tests/deploy/customer_strategy_openai_a02_dormant_start_panel_ci.py"
     code=exact(path,"586d6d7d3ae0b65f4defc340926829241a4a96db")
-    ns={"__name__":"positive_signed_A01_exact_dormant","__file__":str(ROOT/path)}
+    # Pin and then adapt only final count in outer scratch fixture; initial zero proof retained.
+    old_pin=v4.pin
+    def claim_pin(path,want):
+        pinned=old_pin(path,want)
+        if path==v4.PRIOR:
+            pinned=swap(pinned,'check("combined_alternate_no_role_attempt_or_production_dispatch",PANEL.admin("SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_dispatch)"),[(0,0)])','check("combined_alternate_one_role_attempt_grant_no_production_dispatch",PANEL.admin("SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_dispatch)"),[(1,0)])')
+        return pinned
+    v4.pin=claim_pin
+    ns={"__name__":"claim_signed_A01_exact_dormant","__file__":str(ROOT/path)}
     exec(compile(code,ns["__file__"],"exec"),ns);ns["main"]()
 secrets_material=secrets.token_bytes(32)
 if __name__=="__main__":main()
