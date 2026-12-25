@@ -9,22 +9,24 @@ DO $pre$
 DECLARE actual_names text[]; expected_role name:='deepseek_vault_writer';
 BEGIN
  IF current_user<>'snapshot_owner' OR session_user<>'snapshot_owner'
- OR NOT snapshot_v1.recovery_is_open() THEN RAISE EXCEPTION 'provider vault split installer denied';END IF;
+ OR pg_my_temp_schema()<>0 OR current_setting('server_version_num')::integer/10000<>16
+ OR snapshot_v1.recovery_is_open() IS NOT TRUE THEN RAISE EXCEPTION 'provider vault split installer denied';END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=expected_role AND r.rolcanlogin
    AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication)
    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.roleid=r.oid OR m.member=r.oid)
    AND NOT has_database_privilege(r.oid,current_database(),'CONNECT,CREATE,TEMPORARY'))
  THEN RAISE EXCEPTION 'provider vault split dormant role required';END IF;
  IF EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_schema_privilege(expected_role,n.oid,'USAGE,CREATE'))
- OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege(expected_role,p.oid,'EXECUTE'))
+ OR EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND has_schema_privilege(expected_role,n.oid,'CREATE'))
+ OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND has_function_privilege(expected_role,p.oid,'EXECUTE'))
  THEN RAISE EXCEPTION 'provider vault split role pre-existing access';END IF;
- IF NOT (SELECT count(*)=8 AND coalesce(bool_and(
+ IF NOT (SELECT count(*)=8 AND coalesce(bool_and((
    encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=e.digest AND p.prosecdef=e.open_fn
    AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
-   AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+   AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
    AND has_function_privilege('vault_writer',p.oid,'EXECUTE')=e.open_fn
    AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
-       WHERE a.grantee<>p.proowner AND NOT(e.open_fn AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='vault_writer') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
+       WHERE a.grantee<>p.proowner AND NOT(e.open_fn AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='vault_writer') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))) IS TRUE),false)
   FROM (VALUES
    ('snapshot_v1.vault_admin_active(text,text)','d1880456b9b0dab55d138fe7ebbb944a7090d5f7f049af7443958fe2a9d7c24a',false),
    ('snapshot_v1.vault_generation(text,text)','ce28a8a5c85ee8c76265e4896cbf5fa83f7a429200ca1cddf93b540b305da9e1',true),
@@ -37,11 +39,11 @@ BEGIN
   ) e(sig,digest,open_fn) JOIN pg_proc p ON p.oid=to_regprocedure(e.sig))
  THEN RAISE EXCEPTION 'provider vault split exact prior functions differ';END IF;
  SELECT array_agg(p.proname::text ORDER BY p.proname) INTO actual_names FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
- WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege('vault_writer',p.oid,'EXECUTE');
+ WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND has_function_privilege('vault_writer',p.oid,'EXECUTE');
  IF actual_names IS DISTINCT FROM ARRAY['deepseek_admin_generation','deepseek_admin_write','vault_admin_status','vault_admin_write','vault_enrollment_binding','vault_generation']
  THEN RAISE EXCEPTION 'provider vault split exact prior grants differ';END IF;
  IF EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN (VALUES('vault_writer'),('deepseek_vault_writer')) r(role)
-  WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f')
+  WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND c.relkind IN ('r','p','v','m','f')
    AND(has_any_column_privilege(r.role,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(r.role,c.oid,'DELETE,TRUNCATE,TRIGGER')))
  THEN RAISE EXCEPTION 'provider vault split raw privileges denied';END IF;
  IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
