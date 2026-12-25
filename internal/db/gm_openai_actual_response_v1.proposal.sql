@@ -318,4 +318,97 @@ GRANT USAGE ON SCHEMA gm_openai_actual_response_v1 TO gm_hold_writer,gm_openai_a
 GRANT EXECUTE ON FUNCTION gm_openai_actual_response_v1.observe(text,text,text,bigint,text,text,text,bigint,bigint,bigint,bigint,text),gm_openai_actual_response_v1.finalize_metadata(text,text,text,bigint,text,text),gm_openai_actual_response_v1.finalize(text,text,text,bigint,text,text,text) TO gm_hold_writer;
 GRANT EXECUTE ON FUNCTION gm_openai_actual_response_v1.review_metadata(text),gm_openai_actual_response_v1.confirm(text,jsonb,text,bigint,bigint,bigint,bigint,text,text),gm_openai_actual_response_v1.revoke(text) TO gm_openai_actual_response_reviewer;
 GRANT EXECUTE ON FUNCTION gm_openai_actual_response_v1.issue_usage(text,text) TO production_usage_reviewer;
+-- Keep the existing all-managed response receipt fence enabled and
+-- preserve all four prior per-stage checks; repin only the exact added GM route.
+DO $p$ BEGIN
+ IF snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a02_response_prereqs() IS DISTINCT FROM true
+ OR snapshot_v1.managed_a13_response_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a14_response_prereqs() IS DISTINCT FROM true
+ OR (SELECT count(*) FROM (VALUES ('snapshot_v1.managed_openai_receipt_fence()','1a97c4b4e9e3c73d8654a1d4f24aac8e46fcd3d2d894555376be63db080844c4',true,'v'),
+ ('snapshot_v1.managed_a01_response_prereqs()','538cf650c2cbf4d593c1829ae6f8b6c06535f66f5b21a09e0d72a1ff74649d13',false,'s')) v(sig,digest,definer,vol)
+ JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.vol
+ AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'])<>2
+ THEN RAISE EXCEPTION 'GM actual shared response fence prerequisites differ';END IF;
+END $p$;
+CREATE FUNCTION gm_openai_actual_response_v1.usage_allowed(row_value jsonb) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE u gm_openai_actual_response_v1.usage_issued%ROWTYPE;b gm_openai_actual_response_v1.binding%ROWTYPE;v gm_openai_actual_response_v1.confirmed%ROWTYPE;o gm_openai_actual_response_v1.observed%ROWTYPE;h text;
+BEGIN
+ IF session_user<>'production_usage_reviewer' OR row_value->>'provider'<>'openai' THEN RETURN false;END IF;
+ h:=nullif(current_setting('smarton.gm_actual_response_scope',true),'');
+ SELECT * INTO u FROM gm_openai_actual_response_v1.usage_issued x WHERE x.scope_sha=h AND x.source_xid=pg_current_xact_id() AND x.issuer=session_user;
+ IF NOT FOUND OR u.receipt_sha<>encode(sha256(convert_to(row_value::text,'UTF8')),'hex') THEN RETURN false;END IF;
+ SELECT * INTO b FROM gm_openai_actual_response_v1.binding x WHERE x.scope_sha=h;IF NOT FOUND OR b.expiry<=extract(epoch FROM clock_timestamp())
+ OR (b.tenant,b.subject,b.job) IS DISTINCT FROM(row_value->>'tenant_id',row_value->>'subject',row_value->>'job_id') THEN RETURN false;END IF;
+ SELECT * INTO v FROM gm_openai_actual_response_v1.confirmed x WHERE x.scope_sha=h;IF NOT FOUND OR (v.confirmation_sha,v.reviewer_login,v.receipt_body) IS DISTINCT FROM(u.confirmation_sha,b.reviewer_login,row_value) THEN RETURN false;END IF;
+ SELECT * INTO o FROM gm_openai_actual_response_v1.observed x WHERE x.scope_sha=h;
+ RETURN FOUND AND (o.launch_sha,o.response_sha) IS NOT DISTINCT FROM(b.launch_sha,row_value->>'response_sha256')
+ AND NOT EXISTS(SELECT FROM gm_openai_actual_response_v1.revoked x WHERE x.scope_sha=h);
+END;$f$;
+REVOKE ALL ON FUNCTION gm_openai_actual_response_v1.usage_allowed(jsonb) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION snapshot_v1.managed_openai_receipt_fence() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+BEGIN
+ IF NOT snapshot_v1.managed_receipt_identity(NEW.tenant_id,NEW.subject,NEW.job_id) THEN RETURN NEW;END IF;
+ -- Exact actual managed GM receipt: same-XID independently confirmed usage
+ -- marker only. No generic managed role or prior A01/A02/A13/A14 branch changes.
+ IF EXISTS(SELECT FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key)=(NEW.tenant_id,NEW.subject,NEW.job_id)
+ AND x.envelope->'GM'->>'provider'='openai' AND x.envelope->'GM'->>'source_version_sha'=snapshot_v1.manifest_gm_late_marker(x.tenant_id,x.subject,x.request_key)) THEN
+  IF snapshot_v1.managed_a01_response_prereqs() IS TRUE AND NEW.provider='openai' AND session_user='production_usage_reviewer'
+  AND EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('gm_openai_actual_response_v1.usage_allowed(jsonb)') AND NOT p.prosecdef AND p.provolatile='v'
+  AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+  AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='1700aedfa1af7d68b482c9fd97f6d244702e0857f8dd1fa970950b9ba9e09654'
+  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) z WHERE z.grantee<>p.proowner))
+  AND gm_openai_actual_response_v1.usage_allowed(to_jsonb(NEW)) THEN RETURN NEW;END IF;
+  RAISE EXCEPTION 'managed GM response receipt unavailable' USING ERRCODE='42501';
+ END IF;
+ -- Exact A14 mapped or deterministic manifest job; not a generic route.
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x WHERE (x.tenant_id,x.subject,x.job_key,x.stage)=(NEW.tenant_id,NEW.subject,NEW.job_id,'A14'))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject)=(NEW.tenant_id,NEW.subject) AND snapshot_v1.customer_strategy_stage_key(x.request_key,'A14')=NEW.job_id) THEN
+  IF snapshot_v1.stage_a14_receipt_exact(NEW) IS DISTINCT FROM true THEN RAISE EXCEPTION 'managed A14 response receipt unavailable' USING ERRCODE='42501';END IF;RETURN NEW;
+ END IF;
+ -- Exact A13 route only; prior A02 and A01 branches remain unchanged.
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_a13_plan x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id)) THEN
+  IF snapshot_v1.stage_a13_receipt_exact(NEW) IS DISTINCT FROM true THEN RAISE EXCEPTION 'managed A13 response receipt unavailable' USING ERRCODE='42501';END IF;RETURN NEW;
+ END IF;
+ -- Exact A02 route only. Existing A01 logic remains unchanged for all other managed identities.
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_a02_plan x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id)) THEN
+  IF snapshot_v1.stage_a02_receipt_exact(NEW) IS DISTINCT FROM true THEN RAISE EXCEPTION 'managed A02 response receipt unavailable' USING ERRCODE='42501';END IF;RETURN NEW;
+ END IF;
+ IF snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true OR NEW.provider IS DISTINCT FROM 'openai' OR NOT pg_try_advisory_xact_lock(hashtextextended('manifest_broker:'||NEW.tenant_id||':'||NEW.job_id,0))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.manifest_broker_unknown x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id))
+ OR NOT EXISTS(SELECT 1 FROM snapshot_v1.manifest_broker_response_observed z JOIN snapshot_v1.manifest_broker_response_reviewed v USING(tenant_id,subject,job_id) JOIN snapshot_v1.role_attempt a USING(tenant_id,subject,job_id)
+ WHERE (z.tenant_id,z.subject,z.job_id,z.request_sha,z.payload_sha,z.configuration_sha,z.response_id_sha,z.response_sha,z.reply_sha,z.input_tokens,z.output_tokens,z.cost_microusd)
+ =(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.request_sha256,NEW.payload_sha256,NEW.configuration_sha256,NEW.response_id_sha256,NEW.response_sha256,NEW.reply_sha256,NEW.input_tokens,NEW.output_tokens,NEW.cost_microusd)
+ AND (v.normalized_output_sha,v.response_sha,v.reviewer_login)=(z.normalized_output_sha,z.response_sha,'production_usage_reviewer')
+ AND (a.attempt_id,a.worker_actor,a.lease_generation,a.request_sha256,a.state)=(z.attempt_id,z.worker_actor,z.generation,z.request_sha,'PRESEND'))
+ THEN RAISE EXCEPTION 'managed response receipt unavailable' USING ERRCODE='42501';END IF;
+ RETURN NEW;
+END;$f$;
+CREATE OR REPLACE FUNCTION snapshot_v1.managed_a01_response_prereqs() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT snapshot_v1.broker_wire_prereqs() IS TRUE
+ AND (SELECT count(*)=6 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
+ AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+ AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(v.grantable AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname=CASE WHEN v.sig LIKE 'snapshot_v1.confirm_managed_a01_response(%' THEN 'production_usage_reviewer' ELSE 'role_attempt_runtime' END) AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
+ FROM (VALUES
+ ('snapshot_v1.broker_observe_openai_a01_response(text,text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,text,bigint,bigint,bigint)','13c4817e83ea68a87c7b99cb7f801a68987230bfbdad9680409be96284fcd89c',true,true),
+ ('snapshot_v1.managed_receipt_identity(text,text,text)','c9aa7fc6fd2b74b97a7fc8ecbc6372d4506ed02183715611c7dcf8e67a752355',false,false),
+ ('snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)','88efba1b54e5b0be6d5787c0f6fee6e790bf86dcf4acd2abb4907a7a565bea1f',true,true),
+ ('snapshot_v1.managed_openai_receipt_fence()','e6c8e81de6777e5fc4e4c43d16848a199891b275c2a904a7a30c38888c525c64',true,false),
+ ('snapshot_v1.managed_openai_output_fence()','ce65b1b22e6ffafdda37595c272c0bd7173bd36fbb7cfb331ce66d07100401da',true,false),
+ ('snapshot_v1.managed_openai_unknown_after_output_fence()','855855917e26acc1a47248f88ef4948eb4bd71065d9123006a75e373e85e3d93',true,false)
+ ) v(sig,digest,definer,grantable) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig))
+ AND (SELECT count(*)=3 FROM (VALUES
+ ('snapshot_v1.production_usage_receipt','zz_managed_openai_receipt_fence','snapshot_v1.managed_openai_receipt_fence()',7,false),
+ ('snapshot_v1.role_attempt','zz_managed_openai_output_fence','snapshot_v1.managed_openai_output_fence()',19,true),
+ ('snapshot_v1.manifest_broker_unknown','zz_managed_openai_unknown_after_output_fence','snapshot_v1.managed_openai_unknown_after_output_fence()',7,false)
+ ) v(rel,n,sig,typ,has_state)
+ JOIN pg_trigger x ON x.tgrelid=to_regclass(v.rel) AND x.tgname=v.n AND x.tgfoid=to_regprocedure(v.sig) AND x.tgtype=v.typ
+ WHERE x.tgenabled='O' AND NOT x.tgisinternal AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text=CASE WHEN v.has_state THEN (SELECT a.attnum::text FROM pg_attribute a WHERE a.attrelid=x.tgrelid AND a.attname='state' AND NOT a.attisdropped) ELSE '' END)
+ AND (SELECT count(*)=2 FROM pg_class c WHERE c.oid IN ('snapshot_v1.manifest_broker_response_observed'::regclass,'snapshot_v1.manifest_broker_response_reviewed'::regclass) AND c.relrowsecurity AND c.relforcerowsecurity AND pg_get_userbyid(c.relowner)='snapshot_owner'
+ AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner));
+$f$;
+DO $p$ BEGIN
+ IF snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a02_response_prereqs() IS DISTINCT FROM true
+ OR snapshot_v1.managed_a13_response_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a14_response_prereqs() IS DISTINCT FROM true
+ THEN RAISE EXCEPTION 'GM actual shared response fence repin failed';END IF;
+END $p$;
 COMMIT;
