@@ -128,7 +128,7 @@ PRIVATE_RPCS=(
  "snapshot_v1.broker_committed_wire_current(text,text,text,text,bigint,bigint,bytea,text,text,text)",
  "snapshot_v1.broker_finish_wire_unknown(text,text,text,text,bigint,bigint,bytea,text,text,text)",
  "snapshot_v1.broker_observe_openai_a01_response(text,text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,text,bigint,bigint,bigint)",
- "snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)",
+ "snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)",
 )
 def diagnostic(label):
     if os.environ.get("SMARTON_OPENAI_SCHEMA_DIAGNOSTIC_FIXTURE_ONLY")=="yes":
