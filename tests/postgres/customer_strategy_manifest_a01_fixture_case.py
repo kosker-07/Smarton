@@ -87,7 +87,7 @@ def run(factory,admin,tenant,subject,root,key,request,execution,commit,policy,sc
                 body=self.rfile.read(int(self.headers['Content-Length']))
                 received.append((self.path,self.headers.get('Authorization'),body,self.connection.version()))
                 raw=json.dumps({'id':'fictional-a01-db-permit','model':MODEL,'choices':[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':json.dumps(reply)}}],'usage':{'prompt_tokens':10,'completion_tokens':5,'total_tokens':15}}).encode()
-                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw)
+                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)+(50 if scenario=='short-after-presend' else 0)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw)
         server=http.server.ThreadingHTTPServer((FIXTURE_HOST,FIXTURE_PORT),Handler)
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(cert,private)
         server.socket=ctx.wrap_socket(server.socket,server_side=True)
@@ -102,7 +102,7 @@ def run(factory,admin,tenant,subject,root,key,request,execution,commit,policy,sc
             return p
         def presend(req,digest):
             p=typed(issue(True,rh=req.request_sha256,ph=digest))
-            check('actual_db_fixture_presend_expected',p is not None,scenario=='positive')
+            check('actual_db_fixture_presend_expected',p is not None,scenario!='revoke-before-presend')
             return p
         usage_error=[]
         def usage(e):
@@ -138,6 +138,27 @@ def run(factory,admin,tenant,subject,root,key,request,execution,commit,policy,sc
             check('actual_independent_fixture_reviewer_accepts_receipt',accept(result_digest),True)
             check('fixture_accept_replay_denied',accept(result_digest),False)
             expected_events=['ACCEPTED','CONSUMED','PRESEND','RESULT']
+        elif scenario=='short-after-presend':
+            check('actual_short_response_after_tls_write_unknown',result.outcome,'UNKNOWN')
+            check('actual_unknown_one_http_request',len(received),1)
+            check('owner_revokes_after_unknown',revoke(),True)
+            def mark_unknown():
+                return call(transport_role,'SELECT snapshot_v1.mark_fixture_a01_unknown(%s,%s,%s,%s,%s,%s)',(tenant,subject,root,key.job_id,request.request_sha256,execution['provider']['payload_sha256']))
+            check('actual_terminal_unknown_persisted_even_revoked',mark_unknown(),True)
+            check('terminal_unknown_mark_replay_denied',mark_unknown(),False)
+            check('unknown_consume_retry_denied',issue(),None)
+            check('unknown_presend_retry_denied',issue(True),None)
+            check('unknown_accept_denied',accept('0'*64),False)
+            restore_revocation()
+            with admin() as c:
+                check('terminal_unknown_even_while_rights_current',c.execute("SELECT lease_until>clock_timestamp()+interval '1 second',NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked WHERE tenant_id=%s AND subject=%s AND request_key=%s) FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=%s",(tenant,subject,root,tenant,subject,key.job_id)).fetchone(),(True,True))
+            check('unknown_cannot_reconsume_after_right_restored',issue(),None)
+            check('unknown_cannot_reverify_after_right_restored',issue(True),None)
+            fake={'request_sha256':request.request_sha256,'payload_sha256':execution['provider']['payload_sha256'],'response_id_sha256':'0'*64,'response_sha256':'1'*64,'reply_sha256':'2'*64,'model':MODEL,'input_tokens':10,'output_tokens':5,'upper_bound_microusd':9,'configuration_sha256':'3'*64,'rate_version':'deepseek-peak-2026-12-24','tokenizer_sha256':'4'*64,'pricing_sha256':'5'*64}
+            check('unknown_cannot_record_result_after_right_restored',call(transport_role,'SELECT snapshot_v1.record_fixture_a01_result(%s,%s,%s,%s,%s)',(tenant,subject,root,key.job_id,Jsonb(fake))),False)
+            check('unknown_cannot_accept_after_right_restored',accept('0'*64),False)
+            with admin() as c:check('terminal_unknown_exact_unresolved_status',c.execute("SELECT data->>'status',data->>'reason' FROM snapshot_v1.customer_strategy_a01_fixture_event WHERE kind='UNKNOWN'").fetchone(),('UNKNOWN_EXTERNAL','POSSIBLY_SENT_NO_VERIFIED_RESULT'))
+            expected_events=['CONSUMED','PRESEND','UNKNOWN']
         else:
             check('actual_revoked_fixture_transport_not_sent',result.outcome,'NOT_SENT')
             check('actual_revocation_before_tls_write_zero_http',len(received),0)

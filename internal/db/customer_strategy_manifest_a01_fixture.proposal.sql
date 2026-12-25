@@ -17,7 +17,7 @@ CREATE TABLE snapshot_v1.customer_strategy_a01_fixture_permission(
  FOREIGN KEY(tenant_id,subject,job_id) REFERENCES snapshot_v1.customer_strategy_manifest_a01_prepared(tenant_id,subject,job_id));
 CREATE TABLE snapshot_v1.customer_strategy_a01_fixture_event(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,
- kind text NOT NULL CHECK(kind IN ('CONSUMED','PRESEND','RESULT','ACCEPTED')),data jsonb NOT NULL,digest text NOT NULL CHECK(digest=encode(sha256(convert_to(data::text,'UTF8')),'hex')),
+ kind text NOT NULL CHECK(kind IN ('CONSUMED','PRESEND','RESULT','ACCEPTED','UNKNOWN')),data jsonb NOT NULL,digest text NOT NULL CHECK(digest=encode(sha256(convert_to(data::text,'UTF8')),'hex')),
  observed_at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(tenant_id,subject,request_key,kind),
  FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_manifest_a01_prepared(tenant_id,subject,request_key));
 ALTER TABLE snapshot_v1.customer_strategy_a01_fixture_permission ENABLE ROW LEVEL SECURITY;ALTER TABLE snapshot_v1.customer_strategy_a01_fixture_permission FORCE ROW LEVEL SECURITY;
@@ -26,7 +26,7 @@ REVOKE ALL ON snapshot_v1.customer_strategy_a01_fixture_permission,snapshot_v1.c
 CREATE POLICY fixture_a01_permission_read ON snapshot_v1.customer_strategy_a01_fixture_permission FOR SELECT TO snapshot_owner USING(session_user IN ('snapshot_owner','customer_strategy_a01_fixture_transport','customer_strategy_a01_fixture_reviewer'));
 CREATE POLICY fixture_a01_permission_offline ON snapshot_v1.customer_strategy_a01_fixture_permission FOR INSERT TO snapshot_owner WITH CHECK(session_user='snapshot_owner' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
 CREATE POLICY fixture_a01_event_read ON snapshot_v1.customer_strategy_a01_fixture_event FOR SELECT TO snapshot_owner USING(session_user IN ('customer_strategy_a01_fixture_transport','customer_strategy_a01_fixture_reviewer') AND tenant_id='Lale' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
-CREATE POLICY fixture_a01_event_insert ON snapshot_v1.customer_strategy_a01_fixture_event FOR INSERT TO snapshot_owner WITH CHECK(tenant_id='Lale' AND subject='Okur' AND request_key=nullif(current_setting('smarton.fixture_root',true),'') AND ((session_user='customer_strategy_a01_fixture_transport' AND kind IN ('CONSUMED','PRESEND','RESULT')) OR (session_user='customer_strategy_a01_fixture_reviewer' AND kind='ACCEPTED')));
+CREATE POLICY fixture_a01_event_insert ON snapshot_v1.customer_strategy_a01_fixture_event FOR INSERT TO snapshot_owner WITH CHECK(tenant_id='Lale' AND subject='Okur' AND request_key=nullif(current_setting('smarton.fixture_root',true),'') AND ((session_user='customer_strategy_a01_fixture_transport' AND kind IN ('CONSUMED','PRESEND','RESULT','UNKNOWN')) OR (session_user='customer_strategy_a01_fixture_reviewer' AND kind='ACCEPTED')));
 DO $p$ DECLARE tab text;BEGIN
  FOREACH tab IN ARRAY ARRAY['customer_strategy_manifest','customer_strategy_manifest_a01_prepared','customer_strategy_manifest_used','customer_strategy_manifest_revoked','customer_strategy_principal','customer_strategy_limit','membership','queue_grant','queue_job','a01_public_approval','a01_public_snapshot','a01_public_revocation','a01_hold_approval','a01_hold_binding','role_attempt_grant','role_attempt','production_provider_approval','deepseek_approval','production_dispatch','deepseek_dispatch_binding','deepseek_presend','reservation','outbox','deepseek_vault','deepseek_execution_configuration'] LOOP
  EXECUTE format('CREATE POLICY fixture_a01_scope_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user IN (''customer_strategy_a01_fixture_transport'',''customer_strategy_a01_fixture_reviewer'') AND tenant_id=''Lale'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
@@ -73,12 +73,13 @@ BEGIN
  IF current_database()<>'smarton_w07_service' OR session_user NOT IN ('customer_strategy_a01_fixture_transport','customer_strategy_a01_fixture_reviewer') OR t IS DISTINCT FROM 'Lale' OR s IS DISTINCT FROM 'Okur' OR k IS NULL OR j IS NULL OR NOT snapshot_v1.recovery_is_open() THEN RETURN NULL;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles rr WHERE rr.rolname=session_user AND rr.rolcanlogin AND NOT(rr.rolsuper OR rr.rolbypassrls OR rr.rolcreaterole OR rr.rolcreatedb OR rr.rolinherit OR rr.rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members am WHERE am.member=rr.oid OR am.roleid=rr.oid)) THEN RETURN NULL;END IF;
  IF EXISTS(SELECT 1 FROM pg_proc fn JOIN pg_namespace ns ON ns.oid=fn.pronamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND
-  NOT((session_user='customer_strategy_a01_fixture_transport' AND fn.oid=ANY(ARRAY[to_regprocedure('snapshot_v1.issue_fixture_a01_permit(text,text,text,text,text,text,boolean)')::oid,to_regprocedure('snapshot_v1.record_fixture_a01_result(text,text,text,text,jsonb)')::oid])) OR
+  NOT((session_user='customer_strategy_a01_fixture_transport' AND fn.oid=ANY(ARRAY[to_regprocedure('snapshot_v1.issue_fixture_a01_permit(text,text,text,text,text,text,boolean)')::oid,to_regprocedure('snapshot_v1.record_fixture_a01_result(text,text,text,text,jsonb)')::oid,to_regprocedure('snapshot_v1.mark_fixture_a01_unknown(text,text,text,text,text,text)')::oid])) OR
   (session_user='customer_strategy_a01_fixture_reviewer' AND fn.oid=to_regprocedure('snapshot_v1.accept_fixture_a01_result(text,text,text,text,text)')::oid)) AND has_function_privilege(session_user,fn.oid,'EXECUTE'))
  OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))) THEN RETURN NULL;END IF;
  SELECT * INTO f FROM snapshot_v1.customer_strategy_a01_fixture_permission x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id)=(t,s,k,j);
  IF NOT FOUND OR f.expires_at<=clock_timestamp() THEN RETURN NULL;END IF;
  PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);PERFORM set_config('smarton.tenant',t,true);PERFORM set_config('smarton.fixture_root',k,true);
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_a01_fixture_event x WHERE (x.tenant_id,x.subject,x.request_key,x.kind)=(t,s,k,'UNKNOWN')) THEN RETURN NULL;END IF;
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k);
  IF NOT FOUND OR m.expires_at<=clock_timestamp() THEN RETURN NULL;END IF;
  w:=m.envelope->'A01';
@@ -96,6 +97,7 @@ BEGIN
  IF (SELECT count(*) FROM snapshot_v1.membership x WHERE x.tenant_id=t AND x.active AND ((x.subject=m.owner_actor AND x.member_role='customer_strategy_owner') OR (x.subject=m.operator_actor AND x.member_role='customer_strategy_operator') OR (x.subject=s AND x.member_role='viewer') OR (x.subject=g.worker_actor AND x.member_role='artifact_producer_A01') OR (x.subject=f.reviewer_actor AND x.member_role='artifact_reviewer_A15')))<>5 THEN RETURN NULL;END IF;
  SELECT * INTO q FROM snapshot_v1.queue_grant x WHERE (x.tenant_id,x.subject)=(t,s) FOR SHARE;IF NOT FOUND OR NOT q.active THEN RETURN NULL;END IF;
  IF NOT pg_try_advisory_xact_lock(hashtextextended('customer_strategy_limit:'||t,0)) THEN RETURN NULL;END IF;
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_a01_fixture_event x WHERE (x.tenant_id,x.subject,x.request_key,x.kind)=(t,s,k,'UNKNOWN')) THEN RETURN NULL;END IF;
  SELECT * INTO l FROM snapshot_v1.customer_strategy_limit x WHERE x.tenant_id=t ORDER BY x.version DESC LIMIT 1;
  IF NOT FOUND OR l.version<>m.limit_version OR l.max_open=0 OR l.max_day=0 OR NOT snapshot_v1.customer_strategy_manifest_map_exact(t,s,k) OR NOT snapshot_v1.customer_strategy_run_open(t,s,j)
  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k))
@@ -160,6 +162,24 @@ BEGIN
  IF inp>(p->>'approved_input_tokens')::bigint OR outp>4096 OR NOT EXISTS(SELECT 1 FROM snapshot_v1.role_attempt_grant a WHERE (a.tenant_id,a.subject,a.job_id,a.lease_generation)=(t,s,j,1) AND a.max_output_tokens>=outp) OR inp+outp>1048576 OR cost<>ceil((inp::numeric*300000+outp::numeric*1200000)/1000000) OR cost>(p->>'owner_cap_microusd')::bigint THEN RETURN false;END IF;
  INSERT INTO snapshot_v1.customer_strategy_a01_fixture_event(tenant_id,subject,request_key,kind,data,digest) VALUES(t,s,k,'RESULT',e,encode(sha256(convert_to(e::text,'UTF8')),'hex')) ON CONFLICT DO NOTHING;RETURN FOUND;
 END;$f$;
+-- Terminal unresolved receipt is allowed even if authority was revoked or expired after bytes may have been sent.
+-- It never issues a permit or reopens the one-shot event. Current fixture result/acceptance checks refuse it permanently.
+CREATE FUNCTION snapshot_v1.mark_fixture_a01_unknown(t text,s text,k text,j text,request_hash text,payload_hash text) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE b snapshot_v1.customer_strategy_a01_fixture_permission%ROWTYPE;prior jsonb;d jsonb;
+BEGIN
+ IF current_database()<>'smarton_w07_service' OR session_user<>'customer_strategy_a01_fixture_transport' OR t IS DISTINCT FROM 'Lale' OR s IS DISTINCT FROM 'Okur' OR k IS NULL OR j IS NULL OR request_hash IS NULL OR payload_hash IS NULL THEN RETURN false;END IF;
+ SELECT * INTO b FROM snapshot_v1.customer_strategy_a01_fixture_permission x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id)=(t,s,k,j);
+ IF NOT FOUND THEN RETURN false;END IF;
+ PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);PERFORM set_config('smarton.fixture_root',k,true);
+ PERFORM pg_advisory_xact_lock(hashtextextended('customer_strategy_limit:'||t,0));
+ SELECT x.data INTO prior FROM snapshot_v1.customer_strategy_a01_fixture_event x WHERE (x.tenant_id,x.subject,x.request_key,x.kind)=(t,s,k,'PRESEND');
+ IF NOT FOUND OR prior->>'request_sha256' IS DISTINCT FROM request_hash OR prior->>'payload_sha256' IS DISTINCT FROM payload_hash
+ OR prior->'scope'->>'owner_plan_sha256' IS DISTINCT FROM b.plan_sha
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_a01_fixture_event x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k) AND x.kind IN ('RESULT','ACCEPTED','UNKNOWN')) THEN RETURN false;END IF;
+ d:=jsonb_build_object('request_sha256',request_hash,'payload_sha256',payload_hash,'status','UNKNOWN_EXTERNAL','reason','POSSIBLY_SENT_NO_VERIFIED_RESULT','diagnostic_only',true);
+ INSERT INTO snapshot_v1.customer_strategy_a01_fixture_event(tenant_id,subject,request_key,kind,data,digest) VALUES(t,s,k,'UNKNOWN',d,encode(sha256(convert_to(d::text,'UTF8')),'hex')) ON CONFLICT DO NOTHING;RETURN FOUND;
+END;$f$;
 CREATE FUNCTION snapshot_v1.accept_fixture_a01_result(t text,s text,k text,j text,result_digest text) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE p jsonb;prior jsonb;d jsonb;actor text;
@@ -172,8 +192,8 @@ BEGIN
  d:=jsonb_build_object('result_digest',result_digest,'reviewer_actor',actor,'diagnostic_only',true);
  INSERT INTO snapshot_v1.customer_strategy_a01_fixture_event(tenant_id,subject,request_key,kind,data,digest) VALUES(t,s,k,'ACCEPTED',d,encode(sha256(convert_to(d::text,'UTF8')),'hex')) ON CONFLICT DO NOTHING;RETURN FOUND;
 END;$f$;
-REVOKE ALL ON FUNCTION snapshot_v1.fixture_a01_source_proof(text,text,text,snapshot_v1.role_attempt_grant),snapshot_v1.fixture_a01_current(text,text,text,text),snapshot_v1.issue_fixture_a01_permit(text,text,text,text,text,text,boolean),snapshot_v1.record_fixture_a01_result(text,text,text,text,jsonb),snapshot_v1.accept_fixture_a01_result(text,text,text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION snapshot_v1.fixture_a01_source_proof(text,text,text,snapshot_v1.role_attempt_grant),snapshot_v1.fixture_a01_current(text,text,text,text),snapshot_v1.issue_fixture_a01_permit(text,text,text,text,text,text,boolean),snapshot_v1.record_fixture_a01_result(text,text,text,text,jsonb),snapshot_v1.mark_fixture_a01_unknown(text,text,text,text,text,text),snapshot_v1.accept_fixture_a01_result(text,text,text,text,text) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO customer_strategy_a01_fixture_transport,customer_strategy_a01_fixture_reviewer;
-GRANT EXECUTE ON FUNCTION snapshot_v1.issue_fixture_a01_permit(text,text,text,text,text,text,boolean),snapshot_v1.record_fixture_a01_result(text,text,text,text,jsonb) TO customer_strategy_a01_fixture_transport;
+GRANT EXECUTE ON FUNCTION snapshot_v1.issue_fixture_a01_permit(text,text,text,text,text,text,boolean),snapshot_v1.record_fixture_a01_result(text,text,text,text,jsonb),snapshot_v1.mark_fixture_a01_unknown(text,text,text,text,text,text) TO customer_strategy_a01_fixture_transport;
 GRANT EXECUTE ON FUNCTION snapshot_v1.accept_fixture_a01_result(text,text,text,text,text) TO customer_strategy_a01_fixture_reviewer;
 COMMIT;

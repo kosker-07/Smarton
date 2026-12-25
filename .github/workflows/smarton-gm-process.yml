@@ -1,7 +1,7 @@
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
-    branches: ['review/manifest-a01-db-fictional-loopback-proof']
+    branches: ['review/manifest-a01-db-fixture-terminal-unknown']
     paths: ['tests/postgres/customer_strategy_manifest_a01_fixture_case.py','internal/skills/deepseek_manifest_fixture_transport.py','tests/postgres/customer_strategy_manifest_a01_case.py','tests/unit/test_railway_customer_package.py','internal/runtime/gm_*','internal/db/*','internal/recovery/*','internal/skills/*','internal/runtime/a13_*','tools/build_gm_deepseek_union.py','tests/postgres/role_provider_055.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','tests/postgres/signed_in_customer_flow.py','internal/runtime/*','internal/auth/*','web/customer/*','Dockerfile.railway-customer-mtls*','Dockerfile.hold-desk*','deploy/smarton/railway-customer-mtls-entry.py','deploy/smarton/requirements.*','deploy/smarton/compose.hold-desk.yaml','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         case: [deepseek-run]
-        fixture: [positive, revoke-before-presend]
+        fixture: [positive, revoke-before-presend, short-after-presend]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -85,7 +85,7 @@ jobs:
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert result['manifest_fixture_db_pg16'] is True and result['base_a01_proof_checks']==57 and result['scenario']=='${{ matrix.fixture }}' and result['passed']=={'positive':32,'revoke-before-presend':24}[result['scenario']] and len(set(result['checks']))==result['passed'] and result['local_fixture_http_requests']==int(result['scenario']=='positive') and result['external_provider_calls']==0 and result['canonical_dispatch_rows']==0 and result['canonical_customer_draft_accepted'] is False and result['diagnostic_only'] is True,result
+          assert result['manifest_fixture_db_pg16'] is True and result['base_a01_proof_checks']==57 and result['scenario']=='${{ matrix.fixture }}' and result['passed']=={'positive':32,'revoke-before-presend':24,'short-after-presend':32}[result['scenario']] and len(set(result['checks']))==result['passed'] and result['local_fixture_http_requests']==int(result['scenario'] in ('positive','short-after-presend')) and result['external_provider_calls']==0 and result['canonical_dispatch_rows']==0 and result['canonical_customer_draft_accepted'] is False and result['diagnostic_only'] is True,result
           PY
       - name: Save the signed-in customer screens (fictional data)
         if: always() && matrix.case == 'normal'
