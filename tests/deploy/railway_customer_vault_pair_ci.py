@@ -64,7 +64,7 @@ def main():
         nonce=secrets.token_hex(32);bootstrap={"version":1,"clusterNonce":nonce,"passwords":passwords}
         migration={"version":1,"clusterNonce":nonce}
         admin_pass=secrets.token_hex(32)
-        call("docker","network","create","--internal",net)
+        call("docker","network","create","--internal","--subnet","172.30.187.0/24",net)
         require("internal_network",json.loads(call("docker","network","inspect",net))[0]["Internal"] is True)
         for vol in (volume,sock,legacy):call("docker","volume","create",vol)
         call("docker","run","--pull=never","-d","--name",client,"--network",net,"--entrypoint","sleep",PG,"infinity")
@@ -313,7 +313,10 @@ def main():
         keys=mount_dir("key-service",{"scope.json":json.dumps(scope).encode(),"db-password":vault_password.encode(),"db-client.pem":(root/"vault_writer.crt").read_bytes(),"db-client.key":(root/"vault_writer.key").read_bytes(),"db-ca.pem":(root/"server-ca.pem").read_bytes(),"master.key":secrets.token_bytes(32),"view.key":secrets.token_bytes(32),"gateway-ca.pem":gateway_authority.pem,"server.pem":server_pem,"server.key":server_key})
         route=mount_dir("key-route",{"route.json":json.dumps({"privateAddress":key_ip,"serverCertificateSha256":pin(server_pem)}).encode(),"server-ca.pem":gateway_authority.pem,"gateway.pem":gateway_pem,"gateway.key":gateway_key})
         def key_start():
+            global STAGE
+            STAGE="actual private key container creation"
             call("docker","run","--pull=never","-d","--name",keybox,"--network",net,"--ip",key_ip,"--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","-e","SMARTON_KEY_ENROLLMENT_ENABLE=1","-v",str(keys)+":/run/secrets/smarton-key-enrollment:ro",key_image)
+            STAGE="actual private key container startup"
             for _ in range(80):
                 info=json.loads(call("docker","inspect",keybox))[0]
                 if not info["State"]["Running"]:raise AssertionError("key service runtime exit")
