@@ -80,7 +80,7 @@ class MediaCredentialTest(unittest.TestCase):
 
     def test_header_injection_and_malformed_scope_denied(self):
         for key,secret in (("", "x"), ("a:b","x"), ("id","a:b"),
-                           ("id","a\r\nInjected:yes"), ("a b","x"), ("id","ü")):
+                           ("id","a\r\nInjected:yes"), ("a b","x"), ("id","ü"), ("id","a.b")):
             with self.assertRaises(MediaCredentialUnavailable):
                 HiggsfieldCredential(key,secret)
         for generation in (True,0,-1,2**53):
