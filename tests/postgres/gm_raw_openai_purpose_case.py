@@ -57,10 +57,14 @@ def run(admin,db,authority,plan,reviewer,prior_checks):
         VALUES(%s,%s,%s,%s,%s,%s,%s,'gm_plan_projector','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',%s,%s)""",(base,*e[:7],Jsonb(private)));c.commit()
     with admin() as c:custody=c.execute('SELECT gm_custody_v1.record_sha(e) FROM gm_custody_v1.enrollment e').fetchone()[0]
     files=[[x[0],PrivateDraftStore._name(None,ExecutionKey(k.tenant,k.subject,x[3],x[5],x[4]),x[2]),x[2]] for x in private]
+    material={'device':1,'inode':2}
+    if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes':
+        from gm_openai_materialize_case import prepare_store
+        material=prepare_store(files)
     with admin() as c:
         c.execute("SET LOCAL TimeZone='UTC'")
         c.execute("""INSERT INTO gm_raw_openai_purpose_v1.enrollment(purpose,base_sha,custody_sha,tenant,subject,run_key,job,worker,generation,owner_actor,operator_actor,source_owner_actor,storage_owner_actor,manifest_sha,policy_version,limit_version,gm_descriptor,provider,model,config_reviewer,plan_sha,plan_expiry,seal,source_tuple,authority_sha,sources,files,source_login,custody_login,source_uid,storage_uid,store_device,store_inode,expiry)
-         SELECT 'GM_PRECLAIM_DIGEST_ONLY',%s,%s,e.tenant,e.subject,e.job,e.job,e.worker,e.generation,%s,%s,'fixture-independent-source','fixture-independent-storage',%s,%s,%s,%s,e.provider,e.model,%s,%s,%s,e.seal,e.source_tuple,e.authority_sha,e.sources,%s,'gm_plan_projector','customer_strategy_gm_custody_reader',42001,42002,1,2,%s FROM gm_commitment_v1.enrollment e""",(base,custody,r[0],r[1],r[4],r[2],r[3],Jsonb(r[5]),reviewer,plan_sha,expiry,Jsonb(files),expiry));c.commit()
+         SELECT 'GM_PRECLAIM_DIGEST_ONLY',%s,%s,e.tenant,e.subject,e.job,e.job,e.worker,e.generation,%s,%s,'fixture-independent-source','fixture-independent-storage',%s,%s,%s,%s,e.provider,e.model,%s,%s,%s,e.seal,e.source_tuple,e.authority_sha,e.sources,%s,'gm_plan_projector','customer_strategy_gm_custody_reader',42001,42002,%s,%s,%s FROM gm_commitment_v1.enrollment e""",(base,custody,r[0],r[1],r[4],r[2],r[3],Jsonb(r[5]),reviewer,plan_sha,expiry,Jsonb(files),material['device'],material['inode'],expiry));c.commit()
         digest=c.execute('SELECT gm_raw_openai_purpose_v1.record_sha(e) FROM gm_raw_openai_purpose_v1.enrollment e').fetchone()[0]
     check('no_independent_custody_denies_raw_approval',decide(ROLES[0],digest),[(False,)])
     check('actual_storage_owner_decision',call('customer_strategy_gm_custody_approver','SELECT gm_custody_v1.decide(%s,%s,\'approve\')',(base,custody)),[(True,)])
@@ -87,6 +91,10 @@ def run(admin,db,authority,plan,reviewer,prior_checks):
                 d.execute("SET LOCAL lock_timeout='200ms'");d.execute("SELECT gm_raw_openai_purpose_v1.decide(%s,'revoke')",(digest,))
         except psycopg.errors.LockNotAvailable:check('raw_revocation_waits_for_exact_source_transaction',True,True)
         else:raise AssertionError('raw revocation did not wait')
+    if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes':
+        from gm_openai_materialize_case import run as materialize
+        materialize(admin,db,authority,plan,digest,base,custody,material,checks)
+        return
     # Explicitly no canonical hold after all three approved raw metadata.
     until=min(authority.lease_until,expiry)
     print(json.dumps(dict(gm_raw_quorum_before_hold=True,passed=len(checks),checks=checks,projected_authority_remaining=max(0,until-int(time.time())),source_access_authorized=False,hold_authorized=False)),flush=True)
