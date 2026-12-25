@@ -248,7 +248,7 @@ def run_on_accepted_parent(admin,db,authority):
     # loopback root helper receives them via stdin, never argv/env or logs.
     payload={"tenant":key.tenant,"subject":key.subject,"gm_job":key.job_id,
         "admin":pg.ADMIN_PASSWORD,"roles":{role:pg.ROLES[role] for role in _MIXED_ROLES}}
-    command=["/usr/bin/python3","-IB",str(Path(__file__).resolve()),"--mixed-root-fixture"]
+    command=[sys.executable,"-IB",str(Path(__file__).resolve()),"--mixed-root-fixture"]
     if os.geteuid()!=0:command=["sudo","-n","/usr/bin/env","GITHUB_ACTIONS=true","SMARTON_MEDIA_EXECUTION_DISPOSABLE_ONLY=yes","SMARTON_MEDIA_ACTUAL_PARENT_ONLY=yes","PGPORT=55432"]+command
     else:command=["/usr/bin/env","GITHUB_ACTIONS=true","SMARTON_MEDIA_EXECUTION_DISPOSABLE_ONLY=yes","SMARTON_MEDIA_ACTUAL_PARENT_ONLY=yes","PGPORT=55432"]+command
     proc=subprocess.run(command,input=json.dumps(payload).encode("utf-8"),capture_output=True,timeout=180)
@@ -275,8 +275,8 @@ def mixed_root_fixture():
         raise RuntimeError("fixture packet shape")
     roles=payload["roles"];passwords=[payload["admin"],*roles.values()]
     if not all(type(x) is str and 0<len(x)<=512 for x in passwords):raise RuntimeError("fixture role credentials invalid")
-    def connect(role):return psycopg.connect(host="127.0.0.1",port=55432,dbname="smarton_w07_service",user=role,password=roles[role],autocommit=False)
-    def admin():return psycopg.connect(host="127.0.0.1",port=55432,dbname="smarton_w07_service",user="smarton_ci",password=payload["admin"],autocommit=False)
+    def connect(role):return psycopg.connect(host="127.0.0.1",port=55432,dbname="smarton_w07_service",user=role,password=roles[role],autocommit=False,options="-c jit=off")
+    def admin():return psycopg.connect(host="127.0.0.1",port=55432,dbname="smarton_w07_service",user="smarton_ci",password=payload["admin"],autocommit=False,options="-c jit=off")
     ctx=actual_parent_context(admin,payload["tenant"],payload["subject"],payload["gm_job"])
     ctx.update(admin=admin,connect=connect,role_passwords=roles)
     return run_media(ctx,actual_parent=True)
