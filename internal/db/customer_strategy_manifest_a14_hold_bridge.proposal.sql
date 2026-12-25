@@ -176,7 +176,7 @@ BEGIN
  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=NEW.tenant_id AND x.active AND x.generation=(w->>'credential_generation')::bigint AND x.key_ref=w->>'credential_ref')
  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_execution_configuration x WHERE x.tenant_id=NEW.tenant_id AND x.configuration_sha256=w->>'config_sha' AND x.active AND x.expires_at>clock_timestamp())
  THEN RAISE EXCEPTION 'manifest A14 hold authority changed' USING ERRCODE='42501';END IF;
- SELECT * INTO p FROM snapshot_v1.customer_strategy_manifest_a14_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha)=(NEW.tenant_id,NEW.subject,m.request_key,NEW.job_id,(SELECT o.execution_plan_sha FROM snapshot_v1.customer_strategy_manifest_a14_plan o WHERE (o.tenant_id,o.subject,o.request_key,o.job_id)=(NEW.tenant_id,NEW.subject,m.request_key,NEW.job_id)));
+ SELECT * INTO p FROM snapshot_v1.customer_strategy_manifest_a14_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha)=(NEW.tenant_id,NEW.subject,m.request_key,NEW.job_id,(SELECT plan_row.execution_plan_sha FROM snapshot_v1.customer_strategy_manifest_a14_plan plan_row WHERE (plan_row.tenant_id,plan_row.subject,plan_row.request_key,plan_row.job_id)=(NEW.tenant_id,NEW.subject,m.request_key,NEW.job_id)));
  IF NOT FOUND THEN RAISE EXCEPTION 'manifest A14 preparation receipt missing' USING ERRCODE='42501';END IF;
  g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p.execution_plan->'grant');
  SELECT * INTO h FROM snapshot_v1.a14_hold_approval x WHERE (x.tenant_id,x.subject,x.job_id,x.generation,x.reservation_id)=(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.generation,NEW.reservation_id);
