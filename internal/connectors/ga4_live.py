@@ -156,7 +156,7 @@ class GA4ReportClient:
         # An injected fixture transport can exercise parsing, but must never attest actual provenance.
         self.actual_transport=transport is None
 
-    def read(self,binding,grant):
+    def read(self,binding,grant,*,source_authorizer=None):
         if not self.enabled or type(binding) is not Binding or type(binding.credential_ref) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}",binding.credential_ref) or type(binding.credential_generation) is not int or not 1<=binding.credential_generation<=2**53-1:_reject()
         b=binding.inventory
         now=int(self._clock())
@@ -164,17 +164,38 @@ class GA4ReportClient:
             (grant.tenant,grant.subject,grant.source,grant.account)!=(b.tenant,binding.subject,GOOGLE,b.account) or
             grant.active is not True or grant.membership_active is not True or grant.scopes!=frozenset({"property:read:sessions"}) or
             not now<grant.expires_at):_reject()
-        token=self._resolver(binding.credential_ref)
+        # A real fixed-HTTPS request requires fresh DB authority, including
+        # after the TLS handshake. An injected transport remains test-only.
+        if (source_authorizer is not None and not callable(source_authorizer)) or (self.actual_transport and source_authorizer is None):_reject()
+        def authorized(expiry):
+            instant=int(self._clock())
+            if instant<now or instant+15>=expiry:return False
+            try:
+                if source_authorizer is not None and source_authorizer() is not True:return False
+            except Exception:return False
+            checked=int(self._clock())
+            return instant<=checked and checked+15<expiry
+        if source_authorizer is not None and not authorized(grant.expires_at):_reject()
+        if type(self._resolver) is GoogleServiceAccountTokens and source_authorizer is not None:
+            token=self._resolver(binding.credential_ref,before_send=lambda:authorized(grant.expires_at))
+        else:
+            token=self._resolver(binding.credential_ref)
         if (type(token) is not ScopedToken or token.scope!=SCOPE or token.credential_ref!=binding.credential_ref or
             type(token.expires_at) is not int or token.expires_at<=now+15 or type(token.value) is not str or
             not re.fullmatch(r"[A-Za-z0-9._~+/=-]{20,4096}",token.value)):_reject()
         day=(datetime.fromtimestamp(now,ZoneInfo(b.time_zone)).date()-timedelta(days=1)).isoformat()
         path="/v1beta/properties/"+b.property_id+":runReport"
         body=_stream_request(binding,day)
-        raw=self._transport(path,body,token.value)
+        expiry=min(grant.expires_at,token.expires_at)
+        if source_authorizer is not None and not authorized(expiry):_reject()
+        if self.actual_transport:
+            raw=self._transport(path,body,token.value,before_send=lambda:authorized(expiry))
+        else:
+            raw=self._transport(path,body,token.value)
         count=_count(raw,b)
+        if source_authorizer is not None and not authorized(expiry):_reject()
         end=int(self._clock())
-        if end<now or end>=min(grant.expires_at,token.expires_at):_reject()
+        if end<now or end>=expiry:_reject()
         return Observation(b.fingerprint,grant.generation,sha256(body).digest(),sha256(raw).digest(),day,end,count,binding.credential_sha256,binding.credential_generation)
 
 
@@ -223,7 +244,10 @@ class GA4LiveBroker:
             if not _proof_ok(proof,binding,grant):return None
             # The right may have ended while Google answered.
             if self._authorize_source(context,binding,grant) is not True:return None
-            observation=self._client.read(binding,grant)
+            def report_authorized():
+                return (grant_repo(tenant,context.subject,GOOGLE,account)==grant
+                        and self._authorize_source(context,binding,grant) is True)
+            observation=self._client.read(binding,grant,source_authorizer=report_authorized)
             # Confirm current server inventory/grant again before persisting.
             if grant_repo(tenant,context.subject,GOOGLE,account)!=grant:return None
             observations.append(observation);proofs.append(proof)
@@ -327,9 +351,10 @@ class GoogleServiceAccountTokens:
         if not callable(secret_resolver):_reject()
         self._secret=secret_resolver;self._clock=clock
 
-    def __call__(self, reference):
+    def __call__(self, reference, *, before_send=None):
         import jwt
         from urllib.parse import urlencode
+        if before_send is not None and (not callable(before_send) or before_send() is not True):_reject()
         secret=self._secret(reference)
         if (type(secret) is not dict or secret.get("type")!="service_account" or
             secret.get("token_uri")!="https://oauth2.googleapis.com/token" or
@@ -339,8 +364,11 @@ class GoogleServiceAccountTokens:
         assertion=jwt.encode({"iss":secret["client_email"],"scope":SCOPE,
             "aud":"https://oauth2.googleapis.com/token","iat":now,"exp":now+300},secret["private_key"],algorithm="RS256")
         body=urlencode({"grant_type":"urn:ietf:params:oauth:grant-type:jwt-bearer","assertion":assertion}).encode("ascii")
-        raw=_fixed_post("oauth2.googleapis.com","/token",body,
-                        {"Content-Type":"application/x-www-form-urlencoded"},8192)
+        if before_send is not None and before_send() is not True:_reject()
+        if before_send is None:
+            raw=_fixed_post("oauth2.googleapis.com","/token",body,{"Content-Type":"application/x-www-form-urlencoded"},8192)
+        else:
+            raw=_fixed_post("oauth2.googleapis.com","/token",body,{"Content-Type":"application/x-www-form-urlencoded"},8192,before_send=before_send)
         token=_body(raw)
         if (token.get("token_type")!="Bearer" or type(token.get("expires_in")) is not int or
             not 30<=token["expires_in"]<=3600 or token.get("scope",SCOPE)!=SCOPE or
@@ -462,3 +490,4 @@ class GA4StrategyReader:
                     result={"day":row[0].isoformat(),"asOf":datetime.fromtimestamp(row[1],timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"sessions":row[2],"quality":"observed_not_final","provider":"GA4 Data API","receiptSha":receipt_sha}
             return result
         except Exception:return None
+

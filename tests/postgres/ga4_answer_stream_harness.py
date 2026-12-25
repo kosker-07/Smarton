@@ -151,7 +151,8 @@ def main():
         gets.append(path)
         if after[0]:after[0]()
         return json.dumps(stream_answer).encode()
-    def post(path,body,value):
+    def post(path,body,value,*,before_send):
+        if before_send() is not True:raise ValueError()
         posts.append(path);q=json.loads(body)
         return json.dumps({"kind":"analyticsData#runReport","dimensionHeaders":q["dimensions"],"metricHeaders":[{"name":"sessions","type":"TYPE_INTEGER"}],"rows":[{"dimensionValues":[{"value":"333"}],"metricValues":[{"value":"21"}]}],"rowCount":1,"metadata":{"timeZone":"UTC","currencyCode":"EUR"}}).encode()
     admin_api._fixed_get=get;live._https=post # only the two fixed HTTPS calls are replaced; every class is the real one

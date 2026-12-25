@@ -17,7 +17,7 @@ from threading import Timer
 
 from internal.contracts.service import Context
 from internal.contracts.provider_response import json_body_length, verified_body
-from internal.connectors.ga4_live import Binding, ScopedToken, SCOPE
+from internal.connectors.ga4_live import Binding, ScopedToken, SCOPE, GoogleServiceAccountTokens
 from internal.connectors.marketing_reports import GOOGLE, _binding_ok, _body
 from internal.connectors.read_broker import Grant
 
@@ -154,7 +154,16 @@ class GA4AdminStreamVerifier:
                 _deny()
             if self._authorize(context,binding,grant) is not True:
                 _deny()
-            token = self._resolver(binding.credential_ref)
+            def token_authorized():
+                instant=int(self._clock())
+                if instant<start or instant+15>=grant.expires_at:return False
+                if self._authorize(context,binding,grant) is not True:return False
+                checked=int(self._clock())
+                return instant<=checked and checked+15<grant.expires_at
+            if type(self._resolver) is GoogleServiceAccountTokens:
+                token=self._resolver(binding.credential_ref,before_send=token_authorized)
+            else:
+                token=self._resolver(binding.credential_ref)
             now = int(self._clock())
             if (type(token) is not ScopedToken or token.scope != SCOPE
                     or token.credential_ref != binding.credential_ref or type(token.expires_at) is not int
@@ -195,3 +204,4 @@ class GA4AdminStreamVerifier:
         except Exception:
             # Do not propagate raw provider error text, credentials, or customer identifiers.
             raise ValueError("GA4 stream setup unavailable") from None
+

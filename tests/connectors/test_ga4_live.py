@@ -25,7 +25,8 @@ class LiveGA4Tests(unittest.TestCase):
         self.ctx=Context("t","s",True,False);self.request={"action":"read_authorized_aggregate","source":GOOGLE,"account":"acct","metric":"sessions"}
     def resolver(self,ref):
         self.calls.append(("resolve",ref));return self.token
-    def wire(self,path,body,token):
+    def wire(self,path,body,token,*,before_send=None):
+        if before_send is not None and before_send() is not True:raise ValueError()
         self.calls.append(("wire",path,json.loads(body)))
         return json.dumps(self.body).encode()
     def setup_wire(self,path,token,*,before_send):
@@ -177,8 +178,8 @@ class LiveGA4Tests(unittest.TestCase):
             self.assertNotEqual(self.broker(c).handle(self.ctx,self.request).decision,Decision.OK)
             self.assertEqual(self.writes,[])
     def test_grant_revoked_in_flight_denies_and_no_receipt(self):
-        def revoked(*args):
-            data=self.wire(*args);self.g=replace(self.g,active=False);return data
+        def revoked(*args,**kwargs):
+            data=self.wire(*args,**kwargs);self.g=replace(self.g,active=False);return data
         with patch("internal.connectors.ga4_live._https",revoked):
             c=GA4ReportClient(self.resolver,enabled=True,clock=lambda:NOW)
             self.assertNotEqual(self.broker(c).handle(self.ctx,self.request).decision,Decision.OK)
@@ -198,3 +199,4 @@ class LiveGA4Tests(unittest.TestCase):
         self.body["metricHeaders"]=[{"name":"users","type":"TYPE_INTEGER"}]
         with self.assertRaises(ValueError):self.client().read(self.b,self.g)
 if __name__=="__main__":unittest.main()
+

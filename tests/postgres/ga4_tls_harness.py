@@ -172,6 +172,22 @@ def main():
         approve();no('older_credential_generation_asks_nobody',read,[]);app=program();google.sessions=23;expect('new_generation_works',went(read)[0].decision,Decision.OK)
         google.during[ADMIN]=lambda:approve(False);no('withdrawn_after_the_stream_before_the_report',read,[OAUTH,ADMIN]);no('stays_closed',read,[]);approve();app=program()
         google.during[DATA]=lambda:approve(False);no('withdrawn_after_the_report_before_the_receipt',read,[OAUTH,ADMIN,OAUTH,DATA]);approve();app=program()
+        # Real PostgreSQL revocation after each actual TLS handshake, before
+        # the core report/JWT HTTP request leaves the application process.
+        import http.client
+        original_connect=http.client.HTTPSConnection.connect
+        for host,expected_calls in ((OAUTH,[]),(DATA,[OAUTH,ADMIN,OAUTH])):
+            handshakes=[]
+            def revoke_after_tls(connection):
+                original_connect(connection)
+                if connection.host==host and not handshakes:
+                    handshakes.append(host);approve(False)
+            try:
+                http.client.HTTPSConnection.connect=revoke_after_tls
+                no('core_current_authority_after_tls_'+host,read,expected_calls)
+                expect('core_actual_tls_handshake_'+host,handshakes,[host])
+            finally:http.client.HTTPSConnection.connect=original_connect
+            approve();app=program()
         # The three fixed reports via a separate operator startup, never a customer route.
         def permit(kind):
             with db('ga4_report_approver') as c:return c.execute('SELECT snapshot_v1.ga4_ext_approve(%s,%s,%s,%s,1,1,1,%s,%s,%s,true)',(tenant,subject,'acct',kind,inventory.fingerprint,b'a'*32,int(time.time())+600)).fetchone()[0]
