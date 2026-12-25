@@ -31,7 +31,7 @@ def main():
     def connect(r,autocommit=False):return psycopg.connect(**schema.ADDR,user=r,dbname=schema.DB,autocommit=autocommit)
     def factory(r):return lambda:connect(r)
     raw=SPLIT.read_bytes()
-    check("split_source_pin",hashlib.sha256(raw).hexdigest(), "ffefc1b2b5c7d9c70d5a6c9bcfee4475b171633ca8bfbf362a083ec5f523a963")
+    check("split_source_pin",hashlib.sha256(raw).hexdigest(), "6a378237b3a82e9115f40243caf7bcf8adb8792ec0e6a09345012a1c156908e3")
     with connect(schema.ADMIN) as db:
         db.execute("CREATE ROLE deepseek_vault_writer LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD NULL")
     # QA: bool_and(NULL) used to ignore one reset proconfig row. Prove

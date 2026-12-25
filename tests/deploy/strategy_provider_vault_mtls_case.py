@@ -3,7 +3,7 @@
 Disposable hosted review only. Synthetic signed identities, server receipt,
 caps and ciphertext. No real provider/customer/production or deploy.
 """
-import hashlib,http.client,json,os,secrets,ssl,subprocess,sys,tempfile,time
+import hashlib,http.client,json,os,secrets,ssl,subprocess,sys,tempfile,time,socket,socketserver,select,threading
 from pathlib import Path
 from contextlib import closing
 ROOT=Path(__file__).resolve().parents[2]
@@ -35,6 +35,27 @@ SUBNET="172.31.122.0/24";DB_IP="172.31.122.2";APP_IP="172.31.122.3"
 SUFFIX=secrets.token_hex(4); NET="split-key-net-"+SUFFIX; DB="split-key-db-"+SUFFIX; APP="split-key-app-"+SUFFIX
 ADMIN="smarton_ci";TENANT="strategy-fixture";SUBJECT="synthetic-customer"
 CHECKS=[]
+# The private Docker network is deliberately internal. Publish nothing; this
+# fixture-only host relay preserves raw bytes/TLS to one exact DB container IP.
+class _DbRelay(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            with socket.create_connection((DB_IP,5432),timeout=8) as upstream:
+                self.request.settimeout(30);upstream.settimeout(30)
+                peers={self.request:upstream,upstream:self.request}
+                while peers:
+                    readable,_,_=select.select(list(peers),[],[],30)
+                    if not readable:break
+                    for src in readable:
+                        dst=peers[src];chunk=src.recv(65536)
+                        if chunk:dst.sendall(chunk)
+                        else:
+                            try:dst.shutdown(socket.SHUT_WR)
+                            except OSError:pass
+                            peers.pop(src)
+        except OSError:pass
+class _RelayServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address=True;daemon_threads=True
 def expect(name,got,want=True):
     if got!=want or name in CHECKS:raise AssertionError(name)
     CHECKS.append(name)
@@ -49,17 +70,18 @@ def denied(name,call):
 def main():
     if os.getenv("SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY")!="yes" or os.getenv("GITHUB_ACTIONS")!="true":raise RuntimeError("disposable only")
     with tempfile.TemporaryDirectory(prefix="smarton-strategy-split-") as td:
-      root=Path(td);root.chmod(0o755);private=root/"openai-private";private.mkdir()
+      root=Path(td);root.chmod(0o755);private=root/"openai-private";private.mkdir();relay=None
       try:
         cmd("docker","network","create","--internal","--subnet",SUBNET,NET)
         cmd("docker","run","--pull=never","-d","--name",DB,"--network",NET,"--network-alias",DB_HOST,"--ip",DB_IP,
-          "-p","127.0.0.1:55443:5432","-e","POSTGRES_USER="+ADMIN,"-e","POSTGRES_DB=postgres","-e","POSTGRES_HOST_AUTH_METHOD=trust",PG_IMAGE)
+          "-e","POSTGRES_USER="+ADMIN,"-e","POSTGRES_DB=postgres","-e","POSTGRES_HOST_AUTH_METHOD=trust",PG_IMAGE)
         def ready():
             for _ in range(50):
                 if subprocess.run(["docker","exec",DB,"pg_isready","-h","127.0.0.1","-U",ADMIN,"-d","postgres"],capture_output=True).returncode==0:return
                 time.sleep(.3)
             raise AssertionError("PG fixture startup")
         ready()
+        relay=_RelayServer(("127.0.0.1",55443),_DbRelay);threading.Thread(target=relay.serve_forever,daemon=True).start()
         # Exact previously reviewed combined schema and actual role split SQL.
         split.main()
         def admin(dbname="smarton",ac=False):
@@ -200,6 +222,7 @@ def main():
             expect("actual_no_provider_grant_or_dispatch",db.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_provider_approval),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone(),(0,0))
         print(json.dumps({"passed":len(CHECKS),"failed":0,"checks":CHECKS,"actual_combined_pg16":True,"actual_strategy_openai_image":True,"actual_distinct_provider_mtls":True,"provider_calls":0,"external_calls":0,"real_customer":False,"production":False},sort_keys=True))
       finally:
+        if relay is not None:relay.shutdown();relay.server_close()
         for name in (APP,DB):subprocess.run(["docker","rm","-f",name],capture_output=True,timeout=20)
         subprocess.run(["docker","network","rm",NET],capture_output=True,timeout=20)
         subprocess.run(["sudo","chown","-R",str(os.getuid())+":"+str(os.getgid()),str(private)],capture_output=True,timeout=20)

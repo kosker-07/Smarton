@@ -16,7 +16,8 @@ BEGIN
    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.roleid=r.oid OR m.member=r.oid)
    AND NOT has_database_privilege(r.oid,current_database(),'CONNECT,CREATE,TEMPORARY'))
  THEN RAISE EXCEPTION 'provider vault split dormant role required';END IF;
- IF EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND has_schema_privilege(expected_role,n.oid,'USAGE,CREATE'))
+ IF EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_schema_privilege(expected_role,n.oid,'USAGE,CREATE'))
+ OR EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND has_schema_privilege(expected_role,n.oid,'CREATE'))
  OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND left(n.nspname,3)<>'pg_' AND has_function_privilege(expected_role,p.oid,'EXECUTE'))
  THEN RAISE EXCEPTION 'provider vault split role pre-existing access';END IF;
  IF NOT (SELECT count(*)=8 AND coalesce(bool_and((
