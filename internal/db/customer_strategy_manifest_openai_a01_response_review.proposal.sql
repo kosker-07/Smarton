@@ -145,5 +145,11 @@ CREATE FUNCTION snapshot_v1.managed_a01_response_prereqs() RETURNS boolean LANGU
  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner));
 $f$;
 REVOKE ALL ON FUNCTION snapshot_v1.managed_a01_response_prereqs() FROM PUBLIC;
-DO $p$ BEGIN IF snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true THEN RAISE EXCEPTION 'managed A01 response prerequisites';END IF;END $p$;
+DO $p$ DECLARE fn jsonb;tr jsonb;rel jsonb;BEGIN
+ IF snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true THEN
+ SELECT jsonb_agg(jsonb_build_array(p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.prosecdef,p.provolatile,pg_get_userbyid(p.proowner),p.proconfig,p.proacl::text)) INTO fn FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND p.proname IN ('broker_observe_openai_a01_response','managed_receipt_identity','managed_openai_receipt_fence','managed_openai_output_fence','managed_openai_unknown_after_output_fence');
+ SELECT jsonb_agg(jsonb_build_array(x.tgname,x.tgtype,x.tgenabled,x.tgisinternal,x.tgnargs,x.tgattr::text,pg_get_triggerdef(x.oid))) INTO tr FROM pg_trigger x WHERE x.tgname IN ('zz_managed_openai_receipt_fence','zz_managed_openai_output_fence','zz_managed_openai_unknown_after_output_fence');
+ SELECT jsonb_build_array(c.relrowsecurity,c.relforcerowsecurity,pg_get_userbyid(c.relowner),c.relacl::text) INTO rel FROM pg_class c WHERE c.oid='snapshot_v1.manifest_broker_response_observed'::regclass;
+ RAISE EXCEPTION 'managed A01 response prerequisites root=% fingerprint=% functions=% triggers=% relation=%',snapshot_v1.broker_wire_prereqs(),snapshot_v1.broker_wire_catalog_fingerprint(),fn,tr,rel;
+ END IF;END $p$;
 COMMIT;
