@@ -302,6 +302,10 @@ def gm_fixture(shared,second,accepted,store):
     gm_authority=Authority(gm_key,'GM','marketing-marketing-plan','w10-v1','ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30','50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca',REVIEWED_MANIFEST,gm_job_typed,'gm-strategy-v2','fixture-gm-grant',1,
         'fixture-gm-bound-hold',1,'operating','USD',micro,model,'gpt-primary',provider,'fixture-gm-idem',gm_deadline,expires,expires,expires,gm_tokens,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     gm_authority_hash=_digest(gm_authority)
+    if os.getenv('GM_ENROLLMENT_GATE_ONLY')=='yes':
+        from gm_locked_enrollment_probe import run as enrollment_probe
+        enrollment_probe(admin,db,binding,planned,gm_authority,accepted,shared['producers'])
+        return
     gm_repo=RoleAttemptRepository(factory('role_attempt_runtime'),gm_key,lambda _:gm_job_typed,expected_database=pg.DB,production_mode=True,provider_mode=provider)
     def expected_ev(k,i):
         ref=next(x for x in gm_job_typed.inputs if x.id==i)
