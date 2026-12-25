@@ -1,0 +1,72 @@
+name: SMARTon separate customer branded origin (networkless package review)
+on:
+  push:
+    branches: ['review/roky-customer-branded-origin-ci']
+permissions: {}
+jobs:
+  customer-branded:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual isolated customer image
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-branded-customer:local .
+      - name: Actual customer startup module and edge HTTP with no external network
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint /usr/bin/python3 smarton-branded-customer:local -I -c "import sys,importlib.util;sys.path.insert(0,'/app');from internal.runtime.railway_mtls_customer import ORIGINS;from internal.runtime.railway_customer_mtls_main import CustomerEdge;assert ORIGINS==frozenset(('https://smarton.4you-tech.com',));assert importlib.util.find_spec('internal.runtime.railway_owner_password_main') is None;print('BRANDED_CUSTOMER_IMPORT_PASS')"
+          docker run --rm --network none --mount type=bind,src="$PWD/tests/unit/test_railway_customer_package.py",dst=/tmp/test_customer_package.py,readonly --entrypoint /usr/bin/python3 smarton-branded-customer:local -I -c "import sys,runpy;sys.path.insert(0,'/app');sys.argv=['test.py','-v'];runpy.run_path('/tmp/test_customer_package.py',run_name='__main__')" 2>&1 | tee "$RUNNER_TEMP/customer-branded.log"
+          grep -F 'Ran 14 tests' "$RUNNER_TEMP/customer-branded.log"
+          grep -Fx 'OK' "$RUNNER_TEMP/customer-branded.log"
+  owner-closed-unchanged:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual existing owner and closed images
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.railway-owner-password -t smarton-branded-owner:local .
+          docker build -q -f Dockerfile.railway-closed -t smarton-branded-closed:local .
+      - name: Networkless owner and closed package imports, exact old owner origin
+        run: |
+          set -euo pipefail
+          for image in owner closed; do
+            docker run --rm -i --network none -e "SMARTON_TEST_IMAGE=$image" --entrypoint /usr/bin/python3 "smarton-branded-$image:local" -I - <<'PY'
+          import sys,importlib.util,os
+          sys.path.insert(0,'/app')
+          from internal.runtime import customer,launch
+          assert importlib.util.find_spec('internal.runtime.railway_mtls_customer') is None
+          assert importlib.util.find_spec('internal.runtime.railway_customer_mtls_main') is None
+          assert importlib.util.find_spec('internal.runtime.customer_budget_reader') is None
+          old='https://smarton-app-production.up.railway.app'
+          env={'SMARTON_ORIGIN':old,'SMARTON_DATABASE':'smarton','SMARTON_OIDC_ENABLE':'0','SMARTON_PROVIDER_MODE':'local_chatgpt','SMARTON_DELIVERY_AUTHORIZED':'0','SMARTON_GA4_ENABLE':'0',**{'SMARTON_DB_'+r.upper():r for r in launch._ROLES}}
+          def parse(r):return {'host':'smarton-db.railway.internal','port':'5432','dbname':'smarton','user':r,'password':'fixture-password-'+r,'sslmode':'verify-full','sslrootcert':'/run/secrets/smarton-db-ca.pem','connect_timeout':'5'}
+          cfg=launch.load_configuration(env,parse)
+          assert cfg.origin==old and not cfg.identity_enabled and not cfg.customer_budget_enabled
+          if os.environ['SMARTON_TEST_IMAGE']=='owner':
+              from internal.runtime import railway_owner_password_main as owner
+              from internal.runtime.railway_owner_ingress_081 import route_ok,PANEL_HOST
+              assert owner.ORIGIN==old and PANEL_HOST==old.removeprefix('https://')
+              assert route_ok('/owner/login','GET',set(),True) and not route_ok('/login','GET',set(),True)
+          else:
+              import internal.runtime.railway_closed
+          print('UNCHANGED_PACKAGE_IMPORT_PASS',os.environ['SMARTON_TEST_IMAGE'])
+          PY
+          done
