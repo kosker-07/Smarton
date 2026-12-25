@@ -10,10 +10,11 @@ _EXTRA=frozenset({
     "SELECT snapshot_v1.specialist_broker_mark_unknown(%s,%s,%s,%s,%s,%s)",
 })
 class Specialist115RoleAttemptRepository(RoleAttemptRepository):
-    def __init__(self,connections,key,role_job_loader,*,expected_database,enabled=False):
+    def __init__(self,connections,key,role_job_loader,*,expected_database,enabled=False,profile="corrected-115-review"):
         if type(enabled) is not bool or type(getattr(key,"job_id",None)) is not str or not re.fullmatch(r"sp1-[a-f0-9]{48}-A(?:03|06|07|08|09|10|11|12)",key.job_id):
             raise ValueError("specialist isolated RPC configuration")
-        if expected_database!="smarton": raise ValueError("specialist 115 review database")
+        if type(profile) is not str or (profile,expected_database) not in (("corrected-115-review","smarton"),("guarded-mixed-review","smarton_w07_service")):
+            raise ValueError("specialist exact review database")
         super().__init__(connections,key,role_job_loader,expected_database=expected_database,
                          production_mode=enabled,provider_mode="openai")
     def _run(self,sql,args):

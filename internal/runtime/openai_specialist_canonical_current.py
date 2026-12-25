@@ -63,8 +63,8 @@ class SpecialistCanonicalCurrent:
             raise ValueError("specialist candidate configuration")
         self._key=key;self._enabled=enabled;self._clock=clock
         if type(profile) is not str:raise ValueError("specialist candidate profile")
-        if profile=="corrected-115-review":
-            self._repository=Specialist115RoleAttemptRepository(connections,key,role_job_loader,expected_database=expected_database,enabled=enabled)
+        if profile in ("corrected-115-review","guarded-mixed-review"):
+            self._repository=Specialist115RoleAttemptRepository(connections,key,role_job_loader,expected_database=expected_database,enabled=enabled,profile=profile)
         elif profile=="legacy-review":
             self._repository=RoleAttemptRepository(connections,key,role_job_loader,expected_database=expected_database,production_mode=enabled,provider_mode="openai")
         else:raise ValueError("specialist candidate profile")
