@@ -17,7 +17,8 @@ jobs:
           cd "$work"
           mkdir home cache
           printf '%s\n' '{"name":"smarton-sdk-metadata-review","version":"0.0.0","private":true,"dependencies":{"@opencode/sdk":"2.6.7"}}' > package.json
-          export HOME="$work/home" NPM_CONFIG_CACHE="$work/cache" NPM_CONFIG_USERCONFIG=/dev/null NPM_CONFIG_GLOBALCONFIG=/dev/null
+          export HOME="$work/home" NPM_CONFIG_CACHE="$work/cache" NPM_CONFIG_USERCONFIG="$work/user.npmrc" NPM_CONFIG_GLOBALCONFIG="$work/global.npmrc"
+          touch "$work/user.npmrc" "$work/global.npmrc"
           npm --version
           node --version
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
