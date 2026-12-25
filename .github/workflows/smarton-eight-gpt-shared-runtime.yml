@@ -1,0 +1,60 @@
+name: SMARTon eight GPT specialists local broker proof
+on:
+  push:
+    branches: [review/roky-eight-gpt-shared-runtime-20261225]
+    paths: ['.github/workflows/smarton-eight-gpt-shared-runtime.yml']
+permissions: {}
+jobs:
+  disposable:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: smarton_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd=pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout immutable exact source
+        env:
+          SOURCE: 4689ad6edd99fb554ae44761ec2350d3749163b9
+          SOURCE_TREE: c75cd02963dae40fa1dcd4a695160861cd6eecb6
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --depth=1 --no-tags https://github.com/kosker-07/Smarton.git "$SOURCE"
+          git checkout -q --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+      - name: Install fixture PostgreSQL driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg
+      - name: Verify new and unchanged role contracts independently
+        run: |
+          set -euo pipefail
+          for spec in test_social_copy_draft.py test_seo_aso_draft.py test_role_artifact_geo_affiliate.py test_paid_partnership_draft.py test_role_execution.py test_role_artifact_output.py test_openai_transport.py; do
+            /usr/bin/python3 -B -m unittest discover -s tests/skills -p "$spec" -v
+          done
+      - name: Actual local PG16 durable gate and pinned TLS all eight specialist drafts
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: smarton_ci
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          SMARTON_SPEC_SHARED_DISPOSABLE: 'yes'
+          PYTHONPATH: ".:tests/skills"
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -B tests/postgres/openai_specialist_shared_review_case.py | tee /tmp/smarton-specialist-result
+          grep -Fx 'SPECIALIST_SHARED_RESULT 58 unique checks PASS; roles=8 actual_loopback_tls=8+2 paid=0 external=0 production=false canonical_gateway=false' /tmp/smarton-specialist-result
