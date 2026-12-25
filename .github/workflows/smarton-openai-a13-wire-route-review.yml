@@ -1,0 +1,94 @@
+name: SMARTon A13 composed exact no-wire admission and conservative UNKNOWN
+on:
+  push:
+    branches: ['ci/roky-openai-a13-wire-route-2042']
+permissions: {}
+jobs:
+  metadata-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [positive, unknown]
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "42e0273ca27798633cc1ac45887c13641655b911"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual PG16 and metadata-only owner/reader proof
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_DUAL_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_V5_A02_ROUTE_DISPOSABLE_ONLY: 'yes'
+          A13_STAGE_WIRE_CASE: ${{ matrix.case }}
+          MANAGED_A01_RESPONSE_CASE: positive
+          SMARTON_MANAGED_A02_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_CURRENT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_OPENAI_FOUR_LATE_RPC_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_V5_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_STAGE_WIRE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t openai-meta-pg16 deploy/smarton
+          docker run -d --name openai-meta-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" openai-meta-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" openai-meta-pg16:/tmp/pgreview.pem
+          docker exec -u root openai-meta-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_managed_a13_stage_wire_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/openai-meta.jsonl"
+          python - "$RUNNER_TEMP/openai-meta.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_a01_dual_to_a02_v4_pg16'] and x['case']=='positive' and not x['execution_authorized']
+          assert x['passed']==len(set(x['checks'])) and x['external_provider_calls']==0 and x['actual_wire_calls']==1
+          assert all(k in x['checks'] for k in ('managed_response_actual_queue_accept_after_review','late_A02_owner_append_only_actual_source','v4_late_A02_actual_isolated_current_claim','stage_A02_actual_independent_presend_observation','late_A13_actual_canonical_form2_receipt','v5_late_A13_actual_isolated_current_claim','stage_A13_actual_independent_presend_observation','a13_wire_exact_composed_prereqs','a13_wire_ungranted_defaults','a13_wire_actual_independent_request','a13_wire_no_owner_enable_arm_denied','a13_wire_no_owner_no_burn','a13_wire_actual_one_shot_arm','a13_wire_actual_same_XID_dispatch_exact','a13_wire_actual_same_XID_cipher_presence_only','a13_wire_actual_durable_admission','a13_wire_uncommitted_witness_denied','a13_wire_exact_MAY_HAVE_SENT_lineage','a13_wire_committed_current_actual','a13_wire_postcommit_GA4_rotation_denial','a13_wire_postcommit_owner_revoked_denial','a13_wire_postcommit_reviewer_revoked_denial','a13_wire_final_ATTEMPT_HELD_no_receipt','a13_wire_A01_A02_history_exact','a13_wire_final_composed_prereqs'))
+          import os
+          if os.environ['A13_STAGE_WIRE_CASE']=='unknown': assert 'a13_wire_conservative_UNKNOWN_after_admission' in x['checks'] and 'a13_wire_unknown_current_denied' in x['checks']
+          PY
