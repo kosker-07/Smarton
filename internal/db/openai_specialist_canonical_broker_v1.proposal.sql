@@ -221,7 +221,12 @@ CREATE FUNCTION snapshot_v1.specialist_broker_observation_current(t text,s text,
 BEGIN
  IF session_user NOT IN ('role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR t IS NULL OR s IS NULL OR j IS NULL OR w IS NULL THEN RETURN false;END IF;
  PERFORM snapshot_v1.specialist_broker_scope(t,s,j);
- IF snapshot_v1.specialist_job_current(t,s,j,right(j,3)) IS DISTINCT FROM true THEN RETURN false;END IF;
+ IF session_user IN ('specialist_response_reviewer','specialist_draft_promoter') THEN
+  IF (t,s,j) IS DISTINCT FROM (nullif(current_setting('smarton.specialist_output_tenant',true),''),
+   nullif(current_setting('smarton.specialist_output_subject',true),''),nullif(current_setting('smarton.specialist_output_job',true),'')) THEN RETURN false;END IF;
+  PERFORM set_config('smarton.tenant',t,true);
+ END IF;
+ IF snapshot_v1.specialist_job_claim_source_current(t,s,j,right(j,3),w) IS DISTINCT FROM true THEN RETURN false;END IF;
  RETURN EXISTS(SELECT FROM snapshot_v1.specialist_broker_observation o
  JOIN snapshot_v1.production_dispatch d USING(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256)
  JOIN snapshot_v1.role_attempt a USING(tenant_id,subject,job_id,request_sha256)
