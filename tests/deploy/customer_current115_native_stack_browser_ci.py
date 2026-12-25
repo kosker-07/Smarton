@@ -19,11 +19,11 @@ def main():
     assert os.geteuid()!=0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_STACK_BROWSER_FIXTURE_ONLY")=="yes"
     args=json.loads(Path(os.environ["SMARTON_CURRENT115_BROWSER_PLAN"]).read_text())
     assert set(args)=={"customer_ip","identity_ip","pins","identities"}
-    used={};last_key=None
+    used={};last_key=None;own_tag=None
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(headless=True,chromium_sandbox=True,args=["--ignore-certificate-errors-spki-list="+",".join(args["pins"]),"--host-resolver-rules=MAP "+HOST+" "+args["customer_ip"]+",MAP "+IDP+" "+args["identity_ip"]+",MAP * ~NOTFOUND"])
         try:
-            for lang,who,state,label in (("tr","customer","NONE","own_tr"),("en","customer","QUEUED","own_en"),("en","other-tenant","NONE","other_tenant"),("tr","other-person","NONE","other_person")):
+            for lang,who,state,label in (("en","other-tenant","NONE","default_no_grant"),("tr","customer","NONE","own_tr"),("en","customer","QUEUED","own_en"),("en","other-tenant","NONE","other_tenant"),("tr","other-person","NONE","other_person")):
                 text=TEXT[lang];creds=args["identities"][who]
                 ctx=chrome.new_context(service_workers="block",locale="tr-TR" if lang=="tr" else "en-GB",reduced_motion="reduce",viewport={"width":390 if lang=="tr" else 1440,"height":900})
                 page=ctx.new_page();page.set_default_timeout(25000)
@@ -44,6 +44,11 @@ def main():
                     page.locator("input[type=submit],button[type=submit]").first.click()
                     button(text[2]).wait_for(timeout=35000)
                     check(label+"_actual_signed_native_session",urlsplit(page.url).netloc==HOST and page.evaluate("async()=>await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json())").get("authenticated") is True)
+                    session=page.evaluate("async()=>await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json())")
+                    if own_tag is not None:
+                        wrong=page.evaluate("async tag=>{const r=await fetch('/v1/customer/strategy/request-status',{cache:'no-store',headers:{'x-smarton-session-view':tag}});return r.status}",own_tag)
+                        check(label+"_other_or_retired_view_tag_denied",wrong==409 and session["viewTag"]!=own_tag)
+                    if who=="customer":own_tag=session["viewTag"]
                     say=lambda k:page.evaluate("async ([l,k])=>(await import('/customer/locale.mjs')).text(l,k)",[lang,k])
                     def query(p):
                         return page.evaluate("""async p=>{const s=await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json());const r=await fetch(p,{cache:'no-store',credentials:'same-origin',headers:{'x-smarton-session-view':s.viewTag}});return [r.status,await r.json()]}""",p)
@@ -55,9 +60,16 @@ def main():
                         check(tag+"_scope_exact_status",query(path)==[200,{"state":wanted}])
                         check(tag+"_translated_display",row.inner_text()==say("strategy.request_state."+wanted))
                     shown(state,label)
+                    if who!="customer":
+                        with page.expect_response(lambda r:urlsplit(r.url).path=="/v1/customer/strategy/request" and r.request.method=="POST") as event:button(say("strategy.request")).click()
+                        response=event.value;key=response.request.headers.get("x-smarton-request-key")
+                        print("STACK_BROWSER_REQUEST "+json.dumps({"label":label,"status":response.status,"bodyless":response.request.post_data is None,"key_shape":type(key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",key))}),file=__import__("sys").stderr,flush=True)
+                        check(label+"_absent_queue_grant_exact_403",response.status==403 and response.json()=={} and response.request.post_data is None and type(key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",key)))
+                        shown("NONE",label+"_after_denial")
                     if label=="own_tr":
                         with page.expect_response(lambda r:urlsplit(r.url).path=="/v1/customer/strategy/request" and r.request.method=="POST") as event:button(say("strategy.request")).click()
                         response=event.value;last_key=response.request.headers.get("x-smarton-request-key")
+                        print("STACK_BROWSER_REQUEST "+json.dumps({"label":label,"status":response.status,"bodyless":response.request.post_data is None,"key_shape":type(last_key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",last_key))}),file=__import__("sys").stderr,flush=True)
                         check("native_tr_bodyless_customer_request",response.status==202 and response.request.post_data is None and type(last_key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",last_key)))
                         with page.expect_response(lambda r:urlsplit(r.url).path==path):button(say("strategy.request_state.read")).click()
                         shown("QUEUED","own_tr_after_request")
