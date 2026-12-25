@@ -32,6 +32,13 @@ DECLARE l record;c gm_openai_commitment_v1.commitment%ROWTYPE;a gm_raw_openai_pu
  x jsonb;candidate jsonb;d text;
 BEGIN
  IF session_user<>'gm_hold_writer' OR g IS DISTINCT FROM 1 OR coalesce(h,'')!~'^[a-f0-9]{64}$' THEN RETURN;END IF;
+ IF NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.gm_actual_execution_lineage(text,text,text,bigint,text)')
+ AND p.prosecdef AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
+ AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+ AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='23cfce9332cea34ec193d3e21905d26a2c969357c55cb11605708ca48808ce21'
+ AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+ WHERE acl.grantee<>p.proowner AND NOT(acl.grantee=to_regrole('gm_hold_writer')::oid AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable)))
+ THEN RETURN;END IF;
  SELECT * INTO l FROM snapshot_v1.gm_actual_execution_lineage(t,s,j,g,h);
  IF NOT FOUND OR (l.role_grant_authorized,l.attempt_authorized,l.provider_authorized,l.launch_authorized)
  IS DISTINCT FROM (false,false,false,false) THEN RETURN;END IF;
