@@ -33,7 +33,7 @@ def check(label,ok):
     if label in CHECKS or not ok:raise AssertionError(label)
     CHECKS.add(label);print("PASS "+label,flush=True)
 
-def main(*,selected_roles=None,on_claim=None,setup_only=False):
+def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False):
     assert os.getenv("SMARTON_SPECIALIST_CANONICAL_DISPOSABLE")=="yes"
     f=dag.main(setup_only=True)
     a=f["admin"];connect=f["connect"];tenant,subject=f["tenant"],f["subject"];jobs=f["jobs"]
@@ -66,13 +66,16 @@ def main(*,selected_roles=None,on_claim=None,setup_only=False):
         check("no_provider_authority_created_by_install",c.execute("SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_provider_approval),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone()==(0,0,0))
         check("worker_no_raw_source_or_vault_grants",c.execute("""SELECT NOT has_table_privilege('role_attempt_runtime','snapshot_v1.specialist_source_binding','SELECT'),
          NOT has_table_privilege('role_attempt_runtime','snapshot_v1.customer_api_vault','SELECT'),NOT has_function_privilege('queue_runtime','snapshot_v1.specialist_canonical_transport_candidate(text,text,text,text,bigint,text,text,text,text,text,text,text)','EXECUTE')""").fetchone()==(True,True,True))
+    if after_setup is not None:after_setup(f)
     manifest,content=reviewed_bytes()
     loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     queue=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
     budget=BudgetAuthority(factory("budget_runtime"),factory("budget_receipt_issuer"),factory("budget_reconciler"),expected_database=dag.DB)
     ctx=Context(tenant,subject,True,True)
     results={};contexts={}
-    selected=frozenset(jobs) if selected_roles is None else frozenset(selected_roles)
+    lane=os.getenv("SMARTON_SPECIALIST_LANE","seven")
+    selected=(frozenset(jobs)-{"A03"} if lane=="seven" else frozenset({"A03"})) if selected_roles is None else frozenset(selected_roles)
+    if "A03" in selected and "A06" in selected:raise ValueError("use disjoint A06/A03 fixture lanes")
     if not selected or not selected<=frozenset(jobs):raise ValueError('role selection')
     def rolecase(role):
         worker="fixture-producer-"+role;j=jobs[role]
@@ -187,7 +190,7 @@ def main(*,selected_roles=None,on_claim=None,setup_only=False):
         check(role+"_legacy_cipher_denied",repository._run("SELECT * FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,%s,%s,%s)",(tenant,subject,j,worker,1,record.ref,config))==[])
         results[role]=(read,evidence,j)
         contexts[role]=dict(authority=au,plan=plan,repository=repository,claim=claim,connection_factory=factory("role_attempt_runtime"),connect=connect,admin=a,tenant=tenant,subject=subject,
-            owner_decision_sha=owner,credential_generation=record.generation,credential_ref=record.ref,source_sha=source_sha,evidence=evidence,manifest=manifest,content=content,dag=f)
+            owner_decision_sha=owner,credential_generation=record.generation,credential_ref=record.ref,source_sha=source_sha,evidence=evidence,manifest=manifest,content=content,dag=f,candidate=result)
         if on_claim is not None:on_claim(role,contexts[role])
     for role in ("A06","A07","A08","A09","A10","A11","A12"):
         if role in selected:rolecase(role)
@@ -198,18 +201,19 @@ def main(*,selected_roles=None,on_claim=None,setup_only=False):
         f["synthetic_history"]("A06",jobs["A06"])
         rolecase("A03")
     if setup_only:return contexts
-    rd,ev,_=results["A07"]
+    revoked_role="A07" if "A07" in selected else next(iter(sorted(selected)))
+    rd,ev,_=results[revoked_role]
     check("source_before_revoke_current",rd.candidate(manifest=manifest,content=content,evidence=ev) is not None)
     with connect("snapshot_owner") as c:
-        j=jobs["A07"]
+        j=jobs[revoked_role]
         c.execute("SELECT set_config('smarton.specialist_source_tenant',%s,true),set_config('smarton.specialist_source_subject',%s,true),set_config('smarton.specialist_source_job',%s,true)",(tenant,subject,j))
         c.execute("INSERT INTO snapshot_v1.specialist_source_revoked(tenant_id,subject,job_id) VALUES(%s,%s,%s)",(tenant,subject,j))
-    rd,ev,_=results["A07"]
+    rd,ev,_=results[revoked_role]
     check("source_revocation_denies_current_candidate",rd.candidate(manifest=manifest,content=content,evidence=ev) is None)
     with a() as c:
         check("zero_actual_dispatch_and_usage",c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)").fetchone()==(0,0))
-        check("eight_actual_canonical_attempts",c.execute("SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id LIKE 'sp1-%'").fetchone()==(8,))
-        check("all_holds_unsettled",c.execute("SELECT count(*) FROM snapshot_v1.outbox WHERE request_key LIKE 'specialist-reserve-%' AND state='HELD'").fetchone()==(8,))
+        check("selected_actual_canonical_attempts",c.execute("SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id LIKE 'sp1-%'").fetchone()==(len(selected),))
+        check("all_holds_unsettled",c.execute("SELECT count(*) FROM snapshot_v1.outbox WHERE request_key LIKE 'specialist-reserve-%' AND state='HELD'").fetchone()==(len(selected),))
         check("no_settled_cost",c.execute("SELECT settled FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating'",(tenant,)).fetchone()==(0,))
-    print("SPECIALIST_CANONICAL_CURRENT_RESULT "+str(len(CHECKS))+" unique checks PASS; roles=8 canonical_attempts=8 held=8 dispatch=0 usage=0 external=0 paid=0 actual_customer=false synthetic_GM_and_A06_history=true",flush=True)
+    print("SPECIALIST_CANONICAL_CURRENT_RESULT "+str(len(CHECKS))+" unique checks PASS; roles="+str(len(selected))+" canonical_attempts="+str(len(selected))+" held="+str(len(selected))+" dispatch=0 usage=0 external=0 paid=0 actual_customer=false synthetic_GM_and_A06_history=true lane="+lane,flush=True)
 if __name__=="__main__":main()
