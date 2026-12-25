@@ -25,3 +25,12 @@ from ambiguous charge; there is still no provider receipt or draft. In any
 production adaptation, the independently approved canonical managed broker
 must prove identical no-retry and conservative settlement behavior on the
 same deployed profile. A support correlation ID is not deduplication.
+
+Extended fixture covers actual SIGKILL after the synthetic TLS receiver has the
+whole request but before the sender finished: dispatch committed before bytes,
+no false receipt or terminal, exact held cost survives, a fresh process before
+lease expiry cannot resend, and independent queue expiry sweep marks UNKNOWN
+without a draft. Also exercises a real TLS successful synthetic response, actual
+independent production-usage receipt and canonical digest-only REVIEW_PENDING;
+no queue-visible draft or settlement, and no second permit. These are still
+legacy W10 isolated proofs, not the managed broker or customer panel.
