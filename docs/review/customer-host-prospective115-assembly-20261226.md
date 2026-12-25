@@ -18,6 +18,14 @@ No resource allocation, remote connection, credential or deployment occurs.
   installer requires one approved actor phase/input through stdin; no network
   admin or production runtime. The installer output/terminal guard is review
   evidence, not release-ready.
+- The independently reviewed corrected-115 installer is a **separate immutable
+  source artifact**, commit `09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e`,
+  tree `e5c37349c0cb251977e2feaf560e21ae508090b8`. Current mixed review
+  updates GM payload-vault source beyond the inherited installer dependency
+  pin; it correctly rejects that mixture. The host peer review archives only
+  the exact detached installer tree, checks its commit/tree and cleanliness,
+  and does not repin or copy a mixed mutable source directory. The reader
+  image is separately built from current reviewed source.
 - Exact prospective 19-role reader and OpenAI-only key enrollment are separate
   current images. The old broad enrollment image is not selected for current
   vault split. Reader never mounts vault master, writer role or provider key.
