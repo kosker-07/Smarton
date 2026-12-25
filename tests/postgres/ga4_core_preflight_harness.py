@@ -142,7 +142,32 @@ def main():
     expect("review_wrong_scope",record(1,expected=b"x"*32),False)
     expect("review_ttl_limit",record(1,expiry=datetime.now(timezone.utc)+timedelta(hours=1)),False)
     denied("collector_cannot_issue_review",lambda:record(1,role=READER))
-    expect("independent_reviewer_records_only_metadata",record(1),True)
+    observed=record(1)
+    if not observed:
+        signatures=["snapshot_v1.ga4_core_record_review(bytea,bigint,bytea,timestamptz)",
+                    "snapshot_v1.ga4_core_preflight_current(snapshot_v1.ga4_core_preflight_scope)"]
+        definitions=[admin("SELECT pg_get_functiondef(%s::regprocedure)",(sig,))[0][0] for sig in signatures]
+        record_sql=definitions[0].replace(" SELECT * INTO x FROM snapshot_v1.ga4_core_preflight_bound(expected);",
+        """ RAISE NOTICE 'core diagnostic acl % peer % scope %',snapshot_v1.ga4_core_preflight_acl(),
+            (SELECT snapshot_v1.ga4_core_peer_sha256() IS NOT DISTINCT FROM s.reviewer_peer_sha256 FROM snapshot_v1.ga4_core_preflight_scope s WHERE s.singleton),
+            (SELECT EXISTS(SELECT 1 FROM snapshot_v1.ga4_core_preflight_scope s WHERE s.scope_sha256=expected));
+          SELECT * INTO x FROM snapshot_v1.ga4_core_preflight_bound(expected);
+          RAISE NOTICE 'core diagnostic bound %',FOUND;""",1)
+        source_sql=definitions[1].replace(" IF NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;", " RAISE NOTICE 'core recovery %',snapshot_v1.recovery_is_open(); IF NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;")
+        source_sql=source_sql.replace(" IF NOT FOUND THEN RETURN false; END IF;", " RAISE NOTICE 'core member found %',FOUND; IF NOT FOUND THEN RETURN false; END IF;")
+        source_sql=source_sql.replace(" IF NOT FOUND OR g.generation", " RAISE NOTICE 'core grant found %, active %',FOUND,g.active; IF NOT FOUND OR g.generation")
+        source_sql=source_sql.replace(" IF NOT FOUND OR NOT b.active", " RAISE NOTICE 'core binding found %, active %',FOUND,b.active; IF NOT FOUND OR NOT b.active")
+        source_sql=source_sql.replace(" RETURN FOUND AND c.active", " RAISE NOTICE 'core credential found %, active %',FOUND,c.active; RETURN FOUND AND c.active")
+        try:
+            with db("snapshot_owner") as c:
+                c.execute(record_sql);c.execute(source_sql)
+            with mtls(REVIEWER) as c:
+                c.add_notice_handler(lambda n: print(n.message_primary))
+                c.execute("SELECT snapshot_v1.ga4_core_record_review(%s,%s,%s,%s)",(scope,1,witness,datetime.now(timezone.utc)+timedelta(minutes=5)))
+        finally:
+            with db("snapshot_owner") as c:
+                for definition in definitions:c.execute(definition)
+    expect("independent_reviewer_records_only_metadata",observed,True)
     expect("actual_verified_peer_sql_only_metadata",status(1),"METADATA_MATCHED_EXECUTION_HOLD")
     expect("actual_one_shot_mtls_entry_still_hold",startup(),(2,"METADATA_MATCHED_EXECUTION_HOLD"))
     # Test exactly the separately built nonroot image with read-only fixture
