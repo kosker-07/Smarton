@@ -27,13 +27,27 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
     assert rp.FRESH and customer.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
     mig=Path(__file__).resolve().parents[2]/'internal/db'
     up=(mig/'customer_strategy_manifest_a02_derivation.proposal.sql').read_text();down=(mig/'customer_strategy_manifest_a02_derivation_down.proposal.sql').read_text()
+    # Exact canonical helper DDL is changed only in this disposable database, then restored byte-for-byte.
+    with admin() as c:
+        canonical=c.execute("SELECT pg_get_functiondef('snapshot_v1.a02_sources_current(text,text,text,text,bigint,text,bigint,text)'::regprocedure)").fetchone()[0]
+    at=canonical.rfind('$function$');assert at>0
+    drift=canonical[:at]+"\n-- disposable canonical pin drift\n"+canonical[at:]
+    def canonical_body(new):
+        with admin() as c:c.execute(new,prepare=False);c.commit()
     with admin() as c:
         customer._logins(c,('customer_strategy_manifest_gate','customer_strategy_manifest_a02_gate'))
         c.execute((mig/'customer_strategy_manifest_v1.proposal.sql').read_text(),prepare=False);c.commit()
         c.execute(up,prepare=False);c.commit()
         c.execute(down,prepare=False);c.commit()
         check('empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a02(text,text,text,text,jsonb,jsonb)') IS NULL").fetchone()[0],True)
+        c.commit()
+        canonical_body(drift)
+        try:c.execute(up,prepare=False)
+        except psycopg.errors.RaiseException as exc:check('canonical_drift_refuses_install',exc.diag.message_primary,'manifest A02 canonical source pin mismatch');c.rollback()
+        else:raise AssertionError('drift installation succeeded')
+        canonical_body(canonical)
         c.execute(up,prepare=False);c.commit()
+    check('actual_canonical_exact_body_pins',call('snapshot_owner','SELECT snapshot_v1.manifest_a02_canonical_pins()',()),True)
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     with db('production_provider_approver') as c:
@@ -95,6 +109,9 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(t,));c.commit()
     check('actual_policy_version_stale',phase('prepare'),False)
     with admin() as c:c.execute("DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2",(t,));c.commit()
+    canonical_body(drift)
+    check('canonical_drift_before_prepare_denied',phase('prepare'),False)
+    canonical_body(canonical)
     check('all_negatives_no_a02_authority',counts(),(0,0,0,0,0,0))
     check('derive_before_hold',phase('derive'),False)
     check('exact_hold_approval_derived',phase('prepare'),True)
@@ -103,6 +120,11 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
     def actual_hold():
         with db('a02_hold_writer') as c:
             result=c.execute('SELECT * FROM snapshot_v1.reserve_a02_operating(%s,%s,%s,%s,%s,%s,%s,%s)',plan._args()).fetchone();c.commit();return result
+    canonical_body(drift)
+    try:actual_hold()
+    except psycopg.errors.InsufficientPrivilege as exc:check('post_prepare_canonical_drift_hold_denied',exc.diag.message_primary,'manifest A02 hold canonical source pin mismatch')
+    else:raise AssertionError('canonical drift held funds')
+    canonical_body(canonical)
     def hold_denied():
         try:return actual_hold()==('stopped',None)
         except psycopg.errors.InsufficientPrivilege:return True
@@ -170,6 +192,9 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         # Fixture-only restoration of test rights, not runtime recovery/backup.
         c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root));c.commit()
     result=holder.reserve(plan,enabled=True);check('canonical_hold',(result.reason,result.state),('reserved','HELD'))
+    canonical_body(drift)
+    check('post_bound_canonical_drift_derivation_denied',phase('derive'),False)
+    canonical_body(canonical)
     for state in ('FAILED','UNKNOWN_EXTERNAL','RETRY_WAIT'):
         other_state(state)
         check('post_bound_sibling_'+state+'_derivation_denied',phase('derive'),False)

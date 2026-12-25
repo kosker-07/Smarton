@@ -3,6 +3,21 @@
 BEGIN;
 DO $pre$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles r WHERE rolname='customer_strategy_manifest_a02_gate' AND rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)) THEN RAISE EXCEPTION 'A02 gate prerequisites';END IF;END $pre$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+-- The mirrored lineage verifier is tied to the exact audited canonical selected-provider
+-- helper bodies. Installation and use refuse any unknown replacement; do not rewrite those helpers.
+CREATE FUNCTION snapshot_v1.manifest_a02_canonical_pins() RETURNS boolean
+ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT count(*)=5 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner'),false)
+ FROM (VALUES
+ ('snapshot_v1.a02_sources_current(text,text,text,text,bigint,text,bigint,text)','a09c1a0070876a770be19d1b75340996bf677b86b34fb5fbe213629bc694b6e6',false),
+ ('snapshot_v1.reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)','25f03f47e2702565ba40f2048d1d8c288a364724b5f21c8ee5e223686b336142',true),
+ ('snapshot_v1.a01_accepted_public_source(text,text,text,bigint,text)','38a3b96a2d222e12c131a4fc510e13b40b202509c2f620c95720755b93cb38de',false),
+ ('snapshot_v1.a01_derived_bind(text,text)','1635361abe35c38e2cefc8401c9d16eff0b6613e2abce18565348eb0f201d5ae',false),
+ ('snapshot_v1.role_job_provider(text,text,text,text,bigint)','17dedcfb0ff5c83bcc5da533222c1ccbbe78a04e28e545cac259cdaf8d3c2da1',false)) v(sig,digest,definer)
+ JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
+ $f$;
+REVOKE ALL ON FUNCTION snapshot_v1.manifest_a02_canonical_pins() FROM PUBLIC;
+DO $pin$ BEGIN IF NOT snapshot_v1.manifest_a02_canonical_pins() THEN RAISE EXCEPTION 'manifest A02 canonical source pin mismatch';END IF;END $pin$;
 CREATE TABLE snapshot_v1.customer_strategy_manifest_a02_plan(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,
  owner_actor snapshot_v1.label NOT NULL,execution_plan_sha text NOT NULL CHECK(execution_plan_sha~'^[a-f0-9]{64}$'),execution_plan jsonb NOT NULL,approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -43,7 +58,7 @@ CREATE FUNCTION snapshot_v1.approve_manifest_a02_plan(s text,k text,j text,p jso
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE actor snapshot_v1.customer_strategy_principal%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;t text;q snapshot_v1.queue_grant%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;
 BEGIN
- IF session_user<>'customer_strategy_limit_admin' OR s IS NULL OR k IS NULL OR j IS NULL OR NOT snapshot_v1.manifest_a02_plan_shape(p) OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
+ IF session_user<>'customer_strategy_limit_admin' OR s IS NULL OR k IS NULL OR j IS NULL OR NOT snapshot_v1.manifest_a02_plan_shape(p) OR NOT snapshot_v1.recovery_is_open() OR NOT snapshot_v1.manifest_a02_canonical_pins() THEN RETURN false;END IF;
  SELECT * INTO actor FROM snapshot_v1.customer_strategy_actor('POLICY');IF NOT FOUND THEN RETURN false;END IF;
  t:=actor.tenant_id;IF (p->'grant'->>'tenant_id',p->'grant'->>'subject',p->'grant'->>'job_id',p->'grant'->>'role') IS DISTINCT FROM (t,s,j,'A02'::text) THEN RETURN false;END IF;
  PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
@@ -222,7 +237,7 @@ DECLARE b snapshot_v1.customer_strategy_manifest_a02_binding%ROWTYPE;m snapshot_
  g snapshot_v1.role_attempt_grant%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;job snapshot_v1.queue_job%ROWTYPE;
  l snapshot_v1.customer_strategy_limit%ROWTYPE;cfg snapshot_v1.deepseek_execution_configuration%ROWTYPE;proof jsonb;provider jsonb;stop bigint;n bigint;
 BEGIN
- IF session_user<>'customer_strategy_manifest_a02_gate' OR t IS NULL OR s IS NULL OR k IS NULL OR j IS NULL OR w IS NULL OR NOT snapshot_v1.manifest_a02_plan_shape(p) OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
+ IF session_user<>'customer_strategy_manifest_a02_gate' OR t IS NULL OR s IS NULL OR k IS NULL OR j IS NULL OR w IS NULL OR NOT snapshot_v1.manifest_a02_plan_shape(p) OR NOT snapshot_v1.recovery_is_open() OR NOT snapshot_v1.manifest_a02_canonical_pins() THEN RETURN false;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles rr WHERE rr.rolname=session_user AND rr.rolcanlogin AND NOT(rr.rolsuper OR rr.rolbypassrls OR rr.rolcreaterole OR rr.rolcreatedb OR rr.rolinherit OR rr.rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members am WHERE am.member=rr.oid OR am.roleid=rr.oid)) THEN RETURN false;END IF;
  IF EXISTS(SELECT 1 FROM pg_proc f JOIN pg_namespace ns ON ns.oid=f.pronamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND NOT(f.oid=ANY(ARRAY[to_regprocedure('snapshot_v1.prepare_manifest_a02(text,text,text,text,jsonb,jsonb)')::oid,to_regprocedure('snapshot_v1.derive_manifest_a02(text,text,text,text,jsonb,jsonb)')::oid])) AND has_function_privilege(session_user,f.oid,'EXECUTE'))
  OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))) THEN RETURN false;END IF;
@@ -327,6 +342,7 @@ BEGIN
  -- The immutable approved plan is the authority marker, even if a mapped row is absent.
  SELECT x.request_key INTO plan_key FROM snapshot_v1.customer_strategy_manifest_a02_plan x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id);
  IF NOT FOUND THEN RETURN NEW;END IF;
+ IF NOT snapshot_v1.manifest_a02_canonical_pins() THEN RAISE EXCEPTION 'manifest A02 hold canonical source pin mismatch' USING ERRCODE='42501';END IF;
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest mm WHERE (mm.tenant_id,mm.subject,mm.request_key)=(NEW.tenant_id,NEW.subject,plan_key);
  IF NOT FOUND THEN RAISE EXCEPTION 'manifest A02 hold manifest missing' USING ERRCODE='42501';END IF;
  -- Same shared policy lock as all owner revocations, version changes and manifest approval.
