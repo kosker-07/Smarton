@@ -1,0 +1,37 @@
+name: SMARTon offline current customer release preflight only
+on:
+  push:
+    branches: ['review/roky-customer-release-current-ci']
+    paths: ['tools/review_customer_release.py','docs/REVIEW_CUSTOMER_RELEASE_PREFLIGHT.md','.github/workflows/smarton-current-release-preflight-review.yml']
+permissions: {}
+jobs:
+  offline-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact review checkout, no deployment
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Offline tests, frozen file pins, redacted default deny
+        run: |
+          set -euo pipefail
+          python3 -I tools/review_customer_release.py --self-test
+          python3 -I tools/review_customer_release.py --check-checkout | tee "$RUNNER_TEMP/release-pins.json"
+          set +e
+          printf '{}' | python3 -I tools/review_customer_release.py > "$RUNNER_TEMP/release-claims.json"
+          result=$?
+          set -e
+          test "$result" = 2
+          python3 - "$RUNNER_TEMP/release-pins.json" "$RUNNER_TEMP/release-claims.json" <<'PY'
+          import json,sys
+          p,c=[json.load(open(x)) for x in sys.argv[1:]]
+          assert p['status']=='CHECKOUT_PINS_MATCH_ONLY' and p['checked']==149 and p['production_ready'] is False and p['activation_authorized'] is False,p
+          assert c['status']=='HOLD' and c['production_ready'] is False and c['claims_verified'] is False and c['external_provider_calls']==0,c
+          assert set(c['missing_claimed_gates'])=={'installation','customer','external'} and all(c['missing_claimed_gates'].values()),c
+          print(json.dumps({'offline_release_preflight':True,'checkout_source_pins':p['checked'],'status':c['status'],'production_ready':False,'activation_authorized':False,'missing_claimed_gates':{k:len(v) for k,v in c['missing_claimed_gates'].items()},'provider_calls':0,'deployments':0}))
+          PY
