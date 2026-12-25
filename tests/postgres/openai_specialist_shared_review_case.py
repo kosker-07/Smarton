@@ -175,7 +175,7 @@ def fixture(role, serial, manifest, content):
     return Gateway(a,manifest,content)
 
 class TLSFixture:
-    def __init__(self, g, *, invalid=False):
+    def __init__(self, g, *, invalid=False, fixture_key=FIXTURE_KEY, response_id='resp_synthetic_specialist'):
         self.g=g;self.invalid=invalid;self.calls=[]
         self.tmp=tempfile.TemporaryDirectory()
         p=Path(self.tmp.name)
@@ -188,7 +188,7 @@ class TLSFixture:
         if type(reply) is not bytes:reply=raw(reply)
         reply_text=reply.decode()
         if invalid:reply_text='{"execution_authorized":true}'
-        response=raw({"status":"completed","model":MODEL,"id":"resp_synthetic_specialist",
+        response=raw({"status":"completed","model":MODEL,"id":response_id,
             "output":[{"type":"message","role":"assistant","status":"completed",
                         "content":[{"type":"output_text","text":reply_text}]}],
             "usage":{"input_tokens":10,"output_tokens":5}})
@@ -198,7 +198,7 @@ class TLSFixture:
             def do_POST(self):
                 body=self.rfile.read(int(self.headers["Content-Length"]))
                 good=(self.path=="/v1/responses" and body==expected and
-                      self.headers["Authorization"]=="Bearer "+FIXTURE_KEY and
+                      self.headers["Authorization"]=="Bearer "+fixture_key and
                       self.headers["X-Client-Request-Id"]==redacted_correlation(g.plan.request.request_sha256))
                 enclosing.calls.append(good)
                 if not good:self.send_error(400);return

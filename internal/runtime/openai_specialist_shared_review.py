@@ -141,6 +141,8 @@ class SpecialistReviewResult:
     normalized_sha256: str | None = None
     normalized: bytes | None = None
     usage: Usage | None = None
+    raw_response: bytes | None = None
+    response_evidence: ResponseEvidence | None = None
     execution_authorized: bool = field(default=False, init=False)
     production: bool = field(default=False, init=False)
 
@@ -243,7 +245,7 @@ class OpenAISpecialistSharedReview:
             # Explicit synthetic credential namespace. No real provider key is
             # accepted even for loopback; never log or return the credential.
             key=g.resolve_synthetic_credential(launch,permit)
-            _need(type(key) is str and re.fullmatch(r"smarton_fixture_[A-Za-z0-9_-]{16,96}",key))
+            _need(type(key) is str and re.fullmatch(r"(?:sk-)?smarton_fixture_[A-Za-z0-9_-]{16,96}",key))
             def presend():
                 nonlocal sent,uncertain
                 _need(not sent and _permit_exact(permit,launch,plan,self.clock())
@@ -281,6 +283,6 @@ class OpenAISpecialistSharedReview:
             # A second exact current check: no result on changed authorization.
             _need(g.current(launch.key)==plan.authority and self.clock()<permit.deadline)
             return SpecialistReviewResult("REVIEW_PENDING" if canonical["status"]=="DRAFT" else "BLOCKED",
-                evidence.response_sha256,_sha(normalized),normalized,usage)
+                evidence.response_sha256,_sha(normalized),normalized,usage,raw,evidence)
         except Exception:
             return SpecialistReviewResult("UNKNOWN_EXTERNAL" if sent or uncertain else "NOT_SENT")
