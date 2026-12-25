@@ -88,6 +88,26 @@ def run_case(stage,factory,admin,t,s,key,a,req,owner,root_key,check):
             c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root_key));c.commit()
         check('managed_rpc_exact_running_DB_current',strict_probe(),1)
         check('managed_rpc_wrong_independent_request_DB_denied',strict_probe('0'*64),0)
+        if stage=='A14':
+            # Disposable restoration only. Immutable manifest still exists;
+            # deterministic stage identity cannot become a legacy fallthrough
+            # when the mutable mapping and owner-plan row are both missing.
+            with admin() as c:
+                c.execute("SET session_replication_role=replica")
+                c.execute("CREATE TEMP TABLE kept_rpc_a14_mapping AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE tenant_id=%s AND subject=%s AND job_key=%s",(t,s,key.job_id))
+                c.execute("CREATE TEMP TABLE kept_rpc_a14_plan AS SELECT * FROM snapshot_v1.customer_strategy_manifest_a14_plan WHERE tenant_id=%s AND subject=%s AND job_id=%s",(t,s,key.job_id))
+                assert c.execute("SELECT (SELECT count(*) FROM kept_rpc_a14_mapping),(SELECT count(*) FROM kept_rpc_a14_plan)").fetchone()==(1,1)
+                c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE tenant_id=%s AND subject=%s AND job_key=%s",(t,s,key.job_id));c.commit()
+                check('A14_rpc_missing_mapping_denied',strict_probe(),0)
+                c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_a14_plan WHERE tenant_id=%s AND subject=%s AND job_id=%s",(t,s,key.job_id));c.commit()
+                check('A14_rpc_missing_mapping_and_plan_denied',strict_probe(),0)
+                with factory(role)() as legacy:
+                    legacy.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                    check('A14_rpc_no_strict_legacy_fallthrough',legacy.execute("SELECT count(*) FROM snapshot_v1.role_attempt_current(%s,%s,%s,%s,%s)",(t,s,key.job_id,key.worker_actor,key.lease_generation)).fetchone(),(0,))
+                c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM kept_rpc_a14_mapping")
+                c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a14_plan SELECT * FROM kept_rpc_a14_plan");c.commit()
+            check('A14_rpc_exact_restored_current',strict_probe(),1)
+
         rows=invoke(['wrong_stage','forbidden_operation','valid','replay'])
         check('managed_rpc_wrong_stage_denied',(rows['wrong_stage']['current'],rows['wrong_stage']['claim'],rows['wrong_stage']['terminal']),(False,False,False))
         check('managed_rpc_raw_presend_rpc_forbidden',rows['forbidden_operation']['wire_denied'],True)
