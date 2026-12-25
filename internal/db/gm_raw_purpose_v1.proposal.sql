@@ -81,14 +81,14 @@ REVOKE ALL ON ALL TABLES IN SCHEMA gm_raw_purpose_v1 FROM PUBLIC;
 -- manifest identity checks at decision time, never expose raw data to approvers.
 CREATE POLICY gm_raw_manifest_read ON snapshot_v1.customer_strategy_manifest FOR SELECT TO snapshot_owner
  USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')
- AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE (e.tenant,e.subject,e.run_key)=(tenant_id,subject,request_key)));
+ AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE (e.tenant,e.subject,e.run_key)=(customer_strategy_manifest.tenant_id,customer_strategy_manifest.subject,customer_strategy_manifest.request_key)));
 CREATE POLICY gm_raw_manifest_revoke_read ON snapshot_v1.customer_strategy_manifest_revoked FOR SELECT TO snapshot_owner
  USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')
- AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE (e.tenant,e.subject,e.run_key)=(tenant_id,subject,request_key)));
+ AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE (e.tenant,e.subject,e.run_key)=(customer_strategy_manifest_revoked.tenant_id,customer_strategy_manifest_revoked.subject,customer_strategy_manifest_revoked.request_key)));
 CREATE POLICY gm_raw_custody_read ON gm_custody_v1.enrollment FOR SELECT TO snapshot_owner
- USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_enrollment_sha));
+ USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_custody_v1.enrollment.gm_enrollment_sha));
 CREATE POLICY gm_raw_custody_decision_read ON gm_custody_v1.decision FOR SELECT TO snapshot_owner
- USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_enrollment_sha AND e.custody_sha=custody_sha));
+ USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_custody_v1.decision.gm_enrollment_sha AND e.custody_sha=gm_custody_v1.decision.custody_sha));
 CREATE FUNCTION gm_raw_purpose_v1.record_sha(e gm_raw_purpose_v1.enrollment) RETURNS text
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT encode(sha256(convert_to(jsonb_build_array('smarton-gm-raw-purpose-v1',to_jsonb(e))::text,'UTF8')),'hex')
@@ -106,7 +106,7 @@ CREATE FUNCTION gm_raw_purpose_v1.role_exact(r name) RETURNS boolean
 -- file names/digests. All components constrained ASCII; jsonb array text
 -- without separator spaces matches PrivateDraftStore._name canonical JSON.
 CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) RETURNS boolean
- LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
  DECLARE e gm_commitment_v1.enrollment%ROWTYPE;c gm_custody_v1.enrollment%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;
  fs jsonb;
  BEGIN
