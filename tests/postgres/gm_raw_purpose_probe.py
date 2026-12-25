@@ -71,6 +71,12 @@ def run(admin,db,authority,base_sha,custody_sha,expiry):
     for role in ROLES:
         check(role+"_wrong_digest_denied",execute(role,decide,("0"*64,"approve"))==[(False,)])
         check(role+"_no_direct_scope",denied(role,"SELECT * FROM gm_raw_purpose_v1.enrollment"))
+    with admin() as c:
+        c.execute("UPDATE gm_raw_purpose_v1.enrollment SET files=jsonb_set(files,'{0,1}',to_jsonb('wrong.json'::text))")
+        forged_digest=c.execute("SELECT gm_raw_purpose_v1.record_sha(e) FROM gm_raw_purpose_v1.enrollment e").fetchone()[0];c.commit()
+    check("forged_path_even_exact_new_hash_denied",execute(ROLES[2],decide,(forged_digest,"approve"))==[(False,)])
+    with admin() as c:
+        c.execute("UPDATE gm_raw_purpose_v1.enrollment SET files=%s",(Jsonb(files),));c.commit()
     def count():
         with admin() as c:return c.execute("SELECT count(*) FROM gm_raw_purpose_v1.decision WHERE action='approve'").fetchone()[0]
     for i,role in enumerate(ROLES,1):
