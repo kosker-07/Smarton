@@ -1,0 +1,47 @@
+name: SMARTon isolated current customer budget read
+on:
+  push:
+    branches: ['review/roky-budget-rollback-ci-1015']
+    paths: ['internal/db/customer_budget_read_v1.proposal.sql','internal/runtime/customer_budget_reader.py','tests/postgres/customer_budget_read_harness.py','.github/workflows/roky-customer-budget-read.yml']
+permissions: {}
+jobs:
+  actual-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/roky-budget"
+          grep -E '^(psycopg|typing-extensions)' tests/postgres/profile-browser-requirements.txt > "$RUNNER_TEMP/roky-budget-requirements.txt"
+          "$RUNNER_TEMP/roky-budget/bin/python" -m pip install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/roky-budget-requirements.txt"
+      - name: Actual disposable PostgreSQL16
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t roky-budget-pg16 deploy/smarton
+          docker run -d --name roky-budget-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres roky-budget-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec roky-budget-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec roky-budget-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          export PGHOST=127.0.0.1 PGPORT=55432 PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only
+          PYTHONPATH=. "$RUNNER_TEMP/roky-budget/bin/python" -B tests/postgres/customer_budget_read_harness.py | tee "$RUNNER_TEMP/roky-budget.jsonl"
+          python - "$RUNNER_TEMP/roky-budget.jsonl" <<'PY'
+          import json,sys
+          result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert result['actual_pg16'] and result['failed']==0 and result['external_provider_calls']==0
+          assert result['passed']==len(set(result['checks'])) and result['passed']>=64
+          assert {'real_pg16','valid_alpha','valid_beta_scope','actual_unknown','global_overallocation_denied','allocation_reduction_below_obligations_denied','valid_reduction_reflected','revoked_session_denied','revoked_membership_denied','revoked_grant_denied','extra_acl_read_refused','no_write_from_read','policy_change_reader_waits','policy_change_reader_observes_commit','missing_verified_server_cost_denied','ledger_inconsistency_denied','expired_session_denied','expired_grant_denied','exact_body_pin','body_drift_ready_refused','body_drift_read_refused','restored_pin_ready','rollback_waits_for_enrollment','rollback_refuses_concurrently_enrolled_grant','empty_rollback_removes_projection','populated_rollback_preserves_grants','settled_missing_receipt_denied','public_execute_drift_read_refused','third_party_execute_drift_read_refused'}<=set(result['checks'])
+          PY
+      - name: Cleanup only disposable fixture
+        if: always()
+        run: docker rm -f roky-budget-pg16 || true
