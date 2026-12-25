@@ -176,7 +176,7 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
                   JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id,lease_generation)
                   JOIN snapshot_v1.role_attempt a USING(tenant_id,subject,job_id,lease_generation)
                   JOIN snapshot_v1.production_dispatch d USING(tenant_id,subject,job_id)
-                  JOIN snapshot_v1.production_usage_receipt u USING(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256)
+                  JOIN snapshot_v1.production_usage_receipt u ON (u.tenant_id,u.subject,u.job_id,u.request_sha256,u.payload_sha256,u.configuration_sha256)=(d.tenant_id,d.subject,d.job_id,d.request_sha256,d.payload_sha256,d.configuration_sha256)
                   WHERE (g.tenant_id,g.subject,g.job_id,g.lease_generation)=(h.tenant_id,h.subject,h.source_job,h.source_generation)
                   AND NOT g.fixture_only AND g.active AND p.active AND a.state='REVIEW_PENDING' AND a.output_sha256=h.output_sha256
                   AND d.request_sha256=a.request_sha256 AND d.request_sha256=p.request_sha256 AND d.payload_sha256=p.payload_sha256
