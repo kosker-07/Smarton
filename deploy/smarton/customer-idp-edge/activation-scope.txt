@@ -1,0 +1,6 @@
+SMARTON-CUSTOMER-IDP-EDGE-SCOPE-V1
+public-host=identity.smarton.4you-tech.com
+trusted-platform-https-termination-required
+private-upstream=smarton-customer-idp.railway.internal:8443
+issuer-tls-name=identity.smarton.4you-tech.com
+no-owner-or-admin-route

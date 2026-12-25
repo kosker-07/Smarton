@@ -1,0 +1,6 @@
+SMARTON-CUSTOMER-IDP-SCOPE-V1
+issuer=https://identity.smarton.4you-tech.com/realms/smarton-customers
+client=smarton-customer-panel
+callback=https://smarton.4you-tech.com/oidc/callback
+identity-db=smarton-customer-idp-db.railway.internal/smarton_customer_identity
+separate-customer-idp,never-owner-service
