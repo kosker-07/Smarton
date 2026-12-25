@@ -172,6 +172,7 @@ def run(factory,admin,t,s,root,check):
         elapsed=round(time.monotonic()-started,3)
         print(json.dumps({'actual_GM_same_exact_planned_proof_measurement':name,'jit':jit,'sqlstate':status,'elapsed_seconds':elapsed,'same_metadata':same,'unchanged_statement_timeout_seconds':5}),flush=True)
         return status,elapsed,same
+    original_jit={}
     status,elapsed,same=measured_proof('after_empty_catalog_default')
     if (status=='57014' and elapsed>=4.5) or (status=='ok' and same and elapsed>=2):
         # This is a disposable role-level planner optimization only. It
@@ -180,6 +181,8 @@ def run(factory,admin,t,s,root,check):
         from gm_actual_setup_approvals_case import PERF_ROLES
         with admin() as c:
             for role in PERF_ROLES:
+                conf=dict(v.split('=',1) for v in (c.execute('SELECT rolconfig FROM pg_roles WHERE rolname=%s',(role,)).fetchone()[0] or []))
+                original_jit[role]=conf
                 c.execute(sql.SQL('ALTER ROLE {} SET jit=off').format(sql.Identifier(role)))
             c.commit()
         status,elapsed,same=measured_proof('after_disposable_role_jit_off')
@@ -198,4 +201,13 @@ def run(factory,admin,t,s,root,check):
     # No grant; exact six source enrollment, independent plan, raw custody,
     # materialization, hold and claim each require separate current authority.
     from gm_actual_setup_approvals_case import continue_approvals
-    continue_approvals(factory,admin,authority,candidate,planned,binding,store,raw,check)
+    try:
+        continue_approvals(factory,admin,authority,candidate,planned,binding,store,raw,check)
+    finally:
+        with admin() as c:
+            for role,old in original_jit.items():
+                if 'jit' in old:c.execute(sql.SQL('ALTER ROLE {} SET jit TO {}').format(sql.Identifier(role),sql.Literal(old['jit'])))
+                else:c.execute(sql.SQL('ALTER ROLE {} RESET jit').format(sql.Identifier(role)))
+            c.commit()
+            restored={role:dict(v.split('=',1) for v in (c.execute('SELECT rolconfig FROM pg_roles WHERE rolname=%s',(role,)).fetchone()[0] or [])) for role in original_jit}
+            check('actual_GM_disposable_JIT_settings_exactly_restored',restored,original_jit)
