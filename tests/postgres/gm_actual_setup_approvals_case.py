@@ -23,7 +23,7 @@ def prepare_catalog(admin,check):
        'gm_openai_materialize_v1.proposal.sql','gm_openai_commitment_record_v1.proposal.sql',
        'gm_openai_payload_custody_v1.proposal.sql','gm_openai_commit_hold_v1.proposal.sql',
        'gm_openai_phase_current_v1.proposal.sql','gm_managed_openai_late_actual_source_v1.proposal.sql',
-       'gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql','gm_openai_claim_only_v1.proposal.sql')
+       'gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql','gm_openai_claim_only_v1.proposal.sql','gm_openai_actual_execution_lineage_v1.proposal.sql','gm_openai_actual_attempt_candidate_v1.proposal.sql')
     roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',*ROLES,'gm_openai_storage_reader','gm_openai_commit_reviewer','gm_openai_claim_reviewer',READER)
     with admin() as c:
         _logins(c,roles)
