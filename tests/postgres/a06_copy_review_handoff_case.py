@@ -180,6 +180,23 @@ def exercise():
     copy_ref=artifacts.read(consumer,downstream,"copy-artifact");verdict=artifacts.read(consumer,downstream,"copy-verdict")
     expect("downstream_exact_copy_and_independent_verdict",(copy_ref.digest,copy_ref.producer_id,verdict.target_sha256,
         verdict.producer_id,verdict.reviewer_id,verdict.verdict),(draft.digest,producer.actor_id,draft.digest,producer.actor_id,reviewer.actor_id,"PASS"))
+    # Existing canonical A03 intake is a real predecessor receipt, not an
+    # executable social agent. The actual copy+verdict alone lacks GM's brief.
+    a03=loader("A03")
+    expect("a03_exact_required_inputs",
+        {k for k,_,_,required in a03.envelope.inputs if required},
+        {"GM_strategy_brief","A06_fact_checked_copy","A15_exact_artifact_verdict"})
+    try:policy(a03,tenant,consumer.actor_id,(copy_ref.to_role_input(),verdict.to_role_input()))
+    except ContractDenied as exc:expect("a03_actual_receipts_missing_gm_denied",str(exc),"required_artifact")
+    else:raise AssertionError("A03 copy and verdict substituted for GM")
+    # Negative canonical write test only. Do not finish the queue or manufacture
+    # any social calendar, provider output or accepted artifact.
+    expect("a03_premature_draft_receipt_denied",artifacts.record_draft(consumer,downstream,"social-not-generated","A03_social_calendar",pin("never-produced")),"denied")
+    with pg.admin_connect(db=pg.DB) as conn:
+        expect("a03_no_output_or_attempt",conn.execute("""SELECT
+          (SELECT count(*) FROM snapshot_v1.artifact_receipt WHERE actor_role='A03'),
+          (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id='social'),
+          (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id='social')""").fetchone(),(0,0,0))
     expect("wrong_tenant_receipt_denied",artifacts.read(actor("social-consumer","A03","Çam"),downstream,"copy-artifact"),None)
     with db("snapshot_revoke") as conn:
         pg.bind(conn,tenant)
