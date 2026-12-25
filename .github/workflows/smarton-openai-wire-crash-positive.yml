@@ -1,0 +1,54 @@
+name: SMARTon legacy canonical abrupt crash and positive receipt
+on:
+  push:
+    branches: ['ci/roky-openai-wire-crash-positive-1910']
+permissions: {}
+jobs:
+  lost-reply-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact source and historical fixture checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "a9f0733a97f4ff6b9b7a355e6ac6f45c64b31d95"
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 63491eb000672bc8645cf7065a45b1426a8dffe9
+          test "$(git rev-parse FETCH_HEAD)" = 63491eb000672bc8645cf7065a45b1426a8dffe9
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual disposable canonical PG16 and loopback TLS proof
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+          SMARTON_OPENAI_LOST_REPLY_REVIEW: 'yes'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          docker run -d --name openai-wire-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=smarton_disposable_test_only -e POSTGRES_DB=postgres postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea >/dev/null
+          for i in $(seq 1 30); do docker exec openai-wire-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-wire-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_lost_reply_wire_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/role_attempt_authority_harness.py | tee "$RUNNER_TEMP/wire-proof.jsonl"
+          python - "$RUNNER_TEMP/wire-proof.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['openai_lost_reply_pg16'] and not x['managed_broker_integrated']
+          assert x['passed']==len(set(x['checks'])) and x['external_provider_calls']==0
+          for mode in ('lost','429'):
+              for check in ('one_actual_tls_post','unknown_no_output','no_receipt_callback','exact_rows','actual_unknown_attempt','unknown_hold_retained','actual_cost_reservation_aggregate_unchanged','no_budget_receipt','different_process','restart_denies_and_no_wire','only_one_post_after_restart','pending_cost_after_restart','exact_cost_after_restart'):
+                  assert 'wire_'+mode+'_'+check in x['checks']
+          assert {'wire_refused_zero_wire_after_tls','wire_refused_not_sent','wire_refused_no_usage_receipt_or_draft','wire_crash_real_sigkill','wire_crash_no_fabricated_terminal_after_kill','wire_crash_fresh_restart_no_wire_or_permit','wire_crash_real_queue_sweep_unknown_no_draft','wire_crash_sweep_retains_exact_hold','wire_complete_exact_durable_provider_receipt','wire_complete_actual_digest_only_attempt','wire_complete_no_queue_draft_without_separate_promotion','wire_complete_exact_budget_still_held','wire_complete_single_post_final'}<=set(x['checks'])
+          PY
