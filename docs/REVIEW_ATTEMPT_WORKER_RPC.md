@@ -34,6 +34,22 @@ sequence and one of three operations. Multiple connections, an independently
 provisioned supervisor, destination-limited worker network and real production
 identity are not open through this review-only module.
 
+The first strict fixture caught a real prior gap: canonical 012 current
+returned base metadata after owner manifest revocation, even though the
+existing managed stage claim trigger correctly refused. The separate
+`attempt_worker_rpc_current_fence.proposal.sql` preserves the exact original
+signature/ACL/owner and replaces only that reviewed function body to invoke
+the already private current A14 DeepSeek source/manifest check. The current
+function stays the existing SECURITY DEFINER; the private function remains
+ungranted to role_attempt_runtime. Other roles keep their exact previous
+path (and the existing A14 current guard's unmapped legacy rule is unchanged).
+No new grants, new table or raw reader. The executable has fixed reviewed
+hashes for this successor and its four private helper functions, so the old
+base-only current cannot be selected by a plan. Claim and finish still require
+independent exact reviewed SQL pins; no adoption or production migration is
+authorized. Reverting this guarded function would reopen the current gap,
+so do not perform an automatic rollback to the old body.
+
 The gateway uses the existing RoleAttemptRepository current/claim/finish
 contracts, but only three fixed SQL strings can execute. Each transaction
 requires the original authenticated role, exact database, verified TLS,

@@ -39,17 +39,25 @@ PURPOSE = 'managed-a14-attempt-worker-rpc-v1'
 MAX_PLAN = 32768
 MAX_PACKET = 1024
 OPS = ('current', 'claim', 'finish_unknown')
-SIGNATURES = (
-    'snapshot_v1.role_attempt_current(text,text,text,text,bigint)',
-    'snapshot_v1.claim_role_attempt(text,text,text,text,bigint,text,text,text)',
-    'snapshot_v1.finish_role_attempt(text,text,text,text,bigint,text,text,text,text,text,text,text,bigint,bigint,bigint)',
+# Existing canonical function ACLs remain unchanged. The reviewed current
+# guard and its private exact source gates are fixed source pins; even an
+# independent plan cannot substitute the old base-only canonical current.
+_PIN_SPECS = (
+    ('snapshot_v1.role_attempt_current(text,text,text,text,bigint)','3d3de8cfbbce7388597280404ba6044ea41dd5a3002aa93c7aecea42e26b7377',True,'v',True),
+    ('snapshot_v1.claim_role_attempt(text,text,text,text,bigint,text,text,text)',None,True,'v',True),
+    ('snapshot_v1.finish_role_attempt(text,text,text,text,bigint,text,text,text,text,text,text,text,bigint,bigint,bigint)',None,True,'v',True),
+    ('snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)','56802b470beb1b59cd0ef1f82f7631356cbc6e94674c790bd44b891acc7cd534',False,'v',False),
+    ('snapshot_v1.manifest_a14_runtime_form2_current(text,text,text,bigint,text)','06ab4129bb85712a3ddad96e244c5b396306bdf9e192e48f137f28f315ea1b4e',False,'v',False),
+    ('snapshot_v1.manifest_a14_derivation_pins()','4a2d05912a05de1fc764023961e840b89fff77592bcf026889edcb2700eebb3f',False,'s',False),
+    ('snapshot_v1.manifest_a14_derivation_seams()','8bc0bd742d5ac122a0f9e180aa90bec7a43b83ab69dca58e8b706ed7f204477f',False,'s',False),
 )
+SIGNATURES = tuple(x[0] for x in _PIN_SPECS)
 _PIN_SQL = """SELECT encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.prosecdef,
         p.provolatile::text,r.rolname,cardinality(p.proconfig)=1
           AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp',
         has_function_privilege(session_user,p.oid,'EXECUTE'),
         NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
-          WHERE a.grantee<>p.proowner AND NOT (a.grantee=(SELECT oid FROM pg_roles WHERE rolname=session_user)
+          WHERE a.grantee<>p.proowner AND NOT (%s AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname=session_user)
              AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))
         FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=to_regprocedure(%s)"""
 _IDENTITY_SQL = """SELECT current_database(),current_user,session_user,
@@ -118,7 +126,8 @@ def valid_plan(p,clock=time.time):
         and type(p.role_job) is RoleJob and p.role_job.tenant==p.key.tenant
         and p.role_job.actor_id==p.key.worker_actor
         and type(p.pins) is tuple and tuple(x[0] for x in p.pins)==SIGNATURES
-        and all(_hex(x[1]) for x in p.pins))
+        and all(_hex(x[1]) for x in p.pins)
+        and all(fixed is None or dict(p.pins).get(sig)==fixed for sig,fixed,_,_,_ in _PIN_SPECS))
 
 def _job(obj,key):
     need(type(obj) is dict and set(obj)=={'tenant','inputs','handoffs','actor_id'}
@@ -243,9 +252,10 @@ class PinnedAttemptRepository(RoleAttemptRepository):
                     need(db.execute(_IDENTITY_SQL).fetchone()==
                         (p.database,ROLE,ROLE,'read committed','off',True,None,None,
                          True,True,True,True,True,'0','0'))
-                    for sig,digest in p.pins:
-                        need(db.execute(_PIN_SQL,(sig,)).fetchone()==
-                             (digest,True,'v','snapshot_owner',True,True,True))
+                    for sig,fixed,definer,volatility,granted in _PIN_SPECS:
+                        digest=dict(p.pins)[sig]
+                        need(db.execute(_PIN_SQL,(granted,sig)).fetchone()==
+                             (digest,definer,volatility,'snapshot_owner',True,granted,True))
                     need(db.execute("SELECT set_config('smarton.tenant',%s,true)",(p.key.tenant,)).fetchone()==(p.key.tenant,))
                     need(db.execute("SELECT set_config('smarton.attempt_worker',%s,true)",(p.key.worker_actor,)).fetchone()==(p.key.worker_actor,))
                     need(self._peer() and valid_plan(p,self._clock))

@@ -314,6 +314,10 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         check('preclaim',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
         if os.getenv('MANIFEST_ATTEMPT_WORKER_RPC_ONLY')=='yes':
             from attempt_worker_rpc_process_case import run_pg_case
+            with admin() as c:
+                c.execute((mig/'attempt_worker_rpc_current_fence.proposal.sql').read_text(),prepare=False);c.commit()
+                check('worker_rpc_private_runtime_still_not_granted',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)','EXECUTE')").fetchone()[0],True)
+            check('worker_rpc_guarded_current_exact_before_revocation',repo.current(key),a)
             run_pg_case(factory,admin,t,s,key,a,req,owner,root,call,fixture_sql,check)
             print(json.dumps(dict(manifest_a14_attempt_worker_rpc_pg16=True,passed=len(tests),checks=tests,actual_pg16=True,external_provider_calls=0,dispatch_rows=0,provider_presend_rows=0,execution_authorized=False,terminal='UNKNOWN_EXTERNAL',canonical_attempt_path=True,current_form2_lineage=form2)),flush=True)
             return
