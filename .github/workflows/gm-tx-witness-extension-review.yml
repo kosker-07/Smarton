@@ -1,0 +1,37 @@
+name: GM transaction witness extension feasibility review
+on:
+  push:
+    branches: [review/roky-gm-tx-witness-feasibility-ci]
+permissions: {}
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Exact checkout
+        run: |
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - name: Isolated PG16 exact image extension check
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t gm-witness-pg16 deploy/smarton
+          docker run -d --name gm-witness-pg16 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=fixture-witness-only -e POSTGRES_DB=postgres gm-witness-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec gm-witness-pg16 pg_isready -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec -i gm-witness-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE SCHEMA witness_extension;
+          CREATE EXTENSION pgrowlocks WITH SCHEMA witness_extension;
+          REVOKE ALL ON SCHEMA witness_extension FROM PUBLIC;
+          REVOKE ALL ON FUNCTION witness_extension.pgrowlocks(text) FROM PUBLIC;
+          CREATE TABLE public.witness_lock_fixture(id int PRIMARY KEY);
+          INSERT INTO public.witness_lock_fixture VALUES(1);
+          SELECT extname,extversion FROM pg_extension WHERE extname='pgrowlocks';
+          SQL
+          docker exec gm-witness-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c 'BEGIN; SELECT * FROM public.witness_lock_fixture FOR UPDATE; SELECT pg_sleep(8); COMMIT;' >/tmp/gm-witness-lock.log &
+          holder=$!
+          sleep 2
+          docker exec gm-witness-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -At -c "SELECT count(*) FROM witness_extension.pgrowlocks('public.witness_lock_fixture') WHERE NOT multi AND cardinality(xids)=1 AND cardinality(pids)=1 AND modes=ARRAY['For Update']::text[]" | grep -x 1
+          wait "$holder"
+          docker exec gm-witness-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -At -c "SELECT count(*) FROM witness_extension.pgrowlocks('public.witness_lock_fixture')" | grep -x 0
+      - if: always()
+        run: docker rm -f gm-witness-pg16 || true
