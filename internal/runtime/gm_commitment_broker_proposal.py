@@ -246,7 +246,7 @@ class GMCommitmentBrokerProposal:
                     expected_manifest_sha256=REVIEWED_MANIFEST,
                     model_routes={"gpt-primary":frozenset({e.model})},
                     current=never,evidence=evidence,claim=never,finish=never,
-                    transport=never,audit=never,clock=clock,
+                    transport=never,audit=lambda event: event.stage=="SKILL_LOAD",clock=clock,
                     enable_gm_strategy_v2=True,provider=e.provider)
                 _,request=coordinator._prepare(e.key,a)
                 payload=(deepseek_payload if e.provider=="deepseek" else openai_payload)(request)
