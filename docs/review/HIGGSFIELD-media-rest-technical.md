@@ -1,0 +1,17 @@
+# Higgsfield media REST technical candidate (A04/A05)
+
+Source-only review proposal. No provider request, customer asset transfer, credit purchase, paid test, live deployment, customer credential enrollment, or production acceptance. Existing A04/A05 producer policy and independent A15 exact-artifact review remain unchanged (P09/CR18). Text prompts only; no audio, upload, asset download, publishing, billing, account management or automatic retry. The customer reader/owner service is not a credential consumer.
+
+Official references:
+- https://docs.higgsfield.ai/docs/authentication (server Authorization key pair)
+- https://docs.higgsfield.ai/docs/models/muse-image-2-0/text-to-image (A04 fixed 1k, 16:9)
+- https://higgsfield.ai/higgsfield-api (A05 Seedance 2.0 text-to-video; fixed 720p, 5s, 16:9, audio disabled)
+- https://docs.higgsfield.ai/docs/concepts/billing-and-retention (exact request estimate, string USD amount, no guessed pricing)
+- https://docs.higgsfield.ai/docs/concepts/requests (async request handle, terminal states and queued cancellation)
+- https://docs.higgsfield.ai/docs/quickstart (idempotency header, status)
+
+Model documentation establishes the request shape only, not actual access or owner selection. The A05 example is documented on the provider's own catalog; the separate video workflow page was inaccessible. No live balance endpoint or model access verified. Funding status must come from separately authorized independent evidence; never infer funds from credentials. An actual estimate is itself disabled by default (it would transmit a prompt); its return is a quote, not charge evidence. No live estimate performed.
+
+Implementation: private `internal.connectors.higgsfield_media.HiggsfieldMediaAdapter` has provider-neutral MediaRequest/MediaPermit/MediaResult and a trusted gateway contract, exact input and producer role evidence digest binding, separate quote/funded/reserved cap checks in integer microUSD, current grant and credential scope, exact one-shot after checked TLS, fixed official API origin, no redirects, bounded framing, async status/cancel, no output URL forwarding. All operations default disabled. The gateway must provide durable canonical media scope, budget reserve/quote/receipt custody, current per-operation role and rights approval, idempotency across restart and independent settlement, distinct media-only secret resolver and protected peer process. This adapter does not provision those authorities. The same current permit must survive revalidation after TLS. Any send uncertainty stays UNKNOWN_EXTERNAL; never automatically reissue a paid request. Status/cancel require exact trusted already submitted request handle, not a browser-provided URL. A04/A05 draft output still needs separately approved private asset retrieval and independent A15 review; media is not accepted or published here.
+
+Synthetic test uses actual private adapter entry and fixed HTTP transport implementation with mocked HTTPS connection/socket; outbound network forbidden; fake credential only. Test names cover both model shapes, estimates, no send defaults/zero funds, current rights, exact cap, stale credentials/grants, duplicate, path injection, malicious response URLs, redirect, credential echoes, timeout, revocation after TLS, framing, wrong status ID and unconfirmed receipt. External acceptance explicitly HOLD until separate gateway/credential enrollment, real authorized scoped account, actual approved media funds/cap and independent grant, and later explicit live test.
