@@ -71,10 +71,16 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
         with admin() as c:
             c.execute((pg.ROOT/'internal/db/gm_openai_phase_current_v1.proposal.sql').read_text(),prepare=False);c.commit()
             if os.getenv('SMARTON_GM_OPENAI_LATE_FULL_BRIDGE_REGRESSION_ONLY')=='yes':
-                for name in ('gm_managed_openai_late_source_v1.proposal.sql','gm_managed_openai_late_full_bridge_v1.proposal.sql'):
+                reader='customer_strategy_gm_openai_metadata_reader'
+                before_metadata=c.execute("SELECT pg_get_functiondef('snapshot_v1.attest_managed_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)'::regprocedure),(SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_review_binding b)").fetchone()
+                _logins(c,(reader,))
+                for name in ('gm_managed_openai_late_actual_source_v1.proposal.sql','gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql'):
                     c.execute((pg.ROOT/'internal/db'/name).read_text(),prepare=False);c.commit()
                 check('late_full_exact_raw_plan_repin',c.execute('SELECT gm_raw_openai_purpose_v1.plan_pinned()').fetchone(),(True,))
                 check('old_manifest_remains_old_no_owner_refinement',c.execute('SELECT count(*) FROM snapshot_v1.manifest_gm_late_source').fetchone(),(0,))
+                check('actual_GM_binding_no_legacy_binding_mutation',c.execute("SELECT pg_get_functiondef('snapshot_v1.attest_managed_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)'::regprocedure),(SELECT jsonb_agg(to_jsonb(b)) FROM snapshot_v1.managed_openai_review_binding b)").fetchone(),before_metadata)
+                check('actual_GM_metadata_reader_no_raw_table_acl',c.execute("SELECT NOT has_table_privilege(%s,'snapshot_v1.managed_gm_actual_review_binding','SELECT'),NOT has_table_privilege(%s,'snapshot_v1.managed_openai_review_binding','SELECT'),NOT has_function_privilege(%s,'snapshot_v1.attest_managed_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)','EXECUTE')",(reader,)*3).fetchone(),(True,True,True))
+                check('actual_GM_empty_binding_no_metadata_authority',call(reader,'SELECT snapshot_v1.attest_actual_gm_openai_review_metadata(%s,%s,%s,%s,%s,%s,%s)',('0'*64,'0'*64,authority.model,1,10000,1000,10000)),[(False,)])
 
         phase_stmt='SELECT gm_openai_phase_review_v1.held_source_current(%s,%s,%s,%s,%s,%s)'
         phase_args=(k.tenant,k.subject,k.job_id,k.lease_generation,scope_h)
