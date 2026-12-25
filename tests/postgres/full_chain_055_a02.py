@@ -214,6 +214,10 @@ def produce_a01_a02():
       reserved_microusd=a.reserved_microusd,model=a.model,route=a.route,idempotency_key=a.idempotency_key,deadline=deadline,lease_until=lease_until,
       grant_expires_at=a.grant_expires_at,reservation_expires_at=a.reservation_expires_at,max_input_tokens=a.max_input_tokens,max_output_tokens=a.max_output_tokens,
       fixture_only=False,active=True,kill_switch_clear=True,inputs_reviewed=True)
+    if os.getenv('MANIFEST_A01_ONLY')=='yes':
+        import customer_strategy_manifest_a01_case as proof
+        proof.run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period)
+        raise SystemExit(0)
     from internal.runtime.a01_atomic_hold import A01AtomicHold
     from internal.runtime.a02_atomic_hold import A02AtomicHold
     with db('production_grant_issuer') as c:
