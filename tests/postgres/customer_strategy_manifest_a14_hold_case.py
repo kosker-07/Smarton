@@ -7,6 +7,9 @@ import psycopg
 from internal.skills.role_execution import RoleExecutionCoordinator,REVIEWED_MANIFEST,AttemptBinding,AuditEvent
 from internal.runtime.worker_authority import _reviewed
 from internal.runtime.a14_atomic_hold import A14AtomicHold
+from internal.runtime.a14_claim import A14Claim
+from internal.runtime.worker import WorkerScope
+from internal.skills.role_attempts import RoleAttemptRepository
 from internal.budget.postgres import StorageError
 import w07_service_harness as pg
 import customer_run_case as customer
@@ -39,6 +42,16 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
             c.execute(formdown,prepare=False);c.commit()
             check('form2_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a14_latest_ga4_fence()') IS NULL").fetchone()[0],True)
             c.execute(formup,prepare=False);c.commit()
+        derive=os.getenv('MANIFEST_A14_DERIVE_ONLY')=='yes'
+        if derive:
+            assert form2
+            deriveup=(mig/'customer_strategy_manifest_a14_derivation.proposal.sql').read_text()
+            derivedown=(mig/'customer_strategy_manifest_a14_derivation_down.proposal.sql').read_text()
+            c.execute(deriveup,prepare=False);c.commit()
+            c.execute(derivedown,prepare=False);c.commit()
+            check('derive_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a14_derive_at_hold()') IS NULL").fetchone()[0],True)
+            c.execute(deriveup,prepare=False);c.commit()
+            check('derive_canonical_pins',c.execute("SELECT snapshot_v1.manifest_a14_derivation_pins()").fetchone()[0],True)
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     with db('production_provider_approver') as c:
@@ -205,7 +218,12 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         raise
     check('canonical_A14_hold',(result.reason,result.state),('reserved','HELD'))
     result=holder.reserve(plan,enabled=True);check('canonical_A14_hold_replay',(result.reason,result.state),('replay','HELD'))
-    check('no_A14_attempt_provider_or_dispatch',counts(),(1,1,0,0,0,0))
+    expected_held=(1,1,1,1,1,0) if derive else (1,1,0,0,0,0)
+    check('actual_atomic_A14_derived_rows_no_dispatch' if derive else 'no_A14_attempt_provider_or_dispatch',counts(),expected_held)
+    if derive:
+        with admin() as c:
+            check('derived_provider_scope_exact',c.execute("SELECT a.authority_sha256,p.request_sha256,p.payload_sha256,p.configuration_sha256,p.credential_ref,d.credential_generation,d.evidence_sha256 FROM snapshot_v1.role_attempt_grant a JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.deepseek_approval d USING(tenant_id,subject,job_id,lease_generation) WHERE a.job_id=%s",(j,)).fetchone(),(vals['authority_sha256'],request.request_sha256,h(rp._payload(request)),config,vref,generation,p['provider']['evidence_sha256']))
+            check('no_holder_direct_mint_or_stage_gate_derive',c.execute("SELECT NOT has_function_privilege('a14_hold_writer','snapshot_v1.manifest_a14_derive_at_hold()','EXECUTE'),NOT has_table_privilege('a14_hold_writer','snapshot_v1.role_attempt_grant','INSERT'),NOT has_table_privilege(%s,'snapshot_v1.production_provider_approval','INSERT'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)','EXECUTE')",(gate,)).fetchone(),(True,True,True,True))
     check('one_A14_reservation_outbox',money(),(1,1))
     def financial_evidence():
         with admin() as c:return c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x WHERE request_key=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x WHERE request_key=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.budget x WHERE tenant_id=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a14_hold_binding x WHERE job_id=%s)",(a.reservation_id,a.reservation_id,t,j)).fetchone()
@@ -215,10 +233,74 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
     replay=actual_hold()
     check('revoked_existing_hold_replay_non_authorizing',replay in (('replay','HELD'),('stopped',None)),True)
     check('revoked_replay_financial_evidence_unchanged',financial_evidence(),before)
-    check('revoked_replay_no_A14_attempt_provider_or_dispatch',counts(),(1,1,0,0,0,0))
+    check('revoked_replay_authority_rows_unchanged_no_dispatch' if derive else 'revoked_replay_no_A14_attempt_provider_or_dispatch',counts(),expected_held)
+    if derive:
+        def claim_denied():
+            with factory('role_attempt_runtime')() as c:
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                try:r=c.execute("SELECT snapshot_v1.claim_preapproved_a14(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,a.scope_grant_id,vref,config)).fetchone()[0];c.commit();return r is None
+                except psycopg.errors.InsufficientPrivilege:c.rollback();return True
+        def queue_state():
+            with admin() as c:return c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)).fetchone()
+        check('revoked_manifest_denies_actual_claim',claim_denied(),True)
+        fixture_sql("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root))
+        fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+        check('posthold_deepseek_generation_denies_claim',claim_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+        with admin() as c:
+            c.execute('SET session_replication_role=replica')
+            c.execute("CREATE TEMP TABLE kept_a14_claim_mapping AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j))
+            c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j));c.commit()
+            check('missing_mapping_after_hold_denies_claim',claim_denied(),True)
+            c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM kept_a14_claim_mapping");c.commit()
+        check('posthold_history_revocation',call('a14_history_approver','SELECT snapshot_v1.a14_revoke_history(%s,%s,%s)',(t,s,receipt)),True)
+        check('posthold_history_revocation_denies_claim',claim_denied(),True)
+        fixture_sql("DELETE FROM snapshot_v1.a14_history_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt))
+        fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject)=(%s,%s)",(t,s))
+        check('posthold_shortened_expiry_denies_claim',claim_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=%s WHERE (tenant_id,subject)=(%s,%s)",(queue_exp,t,s))
+        check('all_claim_negatives_planned',queue_state(),('PLANNED',0))
+        check('claim_negatives_financial_unchanged',financial_evidence(),before)
+        claim=A14Claim(factory('role_attempt_runtime'),scope=WorkerScope(t,s,key.worker_actor),job_key=j,scope_grant_id=a.scope_grant_id,credential_ref=vref,configuration_sha256=config,expected_database=pg.DB)
+        try:claimed=claim.claim()
+        except Exception:
+            with factory('role_attempt_runtime')() as c:
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                try:
+                    print("A14_CLAIM_DIAGNOSTIC",c.execute("SELECT snapshot_v1.claim_preapproved_a14(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,a.scope_grant_id,vref,config)).fetchone(),flush=True);c.rollback()
+                except psycopg.Error as exc:
+                    print("A14_CLAIM_DIAGNOSTIC",exc.sqlstate,exc.diag.message_primary,exc.diag.context,flush=True);c.rollback()
+            raise
+        check('actual_canonical_claim',claimed is not None,True)
+        repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
+        check('canonical_current',repo.current(key)==a,True)
+        _,req=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repo.current,evidence=plan.current,claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,enable_role_artifact_v2=True,provider='deepseek')._prepare(key,a)
+        check('exact_same_request',req.request_sha256,request.request_sha256)
+        check('preclaim',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
+        check('durable_canonical_attempt',repo.claim(AttemptBinding(a,req.request_sha256)) is not None,True)
+        check('manifest_revoked_before_PRESEND',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+        check('revoked_manifest_denies_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
+        fixture_sql("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root))
+        with db('ga4_binding_approver') as c:
+            pg.bind(c,t);c.execute("SELECT set_config('smarton.connector_subject',%s,true)",(s,))
+            c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,%s,%s,%s,'222','333',%s,%s,true,clock_timestamp()+interval '1 hour')",(t,s,account,gg,bg,cg+1,bytes.fromhex(h('rotated GA4 fixture before presend'))));c.commit()
+        check('latest_GA4_rotation_denies_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
+        fixture_sql("DELETE FROM snapshot_v1.ga4_live_credential WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg+1))
+        with admin() as c:check('denied_PRESEND_stays_claimed',c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone()[0],'CLAIMED')
+        check('actual_canonical_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),True)
+        with factory('role_attempt_runtime')() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+            try:c.execute("SELECT * FROM snapshot_v1.deepseek_dispatch(%s,%s,%s,%s,%s,%s,%s,false)",(t,s,j,key.worker_actor,1,req.request_sha256,p['provider']['payload_sha256'])).fetchall()
+            except psycopg.errors.InsufficientPrivilege as exc:check('actual_dispatch_stopped',exc.diag.message_primary,'manifest A14 send remains disabled');c.rollback()
+            else:raise AssertionError('actual A14 dispatch not fenced')
+        check('final_no_dispatch',counts(),expected_held)
     with admin() as c:
         check('exact_A14_current_held_amount_month',c.execute("SELECT r.amount,r.period_start,o.state FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key) WHERE r.request_key=%s",(a.reservation_id,)).fetchone(),(1,period,'HELD'))
         before=counts()
+        if derive:
+            try:c.execute(derivedown,prepare=False)
+            except psycopg.errors.RaiseException as exc:check('derived_populated_rollback_refused',exc.diag.message_primary,'manifest A14 derivation evidence exists');c.rollback()
+            else:raise AssertionError('derive rollback accepted')
         if form2:
             try:c.execute(formdown,prepare=False)
             except psycopg.errors.RaiseException as exc:check('form2_populated_rollback_refused',exc.diag.message_primary,'manifest A14 form2 plan evidence exists');c.rollback()
@@ -227,4 +309,4 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         except psycopg.errors.RaiseException as exc:check('populated_rollback_refused',exc.diag.message_primary,'manifest A14 authority evidence exists');c.rollback()
         else:raise AssertionError('rollback accepted')
         check('populated_evidence_preserved',counts(),before)
-    print(json.dumps(dict(manifest_a14_hold_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=0,canonical_provider_approval_rows=0,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True,current_form2_lineage=form2)),flush=True)
+    print(json.dumps(dict(manifest_a14_hold_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=int(derive),canonical_provider_approval_rows=int(derive),external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True,current_form2_lineage=form2,canonical_attempt_path=derive)),flush=True)
