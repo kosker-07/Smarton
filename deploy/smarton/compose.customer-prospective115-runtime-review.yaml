@@ -1,0 +1,30 @@
+# Separate post-install, explicit review-only private customer runtime.
+# Never use an owner or legacy volume. Exact cluster/journal gate inside image.
+name: smarton-prospective115-runtime-review
+services:
+  customer-business-runtime:
+    profiles: [prospective115-tls-review]
+    image: smarton-prospective115-runtime:review
+    restart: "no"
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      SMARTON_PROSPECTIVE115_RUNTIME_REVIEW_ENABLE: "${SMARTON_PROSPECTIVE115_RUNTIME_REVIEW_ENABLE:-0}"
+      SMARTON_PROSPECTIVE115_RUNTIME_APPROVAL_SHA256: "${SMARTON_PROSPECTIVE115_RUNTIME_APPROVAL_SHA256:-}"
+    volumes:
+      - current115-installed:/var/lib/postgresql/data
+      - type: bind
+        source: ${SMARTON_PROSPECTIVE115_RUNTIME_ROOT:?protected runtime inventory required}
+        target: /run/smarton-prospective115-runtime
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      current115-private:
+        aliases: [smarton-customer-db.railway.internal]
+volumes:
+  current115-installed:
+    external: true
+    name: ${SMARTON_PROSPECTIVE115_INSTALLED_VOLUME:?exact fresh reviewed installer volume required}
+networks:
+  current115-private:
+    external: true
+    name: ${SMARTON_PROSPECTIVE115_PRIVATE_NETWORK:?dedicated internal customer network required}
