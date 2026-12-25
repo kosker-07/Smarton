@@ -311,6 +311,23 @@ def gm_fixture(shared,second,accepted,store):
     _,gm_request=pre_coordinator._prepare(gm_key,gm_authority)
     gm_body=ds._payload(gm_request) if deepseek else _payload(gm_request)
     gm_payload=h(gm_body)
+    if os.getenv('GM_PLAN_FIXTURE_ONLY')=='yes':
+        import gm_fixture_commitment_probe as probe
+        def fixture_read_exact(ref):
+            # Called only after the actual independently sealed GM reader proof; no customer route.
+            if ref.kind in ('versioned_brand_facts','approved_goals_caps'):
+                with admin() as c:
+                    row=c.execute("""SELECT convert_to(br.payload::text,'UTF8'),convert_to(jsonb_build_object('goals',go.payload,'currency','USD','owner_cap_minor',b.owner_cap_minor,'customer_cap_minor',b.customer_cap_minor,'measured_server_charge_minor',o.server_charge_minor,'period_start',to_char(b.period_start,'YYYY-MM-DD'),'goal_version',b.goal_version)::text,'UTF8')
+                     FROM snapshot_v1.gm_evidence_bundle b JOIN profile_v1.profile br ON br.tenant_id=b.tenant_id AND br.kind='brand' AND br.version=b.brand_version
+                     JOIN profile_v1.profile go ON go.tenant_id=b.tenant_id AND go.kind='goal' AND go.version=b.goal_version
+                     JOIN snapshot_v1.owner_monthly_spend_policy o ON o.period_start=b.period_start WHERE b.tenant_id=%s AND b.subject=%s AND b.job_id=%s""",(tenant,subject,gm_job)).fetchone()
+                return bytes(row[0 if ref.kind=='versioned_brand_facts' else 1]) if row else None
+            rows=[(sj,gen,digest,actor) for kind,sj,gen,digest,actor in historical_sources if kind==ref.kind and digest==ref.digest]
+            if len(rows)!=1:return None
+            sj,gen,digest,actor=rows[0]
+            return private_read(ExecutionKey(tenant,subject,sj,actor,gen),digest)
+        probe.run(admin,db,binding,planned,gm_authority,manifest,content,fixture_read_exact,gm_request.request_sha256,gm_payload,accepted)
+        raise SystemExit(0)
     hold_intent=GMHoldIntent(gm_key,'fixture-gm-grant',1,gm_job_hash,seal,planned.source_tuple_sha256,gm_authority_hash)
     expect('GM_no_preapproval_no_hold',hold_adapter.reserve(hold_intent,enabled=True).reason,'stopped')
     with db('production_grant_issuer') as c:
