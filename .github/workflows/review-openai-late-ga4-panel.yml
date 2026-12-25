@@ -1,0 +1,103 @@
+name: SMARTon actual alternate OpenAI local peer and GA4 signed customer panel
+on:
+  push:
+    branches: ['ci/openai-late-ga4-panel-2001']
+permissions: {}
+jobs:
+  combined-panel:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "68f484403a8a4588f71621ad051797b9a6b64a92"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned Python browser and local TLS fixture-only credentials
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ga4combined"
+          "$RUNNER_TEMP/ga4combined/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          "$RUNNER_TEMP/ga4combined/bin/python" -m playwright install --with-deps chromium
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          umask 077
+          dir="$RUNNER_TEMP/core-pki"
+          mkdir -p "$dir"
+          printf '%s\n' '[req]' 'distinguished_name=dn' 'prompt=no' 'x509_extensions=v3_ca' '[dn]' 'CN=fixture-ca' '[v3_ca]' 'basicConstraints=critical,CA:TRUE,pathlen:0' 'keyUsage=critical,keyCertSign,cRLSign' 'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid:always' >"$dir/ca.cnf"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$dir/ca.cnf" -keyout "$dir/ca.key" -out "$dir/ca.pem" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=smarton-customer-db.railway.internal' -keyout "$dir/server.key" -out "$dir/server.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:smarton-customer-db.railway.internal,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n' >"$dir/server.ext"
+          openssl x509 -req -days 1 -in "$dir/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAcreateserial -extfile "$dir/server.ext" -out "$dir/server.pem" >/dev/null 2>&1
+          printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n' >"$dir/client.ext"
+          for label in ga4_core_preflight_reader ga4_core_consent_reviewer ga4_core_consent_operator alternate-consent ga4_core_execution_source ga4_core_execution_audit ga4_observation_writer alternate-source; do
+            cn="$label"
+            if [[ "$label" == alternate-consent ]]; then cn=ga4_core_consent_operator; fi
+            if [[ "$label" == alternate-source ]]; then cn=ga4_core_execution_source; fi
+            openssl req -newkey rsa:2048 -nodes -subj "/CN=$cn" -keyout "$dir/$label.key" -out "$dir/$label.csr" >/dev/null 2>&1
+            openssl x509 -req -days 1 -in "$dir/$label.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/client.ext" -out "$dir/$label.crt" >/dev/null 2>&1
+          done
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=identity.smarton.4you-tech.com' -keyout "$dir/idp.key" -out "$dir/idp.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:identity.smarton.4you-tech.com\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n' >"$dir/idp.ext"
+          openssl x509 -req -days 1 -in "$dir/idp.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/idp.ext" -out "$dir/idp.pem" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=oauth2.googleapis.com' -keyout "$dir/google.key" -out "$dir/google.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:oauth2.googleapis.com,DNS:analyticsadmin.googleapis.com,DNS:analyticsdata.googleapis.com\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n' >"$dir/google.ext"
+          openssl x509 -req -days 1 -in "$dir/google.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/google.ext" -out "$dir/google.pem" >/dev/null 2>&1
+          echo '127.0.0.1 smarton-customer-db.railway.internal oauth2.googleapis.com analyticsadmin.googleapis.com analyticsdata.googleapis.com' | sudo tee -a /etc/hosts >/dev/null
+          echo '127.0.0.2 identity.smarton.4you-tech.com' | sudo tee -a /etc/hosts >/dev/null
+          sudo cp "$dir/ca.pem" /usr/local/share/ca-certificates/smarton-ga4-consent-fictional.crt
+          sudo update-ca-certificates >/dev/null
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /run/secrets
+          "$RUNNER_TEMP/ga4combined/bin/python" -m py_compile tests/deploy/customer_strategy_openai_ga4_panel_ci.py
+      - name: Exact collector and customer images, pinned PG16
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t smarton-prospective-pg16 deploy/smarton
+          docker build -q -f Dockerfile.ga4-core-collector -t smarton-ga4-collector-test .
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-customer-mtls:local .
+      - name: Same prospective schema actual native GA4, actual collector, actual signed panel
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/core-pki"
+          docker volume create alternate-ga4-fixture-socket >/dev/null
+          docker run -d --name ga4-core-preflight-pg -p 127.0.0.1:5432:5432 -v alternate-ga4-fixture-socket:/var/run/postgresql -e PGDATA=/var/lib/postgresql/data/pgdata -e POSTGRES_USER=smarton_admin -e POSTGRES_PASSWORD="$(openssl rand -hex 32)" -e POSTGRES_DB=smarton smarton-prospective-pg16 -c password_encryption=scram-sha-256 -c log_statement=none -c log_min_error_statement=panic -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0 >/dev/null
+          ready() { for i in $(seq 1 60); do docker exec ga4-core-preflight-pg sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -h /var/run/postgresql -U smarton_admin -d smarton >/dev/null' && return; sleep 1; done; return 1; }
+          ready
+          docker exec -u postgres ga4-core-preflight-pg psql -U smarton_admin -d smarton -v ON_ERROR_STOP=1 -qc "ALTER SYSTEM SET listen_addresses=''"
+          docker restart ga4-core-preflight-pg >/dev/null
+          ready
+          for file in ca.pem server.pem server.key; do docker cp "$dir/$file" ga4-core-preflight-pg:/tmp/"$file"; done
+          docker exec -u root ga4-core-preflight-pg sh -ec 'chown postgres:postgres /tmp/ca.pem /tmp/server.pem /tmp/server.key; chmod 600 /tmp/server.key'
+          PGHOST=127.0.0.1 PGPORT=5432 PGUSER=smarton_ci PGPASSWORD=core_preflight_disposable_test_only SMARTON_GA4_LAUNCHER_FIXTURE_ONLY=1 SMARTON_GA4_ACTIVE_PANEL_DISPOSABLE_ONLY=yes SMARTON_OPENAI_GA4_PANEL_FIXTURE_ONLY=yes CORE_CONSENT_NATIVE_REVIEW=yes CORE_FIXTURE_PKI="$dir" GOOGLE_CERT="$dir/google.pem" GOOGLE_KEY="$dir/google.key" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/ga4combined/bin/python" -B tests/deploy/customer_strategy_openai_ga4_panel_ci.py late smarton-ga4-collector-test smarton-customer-mtls:local | tee "$RUNNER_TEMP/combined-ga4.jsonl"
+          python - "$RUNNER_TEMP/combined-ga4.jsonl" <<'PY'
+          import json,sys
+          values=[]
+          for line in open(sys.argv[1]):
+              try:values.append(json.loads(line))
+              except ValueError:pass
+          x=values[-1]; c=next(r for r in values if r.get('actual_native_keycloak') and r.get('actual_three_independent_os_processes'))
+          assert x['actual_combined_fresh_prospective_pg16'] and x['actual_native_synthetic_consent'] and x['actual_three_collector_processes'] and x['actual_all19_customer_image'] and x['actual_current_form2_receipt']
+          assert x['actual_signed_customer_chromium']==['tr','en'] and x['schema_setup_checks']==87 and x['passed']==len(set(x['panel_checks'])) and x['failed']==0
+          i=next(r for r in values if r.get('actual_peer_installer'))
+          assert i['alternate_profile']=='late' and i['phases']==87 and i['passed']==len(set(i['installer_checks'])) and i['failed']==0 and not i['production']
+          assert {'alternate_all_phases_exact_journal','alternate_all_guards_before_fixture_activation','alternate_same_database_after_network_transition'}<=set(i['installer_checks'])
+          assert {'combined_alternate_journal_same_after_receipt','combined_alternate_openai_authorities_still_dormant','combined_alternate_no_role_attempt_or_production_dispatch'}<=set(x['panel_checks'])
+          assert not x['actual_customer'] and not x['production'] and x['real_google_calls']==x['external_provider_calls']==0
+          assert {'actual_three_process_canonical_receipt','combined_customer_reads_zero_additional_provider_wire','revoked_consent_zero_provider_wire','revoked_consent_no_execution_row'}<=set(c['checks'])
+          assert all(k in c['native_checks'] for k in ('native_actual_signed_scope_verified_1','native_actual_signed_scope_verified_2','native_denied_consent_no_code_decline'))
+          assert {'combined_panel_empty_before_collect_http','combined_panel_own_tr_http_exact','combined_panel_own_en_http_exact','combined_panel_cross_tenant_http','combined_panel_cross_person_http','combined_panel_stale_receipt_refreshed_no_old_display_http','combined_panel_canonical_connector_revoked_no_old_display_http','combined_actual_pg16_form2_receipt','combined_six_GA4_fixture_authorities_retired'}<=set(x['panel_checks'])
+          PY
+      - name: Always clean isolated fixture
+        if: always()
+        run: |
+          docker rm -f ga4-core-preflight-pg || true
+          docker volume rm alternate-ga4-fixture-socket || true
+          sudo rm -rf "$RUNNER_TEMP/core-pki"
+          sudo rm -f /run/secrets/ga4-consent-config.json /run/secrets/ga4-consent-dsn /run/secrets/ga4-consent-db-ca.pem /run/secrets/ga4-consent.crt /run/secrets/ga4-consent.key /run/secrets/ga4-consent-oidc-policy.json /run/secrets/ga4-consent-oidc-client-secret
+          sudo rm -f /usr/local/share/ca-certificates/smarton-ga4-consent-fictional.crt
