@@ -220,17 +220,30 @@ class CanonicalAdmissionReview:
                     need(db.execute(current_sql,arm_args).fetchone()==(True,))
                     need(db.execute(current_sql,wrong).fetchone()==(False,))
                     need(db.execute(finish_sql,wrong).fetchone()==(False,))
-                    step='loopback_lost_reply';sent_gate=False
+            # Diagnostic locks are released before the actual TLS handshake.
+            # The wire transaction acquires authority only in its post-TLS,
+            # pre-byte callback and retains that authority through the send.
+            with closing(self.canonical()) as db:
+                with db.transaction():
+                    setup_tx(db);self._canonical_preflight(db)
+                    need(db.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(b.tenant,b.worker_actor)).fetchone()==(b.tenant,b.worker_actor))
+                    step='loopback_lost_reply';sent_gate=False;revoked_before_wire=False
                     def presend():
-                        nonlocal sent_gate
-                        self._active();need(not sent_gate)
-                        need(db.execute(current_sql,arm_args).fetchone()==(True,))
+                        nonlocal sent_gate,revoked_before_wire
+                        self._active();need(not sent_gate and not revoked_before_wire)
+                        if db.execute(current_sql,arm_args).fetchone()!=(True,):
+                            revoked_before_wire=True
+                            raise Blocked('fixture authority changed before wire')
                         sent_gate=True
                     try:
                         self.wire(self.body,credential,min(10,b.expires_at-self.clock(),permit[0][2]-self.clock()),presend)
-                    except (OSError,ValueError,http.client.HTTPException):need(sent_gate)
+                    except Blocked:
+                        need(revoked_before_wire and not sent_gate)
+                    except (OSError,ValueError,http.client.HTTPException):
+                        need(sent_gate and not revoked_before_wire)
                     else:raise Blocked('fixture expected lost reply')
-                    credential=None;step='canonical_unknown';need(db.execute(finish_sql,arm_args).fetchone()==(True,))
+                    finally:credential=None
+                    step='canonical_unknown';need(db.execute(finish_sql,arm_args).fetchone()==(True,))
                     need(db.execute(current_sql,arm_args).fetchone()==(False,))
                     need(db.execute(finish_sql,arm_args).fetchone()==(False,))
             # No transport follows; record terminal UNKNOWN. If unconfirmed,
@@ -241,7 +254,7 @@ class CanonicalAdmissionReview:
                 with db.transaction():
                     setup_tx(db);self._metadata_pins(db)
                     need(db.execute("SELECT snapshot_v1.broker_mark_unknown(%s,%s)",(b.launch_epoch,h)).fetchone()==(True,))
-            return True
+            return 'revoked-before-wire' if revoked_before_wire else 'lost-reply'
         except Exception as exc:
             print('REVIEW_BLOCKED '+step+' '+type(exc).__name__,flush=True)
             return False
@@ -264,8 +277,11 @@ def main():
     try:
         need(len(sys.argv)==1)
         with socket.socket(fileno=4) as conn:
-            if startup(3,conn,5):
+            outcome=startup(3,conn,5)
+            if outcome=='lost-reply':
                 print('OpenAI provider broker: HOLD (single loopback request, reply unknown)',flush=True);return 78
+            if outcome=='revoked-before-wire':
+                print('OpenAI provider broker: HOLD (authority revoked before bytes, admission unknown)',flush=True);return 78
     except Exception:pass
     print('OpenAI provider broker: HOLD (canonical admission unavailable)',flush=True);return 78
 

@@ -82,7 +82,7 @@ def install():
     marker="    check('actual_durable_attempt_created',repository.claim(AttemptBinding(a,request.request_sha256)) is not None,True)"
     code="""    from openai_wire_admission_case import run as run_openai_launch
     run_openai_launch(factory,db,admin,tenant,subject,key,a,request,execution,repository,check)
-    print(json.dumps(dict(openai_wire_admission_pg16=True,loopback_wire_calls=1,passed=len(tests),checks=tests,external_provider_calls=0,dispatch_rows=1,execution_authorized=False)),flush=True)
+    print(json.dumps(dict(openai_wire_admission_pg16=True,loopback_wire_calls=int(os.getenv('SMARTON_MANAGED_WIRE_RACE','positive')=='positive'),passed=len(tests),checks=tests,external_provider_calls=0,dispatch_rows=1,execution_authorized=False)),flush=True)
     return"""
     text=raw.decode();assert text.count(marker)==1
     path.write_text(text.replace(marker,marker+"\n"+code,1))

@@ -183,7 +183,9 @@ def execute(inp):
                 except (json.JSONDecodeError,UnicodeDecodeError):broker_failure={'broker_output':'unexpected'}
                 return dict(canonical_metadata_consumed=False,broker_exit=broker_code,worker_exit=worker_code,
                     worker_result=worker_result,broker_failure=broker_failure)
-            result=dict(canonical_metadata_consumed=message==b'OpenAI provider broker: HOLD (single loopback request, reply unknown)\n',
+            outcome={b'OpenAI provider broker: HOLD (single loopback request, reply unknown)\n':'lost-reply',
+                     b'OpenAI provider broker: HOLD (authority revoked before bytes, admission unknown)\n':'revoked-before-wire'}.get(message,'denied')
+            result=dict(canonical_metadata_consumed=outcome!='denied',wire_outcome=outcome,
                         broker_exit=broker_code,**worker_result)
             import re
             diag=re.search(rb'REVIEW_BLOCKED ([a-z_]+) ([A-Za-z0-9_]+)',message)
