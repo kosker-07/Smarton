@@ -93,7 +93,13 @@ BEGIN
  g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p.execution_plan->'grant');v:=p.execution_plan->'provider';
  IF (g.tenant_id,g.subject,g.job_id,g.role,g.model,g.active,g.fixture_only,g.lease_generation) IS DISTINCT FROM (t,s,j,'A14'::text,w->>'model',true,false,b.lease_generation)
  OR g.reserved_microusd IS NULL OR g.reserved_microusd<=0 OR g.reserved_microusd>(w->>'cap_micro')::bigint OR b.reviewer_actor IN (s,m.owner_actor,m.operator_actor,g.worker_actor)
- OR coalesce(v->>'request_sha256','')!~'^[a-f0-9]{64}
+ OR coalesce(v->>'request_sha256','')!~'^[a-f0-9]{64}$' OR coalesce(v->>'payload_sha256','')!~'^[a-f0-9]{64}$' THEN RETURN NULL;END IF;
+ SELECT * INTO job FROM snapshot_v1.queue_job x WHERE (x.tenant_id,x.subject,x.request_key,x.state,x.generation,x.lease_owner)=(t,s,j,'RUNNING',g.lease_generation,g.worker_actor) FOR SHARE NOWAIT;
+ IF NOT FOUND OR job.lease_until<=clock_timestamp() THEN RETURN NULL;END IF;
+ SELECT * INTO a FROM snapshot_v1.role_attempt x WHERE (x.tenant_id,x.subject,x.job_id,x.lease_generation,x.worker_actor,x.request_sha256,x.authority_sha256)=(t,s,j,g.lease_generation,g.worker_actor,v->>'request_sha256',g.authority_sha256) AND x.state IN ('CLAIMED','PRESEND') FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ RETURN jsonb_build_object('request_key',b.request_key,'plan_sha',p.execution_plan_sha,'source_sha',l.source_sha,'request_sha',v->>'request_sha256','payload_sha',v->>'payload_sha256','configuration_sha',w->>'config_sha','credential_ref',w->>'credential_ref','credential_generation',(w->>'credential_generation')::bigint,'provider',w->>'provider','model',g.model,'cap_micro',g.reserved_microusd,'worker_actor',g.worker_actor,'generation',g.lease_generation,'attempt_id',a.attempt_id,'attempt_state',a.state,'expires_at',least(g.deadline,g.lease_until,g.grant_expires_at,g.reservation_expires_at,floor(extract(epoch FROM m.expires_at))::bigint),'reviewer_actor',b.reviewer_actor);
+END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.stage_a14_launch_plan(text,text,text,bigint) FROM PUBLIC;
 CREATE FUNCTION snapshot_v1.a14_stage_launch_reviewer_acl() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT session_user='customer_strategy_a14_stage_launch_reviewer' AND EXISTS(SELECT FROM pg_roles r WHERE r.rolname=session_user AND r.rolcanlogin AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication) AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
@@ -159,7 +165,7 @@ CREATE FUNCTION snapshot_v1.a14_stage_launch_prereqs() RETURNS boolean LANGUAGE 
  SELECT (SELECT count(*)=5 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(v.reviewer_grant AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='customer_strategy_a14_stage_launch_reviewer') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
  FROM (VALUES
- ('snapshot_v1.stage_a14_launch_plan(text,text,text,bigint)','1a600175fe6121b66ce39b4b2724dcaf57b7dd8cd152d54f864aff812211f69f',false,'v',false),
+ ('snapshot_v1.stage_a14_launch_plan(text,text,text,bigint)','8735745d51d251c35f78ed9f7482efc99f679d077646e24858a1a8a581cbc650',false,'v',false),
  ('snapshot_v1.a14_stage_launch_reviewer_acl()','0b74bd585f06e431aa4e8a5f8a9e2b0a0625a62287652d8c3bed82f61b892851',false,'s',false),
  ('snapshot_v1.approve_stage_a14_launch(text,text,text,bigint,text,text,text,text,timestamptz)','a70b98825c39186cfd350a065d6b22a32b2bc3bfb542c613dd551132b0a8db23',true,'v',true),
  ('snapshot_v1.revoke_stage_a14_launch(text,text,text,bigint)','45316b8d859b6177b5cdce0fdb072076168bf6a8cc4394eb3b25e4b8f9750b59',true,'v',true),
@@ -193,7 +199,7 @@ BEGIN
 END;$f$;
 CREATE OR REPLACE FUNCTION snapshot_v1.manifest_a14_derivation_pins() RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
- SELECT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.a14_stage_launch_prereqs()') AND NOT p.prosecdef AND p.provolatile='s' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='bb70572c6f9e7cf936bb4ba2e129059ab88add543e3c25b1a8a108d8090e7c9e' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) AND EXISTS(SELECT FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.customer_strategy_manifest_a14_plan'::regclass AND x.tgname='manifest_a14_late_plan_fence' AND x.tgfoid=to_regprocedure('snapshot_v1.manifest_a14_late_plan_fence()') AND x.tgtype=7 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgqual IS NULL AND x.tgnargs=0) AND count(*)=21 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner' AND x.proconfig IS NOT NULL AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE (a.grantee=0 OR (v.sig LIKE 'snapshot_v1.manifest_a14_%' AND a.grantee<>x.proowner)))),false)
+ SELECT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.a14_stage_launch_prereqs()') AND NOT p.prosecdef AND p.provolatile='s' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='c415a9b9c070ba5dddb220c52c8ce861d490e599ea4c3922baa046d59bc3263c' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) AND EXISTS(SELECT FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.customer_strategy_manifest_a14_plan'::regclass AND x.tgname='manifest_a14_late_plan_fence' AND x.tgfoid=to_regprocedure('snapshot_v1.manifest_a14_late_plan_fence()') AND x.tgtype=7 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgqual IS NULL AND x.tgnargs=0) AND count(*)=21 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner' AND x.proconfig IS NOT NULL AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE (a.grantee=0 OR (v.sig LIKE 'snapshot_v1.manifest_a14_%' AND a.grantee<>x.proowner)))),false)
  FROM (VALUES
  ('snapshot_v1.a14_sources_current(text,text,text,text,bigint,text,bigint,text)','4b9fa1d142fef13adc81466aa334374261585efdd5a7828fc58f76fbc61bc098',false),
  ('snapshot_v1.a14_worker_source_rows(text,text,text,text,bigint,text,bigint,text)','7b0b52e27dbc7c02cc15280c90a9e371c472e7178c6ca2a619b341156b3be60d',false),
@@ -264,7 +270,7 @@ BEGIN
   AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
   AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) <>2 THEN RETURN false;END IF;
  IF st='A14' AND (SELECT count(*) FROM (VALUES
-   ('snapshot_v1.manifest_a14_derivation_pins()','48b38e275b9d92c4b30befcf588bb42874f206420d27a638e918bb86620be076'),
+   ('snapshot_v1.manifest_a14_derivation_pins()','3ca507075bd12d32038fa4948a90c8152c7eea07998447c5b48675980c4a665c'),
    ('snapshot_v1.manifest_a14_derivation_seams()','8bc0bd742d5ac122a0f9e180aa90bec7a43b83ab69dca58e8b706ed7f204477f')
   ) v(sig,digest) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig)
   WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND NOT p.prosecdef AND p.provolatile='s' AND pg_get_userbyid(p.proowner)='snapshot_owner'
