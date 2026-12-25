@@ -48,7 +48,7 @@ def isolated_claim(factory,admin,t,s,root,key,a,req,base,contract,content,plan,c
         end=min(a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at)
         assert end>time.time()+5,'late A14 fixture lease expired before isolated process'
         inp={'fixture':'disposable-pg16-managed-openai-four-late-v9-a14-claim-worker-rpc','stage':'A14','host':pg.HOST,'port':int(pg.PORT),'database':pg.DB,'password':pg.ROLES[role],
-             'ca':Path(os.environ['ROLE052_TEST_CA']).read_text(),'key':asdict(key),'role_job':asdict(a.role_job),'authority_sha':_digest(a),'request_sha':req.request_sha256,'pins':pins,'expires':end,'modes':modes}
+             'ca':Path(os.environ['ROLE052_TEST_CA']).read_text(),'static_dir':os.getenv('SMARTON_A14_CLAIM_STATIC'),'key':asdict(key),'role_job':asdict(a.role_job),'authority_sha':_digest(a),'request_sha':req.request_sha256,'pins':pins,'expires':end,'modes':modes}
         r=subprocess.run(['sudo','-n',sys.executable,str(Path(__file__).with_name('managed_openai_four_late_v9_a14_claim_worker_rpc_process_case.py'))],input=json.dumps(inp).encode(),capture_output=True,timeout=180)
         assert not r.stderr and inp['password'].encode() not in r.stdout
         values=json.loads(r.stdout);assert r.returncode==0 and set(values)==set(modes),values
