@@ -27,6 +27,11 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
     with admin() as c:
         customer._logins(c,('customer_strategy_manifest_gate','customer_strategy_manifest_a14_gate'))
         c.execute((mig/'customer_strategy_manifest_v1.proposal.sql').read_text(),prepare=False);c.commit()
+        # Combined compatibility overlay: predecessor was already independently accepted by the existing disposable fixture.
+        customer._logins(c,('customer_strategy_manifest_a02_gate','customer_strategy_manifest_a13_owner','customer_strategy_manifest_a13_gate','ga4_report_approver','ga4_report_writer','ga4_report_reader','customer_budget_reader'))
+        for proposal in ('customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_strategy_manifest_a02_derivation','customer_strategy_manifest_a13_derivation','customer_budget_read_v1'):
+            c.execute((mig/(proposal+'.proposal.sql')).read_text(),prepare=False);c.commit()
+        check('other_stages_loaded_before_A14',c.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('manifest_a01_dispatch_stopped','manifest_a02_dispatch_stopped','manifest_a13_dispatch_stopped') AND tgenabled='O'").fetchone()[0],3)
         c.execute(up,prepare=False);c.commit()
         c.execute(down,prepare=False);c.commit()
         check('empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a14(text,text,text,text,jsonb,jsonb)') IS NULL").fetchone()[0],True)
