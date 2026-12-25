@@ -30,6 +30,7 @@ def prepare_catalog(admin,check):
         for name in migrations:
             c.execute((pg.ROOT/'internal/db'/name).read_text(),prepare=False);c.commit()
         check('actual_GM_composed_exact_plan_pin',c.execute('SELECT gm_raw_openai_purpose_v1.plan_pinned()').fetchone(),(True,))
+        check('actual_GM_prior_managed_catalogs_preserved_after_full_repin',c.execute('SELECT snapshot_v1.manifest_transport_catalog(),snapshot_v1.manifest_launch_prerequisites(),snapshot_v1.broker_metadata_prerequisites(),snapshot_v1.broker_wire_prereqs(),snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.managed_a02_response_prereqs(),snapshot_v1.managed_a13_response_prereqs(),snapshot_v1.managed_a14_response_prereqs()').fetchone(),(True,)*8)
 
 
 def continue_approvals(factory,admin,authority,candidate,planned,binding,store,raw,check):
