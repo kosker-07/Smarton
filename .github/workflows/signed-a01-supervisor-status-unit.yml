@@ -1,0 +1,22 @@
+name: Signed A01 scratch supervisor status whitelist unit only
+on:
+  push:
+    branches: [ci/signed-a01-supervisor-status-unit-20261225]
+    paths: ['.github/workflows/signed-a01-supervisor-status-unit.yml']
+permissions: {}
+jobs:
+  status-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "0d11044aa95c380149934eecbc917acc774a4000"
+      - name: Isolated pure status parser tests, no database or provider
+        run: |
+          python3 -m py_compile tests/postgres/signed_a01_mtls_broker_process_fixture.py
+          python3 -B tests/postgres/test_signed_a01_supervisor_status.py
