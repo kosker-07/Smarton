@@ -18,7 +18,7 @@ from internal.runtime.public_oidc import ProviderPolicy,PinnedTokenExchange
 
 HOST='identity.smarton.4you-tech.com'; ISS='https://'+HOST+'/realms/smarton-customers'
 AUTH=ISS+'/protocol/openid-connect/auth'; TOKEN=ISS+'/protocol/openid-connect/token'; JWKS=ISS+'/protocol/openid-connect/certs'
-CLIENT='smarton-customer-panel'; CALLBACK='https://smarton.4you-tech.com/oidc/callback'; PROVIDER='customer-idp-ci'
+CLIENT='smarton-customer-panel'; CALLBACK='https://smarton.4you-tech.com/oidc/callback'; PROVIDER='smarton-customer'
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kw):return None
 class Forms(HTMLParser):
@@ -61,7 +61,7 @@ def main():
     root=Path(sys.argv[1]);assert os.environ.get('SMARTON_CUSTOMER_IDP_CI_DISPOSABLE')=='yes'
     assert root==Path(os.environ['RUNNER_TEMP'])/'smarton-customer-idp-fixture'
     assert {ai[4][0] for ai in socket.getaddrinfo(HOST,443,type=socket.SOCK_STREAM)}=={'127.0.0.1'}
-    cert=str(root/'issuer.pem');os.environ['SSL_CERT_FILE']=cert
+    cert=str(root/'front.pem');os.environ['SSL_CERT_FILE']=cert
     facts=json.loads((root/'fixture-only.json').read_bytes())
     def new_browser():return build_opener(ProxyHandler({}),NoRedirect(),HTTPCookieProcessor(CookieJar()),HTTPSHandler(context=ssl.create_default_context(cafile=cert)))
     checks=[]

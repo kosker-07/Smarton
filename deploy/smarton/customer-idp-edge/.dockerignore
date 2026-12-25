@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!nginx.conf
+!upstream-headers.conf
+!activation-scope.txt
+!entry.sh
