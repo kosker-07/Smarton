@@ -114,6 +114,8 @@ def run():
     for name in ('customer_strategy_request_v1','customer_strategy_dispatch_v1','customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation'):install(name+'.proposal.sql')
     with admin() as c:_logins(c,('ga4_report_approver','ga4_report_writer','ga4_report_reader'))
     for name in ('046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1'):install(name+'.proposal.sql')
+    with admin() as c:_logins(c,('customer_strategy_manifest_a02_gate','customer_strategy_manifest_a13_owner','customer_strategy_manifest_a13_gate'))
+    for stage in ('a02','a13'):install('customer_strategy_manifest_'+stage+'_derivation.proposal.sql')
     with admin() as c:_logins(c,('customer_budget_reader',))
     install('customer_budget_read_v1.proposal.sql')
     def scope_checks(label):
@@ -125,15 +127,36 @@ def run():
         with admin() as c:
             expect(label+'_role_flags',c.execute("""SELECT count(*),bool_and(rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)) FROM pg_roles r WHERE rolname=ANY(%s)""",(list(pg.ROLES),)).fetchone(),(len(pg.ROLES),True))
             expect(label+'_fences',c.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('manifest_a01_dispatch_stopped','manifest_a01_hold_binding_fence','customer_strategy_run_guard') AND tgenabled='O'").fetchone()[0],4)
+            expect(label+'_all_stage_send_and_hold_fences',c.execute("""SELECT array_agg(tgname::text ORDER BY tgname::text) FROM pg_trigger
+              WHERE tgname ~ '^manifest_a(01|02|13)_(dispatch_stopped|hold_binding_fence)$' AND tgenabled='O'""").fetchone()[0],
+              sorted('manifest_'+stage+'_'+suffix for stage in ('a01','a02','a13') for suffix in ('dispatch_stopped','hold_binding_fence')))
+            stage_acl={
+              'customer_strategy_manifest_gate':('admit_customer_strategy_manifest_stage','prepare_manifest_a01','derive_manifest_a01'),
+              'customer_strategy_manifest_a02_gate':('prepare_manifest_a02','derive_manifest_a02'),
+              'customer_strategy_manifest_a13_gate':('prepare_manifest_a13','derive_manifest_a13'),
+              'customer_strategy_manifest_a13_owner':('approve_manifest_a13_plan',)}
+            for role,allowed in stage_acl.items():
+                expect(label+'_'+role+'_exact_acl',c.execute("""SELECT array_agg(p.proname::text ORDER BY p.proname::text)
+                  FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege(%s,p.oid,'EXECUTE')""",(role,)).fetchone()[0],sorted(allowed))
+                expect(label+'_'+role+'_no_raw_data',c.execute("""SELECT NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER')))""",(role,role)).fetchone()[0],True)
+            expect(label+'_no_public_stage_functions',c.execute("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE n.nspname='snapshot_v1' AND p.proname ~ '(^manifest_a(01|02|13)_|^(prepare|derive|approve)_manifest_a(01|02|13))' AND EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0)""").fetchone()[0],0)
+            expect(label+'_owner_a02_plan_isolated',c.execute("SELECT has_function_privilege('customer_strategy_limit_admin','snapshot_v1.approve_manifest_a02_plan(text,text,text,jsonb)','EXECUTE'),NOT has_function_privilege('customer_strategy_limit_admin','snapshot_v1.approve_manifest_a13_plan(text,text,text,text,jsonb,jsonb)','EXECUTE')").fetchone(),(True,True))
+            expect(label+'_stage_no_provider_outputs',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
+        for stage,role in (('a01','customer_strategy_manifest_gate'),('a02','customer_strategy_manifest_a02_gate'),('a13','customer_strategy_manifest_a13_gate')):
+            with db(role) as c:
+                expect(label+'_'+stage+'_unbound_prepare',c.execute('SELECT snapshot_v1.prepare_manifest_'+stage+'(%s,%s,%s,%s,%s::jsonb,%s::jsonb)',('Lale','Okur','unbound','unbound','{}','{}')).fetchone()[0],False)
+                expect(label+'_'+stage+'_unbound_derive',c.execute('SELECT snapshot_v1.derive_manifest_'+stage+'(%s,%s,%s,%s,%s::jsonb,%s::jsonb)',('Lale','Okur','unbound','unbound','{}','{}')).fetchone()[0],False)
+        with admin() as c:
             expect(label+'_no_provider_or_diagnostic',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),to_regclass('snapshot_v1.customer_strategy_a01_fixture_event') IS NULL").fetchone(),(0,True))
         expect(label+'_canonical_and_seeded_rows',digest_rows(),before)
     scope_checks('joined')
     # Existing fixture-proven empty rollback pairs only, in reverse order. Seed rows remain populated throughout.
-    for name in ('customer_budget_read_v1','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
+    for name in ('customer_budget_read_v1','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a02_derivation','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
         install(name+'_down.proposal.sql')
-    for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_budget_read_v1'):
+    for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_strategy_manifest_a02_derivation','customer_strategy_manifest_a13_derivation','customer_budget_read_v1'):
         install(name+'.proposal.sql')
     scope_checks('reapplied')
-    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13'],'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
