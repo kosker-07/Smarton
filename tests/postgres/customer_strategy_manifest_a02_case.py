@@ -30,6 +30,8 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
     # Exact canonical helper DDL is changed only in this disposable database, then restored byte-for-byte.
     with admin() as c:
         canonical=c.execute("SELECT pg_get_functiondef('snapshot_v1.a02_sources_current(text,text,text,text,bigint,text,bigint,text)'::regprocedure)").fetchone()[0]
+        print('STAT A02 canonical pin metadata',c.execute("""SELECT p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.prosecdef,p.provolatile,pg_get_userbyid(p.proowner),p.proconfig
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND p.proname IN ('a02_sources_current','reserve_a02_operating','a01_accepted_public_source','a01_derived_bind','role_job_provider') ORDER BY p.proname""").fetchall(),flush=True)
     at=canonical.rfind('$function$');assert at>0
     drift=canonical[:at]+"\n-- disposable canonical pin drift\n"+canonical[at:]
     def canonical_body(new):

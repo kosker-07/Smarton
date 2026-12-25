@@ -7,13 +7,13 @@ SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
 -- helper bodies. Installation and use refuse any unknown replacement; do not rewrite those helpers.
 CREATE FUNCTION snapshot_v1.manifest_a02_canonical_pins() RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
- SELECT count(*)=5 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner'),false)
+ SELECT count(*)=5 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner' AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee=0)),false)
  FROM (VALUES
  ('snapshot_v1.a02_sources_current(text,text,text,text,bigint,text,bigint,text)','a09c1a0070876a770be19d1b75340996bf677b86b34fb5fbe213629bc694b6e6',false),
  ('snapshot_v1.reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)','25f03f47e2702565ba40f2048d1d8c288a364724b5f21c8ee5e223686b336142',true),
  ('snapshot_v1.a01_accepted_public_source(text,text,text,bigint,text)','38a3b96a2d222e12c131a4fc510e13b40b202509c2f620c95720755b93cb38de',false),
  ('snapshot_v1.a01_derived_bind(text,text)','1635361abe35c38e2cefc8401c9d16eff0b6613e2abce18565348eb0f201d5ae',false),
- ('snapshot_v1.role_job_provider(text,text,text,text,bigint)','17dedcfb0ff5c83bcc5da533222c1ccbbe78a04e28e545cac259cdaf8d3c2da1',false)) v(sig,digest,definer)
+ ('snapshot_v1.role_job_provider(text,text,text,text,bigint)','90c611c2b0da1a85438081ee8e05324c32aae9cda1856cd907dd41476f255d0b',false)) v(sig,digest,definer)
  JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
  $f$;
 REVOKE ALL ON FUNCTION snapshot_v1.manifest_a02_canonical_pins() FROM PUBLIC;
