@@ -6,6 +6,7 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from customer_prospective115_runtime_ci import main,actual_runtime,cmd,ROOT
+sys.path.insert(0,str(ROOT))
 from internal.runtime.ga4_native_consent_profile import inactive_realm
 from internal.runtime.railway_customer_db_params import CUSTOMER_ROLES
 HOST="smarton.4you-tech.com";IDP="identity.smarton.4you-tech.com"
