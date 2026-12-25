@@ -27,7 +27,7 @@ KEY="sk-smarton_fixture_only_not_a_provider_key"
 def check(label,ok):
     if label in CHECKS or not ok:raise AssertionError(label)
     CHECKS.add(label);print("PASS "+label,flush=True)
-def main(*,selected_roles=None,after_accepted=None,before_roles=None):
+def main(*,selected_roles=None,after_accepted=None,before_roles=None,same_run_copy=None):
     assert os.getenv("SMARTON_SPECIALIST_BROKER_DISPOSABLE")=="yes"
     pins={}
     def install(f):
@@ -106,7 +106,7 @@ def main(*,selected_roles=None,after_accepted=None,before_roles=None):
             raw=result.raw_response,observed=obs,repository=repo,claim=ctx["claim"],after_accepted=after_accepted)
         check(role+"_actual_independent_review_and_canonical_A15_accept",final.get("accepted") is True)
     lane=os.getenv("SMARTON_SPECIALIST_LANE","seven")
-    contexts=setup.main(selected_roles=selected_roles,on_claim=per_role,after_setup=install,setup_only=True)
+    contexts=setup.main(selected_roles=selected_roles,on_claim=per_role,after_setup=install,setup_only=True,same_run_copy=same_run_copy)
     n=len(contexts)
     with next(iter(contexts.values()))["admin"]() as d:
         check("selected_canonical_dispatch_and_observation",d.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id LIKE 'sp1-%'),(SELECT count(*) FROM snapshot_v1.specialist_broker_observation)").fetchone()==(n,n))
