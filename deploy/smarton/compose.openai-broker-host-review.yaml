@@ -10,6 +10,8 @@ x-isolated: &isolated
   network_mode: none
   restart: "no"
   pids_limit: 32
+  ulimits:
+    core: {soft: 0, hard: 0}
 services:
   broker:
     <<: *isolated

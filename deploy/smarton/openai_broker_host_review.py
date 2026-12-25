@@ -4,7 +4,7 @@ Fixed nonroot container identities, no ambient authority, root-owned read-only
 launch/credential mounts, real AF_UNIX peer proof. This executable always HOLDs;
 it does not start a strategy worker, install SQL or authorize a production role.
 """
-import ctypes,errno,hashlib,json,os,socket,stat,sys,time
+import ctypes,errno,hashlib,json,os,resource,socket,stat,sys,time
 from pathlib import Path
 
 ROOT=Path('/review')
@@ -32,7 +32,7 @@ def verify_artifacts():
     doc=json.loads(MANIFEST.read_text())
     need(doc['reviewOnly'] is True and doc['activationAuthorized'] is False and doc['productionReady'] is False
          and doc['defaultExternalEgress']=='none' and doc['brokerUid']==BROKER and doc['workerUid']==WORKER
-         and doc['sharedPrivatePidNamespace'] is True and doc['startupBootstrap']=={'initialUid':0,'capabilities':['SETUID','SETGID'],'trustedFixedDropOnly':True,'runtimeCapabilities':[],'runtimeSupplementaryGroups':[],'noNewPrivileges':True} and len(doc['schemaPins'])==18 and len(doc['runtimePins'])==8,'manifest_shape')
+         and doc['sharedPrivatePidNamespace'] is True and doc['startupBootstrap']=={'initialUid':0,'capabilities':['SETUID','SETGID'],'trustedFixedDropOnly':True,'runtimeCapabilities':[],'runtimeSupplementaryGroups':[],'noNewPrivileges':True,'coreDumps':False} and len(doc['schemaPins'])==18 and len(doc['runtimePins'])==8,'manifest_shape')
     pins={**doc['schemaPins'],**doc['runtimePins']}
     need(len(pins)==26 and len(doc['phasePrerequisites'])>=6,'manifest_count')
     for name,pin in pins.items():
@@ -115,6 +115,7 @@ def common(uid):
     need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_','SSL_','LD_')) or k.lower().endswith('_proxy') or k in ('SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ),'ambient_environment')
     need(network_none(),'network_namespace')
     need(read_only(ROOT),'rootfs_not_readonly')
+    need(resource.getrlimit(resource.RLIMIT_CORE)==(0,0),'core_dump_limit')
     # Clean container entrypoint: no inherited authority/socket descriptor.
     need(not any(int(n)>2 and os.path.exists('/proc/self/fd/'+n) for n in os.listdir('/proc/self/fd')),'inherited_fd')
 
@@ -176,13 +177,23 @@ def worker():
         fd=file_fd(launch,'binding.json',WORKER,0o440,4096)
         try:binding=_load_binding(fd,time.time)
         finally:os.close(fd)
-        need(binding is not None)
+        need(binding is not None and binding.broker_uid==BROKER,'binding')
+        # Shared PID namespace must not make the other UID's private mount,
+        # process environment, memory, or open descriptors accessible.
+        broker_proc=Path('/proc')/str(binding.broker_pid)
+        for candidate in (broker_proc/'root/run/secrets'/META,broker_proc/'root/run/secrets'/CANONICAL,broker_proc/'environ',broker_proc/'mem'):
+            try:fd=os.open(candidate,os.O_RDONLY|os.O_NOFOLLOW);os.close(fd)
+            except PermissionError:pass
+            else:raise Blocked('cross_proc_secret_open')
+        try:os.listdir(broker_proc/'fd')
+        except PermissionError:pass
+        else:raise Blocked('cross_proc_descriptor_list')
         with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as peer:
             peer.settimeout(35);peer.connect(str(SOCKET))
             verified=_peer(peer,binding,'worker',time.time)
             need(verified and peer.recv(1)==b'','worker_peer_identity')
         print(json.dumps({'role':'worker','hold':True,'sourcePins':26,'peerVerified':verified,'ipDenied':ip_denied,
-           'privateSecretsDenied':True,'noIpcPayload':True,'databaseConnected':False,'providerCalls':0},sort_keys=True),flush=True)
+           'privateSecretsDenied':True,'brokerProcDenied':True,'noIpcPayload':True,'databaseConnected':False,'providerCalls':0},sort_keys=True),flush=True)
     finally:os.close(launch)
 
 def main():

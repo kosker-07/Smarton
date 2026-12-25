@@ -81,7 +81,7 @@ def scenario(root,mode,build):
         bi,wi=inspect(bid),inspect(wid)
         for name,info,uid,targets in (('broker',bi,B,{'/run/secrets','/run/smarton-broker-launch','/run/smarton-broker-peer'}),('worker',wi,W,{'/run/smarton-broker-launch','/run/smarton-broker-peer'})):
             h=info['HostConfig']
-            check(mode+'_'+name+'_actual_container_isolation',h['NetworkMode']=='none' and h['ReadonlyRootfs'] is True and h['CapDrop']==['ALL'] and set(v.removeprefix('CAP_') for v in h['CapAdd'])=={'SETUID','SETGID'} and any('no-new-privileges' in v for v in h['SecurityOpt']) and h['RestartPolicy']['Name']=='no' and info['Config']['User']=='0:0' and not h.get('PortBindings') and set(v['Destination'] for v in info['Mounts'])==targets)
+            check(mode+'_'+name+'_actual_container_isolation',h['NetworkMode']=='none' and h['ReadonlyRootfs'] is True and h['CapDrop']==['ALL'] and set(v.removeprefix('CAP_') for v in h['CapAdd'])=={'SETUID','SETGID'} and any('no-new-privileges' in v for v in h['SecurityOpt']) and h['RestartPolicy']['Name']=='no' and info['Config']['User']=='0:0' and not h.get('PortBindings') and h['Ulimits']==[{'Name':'core','Hard':0,'Soft':0}] and set(v['Destination'] for v in info['Mounts'])==targets)
             check(mode+'_'+name+'_actual_mount_permissions',all(v['RW']==(name=='broker' and v['Destination']=='/run/smarton-broker-peer') for v in info['Mounts']))
         check(mode+'_actual_shared_private_pid_namespace',bi['HostConfig']['PidMode']!='host' and wi['HostConfig']['PidMode'].startswith('container:') and os.readlink('/proc/'+str(bi['State']['Pid'])+'/ns/pid')==os.readlink('/proc/'+str(wi['State']['Pid'])+'/ns/pid') and os.readlink('/proc/'+str(bi['State']['Pid'])+'/ns/pid')!=os.readlink('/proc/self/ns/pid'))
         bp,bt=process(bi['State']['Pid'],B);wp,wt=process(wi['State']['Pid'],W)
@@ -99,7 +99,8 @@ def scenario(root,mode,build):
         check(mode+'_worker_hold_exit',run('docker','wait',wid,timeout=50)=='78')
         bresult,wresult=log(bid),log(wid)
         check(mode+'_broker_actual_peer_and_pins',bresult=={'role':'broker','hold':True,'sourcePins':26,'privateMountsVerified':True,'peerVerified':mode=='valid','externalEgress':False,'databaseConnected':False,'providerCalls':0})
-        check(mode+'_worker_actual_no_ip_no_secret_peer',wresult=={'role':'worker','hold':True,'sourcePins':26,'peerVerified':True,'ipDenied':True,'privateSecretsDenied':True,'noIpcPayload':True,'databaseConnected':False,'providerCalls':0})
+        check(mode+'_worker_actual_no_ip_no_secret_peer',wresult=={'role':'worker','hold':True,'sourcePins':26,'peerVerified':True,'ipDenied':True,'privateSecretsDenied':True,'brokerProcDenied':True,'noIpcPayload':True,'databaseConnected':False,'providerCalls':0})
+        check(mode+'_worker_actual_cross_proc_secret_descriptor_denied',wresult['brokerProcDenied'] is True)
     except Exception:
         for service in ('broker','worker'):
             try:

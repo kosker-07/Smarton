@@ -23,7 +23,10 @@ drops all real/effective/saved IDs to the role UID, then execs immutable
 nonroot review code with a clean environment. The exact existing peer verifier
 still requires Groups=[] and zero permitted/effective/ambient capabilities;
 CI verifies those values on the actual running processes. The bootstrap never
-opens credentials or sockets. This is an explicit review-only startup boundary,
+opens credentials or sockets. Both roles have hard/soft core dump limit zero.
+The worker additionally proves that the shared PID namespace does not permit
+opening the broker's secret mount through /proc/<pid>/root, its environment,
+its memory, or enumerating its open descriptor directory. This is an explicit review-only startup boundary,
 not proof of a production-approved root bootstrap.
 The worker adds a Linux amd64 seccomp socket filter (AF_UNIX only; no x32 or
 io_uring bypass) to the normal container filter. It mounts only its root-owned
