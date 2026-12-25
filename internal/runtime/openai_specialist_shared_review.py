@@ -61,7 +61,7 @@ class SpecialistPlan:
     dispatch_authorized: bool = field(default=False, init=False)
 
 def prepare_specialist_review(*, authority, manifest, content, evidence, audit,
-                              clock=time.time):
+                              clock=time.time, approved_model=MODEL):
     """Canonical skill/evidence read path; never claims, resolves secrets or sends.
 
     All inputs are trusted broker-local repository reads, not a browser or
@@ -71,14 +71,17 @@ def prepare_specialist_review(*, authority, manifest, content, evidence, audit,
           and authority.provider == "openai" and authority.route == "gpt-primary"
           and authority.policy_version == POLICY_VERSION
           and authority.phase == "AUTHORIZED_PILOT"
-          and authority.model == MODEL)
+          and type(approved_model) is str
+          and re.fullmatch(r"gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}",approved_model)
+          and not approved_model.startswith("gpt-fixture")
+          and authority.model == approved_model)
     key = authority.key
     _need(_key_ok(key) and callable(evidence) and callable(audit))
     # Reuse the exact existing checks, verified manifest/evidence loader and
     # canonical OutputPolicy. Dummy callbacks cannot claim or send.
     coord = RoleExecutionCoordinator(
         manifest, content, expected_manifest_sha256=REVIEWED_MANIFEST,
-        model_routes={"gpt-primary": frozenset({MODEL})},
+        model_routes={"gpt-primary": frozenset({approved_model})},
         current=lambda _: authority, evidence=evidence, audit=audit,
         claim=lambda _: None, finish=lambda *_: None, transport=lambda _: None,
         clock=clock, provider="openai",
