@@ -6,6 +6,7 @@ from psycopg import sql
 
 TABLES=[('gm_commitment_v1','enrollment'),('gm_commitment_v1','decision'),('gm_custody_v1','enrollment'),('gm_custody_v1','decision'),('gm_witness_v1','source_row'),('gm_witness_v1','observation'),('gm_full_witness_v1','source_row'),('gm_full_witness_v1','observation')]
 EXPECTED=sorted('.'.join(x) for x in TABLES)
+LAUNCH=['manifest_launch_binding','manifest_launch_approval','manifest_launch_revoked','manifest_launch_observed']
 def run(admin,db,expect,pg):
     assert pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
     m=Path(__file__).resolve().parents[2]/'internal/db'
@@ -16,6 +17,14 @@ def run(admin,db,expect,pg):
             if not c.execute('SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=%s)',(role,)).fetchone()[0]:
                 c.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS').format(sql.Identifier(role)))
         c.commit()
+    # Launch proposal tables are in snapshot_v1 and must be covered by the
+    # existing owner gate's exact all-snapshot inventory. Do not create new product triggers.
+    def launch_acl():
+        with admin() as c:return c.execute("""SELECT c.relname,c.relowner::regrole::text,c.relacl::text,
+            c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) ORDER BY 1""",(LAUNCH,)).fetchall()
+    launch_before=launch_acl()
+    assert len(launch_before)==4 and all(row[1]=='snapshot_owner' and row[3] and row[4] for row in launch_before)
     owner_install('owner_password_v1.sql');owner_install('owner_recovery_gate_v1.proposal.sql')
     with db('snapshot_owner') as c:c.execute('GRANT EXECUTE ON FUNCTION snapshot_v1.write_recovery_gate() TO profile_owner');c.commit()
     with admin() as c:
@@ -30,6 +39,10 @@ def run(admin,db,expect,pg):
         with admin() as c:return gate_problems(c)
     baseline=before()
     expect('gm_recovery_exact_missing_eight',missing(),EXPECTED)
+    with admin() as c:
+        expect('launch_recovery_existing_exact_four_gates',c.execute("""SELECT count(*) FROM pg_trigger x JOIN pg_class c ON c.oid=x.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) AND x.tgname='a_recovery_gate' AND x.tgfoid=to_regprocedure('snapshot_v1.write_recovery_gate()')
+          AND x.tgtype=62 AND x.tgenabled='O' AND x.tgqual IS NULL AND x.tgattr::text='' AND x.tgnargs=0 AND x.tgconstraint=0 AND x.tgparentid=0 AND NOT x.tgisinternal""",(LAUNCH,)).fetchone()[0],4)
     owner_install('gm_metadata_recovery_gate_v1.proposal.sql')
     expect('gm_recovery_full_inventory_gated',missing(),[])
     expect('gm_recovery_existing_trigger_acl_unchanged',before(),baseline)
@@ -80,6 +93,24 @@ def run(admin,db,expect,pg):
             ('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),
             ('truncate',sql.SQL('TRUNCATE {}').format(rel))):
             expect('gm_recovery_'+s+'_'+t+'_'+op+'_statement_denied',denied('snapshot_owner',stmt),True)
+    # All four launch observation tables inherit the existing canonical gate:
+    # use real snapshot_owner session and zero-row statements; no launch evidence
+    # fabricated. Approval TRUNCATE includes its referenced children, so FKs
+    # cannot mask the canonical BEFORE STATEMENT denial.
+    for t in LAUNCH:
+        with admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",('snapshot_v1.'+t,)).fetchone()[0]
+        rel=sql.SQL('snapshot_v1.{}').format(sql.Identifier(t));field=sql.Identifier(col)
+        truncate=sql.SQL('TRUNCATE {}, snapshot_v1.manifest_launch_revoked, snapshot_v1.manifest_launch_observed').format(rel) if t=='manifest_launch_approval' else sql.SQL('TRUNCATE {}').format(rel)
+        for op,stmt in (
+            ('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),
+            ('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),
+            ('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),
+            ('truncate',truncate)):
+            expect('launch_recovery_'+t+'_'+op+'_statement_denied',denied('snapshot_owner',stmt),True)
+    expect('launch_recovery_acl_exact_preserved',launch_acl(),launch_before)
+    with admin() as c:
+        expect('launch_recovery_no_observation_or_approval',tuple(c.execute(sql.SQL('SELECT count(*) FROM snapshot_v1.{}').format(sql.Identifier(t))).fetchone()[0] for t in LAUNCH),(0,0,0,0))
+        expect('launch_recovery_managed_dispatch_still_denied',c.execute("SELECT snapshot_v1.manifest_transport_catalog(),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding)").fetchone(),(True,0,0))
     expect('gm_recovery_metadata_evidence_preserved',counts(),(1,1,0,0,0,0,1,0))
     expect('gm_recovery_full_catalog_post_quarantine',missing(),[])
     expect('gm_recovery_existing_gates_and_acl_preserved',before(),baseline)
