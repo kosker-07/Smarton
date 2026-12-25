@@ -112,6 +112,23 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
         check('claim_approval_replay_denied',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,claim_sha,'approve')),[(False,)])
         with admin() as c:
             check('claim_ordinary_worker_no_schema_or_raw_and_hold_writer_no_direct_queue_update',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_claim_only_v1','USAGE'),NOT has_schema_privilege('role_attempt_runtime','gm_openai_payload_custody_v1','USAGE'),NOT has_table_privilege('gm_hold_writer','snapshot_v1.queue_job','UPDATE')").fetchone(),(True,True,True))
+        execution_enabled=os.getenv('SMARTON_GM_OPENAI_EXECUTION_METADATA_ONLY')=='yes'
+        if execution_enabled:
+            er='gm_openai_execution_reviewer';ep='fixture-independent-execution-metadata'
+            with admin() as c:
+                _logins(c,(er,))
+                c.execute((pg.ROOT/'internal/db/gm_openai_execution_review_v1.proposal.sql').read_text(),prepare=False);c.commit()
+                c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_reviewer_A15',true)",(k.tenant,ep));c.commit()
+                execution_sha=c.execute("""SELECT gm_openai_execution_review_v1.candidate_sha(c,b.claim_sha,r.role_job_sha)
+                      FROM gm_openai_commitment_v1.commitment c JOIN gm_openai_claim_only_v1.binding b USING(scope_sha)
+                      JOIN gm_openai_hold_review_v1.approved r USING(scope_sha) WHERE c.scope_sha=%s""",(scope_h,)).fetchone()[0]
+            esql='SELECT * FROM gm_openai_execution_review_v1.current_candidate(%s,%s,%s,%s,%s)'
+            dsql='SELECT gm_openai_execution_review_v1.decide(%s,%s,%s)'
+            check('execution_metadata_unbound_reviewer_denied',call(er,dsql,(scope_h,execution_sha,'approve')),[(False,)])
+            with db('snapshot_owner') as c:
+                c.execute('INSERT INTO gm_openai_execution_review_v1.binding VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(scope_h,er,ep,k.tenant,k.subject,k.job_id,k.lease_generation,execution_sha,expiry));c.commit()
+            check('execution_metadata_wrong_review_denied',call(er,dsql,(scope_h,'0'*64,'approve')),[(False,)])
+            check('execution_metadata_PLANNED_denied',call('gm_hold_writer',esql,oargs),[])
         # The materialization fixture enrolled a fresh longer bounded lease.
         # Do not modify or extend it: enter original canonical 15..60s
         # claim window only after current DB clock says it is near expiry.
@@ -143,6 +160,44 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
         with admin() as c:
             check('actual_canonical_RUNNING_event_and_claim_marker',c.execute("""SELECT q.state,q.generation,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint,e.state,o.claimed FROM snapshot_v1.queue_job q JOIN snapshot_v1.queue_event e ON (q.tenant_id,q.subject,q.request_key,q.revision,q.state)=(e.tenant_id,e.subject,e.request_key,e.revision,e.state) JOIN gm_openai_claim_only_v1.opened o ON (o.tenant,o.subject,o.job,o.generation)=(q.tenant_id,q.subject,q.request_key,q.generation) WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)""",(k.tenant,k.subject,k.job_id)).fetchone(),('RUNNING',k.lease_generation,k.worker_actor,authority.lease_until,'RUNNING',True))
         check('canonical_claim_replay_denied',call('gm_hold_writer',osql,oargs),[])
+        if execution_enabled:
+            check('execution_metadata_RUNNING_without_review_denied',call('gm_hold_writer',esql,oargs),[])
+            check('execution_metadata_independent_review',call(er,dsql,(scope_h,execution_sha,'approve')),[(True,)])
+            check('execution_metadata_review_replay_denied',call(er,dsql,(scope_h,execution_sha,'approve')),[(False,)])
+            got=[(execution_sha,auth_sha,_digest(authority.role_job),request,payload,authority.lease_until,False,False,False,False)]
+            check('execution_metadata_exact_current_candidate_no_authority',call('gm_hold_writer',esql,oargs),got)
+            check('execution_metadata_wrong_scope_denied',call('gm_hold_writer',esql,oargs[:-1]+('0'*64,)),[])
+            check('execution_metadata_wrong_generation_denied',call('gm_hold_writer',esql,oargs[:3]+(2,scope_h)),[])
+            with admin() as c:
+                check('execution_metadata_worker_no_access',c.execute("""SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_execution_review_v1','USAGE'),NOT has_table_privilege('gm_hold_writer','gm_openai_execution_review_v1.binding','SELECT')""").fetchone(),(True,True))
+                # Count actual strict evidence, not ACCEPTED queue labels. Each
+                # predecessor needs matching real grant/provider/attempt/dispatch/usage.
+                lineage=c.execute("""SELECT h.kind,EXISTS(SELECT 1 FROM snapshot_v1.role_attempt_grant g
+                  JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id,lease_generation)
+                  JOIN snapshot_v1.role_attempt a USING(tenant_id,subject,job_id,lease_generation)
+                  JOIN snapshot_v1.production_dispatch d USING(tenant_id,subject,job_id)
+                  JOIN snapshot_v1.production_usage_receipt u USING(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256)
+                  WHERE (g.tenant_id,g.subject,g.job_id,g.lease_generation)=(h.tenant_id,h.subject,h.source_job,h.source_generation)
+                  AND NOT g.fixture_only AND g.active AND p.active AND a.state='REVIEW_PENDING' AND a.output_sha256=h.output_sha256
+                  AND d.request_sha256=a.request_sha256 AND d.request_sha256=p.request_sha256 AND d.payload_sha256=p.payload_sha256
+                  AND d.configuration_sha256=p.configuration_sha256 AND u.reply_sha256=a.raw_reply_sha256)
+                  FROM snapshot_v1.gm_evidence_handoff h WHERE (h.tenant_id,h.subject,h.job_id)=(%s,%s,%s) ORDER BY h.kind""",(k.tenant,k.subject,k.job_id)).fetchall()
+                check('synthetic_accepted_custody_not_full_upstream_lineage',len(lineage)==4 and not all(v for _,v in lineage),True)
+                c.execute("UPDATE snapshot_v1.membership SET active=false WHERE (tenant_id,subject)=(%s,%s)",(k.tenant,ep));c.commit()
+            check('execution_metadata_reviewer_membership_drift_denied',call('gm_hold_writer',esql,oargs),[])
+            with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=true WHERE (tenant_id,subject)=(%s,%s)",(k.tenant,ep));c.commit()
+            check('execution_metadata_reviewer_restored',call('gm_hold_writer',esql,oargs),got)
+            with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=false WHERE (tenant_id,subject)=(%s,%s)",(k.tenant,k.worker_actor));c.commit()
+            check('execution_metadata_current_source_worker_drift_denied',call('gm_hold_writer',esql,oargs),[])
+            with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=true WHERE (tenant_id,subject)=(%s,%s)",(k.tenant,k.worker_actor));c.commit()
+            with db('role_attempt_runtime') as c:
+                pg.bind(c,k.tenant)
+                c.execute("SELECT set_config('smarton.attempt_worker',%s,true)",(k.worker_actor,))
+                check('canonical_runtime_current_role_still_denied',c.execute("SELECT * FROM snapshot_v1.role_attempt_current(%s,%s,%s,%s,%s)",(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation)).fetchall(),[])
+                check('canonical_runtime_attempt_still_denied',c.execute("SELECT snapshot_v1.claim_role_attempt(%s,%s,%s,%s,%s,%s,%s,%s)",(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,auth_sha,request,'1'*32)).fetchone(),(False,))
+            check('execution_metadata_independent_revoke',call(er,dsql,(scope_h,execution_sha,'revoke')),[(True,)])
+            check('execution_metadata_revoked_denied',call('gm_hold_writer',esql,oargs),[])
+            check('execution_metadata_cannot_reapprove_revoked_scope',call(er,dsql,(scope_h,execution_sha,'approve')),[(False,)])
         check('actual_claim_reviewer_revoked',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,claim_sha,'revoke')),[(True,)])
     # Exact canonical role grant is deliberately still prohibited, despite hold or claim.
     a=authority
@@ -159,6 +214,6 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     if claim_enabled:check('revoked_final_reviewer_denies_RUNNING_source_current',call('gm_hold_writer',phase_stmt,phase_args+('RUNNING',)),[(False,)])
     with admin() as c:
         check('held_but_no_execution_authority',c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_provider_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(k.job_id,)*4).fetchone(),(0,0,0,0))
-    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1 if claim_enabled else 0,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=0,execution_authorized=False,provider_authorized=False)),flush=True)
+    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1 if claim_enabled else 0,execution_metadata_candidate_checked='execution_metadata_exact_current_candidate_no_authority' in checks,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=0,execution_authorized=False,provider_authorized=False)),flush=True)
 
 
