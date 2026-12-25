@@ -1,9 +1,9 @@
 """Actual disposable current 115 Compose peer installer. No product runtime or provider."""
 import json,os,secrets,stat,subprocess,sys,tempfile,time
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
-from deploy.smarton import customer_strategy_openai_a14_corrected_dormant_install_review as profile
-m=profile.core
+ROOT=Path(__file__).resolve().parents[2]
+INSTALLER_COMMIT="09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e"
+INSTALLER_TREE="e5c37349c0cb251977e2feaf560e21ae508090b8"
 SPEC=ROOT/"deploy/smarton/compose.customer-prospective115-peer-review.yaml"
 DB="prospective-business-db";OP="prospective115-peer-operator"
 CHECKS=[]
@@ -20,11 +20,24 @@ def cmd(*args,data=None,ok=True,env=None,timeout=240):
 def main():
     assert (os.getenv("GITHUB_ACTIONS"),os.getenv("GITHUB_REPOSITORY"),os.getenv("SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY"))==("true","kosker-07/Smarton","yes")
     assert os.geteuid()==0
+    installer=Path(os.environ["SMARTON_PROSPECTIVE_INSTALLER_SOURCE"])
+    check("separate_exact_installer_path",installer.is_absolute() and installer!=ROOT)
+    def installer_git(*args):return cmd("git","-c","safe.directory="+str(installer),"-C",str(installer),*args).decode().strip()
+    check("exact_independent_installer_commit",installer_git("rev-parse","HEAD")==INSTALLER_COMMIT)
+    check("exact_independent_installer_tree",installer_git("rev-parse","HEAD^{tree}")==INSTALLER_TREE)
+    check("clean_independent_installer_source",installer_git("status","--porcelain")=="")
+    sys.path.insert(0,str(installer))
+    from deploy.smarton import customer_strategy_openai_a14_corrected_dormant_install_review as profile
+    m=profile.core
+    check("actual_installer_import_from_separate_tree",Path(profile.__file__).resolve().is_relative_to(installer))
+    p="internal/runtime/gm_openai_payload_vault_review.py"
+    def blob(b):return hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()
+    check("current_mixed_checkout_dependency_differs_do_not_repin",m.PINS[p]=="6dce38fa6683056da5a930c2040f6643d51018f9" and blob((installer/p).read_bytes())==m.PINS[p] and blob((ROOT/p).read_bytes())!=m.PINS[p])
     project="smarton-prospective115-"+secrets.token_hex(6)
     with tempfile.TemporaryDirectory(prefix=project+"-") as directory:
         root=Path(directory);root.chmod(0o700)
         source=root/"pinned-review";source.mkdir(mode=0o755)
-        archive=cmd("git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"archive","HEAD")
+        archive=cmd("git","-c","safe.directory="+str(installer),"-C",str(installer),"archive","HEAD")
         cmd("tar","-xf","-","-C",str(source),data=archive)
         check("root_owned_review_source",source.stat().st_uid==0 and not source.stat().st_mode&0o022)
         envfile=root/"pg-bootstrap.env"
