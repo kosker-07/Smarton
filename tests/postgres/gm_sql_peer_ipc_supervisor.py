@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import psycopg
 from internal.runtime.gm_metadata_peer_proposal import MetadataPeer,_wire,_start_ticks
-from internal.runtime.gm_sql_metadata_peer_proposal import ScopeMetadata,SQLMetadataPeerLock,static_peer_fields
+from internal.runtime.gm_sql_metadata_peer_proposal import ScopeMetadata,SQLMetadataPeerLock,static_peer_fields,MetadataLockDenied
 from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata,SQLRawPurposePeerLock,raw_peer_fields
 
 def read_root(path,limit):
@@ -72,6 +72,7 @@ def run(config_path,source_path,custody_path):
                         diag["lock_exit"]=True
                     except Exception as exc:
                         diag["lock_error"]=type(exc).__name__
+                        if raw and isinstance(exc,MetadataLockDenied):diag["fixed_denial_reason"]=str(exc)
                         raise
                 peer=MetadataPeer(read,side=side,lock=instrument,enabled=True)
                 diag["kernel_peer_initial"]=peer._binding is not None and peer._peer(conn,peer._binding)

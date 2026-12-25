@@ -4,13 +4,15 @@ No raw profile/store access, no provider dispatch. The existing real kernel
 peer supervisor is reused with distinct offline fixture role credentials.
 """
 from dataclasses import asdict
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 import psycopg
 from psycopg.conninfo import make_conninfo
 import w07_service_harness as pg
 import customer_run_case as customer
-from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata
+from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata,SQLRawPurposePeerLock,raw_peer_fields
+from internal.runtime.gm_metadata_peer_proposal import PeerBinding
+from internal.runtime.gm_sql_metadata_peer_proposal import MetadataLockDenied
 
 PLAN = "gm_plan_projector"
 CUSTODY = "gm_raw_storage_witness"
@@ -63,7 +65,25 @@ def run(admin,db,authority,marker,check):
     check("raw_live_no_source_registration",call(CUSTODY,"register")==(False,))
     check("raw_live_wrong_scope",call(PLAN,"publish","0"*64)==(False,))
     with db(PLAN) as c:
-        check("raw_live_wrong_uid_binding",c.execute("SELECT gm_raw_live_v1.binding_matches(%s,42001,42003)",(digest,)).fetchone()==(False,))
+        args=(digest,scope.enrollment_sha256,scope.custody_sha256,42001,42002,scope.enrollment_expires_at)
+        stmt="SELECT gm_raw_live_v1.binding_matches(%s,%s,%s,%s,%s,%s)"
+        check("raw_live_fixed_exact_binding",c.execute(stmt,args).fetchone()==(True,))
+        check("raw_live_wrong_uid_binding",c.execute(stmt,(*args[:4],42003,args[5])).fetchone()==(False,))
+        check("raw_live_wrong_base_binding",c.execute(stmt,(args[0],"0"*64,*args[2:])).fetchone()==(False,))
+        check("raw_live_wrong_custody_binding",c.execute(stmt,(*args[:2],"0"*64,*args[3:])).fetchone()==(False,))
+        check("raw_live_wrong_expiry_binding",c.execute(stmt,(*args[:5],args[5]+1)).fetchone()==(False,))
+    b=PeerBinding(scope.source_uid,101,102,scope.custody_uid,201,202,**raw_peer_fields(scope,min(int(time.time())+60,scope.enrollment_expires_at)))
+    def unverified_factory():
+        return psycopg.connect(host=pg.HOST,port=pg.PORT,user=PLAN,password=pg.ROLES[PLAN],dbname=pg.DB,sslmode="require")
+    with unverified_factory() as c:
+        check("raw_live_actual_unverified_tls_fixture",c.info.get_parameters().get("sslmode")=="require"
+              and c.execute("SELECT current_user,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())").fetchone()==(PLAN,True))
+    insecure=SQLRawPurposePeerLock(side="source",scope=scope,expected_database=pg.DB,enabled=True,connections=unverified_factory)
+    try:
+        with insecure(b):pass
+    except MetadataLockDenied:tls_denied=True
+    else:tls_denied=False
+    check("raw_live_unverified_tls_factory_denied",tls_denied)
     account,grant,binding,receipt,generation,credential=row
     with admin() as c:
         original=c.execute("SELECT request_sha256,response_sha256,observed_at,recorded_at FROM snapshot_v1.ga4_live_setup_proof WHERE (tenant_id,subject,receipt_sha256)=(%s,%s,%s)",(k.tenant,k.subject,receipt)).fetchone()

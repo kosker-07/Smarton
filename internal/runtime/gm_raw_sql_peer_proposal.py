@@ -88,15 +88,16 @@ class SQLRawPurposePeerLock:
     def _identity(self, db, role):
         row = db.execute("""SELECT current_database(),current_user,session_user,pg_my_temp_schema()=0,
             rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
-            NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
+            NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid),
+            coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false)
             FROM pg_roles r WHERE rolname=current_user""").fetchone()
-        if row != (self._db, role, role, True, True, True):
+        if row != (self._db, role, role, True, True, True,True):
             raise MetadataLockDenied("raw witness database identity denied")
         return db.execute("SELECT pg_backend_pid(),pg_current_xact_id_if_assigned()::text").fetchone()
 
     def _prepare(self, db, role):
-        if db.autocommit is not False:
-            raise MetadataLockDenied("raw witness requires transaction")
+        if db.autocommit is not False or db.info.get_parameters().get('sslmode') != 'verify-full':
+            raise MetadataLockDenied("raw witness requires verified private TLS transaction")
         db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
         db.execute("SET LOCAL search_path=pg_catalog,pg_temp")
         db.execute("SET LOCAL lock_timeout='3s'")
@@ -118,8 +119,9 @@ class SQLRawPurposePeerLock:
         return type(row) is tuple and len(row) == 1 and row[0] is True
 
     def _binding(self, db):
-        row = db.execute("SELECT gm_raw_live_v1.binding_matches(%s,%s,%s)",
-                         (self._scope.raw_scope_sha256, self._scope.source_uid, self._scope.custody_uid)).fetchone()
+        row = db.execute("SELECT gm_raw_live_v1.binding_matches(%s,%s,%s,%s,%s,%s)",
+                         (self._scope.raw_scope_sha256, self._scope.enrollment_sha256, self._scope.custody_sha256,
+                          self._scope.source_uid, self._scope.custody_uid, self._scope.enrollment_expires_at)).fetchone()
         return type(row) is tuple and len(row) == 1 and row[0] is True
 
     def _register(self, binding, role):
@@ -185,6 +187,9 @@ class SQLRawPurposePeerLock:
                             raise MetadataLockDenied("raw witness finish denied")
                     finally:
                         active = False
+        except MetadataLockDenied:
+            active = False
+            raise
         except Exception:
             active = False
             raise MetadataLockDenied("raw witness unavailable") from None
