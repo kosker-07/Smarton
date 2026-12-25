@@ -46,6 +46,7 @@ def main():
             dest=mount/name;dest.write_bytes(src.read_bytes());protect(dest,101)
         scope=hashlib.sha256((mount/"activation-scope.txt").read_bytes()).hexdigest()
         cmd("docker","build","-q","-t",image,str(EDGE))
+        check("image_has_openssl_tool",subprocess.run(["docker","run","--rm","--network","none","--entrypoint","/bin/sh",image,"-c","command -v openssl"],capture_output=True,timeout=20).returncode==0)
         check("actual_cold_entry_HOLD",subprocess.run(["docker","run","--rm","--network","none",image],capture_output=True,timeout=20).returncode==78)
         try:
             for net in nets:cmd("docker","network","create","--internal",net)
@@ -79,7 +80,11 @@ def main():
             def discovery(realm):return "/realms/"+realm+"/.well-known/openid-configuration"
             for _ in range(100):
                 if all(request(discovery(r[0]))[0]==200 for r in realms):break
-                if not json.loads(cmd("docker","inspect",en))[0]["State"]["Running"]:raise AssertionError("edge startup rejected")
+                if not json.loads(cmd("docker","inspect",en))[0]["State"]["Running"]:
+                    for x in (en,cn,gn):
+                        st=json.loads(cmd("docker","inspect",x))[0]["State"];p=subprocess.run(["docker","logs",x],capture_output=True,timeout=10);log=p.stdout+p.stderr
+                        print(json.dumps({"component":"edge" if x==en else "issuer","exit":st["ExitCode"],"running":st["Running"],"hold":b"edge HOLD" in log,"missing_openssl":b"openssl: not found" in log,"nginx_emerg":b"emerg" in log,"nginx_upstream":b"host not found in upstream" in log,"nginx_config":b"directive" in log,"keycloak_error":b"ERROR" in log,"permission":b"Permission denied" in log}),flush=True)
+                    raise AssertionError("edge startup rejected")
                 time.sleep(.5)
             else:raise AssertionError("two native HTTPS realm readiness")
             for realm,client,_,_,_,_ in realms:
