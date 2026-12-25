@@ -46,6 +46,12 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
             check('runtime_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)') IS NULL,NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('manifest_a01_claim_fence','manifest_a01_attempt_fence'))").fetchone(),(True,True))
             c.execute(up,prepare=False);c.commit()
             check('private_runtime_no_raw_prepared',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','EXECUTE'),NOT has_table_privilege('role_attempt_runtime','snapshot_v1.customer_strategy_manifest_a01_prepared','SELECT')").fetchone(),(True,True))
+    if os.getenv('MANAGED_OPENAI_COINSTALL_3')=='yes':
+        with admin() as c:
+            customer._logins(c,('customer_strategy_manifest_a02_gate',))
+            for name in ('customer_strategy_manifest_a02_openai_derivation.proposal.sql','customer_strategy_manifest_a02_openai_runtime.proposal.sql'):
+                c.execute((migration/name).read_text(),prepare=False);c.commit()
+            check('coinstalled_all_three_OpenAI_runtime_pins_seams',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a01_runtime_seams(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True,True,True,True,True))
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     reviewed_cfg=OpenAIReviewedConfiguration(tenant,'openai',a.model,rp.TOKENIZER,rp.PRICE,a.max_input_tokens+a.max_output_tokens,a.max_output_tokens,1000000,1000000,int(time.time())+3600)
@@ -278,6 +284,8 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
             check('actual_dispatch_fence_rejected',exc.diag.message_primary,'manifest A01 send remains disabled');c.rollback()
         else:raise AssertionError('manifest dispatch unexpectedly authorized')
     deny_key_material('after_dispatch_denial_no_ciphertext')
+    if os.getenv('MANAGED_OPENAI_COINSTALL_3')=='yes':
+        with admin() as c:check('coinstalled_all_three_pins_after_A01_claim',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a01_runtime_seams(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True,True,True,True,True))
     with admin() as c:check('coinstalled_A13_pins_and_seams_after_A01_claim',c.execute("SELECT snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True))
     with admin() as c:check('no_actual_dispatch_or_presend_rows',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.deepseek_presend)").fetchone(),(0,0,0))
     print(json.dumps({'manifest_a01_pg16':True,'passed':len(tests),'checks':tests,'canonical_hold_rows':1,'canonical_attempt_grant_rows':1,'canonical_provider_approval_rows':1,'external_provider_calls':0,'dispatch_rows':0,'execution_authorized':False,'runtime_guard':runtime_guard}),flush=True)
