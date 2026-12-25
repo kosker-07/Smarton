@@ -38,7 +38,7 @@ def issue(admin,db,authority,scope,check):
     check('actual_GM_provider_default_off_before_independent_binding',call('gm_hold_writer',stmt,args+(digest,)),[(False,)])
     try:
         with db('production_provider_approver') as c:
-            pg.bind(c,k.tenant);c.execute('INSERT INTO snapshot_v1.production_provider_approval('+','.join(COLS)+') VALUES('+','.join(['%s']*len(v))+')',v)
+            pg.bind(c,k.tenant);c.execute('INSERT INTO snapshot_v1.production_provider_approval('+','.join(COLS[:-1])+') VALUES('+','.join(['%s']*(len(v)-1))+')',v[:-1])
     except psycopg.errors.InsufficientPrivilege as ex:
         check('actual_GM_exact_direct_provider_approver_still_disabled',ex.diag.message_primary,'managed OpenAI GM provider approval separately disabled')
     else:raise AssertionError('direct actual GM provider approval unexpectedly allowed')

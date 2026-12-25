@@ -167,7 +167,8 @@ BEGIN
  SELECT * INTO p FROM gm_openai_actual_provider_v1.current_row(t,s,j,g,h);IF NOT FOUND THEN RETURN false;END IF;
  INSERT INTO gm_openai_actual_provider_v1.issued(scope_sha,candidate_sha,approval_sha,issuer)
  VALUES(h,expected,encode(sha256(convert_to(to_jsonb(p)::text,'UTF8')),'hex'),session_user);
- INSERT INTO snapshot_v1.production_provider_approval SELECT (p).*;
+ INSERT INTO snapshot_v1.production_provider_approval(tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at,active)
+ VALUES(p.tenant_id,p.subject,p.job_id,p.lease_generation,p.authority_sha256,p.model,p.request_sha256,p.payload_sha256,p.configuration_sha256,p.credential_ref,p.approved_input_tokens,p.input_rate_microusd_per_million,p.output_rate_microusd_per_million,p.owner_cap_microusd,p.expires_at,p.active);
  GET DIAGNOSTICS n=ROW_COUNT;
  IF n<>1 OR p.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'GM actual provider approval not current';END IF;
  RETURN true;
@@ -175,7 +176,7 @@ EXCEPTION WHEN lock_not_available OR deadlock_detected OR unique_violation OR da
 CREATE FUNCTION snapshot_v1.gm_actual_provider_approval_fence() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
 BEGIN
  IF session_user='gm_hold_writer' THEN
-  IF gm_openai_actual_provider_v1.insert_allowed(to_jsonb(NEW)) THEN RETURN NEW; END IF;
+  IF gm_openai_actual_provider_v1.insert_allowed(to_jsonb(NEW)||jsonb_build_object('provider',CASE WHEN NEW.model='deepseek-flash' THEN 'deepseek' ELSE 'openai' END)) THEN RETURN NEW; END IF;
   RAISE EXCEPTION 'managed OpenAI GM provider approval separately disabled' USING ERRCODE='42501';
  END IF;
  PERFORM set_config('smarton.gm_actual_provider_tenant',NEW.tenant_id,true);
