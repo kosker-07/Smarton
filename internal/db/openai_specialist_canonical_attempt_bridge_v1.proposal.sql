@@ -150,8 +150,8 @@ DECLARE prior constant text:=$prior$
        OR r.route<>'gpt-primary' OR r.policy_version<>'specialist-draft-v1'
        OR r.job_id !~ '^sp1-[a-f0-9]{48}-A(03|06|07|08|09|10|11|12)$'
        OR snapshot_v1.specialist_job_claim_source_current(t,sub,jk,r.role,worker) IS DISTINCT FROM true
-       OR NOT EXISTS(SELECT FROM snapshot_v1.specialist_source_binding b
-        WHERE (b.tenant_id,b.subject,b.job_id,b.role,b.worker_actor,b.role_job_sha)=(t,sub,jk,r.role,worker,r.role_job_sha256))
+       OR NOT EXISTS(SELECT FROM snapshot_v1.specialist_source_binding specialist_bound
+        WHERE (specialist_bound.tenant_id,specialist_bound.subject,specialist_bound.job_id,specialist_bound.role,specialist_bound.worker_actor,specialist_bound.role_job_sha)=(t,sub,jk,r.role,worker,r.role_job_sha256))
        THEN RETURN; END IF;
    END IF;$guard$;
  current_body text;prior_acl aclitem[];new_body text;
