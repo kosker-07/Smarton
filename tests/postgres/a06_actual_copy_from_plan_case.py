@@ -1,6 +1,5 @@
 """Actual A06 local synthetic TLS -> accepted reference plan -> copy child.
-No relabeling or synthetic accepted A06 history. Canonical A03 mapped gate
-still deliberately HOLD until shared exact lineage admission is installed.
+No relabeling or synthetic accepted A06 history. A03 mapped source must bind the actual accepted materialized copy and exact verdict of the same run.
 """
 import json,os,subprocess,sys,time
 from dataclasses import replace
@@ -33,6 +32,8 @@ def main():
         with f["admin"]() as c:
             c.execute((Path(__file__).resolve().parents[2]/"internal/db/specialist_copy_child_guard_v1.proposal.sql").read_text(),prepare=False)
             c.commit()
+            c.execute((Path(__file__).resolve().parents[2]/"internal/db/specialist_copy_a03_lineage_v1.proposal.sql").read_text(),prepare=False)
+            c.commit()
         # Synthetic translated approved registry preexists before any A06 response.
         p=reviewed_policy("A06")
         j=replace(p.job,tenant=f["tenant"],actor_id="fixture-producer-A06",
@@ -44,6 +45,9 @@ def main():
         check("preexisting_approved_registry_before_A06",len(a._fragments)==15 and not audits)
     def accepted(f,a,stored,store,target,review_digest):
         k=a.key
+        if a.role=="A03":
+            check("actual_A03_same_run_accepted",target.digest==h(stored) and store.contains(k,target.digest))
+            return
         check("actual_A06_plan_not_materialized_copy",a.role=="A06" and target.kind=="immutable_artifact_version"
               and target.digest==h(stored) and store.contains(k,target.digest))
         p=OutputPolicy(pre["policy"].contract,frozenset(x.id for x in a.role_job.inputs),
@@ -113,7 +117,8 @@ sys.stdout.write(hashlib.sha256((x['plan']+x['plan_review']+x['digest']).encode(
         tid="test-"+td
         check("copy_child_independent_exact_lineage_test",aa.record_verified_test(tester,cj,tid,td,x,verified_test=True)=="registered")
         e=aa.read(rv,cj,tid)
-        vd=h((proof.plan_digest+proof.plan_review_digest+draft.digest+td).encode())
+        verdict_bytes=(proof.plan_digest+proof.plan_review_digest+draft.digest+td).encode()
+        vd=h(verdict_bytes)
         check("copy_child_independent_A15_PASS",aa.record_independent_review(rv,cj,"verdict-"+vd,vd,x,e,"PASS",independently_verified=True)=="registered")
         check("actual_copy_child_accepted",qa.accept(k.tenant,k.subject,child,rv.actor_id,draft.digest))
         with ad() as c:
@@ -123,9 +128,10 @@ sys.stdout.write(hashlib.sha256((x['plan']+x['plan_review']+x['digest']).encode(
             check("copy_child_no_provider_attempt",c.execute("SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s",(child,)).fetchone()==(0,))
         check("parent_review_still_exact",current()==proof)
         # Separate mapped A03 gate must not admit the old reference plan.
-        check("mapped_A03_still_HOLD_pending_exact_lineage_router",qa.claim(k.tenant,k.subject,f["jobs"]["A03"],"fixture-producer-A03",seconds=60) is None)
-    case.main(selected_roles={"A06"},after_accepted=accepted,before_roles=enroll)
-    print("A06_ACTUAL_PLAN_COPY_RESULT "+str(len(CHECKS))+" unique checks PASS; materialized_child=true A03_mapped_hold=true external=0 paid=0 actual_customer=false",flush=True)
+        check("mapped_A03_without_exact_source_binding_denied",qa.claim(k.tenant,k.subject,f["jobs"]["A03"],"fixture-producer-A03",seconds=60) is None)
+        pre["copy"]={"copy_id":rid,"copy_bytes":actual,"verdict_id":"verdict-"+vd,"verdict_bytes":verdict_bytes,"producer":k.worker_actor,"reviewer":rv.actor_id}
+    case.main(selected_roles={"A06","A03"},after_accepted=accepted,before_roles=enroll,same_run_copy=lambda:pre["copy"])
+    print("A06_ACTUAL_PLAN_COPY_RESULT "+str(len(CHECKS))+" unique checks PASS; materialized_child=true A03_same_run_accepted=true external=0 paid=0 actual_customer=false",flush=True)
 
 if __name__=="__main__":
     real=socket.getaddrinfo

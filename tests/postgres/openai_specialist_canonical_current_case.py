@@ -33,7 +33,7 @@ def check(label,ok):
     if label in CHECKS or not ok:raise AssertionError(label)
     CHECKS.add(label);print("PASS "+label,flush=True)
 
-def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False):
+def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False,same_run_copy=None):
     assert os.getenv("SMARTON_SPECIALIST_CANONICAL_DISPOSABLE")=="yes"
     f=dag.main(setup_only=True)
     a=f["admin"];connect=f["connect"];tenant,subject=f["tenant"],f["subject"];jobs=f["jobs"]
@@ -75,7 +75,7 @@ def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False):
     results={};contexts={}
     lane=os.getenv("SMARTON_SPECIALIST_LANE","seven")
     selected=(frozenset(jobs)-{"A03"} if lane=="seven" else frozenset({"A03"})) if selected_roles is None else frozenset(selected_roles)
-    if "A03" in selected and "A06" in selected:raise ValueError("use disjoint A06/A03 fixture lanes")
+    if "A03" in selected and "A06" in selected and not callable(same_run_copy):raise ValueError("same-run copy callback required")
     if not selected or not selected<=frozenset(jobs):raise ValueError('role selection')
     def rolecase(role):
         worker="fixture-producer-"+role;j=jobs[role]
@@ -86,7 +86,14 @@ def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False):
         with a() as c:
             for item in policy.job.inputs:
                 item=replace(item,tenant=tenant);source_ref=receipt_id=None
-                if item.provenance=="AGENT_ARTIFACT":
+                if role=="A03" and callable(same_run_copy) and item.kind=="A06_fact_checked_copy":
+                    child=same_run_copy();receipt_id=child["copy_id"];v=child["copy_bytes"]
+                    item=replace(item,id=receipt_id,digest=pin(v),producer_id=child["producer"])
+                elif role=="A03" and callable(same_run_copy) and item.kind=="A15_exact_artifact_verdict":
+                    child=same_run_copy();receipt_id=child["verdict_id"];v=child["verdict_bytes"]
+                    item=replace(item,id=receipt_id,digest=pin(v),target_sha256=pin(child["copy_bytes"]),
+                        producer_id=child["producer"],reviewer_id=child["reviewer"])
+                elif item.provenance=="AGENT_ARTIFACT":
                     receipt_id="fixture-draft-"+item.producer_role
                     v=receipt_id.encode();item=replace(item,id=receipt_id,digest=pin(v),producer_id="fixture-producer-"+item.producer_role)
                 elif item.provenance=="INDEPENDENT_VERDICT":
@@ -198,7 +205,7 @@ def main(*,selected_roles=None,on_claim=None,after_setup=None,setup_only=False):
     # reference-plan candidate. Use DAG's explicitly synthetic accepted
     # materialized-copy history in this fixture; no product copy acceptance.
     if "A03" in selected:
-        f["synthetic_history"]("A06",jobs["A06"])
+        if not callable(same_run_copy):f["synthetic_history"]("A06",jobs["A06"])
         rolecase("A03")
     if setup_only:return contexts
     revoked_role="A07" if "A07" in selected else next(iter(sorted(selected)))
