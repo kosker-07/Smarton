@@ -4,7 +4,8 @@ from psycopg import sql
 from internal.skills.role_attempts import _digest
 import w07_service_harness as pg
 
-def run(admin,db,repo,planned,authority,accepted,producers):
+def run(admin,db,repo,planned,authority,accepted,producers,session_digest=None):
+    profile_only=os.getenv('GM_PROFILE_PARITY_ONLY')=='yes'
     assert os.getenv("GM_ENROLLMENT_GATE_ONLY")=="yes"
     assert (authority.key.tenant,authority.key.subject,authority.key.worker_actor)==("Lale","Okur","gm-worker")
     k=authority.key
@@ -40,11 +41,21 @@ def run(admin,db,repo,planned,authority,accepted,producers):
         c.commit()
         c.execute(up,prepare=False)
         check("empty_reapply_success",c.execute("SELECT count(*) FROM gm_commitment_v1.enrollment").fetchone()==(0,))
+        if profile_only:
+            profile_up=(pg.ROOT/"internal/db/gm_commitment_profile_parity_v1.proposal.sql").read_text()
+            profile_down=(pg.ROOT/"internal/db/gm_commitment_profile_parity_v1_down.proposal.sql").read_text()
+            prior=catalog(c);c.commit()
+            c.execute(profile_up,prepare=False);c.execute(profile_down,prepare=False)
+            check("profile_seam_empty_reverse_preserves_catalog",catalog(c)==prior)
+            c.commit();c.execute(profile_up,prepare=False)
+    def parity():
+        with db(roles[0]) as c:return c.execute("SELECT * FROM gm_commitment_v1.profile_parity()").fetchall()
     def gate():
         with db(roles[0]) as c:return c.execute("SELECT * FROM gm_commitment_v1.locked_enrollment()").fetchall()
     def decide(role,sha,action="approve"):
         with db(role) as c:return c.execute("SELECT gm_commitment_v1.decide(%s,%s)",(sha,action)).fetchone()[0]
     check("no_enrollment_default_off",gate()==[])
+    if profile_only:check("profile_seam_default_off",parity()==[])
     sources=[]
     for ref in sorted(authority.role_job.inputs,key=lambda r:r.kind):
         if ref.kind in accepted:
@@ -86,6 +97,25 @@ def run(admin,db,repo,planned,authority,accepted,producers):
           (k.tenant,k.subject,sj,gen,digest,k.job_id,k.lease_generation,authority.model,expiry+30)).fetchone()[0]
     check("independent_exact_a13_downstream_model_consent",ok is True)
     check("sealed_planned_exact_enrollment_metadata_only",gate()==[(sha,planned.seal_sha256,planned.source_tuple_sha256,expiry,False)])
+    if profile_only:
+        with db(roles[0]) as c:
+            acl=c.execute("""SELECT NOT has_schema_privilege(current_user,'profile_v1','USAGE'),
+             NOT has_function_privilege(current_user,'profile_v1.gm_plan_locked_profile_payloads()','EXECUTE'),
+             NOT has_function_privilege(current_user,'gm_commitment_v1.profile_scope()','EXECUTE'),
+             NOT has_function_privilege('snapshot_owner','profile_v1.gm_plan_locked_profile_payloads()','EXECUTE')""").fetchone()
+            check("profile_raw_owner_only_no_projector_or_snapshot_owner",acl==(True,True,True,True))
+        known={x[0]:x[2] for x in sources}
+        check("profile_exact_canonical_brand_goals_cap_digest_parity",parity()==[(sha,known["versioned_brand_facts"],known["approved_goals_caps"],expiry,False)])
+        check("profile_repeated_digest_parity",parity()==[(sha,known["versioned_brand_facts"],known["approved_goals_caps"],expiry,False)])
+        with admin() as c:
+            version=c.execute("SELECT brand_version FROM snapshot_v1.gm_evidence_bundle WHERE tenant_id=%s AND subject=%s AND job_id=%s",(k.tenant,k.subject,k.job_id)).fetchone()[0]
+        aid=secrets.token_bytes(32)
+        with db("profile_approver") as c:
+            check("actual_brand_revocation_approved",c.execute("SELECT profile_v1.approve_revoke(%s,%s,'brand',%s,300)",(session_digest,aid,version)).fetchone()==(True,))
+        with db("profile_writer") as c:
+            check("actual_brand_profile_revoked",c.execute("SELECT status FROM profile_v1.revoke_profile(%s,%s,'brand',%s)",(session_digest,aid,version)).fetchone()==(200,))
+        check("profile_revocation_denies_parity_even_with_metadata_gate",parity()==[] and gate()==[(sha,planned.seal_sha256,planned.source_tuple_sha256,expiry,False)])
+        check("canonical_profile_preclaim_also_revoked",repo.proof(k,authority.scope_grant_id,"PLANNED") is None)
     check("canonical_preclaim_raw_still_denied",repo.resolve(k,authority.scope_grant_id)==())
     check("owner_cannot_revoke_other_hash",not decide(roles[1],"2"*64,"revoke"))
     with db("production_provider_revoker") as c:
@@ -99,4 +129,4 @@ def run(admin,db,repo,planned,authority,accepted,producers):
           (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),
           (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(k.job_id,k.job_id,k.job_id)).fetchone()
         check("no_gm_hold_attempt_or_dispatch",counts==(0,0,0))
-    print(json.dumps({"gm_locked_enrollment_pg16":True,"checks":checks,"passed":len(checks),"source_access_authorized":False,"external_provider_calls":0}))
+    print(json.dumps({"gm_locked_enrollment_pg16":True,"checks":checks,"passed":len(checks),"source_access_authorized":False,"external_provider_calls":0,"profile_owner_internal_digest_parity":profile_only}))
