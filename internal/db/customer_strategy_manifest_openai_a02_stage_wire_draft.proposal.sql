@@ -135,7 +135,7 @@ CREATE FUNCTION snapshot_v1.stage_a02_wire_prereqs() RETURNS boolean LANGUAGE sq
  ('snapshot_v1.stage_a02_wire_catalog_fingerprint()','ef004a44d63c9902165919eaf9ba225405843d67072f1ec2e5d6abfa2377d805',false,'s',false)
  ) v(sig,digest,definer,volatility,grantable) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig))
  AND (SELECT count(*)=3 FROM pg_class c WHERE c.oid IN ('snapshot_v1.manifest_stage_a02_send_enable'::regclass,'snapshot_v1.manifest_stage_a02_dispatch_scope'::regclass,'snapshot_v1.manifest_stage_a02_wire_admission'::regclass) AND c.relrowsecurity AND c.relforcerowsecurity AND pg_get_userbyid(c.relowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner))
- AND snapshot_v1.stage_a02_wire_catalog_fingerprint() IS NOT NULL;
+ AND snapshot_v1.stage_a02_wire_catalog_fingerprint() IS NOT DISTINCT FROM 'f15b3984fb8ba7e517ec4a37d7c6e605eb91bdd029799467c709fe228ae10f1f';
 $f$;
 REVOKE ALL ON FUNCTION snapshot_v1.stage_a02_wire_authority(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a02_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a02_dispatch_scope_current(text,text,text,text,bigint,text,text,text),snapshot_v1.stage_a02_admit_wire(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a02_committed_wire_current(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a02_finish_wire_unknown(text,text,text,text,bigint,bigint,bytea,text,text,text),snapshot_v1.stage_a02_wire_catalog_fingerprint(),snapshot_v1.stage_a02_wire_prereqs() FROM PUBLIC;
 -- No execution grants; no canonical transport changes. Fingerprint probe only.
