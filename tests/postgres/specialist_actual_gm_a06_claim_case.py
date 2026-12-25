@@ -53,6 +53,10 @@ def run(ctx):
         assert vault is not None
         ref,credential_generation=vault
         owner=c.execute("""SELECT encode(sha256(convert_to(jsonb_build_array('smarton-specialist-owner-decision-v1',tenant_id::text,subject::text,request_key::text,owner_actor::text,gm_sha256,gm_review_id,(extract(epoch FROM approved_at)*1000000)::bigint,(extract(epoch FROM expires_at)*1000000)::bigint)::text,'UTF8')),'hex') FROM snapshot_v1.customer_strategy_specialist_policy WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(t,s,parent)).fetchone()[0]
+    wire_enabled=os.getenv("SMARTON_SPECIALIST_GM_A06_WIRE_ONLY")=="yes"
+    if wire_enabled:
+        from specialist_actual_gm_a06_wire_case import prepare as wire_prepare, invoke as wire_invoke
+        wire_pins=wire_prepare(ctx)
     manifest,content=reviewed_bytes();loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     entry=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role]);contract=loader.load(role,entry["skill"],entry["version"],entry["digest"])
     policy=fixture_policy(contract);inputs=[];rows=[];contents={}
@@ -136,8 +140,12 @@ def run(ctx):
             check("actual_A06_one_claim_no_dispatch_usage",c.execute("SELECT (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(j,j,j)).fetchone(),(1,0,0))
             check("actual_existing_credential_generation_unmodified",c.execute("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active",(t,)).fetchone(),vault)
             check("actual_old_GM_transport_guards_unchanged",c.execute("SELECT snapshot_v1.manifest_transport_catalog(),snapshot_v1.manifest_launch_prerequisites(),snapshot_v1.broker_metadata_prerequisites()").fetchone(),(True,True,True))
+        print(json.dumps(dict(actual_guarded_GM_to_A06_claim=True,passed=len(checks),checks=checks,actual_specialist_claimed=1,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+        if wire_enabled:
+            wire_invoke(ctx,wire_pins,au,plan,claim,manifest,content,evidence,source_sha,owner,config,ref,credential_generation,expires)
+
     finally:
         with a() as c:
             if "jit" in previous:c.execute(sql.SQL("ALTER ROLE queue_runtime SET jit TO {}").format(sql.Literal(previous["jit"])))
             else:c.execute("ALTER ROLE queue_runtime RESET jit")
-    print(json.dumps(dict(actual_guarded_GM_to_A06_claim=True,passed=len(checks),checks=checks,actual_specialist_claimed=1,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+

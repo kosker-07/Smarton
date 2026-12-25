@@ -29,15 +29,15 @@ class SpecialistCanonicalReviewGateway(SpecialistReviewGateway):
         if (type(enabled) is not bool or type(profile) is not str or not all(callable(v) for v in
                 (meta_connections,canonical_connections,role_job_loader,evidence))
                 or not _key_ok(key) or type(launch) is not BrokerLaunch or launch.key!=key
-                or type(cipher) is not VaultCipher or (profile,expected_database) not in (("legacy-review","smarton_strategy_fixture"),("corrected-115-review","smarton"))):
+                or type(cipher) is not VaultCipher or (profile,expected_database) not in (("legacy-review","smarton_strategy_fixture"),("corrected-115-review","smarton"),("guarded-mixed-review","smarton_w07_service"))):
             raise ValueError("specialist protected configuration")
         self._meta=meta_connections;self._canonical=canonical_connections;self._key=key
         self._loader=role_job_loader;self._evidence=evidence;self.manifest=manifest;self.content=content
         self._launch=launch;self._cipher=cipher;self._database=expected_database
-        self._enabled=enabled
+        self._enabled=enabled;self._review_profile=profile
         self._reader=SpecialistCanonicalCurrent(canonical_connections,key,role_job_loader,expected_database=expected_database,enabled=enabled,profile=profile)
-        if profile=="corrected-115-review":
-            self._repository=Specialist115RoleAttemptRepository(canonical_connections,key,role_job_loader,expected_database=expected_database,enabled=enabled)
+        if profile in ("corrected-115-review","guarded-mixed-review"):
+            self._repository=Specialist115RoleAttemptRepository(canonical_connections,key,role_job_loader,expected_database=expected_database,enabled=enabled,profile=profile)
         else:
             self._repository=RoleAttemptRepository(canonical_connections,key,role_job_loader,expected_database=expected_database,production_mode=enabled,provider_mode="openai")
         self._challenge=None;self._permit=None;self._key_value=None;self._evidence_value=None
@@ -94,7 +94,7 @@ class SpecialistCanonicalReviewGateway(SpecialistReviewGateway):
             ref,gen,version,nonce,ciphertext,config,deadline,inp,ir,out_rate,cap=rows[0]
             _need((ref,gen,version,config)==(launch.credential_ref,launch.credential_generation,"fixture-v1",launch.configuration_sha256))
             value=self._cipher.decrypt(self._key.tenant,EncryptedSecret(ref,gen,version,nonce,ciphertext))
-            _need(type(value) is str and value.startswith("sk-smarton_fixture_"))
+            _need(type(value) is str and (value=="sk-synthetic-never-sent-a01" if self._review_profile=="guarded-mixed-review" else value.startswith("sk-smarton_fixture_")))
             self._key_value=value
             self._permit=DispatchPermit(launch.request_sha256,launch.payload_sha256,MODEL,ref,config,deadline,inp,ir,out_rate,cap)
             return self._permit

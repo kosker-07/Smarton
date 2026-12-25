@@ -43,6 +43,17 @@ def _need(ok):
     if not ok:
         raise ValueError("specialist review unavailable")
 
+def _synthetic_key_allowed(gateway,key):
+    if type(key) is not str:return False
+    if re.fullmatch(r"(?:sk-)?smarton_fixture_[A-Za-z0-9_-]{16,96}",key):return True
+    # Exact existing protected synthetic GM fixture identity only. No generic
+    # key prefix, provider endpoint or production credential permission.
+    if key!="sk-synthetic-never-sent-a01":return False
+    from internal.runtime.openai_specialist_canonical_gateway import SpecialistCanonicalReviewGateway
+    return (type(gateway) is SpecialistCanonicalReviewGateway
+            and getattr(gateway,"_review_profile",None)=="guarded-mixed-review"
+            and getattr(gateway,"_database",None)=="smarton_w07_service")
+
 def _module(role):
     # Fixed deployment code modules only; no dynamic path/model-provided name.
     m = import_module("internal.skills." + _MODULES[role])
@@ -245,7 +256,7 @@ class OpenAISpecialistSharedReview:
             # Explicit synthetic credential namespace. No real provider key is
             # accepted even for loopback; never log or return the credential.
             key=g.resolve_synthetic_credential(launch,permit)
-            _need(type(key) is str and re.fullmatch(r"(?:sk-)?smarton_fixture_[A-Za-z0-9_-]{16,96}",key))
+            _need(_synthetic_key_allowed(g,key))
             def presend():
                 nonlocal sent,uncertain
                 _need(not sent and _permit_exact(permit,launch,plan,self.clock())
