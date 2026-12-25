@@ -1,0 +1,52 @@
+name: SMARTon GA4 real program start and TLS against local Google stand-ins
+on:
+  push:
+    branches: ['ops/ga4-setup-proof','ops/technical-complete-1800']
+permissions: {}
+jobs:
+  ga4-tls:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Drivers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+      - name: Program start, stream check, report and receipt over verified TLS
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/local.key" -out "$RUNNER_TEMP/local.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1,DNS:oauth2.googleapis.com,DNS:analyticsadmin.googleapis.com,DNS:analyticsdata.googleapis.com >/dev/null 2>&1
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t ga4-tls-pg16 deploy/smarton
+          docker run -d --name ga4-tls -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=ga4_tls_disposable_test_only -e POSTGRES_DB=postgres ga4-tls-pg16 >/dev/null
+          ready() { for i in $(seq 1 30); do docker exec ga4-tls pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && return; sleep 1; done; return 1; }
+          ready
+          docker cp "$RUNNER_TEMP/local.key" ga4-tls:/tmp/local.key
+          docker cp "$RUNNER_TEMP/local.pem" ga4-tls:/tmp/local.pem
+          docker exec -u root ga4-tls sh -ec 'chown postgres:postgres /tmp/local.key /tmp/local.pem; chmod 600 /tmp/local.key'
+          for s in "ssl_cert_file='/tmp/local.pem'" "ssl_key_file='/tmp/local.key'" "ssl=on"; do docker exec -u postgres ga4-tls psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -qc "ALTER SYSTEM SET $s"; done
+          docker restart ga4-tls >/dev/null
+          ready
+          # Google's names lead only to this runner; no request can leave it.
+          echo '127.0.0.1 oauth2.googleapis.com analyticsadmin.googleapis.com analyticsdata.googleapis.com' | sudo tee -a /etc/hosts >/dev/null
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          sudo cp "$RUNNER_TEMP/local.pem" /usr/local/share/ca-certificates/local-google.crt
+          sudo chmod 644 /usr/local/share/ca-certificates/local-google.crt
+          sudo update-ca-certificates >/dev/null
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /run/secrets
+          PGHOST=127.0.0.1 PGPORT=55432 PGUSER=smarton_ci PGPASSWORD=ga4_tls_disposable_test_only GOOGLE_CERT="$RUNNER_TEMP/local.pem" GOOGLE_KEY="$RUNNER_TEMP/local.key" /usr/bin/python3 -B tests/postgres/ga4_tls_harness.py
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f ga4-tls || true
+          rm -f "$RUNNER_TEMP/local.key" "$RUNNER_TEMP/local.pem"

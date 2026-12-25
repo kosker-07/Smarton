@@ -15,6 +15,11 @@ ALTER TABLE snapshot_v1.ga4_live_setup_proof FORCE ROW LEVEL SECURITY;
 CREATE POLICY ga4_owner_boundary ON snapshot_v1.ga4_live_setup_proof FOR INSERT TO snapshot_owner
  WITH CHECK(tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.connector_subject',true),'') AND session_user='ga4_observation_writer');
 REVOKE ALL ON snapshot_v1.ga4_live_setup_proof FROM PUBLIC;
+-- Earlier receipts stay as they are, but new analysis work may not take one for current proof: its reader sees only proven ones.
+CREATE POLICY ga4_strategy_proof_read ON snapshot_v1.ga4_live_setup_proof FOR SELECT TO snapshot_owner
+ USING(session_user='ga4_strategy_reader' AND tenant_id=nullif(current_setting('smarton.tenant',true),'') AND subject=nullif(current_setting('smarton.connector_subject',true),''));
+CREATE POLICY ga4_strategy_only_proven ON snapshot_v1.ga4_live_ok AS RESTRICTIVE FOR SELECT TO snapshot_owner
+ USING(session_user<>'ga4_strategy_reader' OR EXISTS(SELECT 1 FROM snapshot_v1.ga4_live_setup_proof p WHERE (p.tenant_id,p.subject,p.receipt_sha256)=(ga4_live_ok.tenant_id,ga4_live_ok.subject,ga4_live_ok.receipt_sha256)));
 CREATE FUNCTION snapshot_v1.ga4_append_proven(t text,s text,a text,g bigint,bg bigint,bhash bytea,prop text,stream text,platform_value text,
   req bytea,resp bytea,d date,observed bigint,n bigint,cred bytea,cg bigint,setup_req bytea,setup_resp bytea,setup_at bigint)
  RETURNS bytea LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp

@@ -8,6 +8,7 @@ DO $check$ BEGIN
  IF EXISTS(SELECT 1 FROM snapshot_v1.ga4_live_setup_proof) THEN RAISE EXCEPTION 'proven GA4 receipts exist'; END IF;
 END $check$;
 DROP FUNCTION snapshot_v1.ga4_append_proven(text,text,text,bigint,bigint,bytea,text,text,text,bytea,bytea,date,bigint,bigint,bytea,bigint,bytea,bytea,bigint);
+DROP POLICY ga4_strategy_only_proven ON snapshot_v1.ga4_live_ok;
 DROP TABLE snapshot_v1.ga4_live_setup_proof;
 GRANT EXECUTE ON FUNCTION snapshot_v1.ga4_append_stream(text,text,text,bigint,bigint,bytea,text,text,text,bytea,bytea,date,bigint,bigint,bytea,bigint) TO ga4_observation_writer;
 COMMIT;
