@@ -1,0 +1,22 @@
+name: SMARTon A07 A08 controlled draft contract
+on:
+  push:
+    branches: ['review/roky-a07-a08-gpt-draft-20261225']
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'c62b3d5fc3a342057b6c8a26cc950ff03fa1f12c'
+          persist-credentials: false
+      - name: Verify exact source and isolated synthetic tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'c62b3d5fc3a342057b6c8a26cc950ff03fa1f12c'
+          sudo unshare -n -- env PYTHONPATH="$PWD" python3 -m unittest discover -s tests/skills -p test_seo_aso_draft.py -v
+          echo 'A07_A08_CONTRACT_RESULT external=0 paid=0 actual_customer=false deployment=false'
