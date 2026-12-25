@@ -152,6 +152,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         check("stack_actual_reader_nonroot_readonly",(rd["Config"]["User"],rd["HostConfig"]["ReadonlyRootfs"],rd["HostConfig"]["CapDrop"])==("65534:65534",True,["ALL"]))
         check("stack_business_volume_unchanged",json.loads(cmd("docker","inspect",rid))[0]["State"]["Running"])
         check("stack_app_never_on_issuer_or_identity_DB_networks",len(rd["NetworkSettings"]["Networks"])==3 and all("issuer" not in n and "identity-db" not in n for n in rd["NetworkSettings"]["Networks"]))
+        print(json.dumps({"actual_stack_before_browser":True,"native_identity_db_tls":2,"branded_realms":2,"reader_roles":19,"actual_private_reader_ready":True,"provider_calls":0,"public_ports":0},sort_keys=True),flush=True)
         browser={"customer_ip":customer_ip,"identity_ip":identity_ip,"pins":[certificate_pin(public_app[1]),certificate_pin(public_id[1])],"identities":{who:{k:u[k] for k in ("username","password","otp")} for who,u in identities.items()}}
         runner=os.environ["SUDO_USER"];uid=int(os.environ["SUDO_UID"]);gid=int(os.environ["SUDO_GID"])
         # Separate runner-readable directory; DB credentials and root mounts remain inaccessible.
@@ -163,7 +164,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
             if p.returncode:
                 # Do not print URL, DOM, token, password, or runner trace.
                 lines=p.stderr.decode(errors="replace").splitlines()
-                print(json.dumps({"browser_exit":p.returncode,"assertion":next((v.split("AssertionError: ",1)[1] for v in reversed(lines) if v.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",v.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines)}),flush=True)
+                print(json.dumps({"browser_exit":p.returncode,"assertion":next((v.split("AssertionError: ",1)[1] for v in reversed(lines) if v.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",v.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines),"sandbox_error":any("No usable sandbox" in s or "namespace" in s.lower() and "operation not permitted" in s.lower() for s in lines),"error_class":next((s.split(":",1)[0] for s in reversed(lines) if re.fullmatch(r"[A-Za-z0-9_.]+(?:Error|Exception):.*",s)),""),"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),"")}),flush=True)
                 raise AssertionError("actual native browser fixture rejected")
             b=json.loads(p.stdout);assert b["actual_native_customer_chromium"] and b["failed"]==0
             check("stack_actual_native_browser_all_checks",b["passed"]>=30)
