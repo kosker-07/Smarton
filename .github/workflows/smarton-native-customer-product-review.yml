@@ -1,0 +1,41 @@
+name: SMARTon native identity and fresh customer application pair
+on:
+  push:
+    branches: ['ci/roky-native-product-opaque-1751']
+permissions: {}
+jobs:
+  native-product:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "7e34b121b75d7315ba8b861117877477e20371e8"
+          bash -n tests/customer-idp/run-local-keycloak-paired.sh
+          python3 -m py_compile tests/customer-idp/prepare-paired.py tests/deploy/railway_customer_native_pair_ci.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual separate PG16, customer and key product images
+        run: |
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f deploy/smarton/Dockerfile.railway-postgres-customer-offboard -t smarton-customer-vault-db-test .
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-customer-vault-app-test .
+          docker build -q -f Dockerfile.customer-key-enrollment -t smarton-customer-vault-key-test .
+      - name: Actual native Keycloak and customer signed-in product on separate databases
+        env:
+          SMARTON_CUSTOMER_IDP_CI_DISPOSABLE: 'yes'
+          PYTHONDONTWRITEBYTECODE: '1'
+          PGPASSWORD: 'fixture-import-only-never-used'
+        run: |
+          set -euo pipefail
+          sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=443
+          bash tests/customer-idp/run-local-keycloak-paired.sh
