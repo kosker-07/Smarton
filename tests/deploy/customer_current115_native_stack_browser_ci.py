@@ -73,7 +73,7 @@ def main():
                         # Current UI intentionally discards the prior displayed
                         # read after denied submission. Only explicit refresh
                         # re-establishes authoritative NONE.
-                        page.locator(".strategy-block [role=status]").get_by_text(say("strategy.state.DENIED"),exact=True).wait_for()
+                        page.wait_for_function("v=>document.querySelector('.strategy-block [role=status]')?.textContent===v",arg=say("strategy.state.DENIED"))
                         check(label+"_denial_clears_stale_display",row.get_attribute("data-strategy-request-state")=="")
                         with page.expect_response(lambda r:urlsplit(r.url).path==path) as fresh:button(say("strategy.request_state.read")).click()
                         check(label+"_explicit_refresh_200",fresh.value.status==200)
