@@ -126,7 +126,17 @@ class ReportClient:
         for a,z in periods:
             instant=int(self._clock())
             if instant<now or instant>=min(base.expires_at,extended.expires_at,token.expires_at) or recheck()!=extended:fail()
-            req=request(b,kind,a.isoformat(),z.isoformat());raw=self._transport('/v1beta/properties/'+b.property_id+':runReport',req,token.value)
+            req=request(b,kind,a.isoformat(),z.isoformat());path='/v1beta/properties/'+b.property_id+':runReport'
+            # The real transport checks once more after the authenticated TLS
+            # handshake, immediately before emitting the HTTP request.
+            def before_send():
+                checked=int(self._clock())
+                if checked<instant or checked>=min(base.expires_at,extended.expires_at,token.expires_at):return False
+                if recheck()!=extended:return False
+                final=int(self._clock())
+                return checked<=final<min(base.expires_at,extended.expires_at,token.expires_at)
+            if self.actual_transport:raw=self._transport(path,req,token.value,before_send=before_send)
+            else:raw=self._transport(path,req,token.value)
             normalized.append(parse(raw,b,kind,a.isoformat(),z.isoformat()))
             reqs.append(digest(req));resps.append(digest(raw))
         finish=int(self._clock())

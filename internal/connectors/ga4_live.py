@@ -74,7 +74,7 @@ def _stream_request(binding, day):
     return _json({**json.loads(_request(binding,day)),"dimensions":[{"name":"streamId"}]})
 
 
-def _fixed_post(host,path,body,headers,max_bytes):
+def _fixed_post(host,path,body,headers,max_bytes,*,before_send=None):
     """TLS only, bounded response size and wall-clock response deadline.
 
     Connect uses the socket timeout; after TLS handshake a watchdog interrupts
@@ -99,6 +99,8 @@ def _fixed_post(host,path,body,headers,max_bytes):
             try:watch_socket.shutdown(socket.SHUT_RDWR)
             except OSError:pass
         timer=Timer(10,interrupt);timer.daemon=True;timer.start()
+        if before_send is not None:
+            if not callable(before_send) or before_send() is not True or time.monotonic()>=deadline:_reject()
         conn.request("POST",path,body,{**headers,"Accept":"application/json","Accept-Encoding":"identity"})
         reply=conn.getresponse()
         if reply.status!=200:_reject()
@@ -114,9 +116,11 @@ def _fixed_post(host,path,body,headers,max_bytes):
         finally:conn.close()
 
 
-def _https(path, body, token):
+def _https(path, body, token, *, before_send=None):
     # Fixed host, TLS validation, no redirect handling, no proxies or retries.
-    return _fixed_post(HOST,path,body,{"Authorization":"Bearer "+token,"Content-Type":"application/json"},MAX_RESPONSE)
+    headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+    if before_send is None:return _fixed_post(HOST,path,body,headers,MAX_RESPONSE)
+    return _fixed_post(HOST,path,body,headers,MAX_RESPONSE,before_send=before_send)
 
 
 def _count(raw,b):

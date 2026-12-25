@@ -226,6 +226,22 @@ def main():
         approve();expect('report_old_generation_asks_nobody',went(lambda:collect(last))[:2],(None,[]));collector=extended_program()
         google.during[ADMIN]=lambda:approve(False);expect('report_withdrawn_after_the_stream',went(lambda:collect(last))[:2],(None,[OAUTH,ADMIN]));approve();collector=extended_program()
         google.during[DATA]=lambda:approve(False);value,asked,_=went(lambda:collect(last));expect('report_withdrawn_before_the_receipt',(value,asked),(None,[OAUTH,ADMIN,OAUTH,DATA]));approve()
+        # Exact real TLS pre-send fence: only this fixture wraps connect, revoking
+        # after the real Data TLS handshake and before the production POST.
+        import http.client
+        collector=extended_program()
+        connect=http.client.HTTPSConnection.connect
+        handshake=[]
+        def revoked_after_handshake(connection):
+            connect(connection)
+            if connection.host==DATA and not handshake:
+                handshake.append(True);approve(False)
+        try:
+            http.client.HTTPSConnection.connect=revoked_after_handshake
+            value,asked,_=went(lambda:collect(last))
+            expect('report_revoked_at_real_data_tls_handshake',(value,asked,handshake),(None,[OAUTH,ADMIN,OAUTH],[True]))
+        finally:http.client.HTTPSConnection.connect=connect
+        approve()
         expect('report_refusals_stored_nothing',reports(),had)
         # Last: the customer's own permission for the source ends while the report is on its way.
         def end():
