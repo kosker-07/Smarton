@@ -9,4 +9,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -B -m unittest discover -s tests -p gm_commitment_broker_contract_test.py -v
+      - run: |
+          python3 -B - <<'PY'
+          import sys, unittest
+          def trace(frame,event,arg):
+              if frame.f_code.co_filename.endswith("gm_commitment_broker_proposal.py"):
+                  if event=="exception":
+                      print("broker exception",frame.f_lineno,arg[0].__name__)
+                  if event=="return" and frame.f_code.co_name=="commitment":
+                      print("broker return line",frame.f_lineno)
+              return trace
+          sys.settrace(trace)
+          result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover("tests",pattern="gm_commitment_broker_contract_test.py"))
+          raise SystemExit(0 if result.wasSuccessful() else 1)
+          PY
