@@ -31,9 +31,23 @@ def main():
     def connect(r,autocommit=False):return psycopg.connect(**schema.ADDR,user=r,dbname=schema.DB,autocommit=autocommit)
     def factory(r):return lambda:connect(r)
     raw=SPLIT.read_bytes()
-    check("split_source_pin",hashlib.sha256(raw).hexdigest(), "9d20a5f52330bcd6d7bb78a7ad4c9f0008ffc95977712e8e9ddb43a4fff1672f")
+    check("split_source_pin",hashlib.sha256(raw).hexdigest(), "ffefc1b2b5c7d9c70d5a6c9bcfee4475b171633ca8bfbf362a083ec5f523a963")
     with connect(schema.ADMIN) as db:
         db.execute("CREATE ROLE deepseek_vault_writer LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD NULL")
+    # QA: bool_and(NULL) used to ignore one reset proconfig row. Prove
+    # actual pre-install denial before the SQL is applied, then restore exact.
+    sig="snapshot_v1.vault_generation(text,text)"
+    with connect("snapshot_owner") as db:
+        db.execute("ALTER FUNCTION "+sig+" RESET ALL")
+    try:
+        with connect("snapshot_owner") as db:db.execute(raw.decode(),prepare=False)
+    except psycopg.errors.RaiseException as exc:
+        check("split_preinstall_null_proconfig_denied",exc.diag.message_primary,"provider vault split exact prior functions differ")
+    else:raise AssertionError("nullable prior function config accepted")
+    with connect("snapshot_owner") as db:
+        db.execute("ALTER FUNCTION "+sig+" SET search_path TO pg_catalog,pg_temp")
+    with connect(schema.ADMIN) as db:
+        check("split_preinstall_no_partial_policy",db.execute("SELECT count(*) FROM pg_policy WHERE polname LIKE 'provider_split_%'").fetchone(),(0,))
     with connect("snapshot_owner") as db:db.execute(raw.decode(),prepare=False)
     with connect(schema.ADMIN) as db:
         db.execute("SET LOCAL search_path=pg_catalog")
