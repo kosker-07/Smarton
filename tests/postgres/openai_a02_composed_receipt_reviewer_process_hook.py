@@ -20,7 +20,8 @@ def safety():
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_A02_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY')=='yes'
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
 
-def exercise(admin,a,req,policy,permit,raw,response,check):
+def exercise(admin,a,req,policy,permit,raw,response,check,expect_positive=True):
+    assert type(expect_positive) is bool
     safety()
     exact=review_managed_a02_response(req,policy,permit,raw)
     check('stage_A02_reviewer_process_parent_expected_only',exact,response)
@@ -61,6 +62,12 @@ def exercise(admin,a,req,policy,permit,raw,response,check):
         check('stage_A02_reviewer_process_all_private_path_access_denied',[x['private_paths_denied'] for x in replies],[True]*7)
         for item,stage in zip(replies[:5],('review','review','review','review','mount')):
             check('stage_A02_reviewer_process_'+item['kind']+'_fail_closed',(item['code'],item['result']['status'],item['result']['stage']),(78,'HOLD',stage))
+        if not expect_positive:
+            check('stage_A02_reviewer_process_no_observation_confirm_denied',(replies[5]['code'],replies[5]['result']['status'],replies[5]['result']['stage']),(78,'HOLD','confirm'))
+            check('stage_A02_reviewer_process_no_observation_replay_denied',(replies[6]['code'],replies[6]['result']['status'],replies[6]['result']['stage']),(78,'HOLD','confirm'))
+            with admin() as c:
+                check('stage_A02_reviewer_process_no_false_confirmation_receipt',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_stage_a02_response_reviewed WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(a.key.job_id,a.key.job_id)).fetchone(),(0,0))
+            return exact
         positive=replies[5];e=exact.evidence
         check('stage_A02_reviewer_process_actual_nonroot_receipt',(positive['code'],positive['result']),
             (0,{'status':'RECEIPT_COMMITTED','pid':positive['actual_pid'],'uid':REVIEWER_UID,
