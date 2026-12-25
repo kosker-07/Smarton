@@ -5,6 +5,7 @@ DO $pre$ BEGIN
  IF to_regclass('snapshot_v1.customer_strategy_specialist_job') IS NULL
  OR to_regprocedure('snapshot_v1.specialist_job_current(text,text,text,text)') IS NULL
  OR to_regprocedure('snapshot_v1.specialist_job_is_mapped(text,text,text)') IS NULL
+ OR to_regprocedure('snapshot_v1.specialist_owner_decision_sha(text,text,text)') IS NULL
  OR NOT EXISTS(SELECT FROM pg_trigger WHERE tgrelid=to_regclass('snapshot_v1.production_dispatch') AND tgname='specialist_direct_dispatch_hold' AND tgenabled='O' AND NOT tgisinternal)
  OR to_regprocedure('snapshot_v1.attempt_current_row(text,text,text,text,bigint)') IS NULL
  OR to_regclass('snapshot_v1.customer_api_vault') IS NULL THEN
@@ -198,7 +199,7 @@ BEGIN
  SELECT * INTO b FROM snapshot_v1.specialist_source_binding WHERE (tenant_id,subject,job_id)=(t,s,j) FOR SHARE;
  IF NOT FOUND OR (b.role_job_sha,b.source_sha) IS DISTINCT FROM (role_job_hash,source_hash) THEN RETURN;END IF;
  SELECT * INTO x FROM snapshot_v1.specialist_transport_binding WHERE (tenant_id,subject,job_id,lease_generation)=(t,s,j,g) FOR SHARE;
- IF NOT FOUND OR x.expires_at<=clock_timestamp() OR (x.source_sha,x.authority_sha,x.request_sha,x.payload_sha,x.shape_sha) IS DISTINCT FROM (source_hash,authority_hash,request_hash,payload_hash,shape_hash)
+ IF NOT FOUND OR x.expires_at<=clock_timestamp() OR x.owner_decision_sha IS DISTINCT FROM snapshot_v1.specialist_owner_decision_sha(t,s,j) OR (x.source_sha,x.authority_sha,x.request_sha,x.payload_sha,x.shape_sha) IS DISTINCT FROM (source_hash,authority_hash,request_hash,payload_hash,shape_hash)
  THEN RETURN;END IF;
  SELECT * INTO p FROM snapshot_v1.production_provider_approval WHERE (tenant_id,subject,job_id,lease_generation)=(t,s,j,g) FOR SHARE;
  IF NOT FOUND OR NOT p.active OR (p.request_sha256,p.payload_sha256,p.configuration_sha256,p.credential_ref) IS DISTINCT FROM (request_hash,payload_hash,x.configuration_sha,x.credential_ref) THEN RETURN;END IF;
