@@ -8,8 +8,10 @@ DO $pre$ BEGIN
  ('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','03da709d3d1d4bc848da0668cbf9f7727f6d8510acb0d3acf97116b7f9c51bb9'),
  ('snapshot_v1.manifest_a13_attempt_fence()','30f5f46f52db764e66ae2542ee22f02c2f6fdc0ad4d999653625db40fa64d723'),
  ('snapshot_v1.manifest_a13_runtime_pins()','a807a2e65347da14250988089dc9290769a5550af59e88a36a350a6a2bbfe56d'),
- ('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','c6a27e083551550ab401ca152514dd2d32d6f21971be994630c0631f0c91d092')
- ) v(sig,digest) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(p.proowner)='snapshot_owner')<>5 THEN RAISE EXCEPTION 'exact prior A13 late current V4 profile differs';END IF;
+ ('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','c6a27e083551550ab401ca152514dd2d32d6f21971be994630c0631f0c91d092'),
+ ('snapshot_v1.manifest_launch_prerequisites()','24aebfb20fb25d295de08db00ac5627f620c1f8bb10186379769033c2528b5d7'),
+ ('snapshot_v1.broker_metadata_prerequisites()','1d5de51cd18c041e916fdb09141a59100292488d9d07d6a13e05537492ddea7f')
+ ) v(sig,digest) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(p.proowner)='snapshot_owner')<>7 THEN RAISE EXCEPTION 'exact prior A13 late current V4 profile differs';END IF;
 END $pre$;
 DO $p$ DECLARE tab text;BEGIN
  FOREACH tab IN ARRAY ARRAY['manifest_a13_late_source','manifest_a13_late_source_revoked'] LOOP
@@ -206,5 +208,30 @@ BEGIN
  END CASE;
  RETURN current_ok IS TRUE;
 END;$f$;
-DO $post$ BEGIN IF snapshot_v1.manifest_a13_runtime_pins() IS DISTINCT FROM true OR snapshot_v1.manifest_a13_runtime_seams() IS DISTINCT FROM true THEN RAISE EXCEPTION 'A13 late-current V5 pins differ';END IF;END $post$;
+CREATE OR REPLACE FUNCTION snapshot_v1.manifest_launch_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT count(*)=5 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND r.rolname='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)),false)
+ AND snapshot_v1.manifest_transport_catalog()
+ AND snapshot_v1.manifest_a01_runtime_pins() AND snapshot_v1.manifest_a01_runtime_seams()
+ AND snapshot_v1.manifest_a02_runtime_pins() AND snapshot_v1.manifest_a02_runtime_seams()
+ AND snapshot_v1.manifest_a13_runtime_pins() AND snapshot_v1.manifest_a13_runtime_seams()
+ FROM (VALUES ('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','065e5b2ad2d3089669850a4c433c3b75d8097a04ed1ad7d8e033a852750d729a',false,'v'),
+('snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','a3163367aab6669df63a1b16839a2d7740aaf941c8e891cb200eb0f9cb7fac67',false,'v'),
+('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','ac93eb900c41c6be6cde48d643545b495bb14ae299d42140048ec9ee5f10d05f',false,'v'),
+('snapshot_v1.manifest_transport_catalog()','bd04765deef4c9b59c8a1f8c514917a23ee753104d645a4b360ea74a72668daf',false,'s'),
+('snapshot_v1.manifest_transport_deny()','5838d8b0481ce5d23bf5a25ffe1356cb602b3db140aca535bc5bdc8bb521e40f',true,'v')) v(sig,digest,definer,volatility) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
+ $f$;
+CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT count(*)=7 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND r.rolname='snapshot_owner' AND p.proconfig IS NOT NULL AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND (NOT v.reviewer_grant OR has_function_privilege('customer_strategy_launch_reviewer',p.oid,'EXECUTE')) AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(v.reviewer_grant AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='customer_strategy_launch_reviewer') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
+ AND snapshot_v1.manifest_launch_prerequisites()
+ AND snapshot_v1.stage_launch_prereqs()
+ AND EXISTS(SELECT 1 FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.role_attempt'::regclass AND x.tgname='zz_manifest_launch_observe_presend' AND x.tgfoid=to_regprocedure('snapshot_v1.manifest_launch_observe_presend()') AND x.tgtype=17 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgconstraint=0 AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text=(SELECT attnum::text FROM pg_attribute WHERE attrelid=x.tgrelid AND attname='state' AND NOT attisdropped))
+ FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','c88ae363b29c6a1ff1a2866b3876447d107a05cd9b3ccf2dcc0e5d5a19ee7d13',false,'s',false),
+('snapshot_v1.manifest_launch_plan(text,text,text,text)','ffac07f0478a0b01f6e2450fe4489132c4fbd1c656cbc26204f89e5b910f0e8a',false,'v',false),
+('snapshot_v1.manifest_launch_reviewer_acl()','7af978255c93950a806ab8971797efa76d5293fe33ea0a12503eec8fe242f38a',false,'s',false),
+('snapshot_v1.approve_manifest_launch(text,text,text,timestamptz)','2df37586a513b4b178df68aa03f8889d676794aea86bfddb2ea77ac93f01d6fc',true,'v',true),
+('snapshot_v1.revoke_manifest_launch()','c3122eabd401fcf3109333bf69c0c480d465d659d51fec7487491bf87bfe5cae',true,'v',true),
+('snapshot_v1.manifest_launch_observe_presend()','5cd841c1d961fdc9b0484a070f20d7bd39c95d6cda86b5da4ccf2b8e6fbb50a6',true,'v',false),
+('snapshot_v1.stage_launch_prereqs()','f24dd045996f86c93e052c75918542b309d937c8074620464029eb17e1d8289c',false,'s',false)) v(sig,digest,definer,volatility,reviewer_grant) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
+ $f$;
+DO $post$ BEGIN IF snapshot_v1.manifest_a13_runtime_pins() IS DISTINCT FROM true OR snapshot_v1.manifest_a13_runtime_seams() IS DISTINCT FROM true OR snapshot_v1.manifest_launch_prerequisites() IS DISTINCT FROM true OR snapshot_v1.broker_metadata_prerequisites() IS DISTINCT FROM true OR snapshot_v1.broker_wire_prereqs() IS DISTINCT FROM true OR snapshot_v1.managed_a01_response_prereqs() IS DISTINCT FROM true THEN RAISE EXCEPTION 'A13 late-current V5 pins differ';END IF;END $post$;
 COMMIT;
