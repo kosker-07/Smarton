@@ -19,6 +19,7 @@ DROP POLICY manifest_a13_dispatch_check ON snapshot_v1.customer_strategy_manifes
 DROP POLICY manifest_a13_holder_principal_lock ON snapshot_v1.customer_strategy_principal;
 DROP POLICY manifest_a13_use ON snapshot_v1.customer_strategy_manifest_used;
 DROP POLICY manifest_a13_global_lock ON snapshot_v1.owner_monthly_spend_policy;
+DROP POLICY manifest_a13_holder_vault_lock ON snapshot_v1.deepseek_vault;
 DROP POLICY manifest_a13_holder_credential_lock ON snapshot_v1.ga4_live_credential;
 DO $pol$ DECLARE tab text; BEGIN
  FOREACH tab IN ARRAY ARRAY['customer_strategy_manifest','customer_strategy_manifest_used','customer_strategy_manifest_revoked','customer_strategy_principal','membership','queue_grant','customer_strategy_limit','queue_job','deepseek_vault','deepseek_execution_configuration','budget','a13_provider_consent','a13_consent_revocation','a13_hold_approval','a13_hold_binding','role_attempt_grant','production_provider_approval','deepseek_approval','reservation','outbox','ga4_live_observation','ga4_live_ok','ga4_live_binding','connector_grant','ga4_live_request_form','ga4_live_setup_proof','ga4_live_credential'] LOOP

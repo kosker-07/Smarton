@@ -1,5 +1,9 @@
 -- A13 isolated exact-plan derivation: separate stage owner/gate logins, no source or result consent creation,
 -- no normal provider dispatch, no actual role creation. Existing owner immutable manifest must exist.
+-- Only current authorized GA4 aggregate has independently verified source provenance here.
+-- The other two A13 evidence digests (metric definitions and matching currency/period) are
+-- owner-committed exact bytes; this proposal does not independently certify their source provenance.
+-- No full three-source acceptance or automatic handover; send remains fenced.
 BEGIN;
 DO $pre$ BEGIN
  IF (SELECT count(*) FROM pg_roles r WHERE rolname IN ('customer_strategy_manifest_a13_gate','customer_strategy_manifest_a13_owner') AND NOT has_schema_privilege(r.rolname,'snapshot_v1','USAGE') AND rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))<>2
@@ -58,6 +62,7 @@ DO $pol$ DECLARE tab text; BEGIN
  END LOOP;
 END $pol$;
 CREATE POLICY manifest_a13_global_lock ON snapshot_v1.owner_monthly_spend_policy FOR UPDATE TO snapshot_owner USING(session_user IN ('customer_strategy_manifest_a13_gate','customer_strategy_manifest_a13_owner')) WITH CHECK(false);
+CREATE POLICY manifest_a13_holder_vault_lock ON snapshot_v1.deepseek_vault FOR UPDATE TO snapshot_owner USING(session_user='a13_hold_writer' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'')) WITH CHECK(false);
 CREATE POLICY manifest_a13_holder_credential_lock ON snapshot_v1.ga4_live_credential FOR UPDATE TO snapshot_owner USING(session_user='a13_hold_writer' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'')) WITH CHECK(false);
 CREATE POLICY manifest_a13_use ON snapshot_v1.customer_strategy_manifest_used FOR INSERT TO snapshot_owner WITH CHECK(session_user='customer_strategy_manifest_a13_gate' AND stage='A13' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
 CREATE FUNCTION snapshot_v1.manifest_a13_source_proof(t text,s text,j text,g snapshot_v1.role_attempt_grant) RETURNS jsonb
@@ -235,6 +240,9 @@ BEGIN
  WHERE (x.tenant_id,x.subject,x.request_key)=(NEW.tenant_id,NEW.subject,m.request_key) ORDER BY x.stage FOR SHARE OF y NOWAIT;
  PERFORM 1 FROM snapshot_v1.deepseek_execution_configuration x WHERE x.tenant_id=NEW.tenant_id AND x.configuration_sha256=w->>'config_sha' AND x.active AND x.expires_at>clock_timestamp() FOR SHARE NOWAIT;
  IF NOT FOUND THEN RAISE EXCEPTION 'manifest A13 hold configuration changed' USING ERRCODE='42501';END IF;
+ -- Lock the exact current credential generation (not ciphertext) through commit, including hold binding.
+ PERFORM 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=NEW.tenant_id AND x.active AND x.generation=(w->>'credential_generation')::bigint AND x.key_ref=w->>'credential_ref' FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION 'manifest A13 hold credential changed' USING ERRCODE='42501';END IF;
  SELECT * INTO l FROM snapshot_v1.customer_strategy_limit x WHERE x.tenant_id=NEW.tenant_id ORDER BY x.version DESC LIMIT 1;
  IF NOT FOUND OR l.version<>m.limit_version OR l.max_open=0 OR l.max_day=0 OR least(l.valid_until,m.expires_at)<=clock_timestamp()
  OR NOT snapshot_v1.customer_strategy_manifest_map_exact(NEW.tenant_id,NEW.subject,m.request_key)
@@ -244,7 +252,6 @@ BEGIN
  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked x WHERE (x.tenant_id,x.subject,x.request_key)=(NEW.tenant_id,NEW.subject,m.request_key))
  OR (SELECT count(*) FROM snapshot_v1.customer_strategy_principal x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.duty='POLICY' AND x.actor=m.owner_actor) OR (x.duty='START' AND x.actor=m.operator_actor)))<>2
  OR (SELECT count(*) FROM snapshot_v1.membership x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.subject=m.owner_actor AND x.member_role='customer_strategy_owner') OR (x.subject=m.operator_actor AND x.member_role='customer_strategy_operator') OR (x.subject=NEW.subject AND x.member_role='viewer')))<>3
- OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=NEW.tenant_id AND x.active AND x.generation=(w->>'credential_generation')::bigint AND x.key_ref=w->>'credential_ref')
  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_execution_configuration x WHERE x.tenant_id=NEW.tenant_id AND x.configuration_sha256=w->>'config_sha' AND x.active AND x.expires_at>clock_timestamp())
  THEN RAISE EXCEPTION 'manifest A13 hold authority changed' USING ERRCODE='42501';END IF;
  SELECT * INTO p FROM snapshot_v1.customer_strategy_manifest_a13_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id)=(NEW.tenant_id,NEW.subject,m.request_key,NEW.job_id);

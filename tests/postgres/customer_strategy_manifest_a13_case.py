@@ -53,6 +53,8 @@ def run(factory,db,admin,tenant,subject,vref,period):
         (tenant,subject,account,binding,sha256(_json(report)).digest(),sha256(b'fixture report answer').digest(),day,stamp,cred,sha256(b'GET https://analyticsadmin.googleapis.com/v1beta/properties/222/dataStreams/333').digest(),sha256(b'fixture admin answer').digest(),stamp)).fetchone()[0]
         check('canonical_admin_first_receipt',type(receipt) is bytes and len(receipt)==32)
     expected=dict(day=str(day),asOf=datetime.fromtimestamp(stamp,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),sessions=7,quality='observed_not_final',provider='GA4 Data API',receiptSha=receipt.hex())
+    # Only the GA4 aggregate is independently source-verified by the proposal; the two fixture
+    # inputs below are synthetic owner-committed bytes, not source-proven product artifacts.
     refs=[];contents={}
     for i,(kind,prov,bytes_value) in enumerate((('authorized_aggregate_marketing_results','AUTHORIZED_AGGREGATE',_json(expected)),('metric_definitions','VERIFIED_JOB_INPUT',b'fixture verified metric definitions'),('matching_currency_period','VERIFIED_JOB_INPUT',b'fixture verified currency and period')),1):
         ident='fixture-a13-manifest-input-'+str(i);contents[ident]=bytes_value;refs.append(ArtifactInput(ident,tenant,kind,h(bytes_value),prov,None,True))
@@ -87,6 +89,7 @@ def run(factory,db,admin,tenant,subject,vref,period):
     check('original_owner_manifest',call('customer_strategy_limit_admin',"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '5 minutes',50000,%s)",(subject,root,Jsonb(env))))
     with factory('snapshot_owner')() as c:
         c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(tenant,subject))
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_gate_binding VALUES('customer_strategy_manifest_gate',%s,%s,%s)",(tenant,subject,root))
         for role,actor in ((owner,'strategy-owner'),(gate,'strategy-operator')):
             c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a13_binding VALUES(%s,%s,%s,%s,%s,%s)",(role,tenant,subject,root,jobid,actor))
     check('no_exact_plan_no_hold',phase('prepare_manifest_a13'),False)
@@ -119,7 +122,17 @@ def run(factory,db,admin,tenant,subject,vref,period):
     check('revoked_consent_denied',phase('prepare_manifest_a13'),False)
     update("DELETE FROM snapshot_v1.a13_consent_revocation WHERE job_id=%s",jobid)
     check('negatives_leave_no_authority',counts(),(0,0,0,0,0,0,0))
+    def generic(stage,cap):
+        return call('customer_strategy_manifest_gate','SELECT snapshot_v1.admit_customer_strategy_manifest_stage(%s,%s,%s,%s,%s,%s,%s)',(tenant,subject,root,customer._run['jobs'][stage],stage,Jsonb(env[stage]),cap))
+    def cap_rows():
+        with admin() as c:return c.execute("SELECT stage,cap_micro FROM snapshot_v1.customer_strategy_manifest_used WHERE request_key=%s ORDER BY stage",(root,)).fetchall()
+    check('generic_sibling_overcap_denied',generic('A01',10001),False)
+    check('generic_sibling_actual_admission',generic('A01',10000))
+    check('generic_sibling_replay_denied',generic('A01',10000),False)
     check('canonical_hold_approval_derived',phase('prepare_manifest_a13'))
+    check('exact_combined_cap_rows',cap_rows(),[('A01',10000),('A13',10000)])
+    check('generic_a13_duplicate_denied',generic('A13',10000),False)
+    check('duplicate_cap_unchanged',cap_rows(),[('A01',10000),('A13',10000)])
     check('no_replay_prepare',phase('prepare_manifest_a13'),False)
     check('no_provider_before_bound_hold',counts(),(1,0,0,0,0,0,0))
     check('derive_before_hold_denied',phase('derive_manifest_a13'),False)
@@ -132,6 +145,21 @@ def run(factory,db,admin,tenant,subject,vref,period):
     else:raise AssertionError('manifest revoked hold unexpectedly allowed')
     check('revoked_hold_no_binding_or_provider',counts(),(1,0,0,0,0,0,0))
     update("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE request_key=%s",root)
+    def ledger():
+        with admin() as c:return c.execute("SELECT cap,held,settled FROM snapshot_v1.budget WHERE tenant_id=%s AND kind='operating' AND period_start=%s AND currency='USD'",(tenant,period)).fetchone()
+    before_hold=ledger()
+    def denied_hold(name):
+        try:decision=hold.reserve(hold_req,enabled=True).reason
+        except StorageError:decision='unconfirmed'
+        check(name,decision in ('stopped','conflict','limit','invalid','unconfirmed'))
+        check(name+'_no_budget_mutation',ledger(),before_hold)
+        check(name+'_no_binding_or_provider',counts(),(1,0,0,0,0,0,0))
+    update("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",tenant)
+    denied_hold('post_prepare_vault_rotation')
+    update("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",gen,tenant)
+    check('post_prepare_provider_revoke',call('a13_consent_approver','SELECT snapshot_v1.a13_revoke_provider(%s,%s,%s,1)',(tenant,subject,jobid)))
+    denied_hold('post_prepare_provider_revoked')
+    update("DELETE FROM snapshot_v1.a13_consent_revocation WHERE job_id=%s",jobid)
     check('canonical_bound_hold_actual',hold.reserve(hold_req,enabled=True).reason,'reserved')
     check('one_bound_no_provider_yet',counts(),(1,1,0,0,0,0,0))
     for state in ('FAILED','UNKNOWN_EXTERNAL','RETRY_WAIT'):
@@ -143,6 +171,13 @@ def run(factory,db,admin,tenant,subject,vref,period):
     update("UPDATE snapshot_v1.outbox SET state='HELD' WHERE tenant_id=%s AND request_key=%s",tenant,authority.reservation_id)
     check('manifest_revoked_after_hold',manifest_revoke())
     check('revoked_derive_denied',phase('derive_manifest_a13'),False)
+    existing_held=ledger()
+    try:historical=hold.reserve(hold_req,enabled=True).reason
+    except StorageError:historical='unconfirmed'
+    check('revoked_held_replay_not_new_reservation',historical in ('replay','stopped','conflict','unconfirmed'))
+    check('revoked_held_replay_no_budget_mutation',ledger(),existing_held)
+    check('revoked_held_replay_no_authority',counts(),(1,1,0,0,0,0,0))
+    check('revoked_held_replay_no_derivation',phase('derive_manifest_a13'),False)
     update("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE request_key=%s",root)
     check('no_rows_from_denials',counts(),(1,1,0,0,0,0,0))
     check('exact_attempt_and_provider_derivation',phase('derive_manifest_a13'))
