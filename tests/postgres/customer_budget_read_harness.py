@@ -1,5 +1,6 @@
 """Actual disposable PG16: tenant/session budget projection, no provider."""
-import os,sys,secrets,json
+import os,sys,secrets,json,time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timezone
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -56,11 +57,11 @@ def denied(fn):
     except errors.InsufficientPrivilege:return True
     return False
 expect('inactive_enrollment_denied',denied(lambda:enroll('alpha','inactive')),True)
-def issue(t,p='viewer'):
+def issue(t,p='viewer',label=''):
     d=secrets.token_bytes(32)
     with db('session_issuer') as c:
         pg.bind(c,t)
-        expect('actual_session_'+t+'_'+p,c.execute('SELECT snapshot_v1.issue_customer_session(%s,%s,%s,true,900)',(d,t,p)).fetchone(),(True,))
+        expect('actual_session_'+t+'_'+p+label,c.execute('SELECT snapshot_v1.issue_customer_session(%s,%s,%s,true,900)',(d,t,p)).fetchone(),(True,))
     return d
 a=issue('alpha');b=issue('beta');g=issue('gamma');u=issue('alpha','unapproved')
 reader=CustomerBudgetReader(f('customer_budget_reader'),expected_database=pg.DB,enabled=True)
@@ -95,6 +96,37 @@ expect('direct_write_denied',denied(raw_write),True)
 def raw_read():
     with db('customer_budget_reader') as c:c.execute("SELECT * FROM snapshot_v1.owner_monthly_spend_policy")
 expect('global_raw_read_denied',denied(raw_read),True)
+
+# Same-row policy update must commit before the reader can observe it.
+with admin() as change:
+    change.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=8000 WHERE period_start=%s",(month,))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending=pool.submit(reader.latest,a)
+        seen=False
+        for _ in range(100):
+            with admin() as probe:
+                seen=probe.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='customer_budget_reader' AND wait_event_type='Lock')").fetchone()[0]
+            if seen:break
+            time.sleep(.01)
+        expect('policy_change_reader_waits',seen,True)
+        change.commit()
+        expect('policy_change_reader_observes_commit',pending.result(timeout=5),Response(404))
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=10000,server_charge_minor=NULL,server_receipt_sha256=NULL WHERE period_start=%s",(month,))
+expect('missing_verified_server_cost_denied',reader.latest(a),Response(404))
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET server_charge_minor=1000,server_receipt_sha256=%s WHERE period_start=%s",('a'*64,month))
+    c.execute("UPDATE snapshot_v1.budget SET held=701 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+expect('ledger_inconsistency_denied',reader.latest(a),Response(404))
+with admin() as c:c.execute("UPDATE snapshot_v1.budget SET held=700 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+expired=issue('alpha',label='_expiry')
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.customer_session SET issued_at=clock_timestamp()-interval '20 min',expires_at=clock_timestamp()-interval '5 min' WHERE token_digest=%s",(expired,))
+expect('expired_session_denied',reader.latest(expired),Response(401))
+with admin() as c:c.execute("UPDATE snapshot_v1.customer_budget_read_approval SET expires_at=clock_timestamp()-interval '1 min' WHERE tenant_id='beta' AND subject='viewer'")
+expect('expired_grant_denied',reader.latest(b),Response(404))
+with admin() as c:c.execute("UPDATE snapshot_v1.customer_budget_read_approval SET expires_at=clock_timestamp()+interval '1 hour' WHERE tenant_id='beta' AND subject='viewer'")
+
 with admin() as c:
     c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=8000 WHERE period_start=%s",(month,))
 expect('global_overallocation_denied',reader.latest(a),Response(404))
@@ -115,6 +147,17 @@ with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=true WHERE
 with db('snapshot_owner') as c:
     pg.bind(c,'beta');c.execute("UPDATE snapshot_v1.customer_budget_read_approval SET active=false WHERE tenant_id='beta' AND subject='viewer'")
 expect('revoked_grant_denied',reader.latest(b),Response(404))
+
+with admin() as c:
+    expect('exact_body_pin',c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.read_customer_budget(bytea)')").fetchone(),('ff13470f03c142276037c486bfcc7aa659617dd0f3c5347f34f3f85e06bfee27',))
+    c.execute("CREATE OR REPLACE FUNCTION snapshot_v1.read_customer_budget(bytea) RETURNS TABLE(status integer,body jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $ BEGIN RETURN QUERY SELECT 404,'{}'::jsonb;END $")
+expect('body_drift_ready_refused',reader.ready(),False)
+expect('body_drift_read_refused',reader.latest(g),Response(503))
+with admin() as c:
+    restored=proposal[proposal.index('CREATE FUNCTION snapshot_v1.read_customer_budget'):proposal.index('REVOKE ALL ON FUNCTION snapshot_v1.read_customer_budget')].replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION',1)
+    c.execute(restored,prepare=False)
+expect('restored_pin_ready',reader.ready(),True)
+
 with admin() as c:c.execute("GRANT SELECT ON snapshot_v1.owner_monthly_spend_policy TO customer_budget_reader")
 expect('extra_acl_ready_refused',reader.ready(),False)
 expect('extra_acl_read_refused',reader.latest(g),Response(503))

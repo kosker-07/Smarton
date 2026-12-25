@@ -5,6 +5,7 @@ from datetime import date
 
 READER='customer_budget_reader'
 _SIGNATURES={READER:('snapshot_v1.read_customer_budget(bytea)',)}
+_BODY='ff13470f03c142276037c486bfcc7aa659617dd0f3c5347f34f3f85e06bfee27'
 
 
 class ProjectionDenied(RuntimeError):pass
@@ -33,9 +34,9 @@ def _acl(db,role):
     signatures=_SIGNATURES[role]
     for sig in signatures:
         _need(db.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),p.prosecdef,
-          pg_get_userbyid(p.proowner)='snapshot_owner',p.provolatile='v' AND cardinality(p.proconfig)=1
+          pg_get_userbyid(p.proowner)='snapshot_owner',encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s,p.provolatile='v' AND cardinality(p.proconfig)=1
           AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
-          FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(sig,)).fetchone()==(True,)*4)
+          FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(_BODY,sig)).fetchone()==(True,)*5)
     _need(db.execute("""SELECT has_schema_privilege(current_user,'snapshot_v1','USAGE'),NOT has_schema_privilege(current_user,'snapshot_v1','CREATE'),
         NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1')
         AND NOT(p.oid=ANY(SELECT to_regprocedure(s)::oid FROM unnest(%s::text[]) AS u(s))) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
