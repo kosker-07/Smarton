@@ -49,7 +49,7 @@ OPS = ('current', 'claim', 'finish_unknown')
 _COMMON_PINS = (
     ('snapshot_v1.role_attempt_current(text,text,text,text,bigint)','fec8107d8f6126218e15a7680400b78cc6f149025f74c4b87f7b7e60b921f3b2',True,'v',True),
     ('snapshot_v1.claim_role_attempt(text,text,text,text,bigint,text,text,text)',None,True,'v',True),
-    ('snapshot_v1.finish_role_attempt(text,text,text,text,bigint,text,text,text,text,text,text,bigint,bigint,bigint)',None,True,'v',True),
+    ('snapshot_v1.finish_role_attempt(text,text,text,text,bigint,text,text,text,text,text,text,text,bigint,bigint,bigint)',None,True,'v',True),
     ('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','969dae5d2a2965dab2903039edc8c65034d18af3fa534929fe1b513a8bb37fb9',False,'v',False),
 )
 _STAGE_PINS = {

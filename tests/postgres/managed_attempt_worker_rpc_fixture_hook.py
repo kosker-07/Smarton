@@ -32,7 +32,11 @@ def run_case(stage,factory,admin,t,s,key,a,req,owner,root_key,check):
     role='role_attempt_runtime'
     with admin() as c:
         c.execute(migration.read_text(),prepare=False);c.commit()
-        pins={sig:c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone()[0] for sig in signatures(stage)}
+        pins={}
+        for sig in signatures(stage):
+            row=c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone()
+            assert row is not None,('exact managed RPC catalog function absent',sig)
+            pins[sig]=row[0]
         check('managed_rpc_no_private_current_grant',c.execute("SELECT NOT has_function_privilege(%s,'snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','EXECUTE')",(role,)).fetchone(),(True,))
         before=dict(x.split('=',1) for x in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or []))
         for setting in settings:c.execute(sql.SQL('ALTER ROLE {} SET {}=0').format(sql.Identifier(role),sql.Identifier(setting)))
