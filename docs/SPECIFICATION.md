@@ -1,5 +1,9 @@
 # SMARTon AI Growth Engine — V1.6
 
+## Owner technical priority clarification — 25 December 2026, 16:36–16:41 TRT
+
+Owner explicitly asks that both already received corporate OpenAI and Higgsfield credentials be securely connected, and DeepSeek temporarily be used for strategy tests while technical work completes. This permits the temporary test path only; not a production provider substitution, uncontrolled paid calls, customer-data transmission, new card/funding or permission to increase the existing USD100 combined ceiling. Real service-specific OpenAI and Higgsfield acceptance remains separate. Keep credentials only in an approved separate private runtime enrollment path, never the customer-reader/owner service, source, logs, browser storage or mail replay. Higgsfield must have separate media-specific credential and separately approved cost scope. Customer Google/Apple grants are external dependencies while the team finishes all internal work.
+
 ## Customer connection register — 25 December 2026, 16:05 TRT (latest)
 
 Previous observations below are historical; these are the current verified distinctions. No tokens, private account/resource identifiers, customer data, credentials or invitation URLs are kept in this repository. Only existing connections; no duplicate account, app, property or stream creation.
