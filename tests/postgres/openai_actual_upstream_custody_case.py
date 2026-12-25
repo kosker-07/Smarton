@@ -25,7 +25,7 @@ def capture(admin,key,role,digest,raw,check):
     with admin() as c:
         row=c.execute("""SELECT q.state,q.draft_sha256,q.generation,q.producer,m.request_key,
           (SELECT count(*) FROM snapshot_v1.production_usage_receipt u WHERE (u.tenant_id,u.subject,u.job_id)=(q.tenant_id,q.subject,q.request_key)),
-          (SELECT count(*) FROM snapshot_v1.artifact_receipt x WHERE (x.tenant_id,x.subject,x.job_key,x.receipt_id,x.digest,x.actor_role,x.provenance,x.kind)=(q.tenant_id,q.subject,q.request_key,%s,%s,%s,'AGENT_ARTIFACT',%s))
+          (SELECT count(*) FROM snapshot_v1.artifact_receipt x WHERE (x.tenant_id,x.job_key,x.receipt_id,x.digest,x.actor_role,x.provenance,x.kind)=(q.tenant_id,q.request_key,%s,%s,%s,'AGENT_ARTIFACT',%s))
           FROM snapshot_v1.queue_job q JOIN snapshot_v1.customer_strategy_run_job m ON (m.tenant_id,m.subject,m.job_key)=(q.tenant_id,q.subject,q.request_key)
           WHERE (q.tenant_id,q.subject,q.request_key,m.stage)=(%s,%s,%s,%s)""",('draft-'+digest,digest,role,_ROLE_KIND[role],key.tenant,key.subject,key.job_id,role)).fetchone()
     check('actual_GM_custody_'+role+'_accepted_exact_receipt_and_job',row[:4]+row[5:],('ACCEPTED',digest,key.lease_generation,key.worker_actor,1,1))
