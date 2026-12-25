@@ -6,11 +6,15 @@ from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 from internal.runtime.launch import load_configuration,_ROLES
-from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary
+from internal.runtime.railway_mtls_customer import CustomerReadOnlyBoundary,ORIGINS,validate_environment
 from internal.runtime.customer_private_tls import tls_contexts,SNI
-from internal.runtime.railway_customer_mtls_main import CustomerPrivate,CustomerEdge,PrivateGenerations,ROTATE_SECONDS,MAX_AGE_SECONDS,RETRY_SECONDS
+from internal.runtime.railway_customer_mtls_main import CustomerPrivate,CustomerEdge,PrivateGenerations,ROTATE_SECONDS,MAX_AGE_SECONDS,RETRY_SECONDS,main
 
-spec=importlib.util.spec_from_file_location("entry",pathlib.Path(__file__).parents[2]/"deploy/smarton/railway-customer-mtls-entry.py")
+packaged_entry=pathlib.Path("/deployment/railway-customer-mtls-entry.py")
+# Actual customer package test uses its installed entry; ordinary checkout tests
+# use the exact same source path, not a substituted entrypoint.
+entry_path=packaged_entry if packaged_entry.is_file() else pathlib.Path(__file__).parents[2]/"deploy/smarton/railway-customer-mtls-entry.py"
+spec=importlib.util.spec_from_file_location("entry",entry_path)
 entry=importlib.util.module_from_spec(spec);spec.loader.exec_module(entry)
 enc=lambda b:base64.b64encode(b).decode()
 now=datetime.datetime.now(datetime.timezone.utc)
@@ -54,6 +58,21 @@ class PackageInventory(unittest.TestCase):
     def test_owner_and_provider_and_extra_cert_blocked(self):
         for extra in ({"SMARTON_OWNER_USERNAME":"owner"},{"OPENAI_API_KEY":"fake"},{"SMARTON_RAILWAY_DB_CLIENT_ADMIN_CERT_B64":"fake"},{"PYTHONPATH":"/tmp"}):
             with self.subTest(extra=list(extra)),self.assertRaises((RuntimeError,ValueError)):self.read(self.env|extra)
+    def test_customer_startup_branded_origin_only(self):
+        self.assertEqual(ORIGINS,frozenset(("https://smarton.4you-tech.com",)))
+        # Entry rejects before any database configuration parse or credential materialization.
+        rejected=("https://smarton-app-production.up.railway.app","http://smarton.4you-tech.com","https://smarton.4you-tech.com:443",
+                  "https://smarton.4you-tech.com.","https://smarton.4you-tech.com.evil.invalid","https://SMARTON.4you-tech.com")
+        for origin in rejected:
+            with self.subTest(origin=origin):
+                with self.assertRaises(ValueError):entry.inventory(self.env|{"SMARTON_ORIGIN":origin},load_configuration,lambda _:self.fail("configuration parsed for rejected origin"))
+                with self.assertRaises(ValueError):CustomerReadOnlyBoundary(lambda *_:(),origin,())
+                # Real customer main rejects an owner/alternate origin before creating a runtime or binding a port.
+                with patch.dict(os.environ,{"SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE":"1","SMARTON_ORIGIN":origin,"PORT":"8080"},clear=True):
+                    with patch("internal.runtime.railway_customer_mtls_main.create_application",side_effect=AssertionError("opened runtime")):
+                        with self.assertRaisesRegex(ValueError,"customer origin"):main()
+        config=validate_environment({k:v for k,v in self.env.items() if k not in {entry.EDGE,entry.CA_KEY,*entry.IDENTITY} and not k.startswith(entry.PREFIX)},load_configuration,parse)
+        self.assertEqual(config.origin,"https://smarton.4you-tech.com")
     def test_bad_pair_missing_and_wrong_identity_policy(self):
         a,b=self.roles[:2];key_a=entry.PREFIX+a.upper()+"_KEY_B64";key_b=entry.PREFIX+b.upper()+"_KEY_B64"
         bad=(self.env|{key_a:self.env[key_b]},{k:v for k,v in self.env.items() if k!=key_a},
@@ -73,9 +92,10 @@ class ProcessEdge(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory();sc,cc,pin=tls_contexts(pathlib.Path(cls.tmp.name))
-        cls.seen=[]
+        cls.seen=[];cls.forwarded_seen=[];cls.client_tls=cc
         def app(env,start):
             cls.seen.append((env["PATH_INFO"],env["wsgi.url_scheme"],env["HTTP_HOST"]))
+            cls.forwarded_seen.append(tuple(sorted(k for k in env if k.startswith('HTTP_X_FORWARDED_') or k=='HTTP_FORWARDED')))
             start("200 OK",[("Content-Length","0")]);return [b""]
         cls.private=CustomerPrivate(("127.0.0.1",0),sc,pin,CustomerReadOnlyBoundary(app,"https://smarton.4you-tech.com",set()),set())
         cls.edge=CustomerEdge(("127.0.0.1",0),"https://smarton.4you-tech.com",cls.private.server_port,cc,set())
@@ -84,10 +104,10 @@ class ProcessEdge(unittest.TestCase):
     def tearDownClass(cls):
         for s in (cls.edge,cls.private):s.shutdown();s.server_close()
         cls.tmp.cleanup()
-    def request(self,path,host="smarton.4you-tech.com"):
+    def request(self,path,host="smarton.4you-tech.com",extra=None):
         c=http.client.HTTPConnection("127.0.0.1",self.edge.server_port,timeout=5)
         try:
-            c.request("GET",path,headers={"Host":host,"X-Forwarded-Proto":"fake"});resp=c.getresponse();resp.read();return resp.status
+            c.request("GET",path,headers={"Host":host,"X-Forwarded-Proto":"fake",**(extra or {})});resp=c.getresponse();resp.read();return resp.status
         finally:c.close()
     def test_actual_private_tls_hop(self):
         before=len(self.seen);self.assertEqual(self.request("/login"),200)
@@ -100,6 +120,37 @@ class ProcessEdge(unittest.TestCase):
         self.assertEqual(self.request("/v1/jobs"),404)
         self.assertEqual(self.request("/login","smarton-app-production.up.railway.app"),421)
         self.assertEqual(len(self.seen),before)
+    def test_edge_configuration_rejects_old_owner_origin(self):
+        with self.assertRaisesRegex(ValueError,"customer edge configuration"):
+            CustomerEdge(("127.0.0.1",0),"https://smarton-app-production.up.railway.app",self.private.server_port,self.client_tls,set())
+    def test_actual_alternate_host_and_forwarded_spoof_cannot_enter(self):
+        before=len(self.seen)
+        attempts=("smarton-app-production.up.railway.app","smarton.4you-tech.com:443","smarton.4you-tech.com.","smarton.4you-tech.com.evil.invalid","SMARTON.4you-tech.com")
+        for host in attempts:
+            with self.subTest(host=host):
+                self.assertEqual(self.request("/login",host,extra={"X-Forwarded-Host":"smarton.4you-tech.com","Forwarded":"host=smarton.4you-tech.com;proto=https"}),421)
+        c=http.client.HTTPConnection("127.0.0.1",self.edge.server_port,timeout=5)
+        try:
+            c.putrequest("GET","/login",skip_host=True)
+            c.putheader("Host","smarton.4you-tech.com");c.putheader("Host","smarton-app-production.up.railway.app")
+            c.endheaders();r=c.getresponse();self.assertEqual(r.status,421);r.read()
+        finally:c.close()
+        self.assertEqual(len(self.seen),before)
+        # Railway may supply forwarding headers. They are not authority; all
+        # forwarding identities are discarded on the verified private hop.
+        self.assertEqual(self.request("/login",extra={"X-Forwarded-Host":"smarton-app-production.up.railway.app","Forwarded":"host=smarton-app-production.up.railway.app;proto=http"}),200)
+        self.assertEqual(self.seen[before:],[("/login","https","smarton.4you-tech.com")])
+        self.assertEqual(self.forwarded_seen[-1],())
+    def test_verified_private_hop_still_denies_old_owner_host(self):
+        from internal.runtime.railway_owner_ingress_081 import NumericHTTPS
+        before=len(self.seen)
+        for host,wanted in (("smarton-app-production.up.railway.app",403),("smarton.4you-tech.com",200)):
+            c=NumericHTTPS("127.0.0.1",self.private.server_port,SNI,self.client_tls)
+            try:
+                c.request("GET","/login",headers={"Host":host,"Connection":"close","X-Forwarded-Host":"smarton.4you-tech.com"})
+                r=c.getresponse();self.assertEqual(r.status,wanted);r.read()
+            finally:c.close()
+        self.assertEqual(self.seen[before:],[("/login","https","smarton.4you-tech.com")])
 class GenerationRotation(unittest.TestCase):
     def setUp(self):
         self.wall=1000000;self.mono=100
