@@ -99,6 +99,7 @@ def bridge(panel,key,envelope,cmd):
 def main():
     if (os.environ.get("GITHUB_ACTIONS"),os.environ.get("GITHUB_REPOSITORY"),os.environ.get("SMARTON_SIGNED_A01_BRIDGE_DISPOSABLE_ONLY"))!=("true","kosker-07/Smarton","yes"):
         raise RuntimeError("disposable exact signed A01 bridge only")
+    os.environ.pop("SMARTON_SIGNED_A01_BRIDGE_DISPOSABLE_ONLY")
     code=exact(PROFILE,"586d6d7d3ae0b65f4defc340926829241a4a96db")
     import customer_strategy_openai_v4_start_panel_ci as v4
     v4_source=exact("tests/deploy/customer_strategy_openai_v4_start_panel_ci.py","89ed3e3778ca6a6a80e8a9a38cafc8a1a307beda")
