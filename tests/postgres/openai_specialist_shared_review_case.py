@@ -67,6 +67,7 @@ def setup():
 class Gateway(SpecialistReviewGateway):
     def __init__(self, auth, manifest, content, *, plan=None, launch=None, seed=True):
         self.auth=auth;self.manifest=manifest;self.content=content
+        self.bad_evidence=False
         self.plan=plan or prepare_specialist_review(authority=auth,manifest=manifest,
             content=content,evidence=self.evidence,audit=lambda _:True)
         req=self.plan.request
