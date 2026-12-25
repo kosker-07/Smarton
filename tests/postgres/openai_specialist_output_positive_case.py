@@ -52,7 +52,7 @@ sys.stdout.write(hashlib.sha256(b'fixture-exact-independent-test-v1:'+b).hexdige
     r=subprocess.run([sys.executable,"-c",program,role,digest,KINDS[role]],input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True,timeout=4)
     return r.stdout.decode("ascii")
 
-def run_observed_output_fixture(f,pins,*,authority,manifest,content,evidence,raw,observed,repository,claim):
+def run_observed_output_fixture(f,pins,*,authority,manifest,content,evidence,raw,observed,repository,claim,after_accepted=None):
     """Actual review→finish→private storage→receipt→independent A15 accept.
 
     The caller is the protected broker fixture and must already have committed
@@ -118,5 +118,6 @@ def run_observed_output_fixture(f,pins,*,authority,manifest,content,evidence,raw
                 check(r+"_actual_accepted_exact_role_artifact",c.execute("""SELECT q.state,q.draft_sha256,a.kind,a.digest,a.actor_role
                  FROM snapshot_v1.queue_job q JOIN snapshot_v1.artifact_receipt a ON (a.tenant_id,a.job_subject,a.job_key,a.generation)=(q.tenant_id,q.subject,q.request_key,q.generation)
                  WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s) AND a.provenance='AGENT_ARTIFACT'""",(k.tenant,k.subject,k.job_id)).fetchone()==("ACCEPTED",n,KINDS[r],n,r))
+            if after_accepted is not None:after_accepted(f,authority,actual,store,target,review_digest)
             return {"blocked":False,"accepted":True,"role":r,"digest":n}
         finally:store.close()
