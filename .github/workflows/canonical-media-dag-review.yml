@@ -1,0 +1,38 @@
+name: Canonical media DAG review
+on:
+  push:
+    branches: ['review/canonical-higgsfield-media-dag-20261225']
+    paths: ['.github/workflows/canonical-media-dag-review.yml']
+permissions: {}
+jobs:
+  pg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports: ['55443:5432']
+        options: --health-cmd=pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Pin source
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 71f265278ef843d8ea611ca8903c1800b156736f
+          test "$(git rev-parse FETCH_HEAD)" = "71f265278ef843d8ea611ca8903c1800b156736f"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^{tree})" = "a3f5a2a17877a4a23a3a17b25db18e3817ffe674"
+      - name: Install disposable drivers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-cryptography python3-jwt
+      - name: Actual canonical PG16 media DAG
+        env:
+          SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY: yes
+          SMARTON_SPECIALIST_DAG_DISPOSABLE_ONLY: yes
+          SMARTON_MEDIA_PLAN_DISPOSABLE_ONLY: yes
+        run: /usr/bin/python3 -IB tests/postgres/customer_strategy_media_dag_case.py
