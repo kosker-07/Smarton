@@ -101,9 +101,17 @@ class CanonicalAdmissionReview:
     caller-configured scope. Unconfirmed transactions do not retry.
     """
     def __init__(self,meta,canonical,database,binding,plan_sha,current,wire,body,policy,req,clock=time.time):
-        need(database==REVIEW_DB and callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
+        need(self._catalog_allowed(database) and callable(meta) and callable(canonical) and callable(current) and _binding_valid(binding,clock))
         self.meta=meta;self.canonical=canonical;self.database=database;self.b=binding
         self.plan_sha=plan_sha;self.current=current;self.clock=clock;self.used=False;self.wire=wire;self.body=body;self.policy=policy;self.req=req
+
+    @staticmethod
+    def _catalog_allowed(database):
+        # The historical entrypoint remains restricted to its exact old scratch DB.
+        return database==REVIEW_DB
+
+    def _decrypt_fixture_credential(self,tenant,record):
+        return VaultCipher(lambda v:b'z'*32 if v=='fixture-v1' else None,'fixture-v1').decrypt(tenant,EncryptedSecret(*record))
 
     def _active(self):
         need(self.current() and _binding_valid(self.b,self.clock))
@@ -200,7 +208,7 @@ class CanonicalAdmissionReview:
                     records=db.execute("SELECT * FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,%s,%s,%s)",key_args).fetchall()
                     need(len(records)==1 and records[0][0]==permit[0][0] and records[0][2]=='fixture-v1')
                     # Only the exact synthetic fixture key may cross the loopback TLS socket.
-                    credential=VaultCipher(lambda v:b'z'*32 if v=='fixture-v1' else None,'fixture-v1').decrypt(b.tenant,EncryptedSecret(*records[0]))
+                    credential=self._decrypt_fixture_credential(b.tenant,records[0])
                     need(credential=='sk-synthetic-never-sent-a01');records=None
                     need(db.execute(consume_sql,args).fetchall()==[])
                     step='durable_wire_admission'
