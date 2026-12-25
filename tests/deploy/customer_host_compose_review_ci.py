@@ -92,7 +92,9 @@ def main():
         ss=full["services"]
         require("effective_exact_nine_services",set(ss)==RUNTIME|set(ROLES))
         require("runtime_profile_six_only",set(dc(root,project,"--profile","runtime-reviewed","config","--services").decode().split())==RUNTIME)
-        require("operator_profile_three_only",set(dc(root,project,"--profile","offboard-peer-reviewed","config","--services").decode().split())==set(ROLES))
+        for name in ROLES:
+            require("independent_operator_profile_only_"+name,set(dc(root,project,"--profile",name+"-reviewed","config","--services").decode().split())=={name})
+        require("no_shared_operator_profile",all(ss[name]["profiles"]==[name+"-reviewed"] for name in ROLES))
         require("all_services_default_off",all(x["profiles"] for x in ss.values()))
         require("all_no_public_ports_or_restart",all(not x.get("ports") and x.get("restart")=="no" for x in ss.values()))
         require("two_private_networks",set(full["networks"])=={"business","identity"} and all(x["internal"] for x in full["networks"].values()))
@@ -122,7 +124,7 @@ def main():
             else:raise AssertionError("scratch actual PG peer fixture not ready")
             require("actual_scratch_socket_ready_no_network",run("docker","inspect","--format","{{.HostConfig.NetworkMode}}",db).strip()==b"none")
             for name,(uid,role) in ROLES.items():
-                prefix=["--profile","offboard-peer-reviewed","run","--rm","--no-deps","-T","--entrypoint","/usr/bin/python3",name,"-I","/review/probe.py",str(uid)]
+                prefix=["--profile",name+"-reviewed","run","--rm","--no-deps","-T","--entrypoint","/usr/bin/python3",name,"-I","/review/probe.py",str(uid)]
                 require("actual_compose_peer_"+name,b"ACTUAL_COMPOSE_PEER_SOCKET_FIXTURE_ONLY" in dc(root,project,*prefix,role))
                 wrong=next(v[1] for v in ROLES.values() if v[1]!=role)
                 dc(root,project,*prefix,wrong,ok=False)

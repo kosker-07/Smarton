@@ -9,7 +9,6 @@ x-no-escalation: &nonroot
   restart: "no"
 x-offboard-peer: &offboard-peer
   <<: *nonroot
-  profiles: [offboard-peer-reviewed]
   image: smarton-host-customer-reader:review
   network_mode: none
   entrypoint: ["/usr/bin/python3", "-I", "/review/deploy/smarton/customer_db_offboard_operator.py"]
@@ -101,6 +100,7 @@ services:
         aliases: [smarton-customer-idp-edge.railway.internal]
   offboard-approver:
     <<: *offboard-peer
+    profiles: [offboard-approver-reviewed]
     user: "1181:1181"
     env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-approver.env']
     command: ["approve"]
@@ -118,6 +118,7 @@ services:
         bind: {create_host_path: false}
   offboard-executor:
     <<: *offboard-peer
+    profiles: [offboard-executor-reviewed]
     user: "1182:1182"
     env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-executor.env']
     command: ["execute"]
@@ -135,6 +136,7 @@ services:
         bind: {create_host_path: false}
   offboard-auditor:
     <<: *offboard-peer
+    profiles: [offboard-auditor-reviewed]
     user: "1183:1183"
     env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-auditor.env']
     command: ["audit"]
