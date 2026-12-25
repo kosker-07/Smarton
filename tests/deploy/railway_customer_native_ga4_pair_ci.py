@@ -87,7 +87,7 @@ def main():
         require("internal_network",json.loads(call("docker","network","inspect",net))[0]["Internal"] is True)
         call("docker","network","connect",net,front)
         front_ip=json.loads(call("docker","inspect",front))[0]["NetworkSettings"]["Networks"][net]["IPAddress"]
-        require("native_identity_front_same_isolated_app_network",ipaddress.ip_address(front_ip) in ipaddress.ip_network("172.30.187.0/24"))
+        require("native_identity_front_same_isolated_app_network",ipaddress.ip_address(front_ip) in ipaddress.ip_network("172.30.193.0/24"))
         for vol in (volume,sock,legacy):call("docker","volume","create",vol)
         call("docker","run","--pull=never","-d","--name",client,"--network",net,"--entrypoint","sleep",PG,"infinity")
         uid=call("docker","run","--rm","--network","none","--entrypoint","id",PG,"-u","postgres").strip().decode()
