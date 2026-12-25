@@ -97,7 +97,7 @@ jobs:
           import json,sys
           rows=[json.loads(x) for x in open(sys.argv[1]).read().splitlines() if x.startswith('{')]
           r=next(x for x in rows if x.get('populated_restore_pg16'))
-          assert r['scenario']=='BROKER' and r['passed']==72 and len(set(r['checks']))==72 and r['distinct_cluster'] and r['verified_tls'] and not r['role_passwords_archived'] and r['external_provider_calls']==0 and not r['production_restore'],r
+          assert r['scenario']=='BROKER' and r['passed']==73 and len(set(r['checks']))==73 and r['distinct_cluster'] and r['verified_tls'] and not r['role_passwords_archived'] and r['external_provider_calls']==0 and not r['production_restore'],r
           c=next(x for x in rows if x.get('manifest_a14_hold_pg16'))
           assert c['passed']==155 and len(set(c['checks']))==155 and c['canonical_hold_rows']==1 and c['canonical_attempt_grant_rows']==1 and c['canonical_provider_approval_rows']==1 and c['dispatch_rows']==0 and c['external_provider_calls']==0 and c['execution_authorized'] is False and c['current_form2_lineage'] and c['canonical_attempt_path'],c
           PY
