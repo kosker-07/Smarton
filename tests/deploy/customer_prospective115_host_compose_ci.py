@@ -1,5 +1,5 @@
 """Actual disposable current 115 Compose peer installer. No product runtime or provider."""
-import json,os,secrets,stat,subprocess,sys,tempfile,time
+import hashlib,json,os,secrets,stat,subprocess,sys,tempfile,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 INSTALLER_COMMIT="09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e"
