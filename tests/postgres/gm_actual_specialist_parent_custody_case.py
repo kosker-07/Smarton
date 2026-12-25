@@ -8,9 +8,10 @@ import atexit,os,stat,tempfile,subprocess,sys
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
-from internal.runtime.gm_final_review import GMFinalReview
-from gm_actual_same_catalog_sources import _read_accepted,KINDS
-import w07_service_harness as pg
+if __name__!='__main__':
+    from internal.runtime.gm_final_review import GMFinalReview
+    from gm_actual_same_catalog_sources import _read_accepted,KINDS
+    import w07_service_harness as pg
 
 _CAPTURE=None
 _LIMIT=262144
@@ -79,15 +80,15 @@ def capture(admin,db,key,parent,proof,verdict,reviewer,response_path,check):
     # This is the exact canonical pass_digest preimage, not a generated JSON receipt.
     verdict_bytes=('gm-final-independent-pass-v1:'+parent+':'+proof+':'+reviewer).encode('ascii')
     values=((gm,None),(v,verdict_bytes),(a13,source_bytes['A13_attribution_evidence']))
-    folder=tempfile.TemporaryDirectory(prefix='smarton-specialist-parent-custody-')
+    folder=tempfile.TemporaryDirectory(prefix='smarton-specialist-parent-custody-',dir='/tmp')
     files={}
     try:
         for descriptor,data in values:
             digest=descriptor['digest'];p=Path(folder.name)/digest
             if data is None:
                 # Root-only original normalized file never enters stdout/IPC text.
-                done=subprocess.run(['sudo','-n',sys.executable,__file__,'--retain-normalized',response_path,folder.name,digest],capture_output=True,timeout=15)
-                if done.returncode or done.stdout or done.stderr:raise ValueError('GM protected copy')
+                done=subprocess.run(['sudo','-n','env','GITHUB_ACTIONS=true','SMARTON_GM_ACTUAL_SETUP_ONLY=yes',sys.executable,'-B',__file__,'--retain-normalized',response_path,folder.name,digest],capture_output=True,timeout=15)
+                if done.returncode or done.stdout or done.stderr:raise ValueError('GM protected copy failed with status '+str(done.returncode))
             else:
                 if sha256(data).hexdigest()!=digest:raise ValueError('parent source byte mismatch')
                 fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
@@ -154,7 +155,7 @@ def approved_fds(admin,db,key,role):
 def _retain_normalized(response_path,destination,digest):
     # Only sudo-launched fixture helper, exact original root custody. Destination
     # is an existing 0700 directory owned by the invoking fixture user.
-    if os.geteuid()!=0 or not os.environ.get('SUDO_UID','').isdigit():raise ValueError('root retention helper')
+    if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')!='yes' or os.geteuid()!=0 or not os.environ.get('SUDO_UID','').isdigit():raise ValueError('root retention helper')
     owner=int(os.environ['SUDO_UID']);group=int(os.environ['SUDO_GID'])
     if owner<=0 or len(digest)!=64 or any(x not in '0123456789abcdef' for x in digest):raise ValueError('copy scope')
     r=Path(response_path);d=Path(destination)
