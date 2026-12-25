@@ -225,9 +225,10 @@ def claim_actual(panel,key,envelope):
         check("claim_actual_owner_revocation",c.execute("SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)",(s,key)).fetchone(),(True,));c.commit()
     check("claim_revocation_denies_presend",repo.audit(AuditEvent("PRESEND","AUTHORIZED",request.request_sha256)),False)
     check("claim_revocation_still_claimed_no_send",count_state(),[("RUNNING",1,1,0,0)])
-    check("claim_revoked_attempt_durable_claimed_original_lease",panel.admin("""SELECT at.state,at.request_sha256,at.lease_generation,q.state,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint
+    # Canonical 012_role_attempt_authority_up.sql advances CLAIMED -> PRESEND on authorized audit; revocation must leave this durable state and original lease unchanged.
+    check("claim_revoked_attempt_durable_presend_original_lease",panel.admin("""SELECT at.state,at.request_sha256,at.lease_generation,q.state,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint
       FROM snapshot_v1.role_attempt at JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(at.tenant_id,at.subject,at.job_id)
-      WHERE (at.tenant_id,at.subject,at.job_id)=(%s,%s,%s)""",(t,s,j)),[("CLAIMED",request.request_sha256,1,"RUNNING",k.worker_actor,a.lease_until)])
+      WHERE (at.tenant_id,at.subject,at.job_id)=(%s,%s,%s)""",(t,s,j)),[("PRESEND",request.request_sha256,1,"RUNNING",k.worker_actor,a.lease_until)])
     check("claim_revocation_no_ciphertext",no_cipher(),0)
     check("claim_owner_envelope_unchanged",panel.admin("SELECT envelope FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,key)),[(envelope,)])
     check("claim_held_unchanged_zero_settled",panel.admin("""SELECT r.amount,o.state,b.held,b.settled FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key)
