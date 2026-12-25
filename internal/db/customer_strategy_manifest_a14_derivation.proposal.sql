@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
 CREATE FUNCTION snapshot_v1.manifest_a14_derivation_pins() RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
- SELECT count(*)=9 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner' AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee=0)),false)
+ SELECT count(*)=12 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile='v' AND r.rolname='snapshot_owner' AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE (a.grantee=0 OR (v.sig LIKE 'snapshot_v1.manifest_a14_%' AND a.grantee<>x.proowner)))),false)
  FROM (VALUES
  ('snapshot_v1.a14_sources_current(text,text,text,text,bigint,text,bigint,text)','4b9fa1d142fef13adc81466aa334374261585efdd5a7828fc58f76fbc61bc098',false),
  ('snapshot_v1.a14_worker_source_rows(text,text,text,text,bigint,text,bigint,text)','7b0b52e27dbc7c02cc15280c90a9e371c472e7178c6ca2a619b341156b3be60d',false),
@@ -14,7 +14,10 @@ CREATE FUNCTION snapshot_v1.manifest_a14_derivation_pins() RETURNS boolean
  ('snapshot_v1.claim_preapproved_a14(text,text,text,text,text,text,text)','47b2b876cd647123599cb37ade8be8ab5d83056db1697ee31620b98ae7567219',true),
  ('snapshot_v1.a14_require_bound_hold()','c52962247b7e66d0699dfe7175af7a5a2bf5800e94d2ba1ce8f7123c65d77db2',true),
  ('snapshot_v1.a14_require_bound_provider()','c60225f3cf5d5ccfdac9eabfb3b90126849a65d1fda4dbeac2a1824fe630101d',true),
- ('snapshot_v1.customer_vault_a14_ready(text,text,text,text,text,text)','18f0e4443fb803ac0c7b0b206533bff63f04bbfd97fdc92badf07f09a348505c',true)
+ ('snapshot_v1.customer_vault_a14_ready(text,text,text,text,text,text)','18f0e4443fb803ac0c7b0b206533bff63f04bbfd97fdc92badf07f09a348505c',true),
+ ('snapshot_v1.manifest_a14_hold_binding_fence()','f7abc8737f541e3508d7000f57802e9bec7d61abe696c55916dd55610011e110',true),
+ ('snapshot_v1.manifest_a14_latest_ga4_fence()','3cdbad85d77f4f048f330eb4d2e338515517a26eece84c9a5f52cb139a5220c6',true),
+ ('snapshot_v1.manifest_a14_dispatch_stopped()','9007bceab3a21665980da5bcb09a20e80182f48d62d932c3014011b82483ea49',true)
  ) v(sig,digest,definer) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
  $f$;
 REVOKE ALL ON FUNCTION snapshot_v1.manifest_a14_derivation_pins() FROM PUBLIC;
@@ -22,11 +25,15 @@ DO $p$ BEGIN IF NOT snapshot_v1.manifest_a14_derivation_pins() THEN RAISE EXCEPT
 
 DO $p$ DECLARE tab text;BEGIN
  FOREACH tab IN ARRAY ARRAY['role_attempt_grant','production_provider_approval','deepseek_approval'] LOOP
- EXECUTE format('CREATE POLICY manifest_a14_derived_insert ON snapshot_v1.%I FOR INSERT TO snapshot_owner WITH CHECK(session_user=''a14_hold_writer'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''') AND job_id=nullif(current_setting(''smarton.manifest_a14_derived_job'',true),'''') AND lease_generation=1)',tab);
+ EXECUTE format('CREATE POLICY manifest_a14_derived_insert ON snapshot_v1.%I FOR INSERT TO snapshot_owner WITH CHECK(session_user=''a14_hold_writer'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''') AND job_id=nullif(current_setting(''smarton.manifest_a14_derived_job'',true),'''') AND lease_generation=1 AND EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_a14_plan p WHERE (p.tenant_id,p.subject,p.job_id)=(%I.tenant_id,%I.subject,%I.job_id) AND p.execution_plan->''grant''->>''role''=''A14''))',tab,tab,tab,tab);
  END LOOP;
- FOREACH tab IN ARRAY ARRAY['customer_strategy_manifest_used','customer_strategy_manifest_revoked','customer_strategy_principal','customer_strategy_limit','customer_strategy_manifest_a14_prepared'] LOOP
+ FOREACH tab IN ARRAY ARRAY['customer_strategy_principal','customer_strategy_limit'] LOOP
  EXECUTE format('CREATE POLICY manifest_a14_runtime_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''role_attempt_runtime'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
  END LOOP;
+ FOREACH tab IN ARRAY ARRAY['customer_strategy_manifest_used','customer_strategy_manifest_revoked'] LOOP
+ EXECUTE format('CREATE POLICY manifest_a14_runtime_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''role_attempt_runtime'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''') AND request_key=nullif(current_setting(''smarton.manifest_a14_runtime_plan'',true),''''))',tab);
+ END LOOP;
+ CREATE POLICY manifest_a14_runtime_read ON snapshot_v1.customer_strategy_manifest_a14_prepared FOR SELECT TO snapshot_owner USING(session_user='role_attempt_runtime' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),'') AND request_key=nullif(current_setting('smarton.manifest_a14_runtime_plan',true),'') AND job_id=nullif(current_setting('smarton.manifest_a14_runtime_job',true),''));
  FOREACH tab IN ARRAY ARRAY['ga4_live_request_form','ga4_live_setup_proof'] LOOP
  EXECUTE format('CREATE POLICY manifest_a14_runtime_form2_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''role_attempt_runtime'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''') AND encode(receipt_sha256,''hex'')=nullif(current_setting(''smarton.manifest_a14_ga4_receipt'',true),''''))',tab);
  END LOOP;
@@ -42,7 +49,7 @@ BEGIN
  PERFORM set_config('smarton.run_tenant',NEW.tenant_id,true);PERFORM set_config('smarton.request_subject',NEW.subject,true);
  SELECT * INTO plan FROM snapshot_v1.customer_strategy_manifest_a14_plan x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id);
  IF NOT FOUND THEN RETURN NEW;END IF;
- IF NOT snapshot_v1.manifest_a14_derivation_pins() OR NOT EXISTS(SELECT 1 FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.a14_hold_binding'::regclass AND x.tgname='manifest_a14_latest_ga4_fence' AND x.tgenabled='O') OR NOT EXISTS(SELECT 1 FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.a14_hold_binding'::regclass AND x.tgname='manifest_a14_hold_binding_fence' AND x.tgenabled='O') THEN RAISE EXCEPTION 'manifest A14 derivation prerequisite changed' USING ERRCODE='42501';END IF;
+ IF NOT snapshot_v1.manifest_a14_derivation_pins() OR NOT snapshot_v1.manifest_a14_derivation_seams() THEN RAISE EXCEPTION 'manifest A14 derivation prerequisite changed' USING ERRCODE='42501';END IF;
  -- The two pinned-scope BEFORE guards have just secured exact current plan, source seal, form2 credential and tenant policy. Existing reserve has actually written HELD, and binding is now present for canonical issuer guards.
  SELECT * INTO prep FROM snapshot_v1.customer_strategy_manifest_a14_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha,x.execution_plan)=(plan.tenant_id,plan.subject,plan.request_key,plan.job_id,plan.execution_plan_sha,plan.execution_plan);
  IF NOT FOUND THEN RAISE EXCEPTION 'manifest A14 derivation prepared proof missing' USING ERRCODE='42501';END IF;
@@ -121,7 +128,8 @@ BEGIN
  IF NOT FOUND THEN
   RETURN NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.customer_strategy_manifest mm USING(tenant_id,subject,request_key) WHERE (x.tenant_id,x.subject,x.job_key,x.stage)=(t,s,j,'A14'));
  END IF;
- IF NOT snapshot_v1.manifest_a14_derivation_pins() OR NOT snapshot_v1.recovery_is_open() OR NOT pg_try_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||t,0)) THEN RETURN false;END IF;
+ PERFORM set_config('smarton.manifest_a14_runtime_plan',plan.request_key,true);PERFORM set_config('smarton.manifest_a14_runtime_job',j,true);
+ IF NOT snapshot_v1.manifest_a14_derivation_pins() OR NOT snapshot_v1.manifest_a14_derivation_seams() OR NOT snapshot_v1.recovery_is_open() OR NOT pg_try_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||t,0)) THEN RETURN false;END IF;
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key,x.owner_actor)=(t,s,plan.request_key,plan.owner_actor);
  IF NOT FOUND OR NOT snapshot_v1.customer_strategy_manifest_map_exact(t,s,plan.request_key) OR NOT snapshot_v1.customer_strategy_run_open(t,s,j)
  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,plan.request_key))
@@ -178,4 +186,36 @@ BEGIN
 END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.manifest_a14_attempt_fence() FROM PUBLIC;
 CREATE TRIGGER manifest_a14_attempt_fence BEFORE INSERT OR UPDATE OF state ON snapshot_v1.role_attempt FOR EACH ROW EXECUTE FUNCTION snapshot_v1.manifest_a14_attempt_fence();
+-- Exact catalog identity, not merely trigger names: row/event/timing/target/function and enabled origin status.
+CREATE FUNCTION snapshot_v1.manifest_a14_derivation_seams() RETURNS boolean
+ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT (
+ SELECT count(*)=8 FROM (VALUES
+ ('snapshot_v1.a14_hold_binding','manifest_a14_hold_binding_fence','snapshot_v1.manifest_a14_hold_binding_fence()',7,false),
+ ('snapshot_v1.a14_hold_binding','manifest_a14_latest_ga4_fence','snapshot_v1.manifest_a14_latest_ga4_fence()',7,false),
+ ('snapshot_v1.production_dispatch','manifest_a14_dispatch_stopped','snapshot_v1.manifest_a14_dispatch_stopped()',7,false),
+ ('snapshot_v1.role_attempt_grant','a14_require_bound_hold','snapshot_v1.a14_require_bound_hold()',7,false),
+ ('snapshot_v1.production_provider_approval','a14_require_bound_provider','snapshot_v1.a14_require_bound_provider()',7,false),
+ ('snapshot_v1.a14_hold_binding','manifest_a14_derive_at_hold','snapshot_v1.manifest_a14_derive_at_hold()',5,false),
+ ('snapshot_v1.queue_job','manifest_a14_claim_fence','snapshot_v1.manifest_a14_claim_fence()',19,true),
+ ('snapshot_v1.role_attempt','manifest_a14_attempt_fence','snapshot_v1.manifest_a14_attempt_fence()',23,true)
+ ) v(rel,n,sig,typ,has_state)
+ JOIN pg_trigger x ON x.tgrelid=to_regclass(v.rel) AND x.tgname=v.n AND x.tgfoid=to_regprocedure(v.sig) AND x.tgtype=v.typ
+ WHERE x.tgenabled='O' AND NOT x.tgisinternal AND x.tgqual IS NULL AND x.tgnargs=0
+ AND x.tgattr::text=CASE WHEN v.has_state THEN (SELECT a.attnum::text FROM pg_attribute a WHERE a.attrelid=x.tgrelid AND a.attname='state' AND NOT a.attisdropped) ELSE '' END
+ ) AND (
+ SELECT count(*)=7 AND coalesce(bool_and(r.rolname='snapshot_owner' AND x.prosecdef=v.definer AND x.provolatile::text=v.volatility AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee<>x.proowner)),false)
+ FROM (VALUES
+ ('snapshot_v1.manifest_a14_derivation_pins()',false,'s'),
+ ('snapshot_v1.manifest_a14_derivation_seams()',false,'s'),
+ ('snapshot_v1.manifest_a14_derive_at_hold()',true,'v'),
+ ('snapshot_v1.manifest_a14_runtime_form2_current(text,text,text,bigint,text)',false,'v'),
+ ('snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)',false,'v'),
+ ('snapshot_v1.manifest_a14_claim_fence()',true,'v'),
+ ('snapshot_v1.manifest_a14_attempt_fence()',true,'v')
+ ) v(sig,definer,volatility) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
+ );
+ $f$;
+REVOKE ALL ON FUNCTION snapshot_v1.manifest_a14_derivation_seams() FROM PUBLIC;
+DO $p$ BEGIN IF NOT snapshot_v1.manifest_a14_derivation_seams() THEN RAISE EXCEPTION 'manifest A14 exact derivation seams differ';END IF;END $p$;
 COMMIT;
