@@ -149,7 +149,7 @@ def run(factory,admin,t,s,j,key,a,req,policy,repo,attempt,permit,challenge,epoch
             from openai_a13_response_promotion_case import complete
             accepted=complete(factory,admin,t,s,key,a,req,repo,attempt,isolated,check)
             check('stage_A13_response_actual_accepted_digest',accepted[0],reviewed.normalized_sha256)
-            check('stage_A13_response_exact_positive_lineage',rows(),(1,1,1,1,1,1))
+            check('stage_A13_response_exact_positive_lineage',rows(),(1,1,1,1,1,3)) # draft, independent test, A15 verdict receipts
             after=budget()
             check('stage_A13_response_positive_no_autocharge',(after[:1],after[2:]),(before[:1],before[2:]))
         else:
