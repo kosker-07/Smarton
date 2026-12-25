@@ -38,9 +38,9 @@ WITH expected(sig,body,definer,vol,allowed) AS (VALUES
        WHERE a.grantee<>p.proowner AND (a.grantee=0 OR a.privilege_type<>'EXECUTE' OR a.is_grantable)) AS ok
  FROM expected x JOIN pg_proc p ON p.oid=to_regprocedure(x.sig)
 )
-SELECT
- (SELECT count(*)=6 AND bool_and(ok) FROM role_meta)
- AND (SELECT count(*)=17 AND bool_and(ok) FROM functions)
+SELECT COALESCE(
+ (SELECT count(*)=6 AND bool_and(ok IS TRUE) FROM role_meta)
+ AND (SELECT count(*)=17 AND bool_and(ok IS TRUE) FROM functions)
  AND NOT EXISTS(SELECT 1 FROM role_meta r CROSS JOIN pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
      WHERE n.nspname IN ('snapshot_v1','profile_v1','ga4_core_ssl_meta','smarton_customer_boundary')
      AND has_function_privilege(r.oid,p.oid,'EXECUTE') AND
@@ -66,4 +66,4 @@ SELECT
       '3598f5d2da7943981e8e65253ae7e1392f06c86ae27d4dafd87c61129b19bb4e']::text[]
      FROM smarton_customer_boundary.ga4_core_review_ledger)
  AND NOT EXISTS(SELECT 1 FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a
-     WHERE d.datname='smarton' AND a.grantee=0 AND a.privilege_type='CONNECT');
+     WHERE d.datname='smarton' AND a.grantee=0 AND a.privilege_type='CONNECT'),false);
