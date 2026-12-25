@@ -61,6 +61,49 @@ def worker_entry(endpoint):
         no_reply=peer.recv(1)==b''
     print(json.dumps({'private_dsns_denied':all(denied),'ip_denied':ip_denied,'no_ipc_payload':no_reply},sort_keys=True),flush=True)
 
+def prepare_static(root):
+    # Hosted runner's private home/venv parent is not traversable by
+    # the independently provisioned UID. Stage only the exact checked
+    # public application code and disposable pinned dependency venv;
+    # do not widen permissions on runner home, checkout, or credentials.
+    app=root/'app';app.mkdir(mode=0o755)
+    original=Path(__file__).resolve().parents[2]/'internal'
+    shutil.copytree(original,app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+    # Clean exec of fixture worker discards inherited root-process
+    # memory containing both synthetic DB passwords.
+    shutil.copyfile(Path(__file__),app/'worker_fixture.py')
+    raw=Path(__file__).with_name('attempt_worker_rpc_process_case.py').read_text()
+    code=raw[raw.index('def no_ip_sockets():'):raw.index('def worker_entry(')]
+    (app/'fixture_seccomp.py').write_text('import ctypes,errno,socket\n'+code)
+    os.chmod(app/'worker_fixture.py',0o644);os.chmod(app/'fixture_seccomp.py',0o644)
+    assert sys.prefix!=sys.base_prefix
+    runtime=root/'runtime';shutil.copytree(sys.prefix,runtime,symlinks=True)
+    for tree in (app,runtime):
+        for directory,dirs,files in os.walk(tree,followlinks=False):
+            os.chmod(directory,0o755)
+            for name in files:
+                file=Path(directory)/name
+                if not file.is_symlink():
+                    mode=file.stat().st_mode
+                    os.chmod(file,0o755 if mode&0o111 else 0o644)
+    entry=Path('runtime/provider_openai_a14_stage_positive_review.py')
+    assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes()
+    python=runtime/'bin'/'python'
+    assert python.exists()
+    return app,python
+
+def use_static(root):
+    assert root.parent==Path('/tmp') and root.name.startswith('smarton-a14-broker-static-')
+    st=root.stat(follow_symlinks=False);assert st.st_uid==0 and (st.st_mode&0o777)==0o755 and not root.is_symlink()
+    app=root/'app';python=root/'runtime'/'bin'/'python'
+    for d in (app,root/'runtime'):
+        a=d.stat(follow_symlinks=False);assert a.st_uid==0 and (a.st_mode&0o022)==0 and not d.is_symlink()
+    assert (app/'worker_fixture.py').read_bytes()==Path(__file__).read_bytes()
+    original=Path(__file__).resolve().parents[2]/'internal'
+    entry=Path('runtime/provider_openai_a14_stage_positive_review.py')
+    assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes()
+    return app,python
+
 def execute(inp):
     assert os.getuid()==0 and inp['fixture']=='disposable-pg16-openai-a14-stage-positive-review'
     assert inp['host']=='127.0.0.1' and inp['database']=='smarton_w07_service'
@@ -82,34 +125,8 @@ def execute(inp):
         root_file(ROOT/BUNDLE_FILE,_wire(inp['bundle']),0o440,BROKER)
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);os.chmod(root,0o755)
-            # Hosted runner's private home/venv parent is not traversable by
-            # the independently provisioned UID. Stage only the exact checked
-            # public application code and disposable pinned dependency venv;
-            # do not widen permissions on runner home, checkout, or credentials.
-            app=root/'app';app.mkdir(mode=0o755)
-            original=Path(__file__).resolve().parents[2]/'internal'
-            shutil.copytree(original,app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
-            # Clean exec of fixture worker discards inherited root-process
-            # memory containing both synthetic DB passwords.
-            shutil.copyfile(Path(__file__),app/'worker_fixture.py')
-            raw=Path(__file__).with_name('attempt_worker_rpc_process_case.py').read_text()
-            code=raw[raw.index('def no_ip_sockets():'):raw.index('def worker_entry(')]
-            (app/'fixture_seccomp.py').write_text('import ctypes,errno,socket\n'+code)
-            os.chmod(app/'worker_fixture.py',0o644);os.chmod(app/'fixture_seccomp.py',0o644)
-            assert sys.prefix!=sys.base_prefix
-            runtime=root/'runtime';shutil.copytree(sys.prefix,runtime,symlinks=True)
-            for tree in (app,runtime):
-                for directory,dirs,files in os.walk(tree,followlinks=False):
-                    os.chmod(directory,0o755)
-                    for name in files:
-                        file=Path(directory)/name
-                        if not file.is_symlink():
-                            mode=file.stat().st_mode
-                            os.chmod(file,0o755 if mode&0o111 else 0o644)
-            entry=Path('runtime/provider_openai_a14_stage_positive_review.py')
-            assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes()
-            python=runtime/'bin'/'python'
-            assert python.exists()
+            static=inp.get('static_dir')
+            app,python=use_static(Path(static)) if static else prepare_static(root)
             endpoint=root/'endpoint';endpoint.mkdir(mode=0o711);os.chown(endpoint,BROKER,BROKER)
             bpath=root/'binding';ppath=root/'plan'
             bw=os.open(bpath,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);br=os.open(bpath,os.O_RDONLY)
@@ -211,6 +228,12 @@ def execute(inp):
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--worker':
         worker_entry(sys.argv[2]);sys.exit(0)
+    if len(sys.argv)==2 and sys.argv[1]=='--stage-static':
+        assert os.geteuid()==0 and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_A14_STAGE_BROKER_DISPOSABLE_ONLY')=='yes'
+        root=Path(tempfile.mkdtemp(prefix='smarton-a14-broker-static-',dir='/tmp'));os.chmod(root,0o755)
+        try:prepare_static(root);print(str(root),flush=True)
+        except BaseException:shutil.rmtree(root,ignore_errors=True);raise
+        sys.exit(0)
     try:
         # synthetic fixture only: caller supplies a bounded JSON object via pipe
         raw=sys.stdin.buffer.read(1500001)

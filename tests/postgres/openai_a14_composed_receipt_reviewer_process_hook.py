@@ -52,7 +52,7 @@ def exercise(admin,a,req,policy,permit,raw,response,check,expect_positive=True):
         c.commit()
     try:
         result=subprocess.run(['sudo','-n','env','GITHUB_ACTIONS=true','SMARTON_A14_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY=yes',
-             sys.executable,str(Path(__file__).with_name('openai_a14_composed_receipt_reviewer_process_case.py'))],
+             'SMARTON_A14_REVIEWER_STATIC='+os.getenv('SMARTON_A14_REVIEWER_STATIC',''),sys.executable,str(Path(__file__).with_name('openai_a14_composed_receipt_reviewer_process_case.py'))],
             input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=35)
         check('stage_A14_reviewer_process_supervisor_exit',(result.returncode,result.stderr),(0,b''))
         replies=json.loads(result.stdout)
