@@ -50,6 +50,13 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
             c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true),set_config('smarton.stage_broker_job',%s,true),set_config('smarton.stage_broker_epoch',%s,true)",(t,s,j,str(ep)))
             c.execute("INSERT INTO snapshot_v1.manifest_stage_broker_binding VALUES(%s,%s,%s,%s,'A02',%s,%s)",(t,s,j,ep,role,broker_actor));c.commit()
     check('stage_broker_unbound_denied',request(),False)
+    with admin() as c:
+        c.execute("ALTER POLICY stage_broker_exact_read ON snapshot_v1.manifest_stage_launch_observed USING(false)");c.commit()
+        check('stage_broker_policy_drift_fingerprint_denied',c.execute("SELECT snapshot_v1.stage_broker_prereqs()").fetchone(),(False,))
+    check('stage_broker_policy_drift_request_denied',request(),False)
+    with admin() as c:
+        c.execute("ALTER POLICY stage_broker_exact_read ON snapshot_v1.manifest_stage_launch_observed USING(session_user='customer_strategy_stage_transport_broker' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.stage_broker_job',true) AND epoch::text=current_setting('smarton.stage_broker_epoch',true))");c.commit()
+        check('stage_broker_exact_policy_restored',c.execute("SELECT snapshot_v1.stage_broker_prereqs(),snapshot_v1.stage_broker_catalog_fingerprint()").fetchone(),(True,'f789a2e91995daff5d61518c29ef4322793f1ec799958a55ae91d234e60e6b82'))
     with factory('snapshot_seed')() as c:
         pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'customer_strategy_transport_broker',true)",(t,actor));c.commit()
     # An owner binding is not sufficient when the actor equals the launch reviewer.
@@ -96,6 +103,28 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
         with admin() as c:
             check('stage_broker_default_private_callback_no_burn',counts(c),(0,0,0,0,0))
             c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+sig+' TO {}').format(sql.Identifier(canonical)));c.commit()
+        # Actual request committed before each independent revocation; private
+        # canonical consume must still fail. Reset ONLY unconsumed disposable
+        # fixture rows to exercise the subsequent positive path.
+        test_challenge=b'c'*32;test_digest=sha256(test_challenge).hexdigest()
+        def consume_test():
+            with factory(canonical)() as c:
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                value=c.execute("SELECT snapshot_v1.consume_stage_a02_broker(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,1,ep,test_challenge)).fetchone()[0];c.commit();return value
+        check('stage_broker_actual_request_before_launch_revocation',request(challenge=test_digest),True)
+        check('stage_broker_launch_revoked_after_request',call(reviewer,'SELECT snapshot_v1.revoke_stage_a02_launch(%s,%s,%s,%s)',(t,s,j,ep)),True)
+        check('stage_broker_launch_revoked_consume_denied',consume_test(),False)
+        with admin() as c:
+            check('stage_broker_revoked_request_no_consume',counts(c),(1,0,0,0,0))
+            c.execute("DELETE FROM snapshot_v1.manifest_stage_broker_request WHERE job_id=%s",(j,))
+            c.execute("DELETE FROM snapshot_v1.manifest_stage_launch_revoked WHERE job_id=%s",(j,));c.commit()
+        check('stage_broker_actual_request_before_owner_revocation',request(challenge=test_digest),True)
+        check('stage_broker_owner_revoked_after_request',call('customer_strategy_limit_admin','SELECT snapshot_v1.revoke_manifest_a02_late_source(%s,%s,%s)',(s,root,j)),True)
+        check('stage_broker_owner_revoked_consume_denied',consume_test(),False)
+        with admin() as c:
+            check('stage_broker_owner_revoked_no_consume',counts(c),(1,0,0,0,0))
+            c.execute("DELETE FROM snapshot_v1.manifest_stage_broker_request WHERE job_id=%s",(j,))
+            c.execute("DELETE FROM snapshot_v1.manifest_a02_late_source_revoked WHERE job_id=%s",(j,));c.commit()
         process(True,'consumed')
         with admin() as c:
             check('stage_broker_one_exact_metadata_consume_unknown_no_A02_send',counts(c),(1,1,1,0,0))
@@ -103,6 +132,13 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
              FROM snapshot_v1.manifest_stage_broker_request r JOIN snapshot_v1.manifest_stage_broker_consumed x USING(tenant_id,subject,job_id,epoch)
              JOIN snapshot_v1.manifest_stage_broker_unknown u USING(tenant_id,subject,job_id,epoch) WHERE r.job_id=%s""",(j,)).fetchone()
             check('stage_broker_exact_actual_lineage',lineage[0]==lineage[1]==lineage[2] and lineage[3:]==(attempt.attempt_id,attempt.attempt_id,launch,plan,source,req.request_sha256,p['provider']['payload_sha256']),True)
+        with admin() as c:ref,conf=c.execute("SELECT credential_ref,configuration_sha FROM snapshot_v1.manifest_stage_launch_approval WHERE job_id=%s",(j,)).fetchone()
+        with factory(canonical)() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+            args=(t,s,j,key.worker_actor,1,req.request_sha256,p['provider']['payload_sha256'],a.model)
+            check('stage_broker_postconsume_A02_direct_dispatch_denied',c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",args).fetchall(),[])
+            check('stage_broker_postconsume_A02_reverify_denied',c.execute("SELECT * FROM snapshot_v1.reverify_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",args).fetchall(),[])
+            check('stage_broker_postconsume_A02_cipher_denied',c.execute("SELECT count(*) FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,%s,%s,%s)",args[:5]+(ref,conf)).fetchone(),(0,))
         process(False,'restart')
         check('stage_broker_replay_metadata_request_denied',request(challenge='b'*64),False)
         with admin() as c:

@@ -24,7 +24,7 @@ CONSUME='snapshot_v1.consume_stage_a02_broker(text,text,text,text,bigint,bigint,
 UNKNOWN='snapshot_v1.mark_stage_a02_broker_unknown(text,text,text,bigint,text)'
 CONSUME_DIGEST='31705c2f9f5da2459c7dea5da977eeb42373b92e358f62a2257836b19303cc56'
 PREREQ='snapshot_v1.stage_broker_prereqs()'
-PREREQ_DIGEST='76d2a5314273b5b038509bff89c300322ad3febf49232ad20cc37746c0877c17'
+PREREQ_DIGEST='dbfe0f3e709f1d4049fc0c4dc63e0dbd08e2de46f16e6befe6a36e3fe5123a13'
 META_PINS=(
  ('snapshot_v1.stage_broker_disable_lock()','c4ecd4daaecb0922f3216fc325570f0f1af9865586c880725bd942172d980795',True,'v',False),
  ('snapshot_v1.stage_broker_acl()','37b74e0b0c87811fd8891e964285d40a155fc2e042f5da20e86095bb8c48c69e',False,'s',False),
