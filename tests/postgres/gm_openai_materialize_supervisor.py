@@ -142,7 +142,7 @@ def claim_child(config_fd,pw_fd,ca_path):
         print(json.dumps(dict(ok=True,**out)),flush=True)
     except Exception as ex:
         # Fixed internal diagnostics only; no arbitrary exception text.
-        allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim'}
+        allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim','attempt connection','attempt authentication key','attempt login','attempt TLS','attempt not current','attempt custody mismatch','attempt not approved'}
         phase=str(ex) if type(ex) is ValueError and str(ex) in allowed else None
         print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase)),flush=True)
 def prepare_gm_static(t):
