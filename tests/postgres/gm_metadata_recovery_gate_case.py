@@ -7,6 +7,7 @@ from psycopg import sql
 TABLES=[('gm_commitment_v1','enrollment'),('gm_commitment_v1','decision'),('gm_custody_v1','enrollment'),('gm_custody_v1','decision'),('gm_witness_v1','source_row'),('gm_witness_v1','observation'),('gm_full_witness_v1','source_row'),('gm_full_witness_v1','observation')]
 EXPECTED=sorted('.'.join(x) for x in TABLES)
 LAUNCH=['manifest_launch_binding','manifest_launch_approval','manifest_launch_revoked','manifest_launch_observed']
+BROKER=['manifest_broker_binding','manifest_broker_disabled','manifest_broker_request','manifest_broker_consumed','manifest_broker_unknown']
 def run(admin,db,expect,pg):
     assert pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
     m=Path(__file__).resolve().parents[2]/'internal/db'
@@ -23,6 +24,11 @@ def run(admin,db,expect,pg):
         with admin() as c:return c.execute("""SELECT c.relname,c.relowner::regrole::text,c.relacl::text,
             c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) ORDER BY 1""",(LAUNCH,)).fetchall()
+    broker_metadata=__import__('os').getenv('SMARTON_COMBINED_BROKER_METADATA')=='yes'
+    def broker_acl():
+        with admin() as c:return c.execute("""SELECT c.relname,c.relowner::regrole::text,c.relacl::text,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) ORDER BY 1""",(BROKER,)).fetchall()
+    broker_before=broker_acl()
+    if broker_metadata:assert len(broker_before)==5 and all(row[1]=='snapshot_owner' and row[3] and row[4] for row in broker_before)
     launch_before=launch_acl()
     assert len(launch_before)==4 and all(row[1]=='snapshot_owner' and row[3] and row[4] for row in launch_before)
     owner_install('owner_password_v1.sql');owner_install('owner_recovery_gate_v1.proposal.sql')
@@ -43,6 +49,8 @@ def run(admin,db,expect,pg):
         expect('launch_recovery_existing_exact_four_gates',c.execute("""SELECT count(*) FROM pg_trigger x JOIN pg_class c ON c.oid=x.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
           WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) AND x.tgname='a_recovery_gate' AND x.tgfoid=to_regprocedure('snapshot_v1.write_recovery_gate()')
           AND x.tgtype=62 AND x.tgenabled='O' AND x.tgqual IS NULL AND x.tgattr::text='' AND x.tgnargs=0 AND x.tgconstraint=0 AND x.tgparentid=0 AND NOT x.tgisinternal""",(LAUNCH,)).fetchone()[0],4)
+    if broker_metadata:
+        with admin() as c:expect('broker_recovery_existing_exact_five_gates',c.execute("""SELECT count(*) FROM pg_trigger x JOIN pg_class c ON c.oid=x.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) AND x.tgname='a_recovery_gate' AND x.tgfoid=to_regprocedure('snapshot_v1.write_recovery_gate()') AND x.tgtype=62 AND x.tgenabled='O' AND x.tgqual IS NULL AND x.tgattr::text='' AND x.tgnargs=0 AND x.tgconstraint=0 AND x.tgparentid=0 AND NOT x.tgisinternal""",(BROKER,)).fetchone()[0],5)
     owner_install('gm_metadata_recovery_gate_v1.proposal.sql')
     expect('gm_recovery_full_inventory_gated',missing(),[])
     expect('gm_recovery_existing_trigger_acl_unchanged',before(),baseline)
@@ -100,13 +108,38 @@ def run(admin,db,expect,pg):
     for t in LAUNCH:
         with admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",('snapshot_v1.'+t,)).fetchone()[0]
         rel=sql.SQL('snapshot_v1.{}').format(sql.Identifier(t));field=sql.Identifier(col)
-        truncate=sql.SQL('TRUNCATE {}, snapshot_v1.manifest_launch_revoked, snapshot_v1.manifest_launch_observed').format(rel) if t=='manifest_launch_approval' else sql.SQL('TRUNCATE {}').format(rel)
+        children=['manifest_launch_revoked','manifest_launch_observed'] if t=='manifest_launch_approval' else []
+        if broker_metadata and t in ('manifest_launch_approval','manifest_launch_observed'):children+=['manifest_broker_request','manifest_broker_consumed','manifest_broker_unknown']
+        truncate=sql.SQL('TRUNCATE {}').format(sql.SQL(',').join(sql.SQL('snapshot_v1.{}').format(sql.Identifier(x)) for x in [t,*children]))
         for op,stmt in (
             ('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),
             ('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),
             ('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),
             ('truncate',truncate)):
             expect('launch_recovery_'+t+'_'+op+'_statement_denied',denied('snapshot_owner',stmt),True)
+    if broker_metadata:
+        # New broker tables are in snapshot_v1 too; no separately installed
+        # gate and no metadata approval. Zero-row statements use the real owner
+        # session; TRUNCATE includes all dependent empty tables to avoid FK masking.
+        descendants={
+            'manifest_broker_binding':BROKER[1:],
+            'manifest_broker_request':BROKER[3:],
+            'manifest_broker_consumed':BROKER[4:]}
+        for t in BROKER:
+            with admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",('snapshot_v1.'+t,)).fetchone()[0]
+            rel=sql.SQL('snapshot_v1.{}').format(sql.Identifier(t));field=sql.Identifier(col)
+            truncate=sql.SQL('TRUNCATE {}').format(sql.SQL(',').join(sql.SQL('snapshot_v1.{}').format(sql.Identifier(x)) for x in [t,*descendants.get(t,[])]))
+            for op,stmt in (
+                ('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),
+                ('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),
+                ('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),
+                ('truncate',truncate)):
+                expect('broker_recovery_'+t+'_'+op+'_statement_denied',denied('snapshot_owner',stmt),True)
+        expect('broker_recovery_acl_exact_preserved',broker_acl(),broker_before)
+        with admin() as c:
+            expect('broker_recovery_no_metadata_or_dispatch',(
+                tuple(c.execute(sql.SQL('SELECT count(*) FROM snapshot_v1.{}').format(sql.Identifier(t))).fetchone()[0] for t in BROKER),
+                c.execute("SELECT snapshot_v1.manifest_transport_catalog(),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding)").fetchone()),((0,0,0,0,0),(True,0,0)))
     expect('launch_recovery_acl_exact_preserved',launch_acl(),launch_before)
     with admin() as c:
         expect('launch_recovery_no_observation_or_approval',tuple(c.execute(sql.SQL('SELECT count(*) FROM snapshot_v1.{}').format(sql.Identifier(t))).fetchone()[0] for t in LAUNCH),(0,0,0,0))
