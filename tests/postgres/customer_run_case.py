@@ -42,29 +42,37 @@ def begin(factory,admin,expect,tenant,subject,digest):
         with factory(request.LIMITS)() as c:n=c.execute("SELECT snapshot_v1.set_customer_strategy_run_window(%s,clock_timestamp()+interval '1 day')",(minutes,)).fetchone()[0];c.commit();return n
     expect('run_owner_window',window(240),1)
     if os.getenv('STRATEGY_OPERATOR_CASE')=='yes':
-        from internal.runtime.customer_strategy_operator_process import perform
-        expect('run_operator_starts',perform({'mode':'start','subject':subject,'request_key':key,'minutes':240,'expires_at':time.time()+60},factory(request.STARTER),expected_database=pg.DB),'STARTED')
+        import json,subprocess,sys
+        from pathlib import Path
+        def launch(mode,variant='normal'):
+            assert pg.DB=='smarton'
+            payload={'purpose':'customer-strategy-operator-once-v1','mode':mode,'subject':subject,'expires_at':int(time.time())+180}
+            if mode=='start':payload.update(request_key=key,minutes=240)
+            else:payload.update(tenant=tenant)
+            role=request.STARTER if mode=='start' else request.DISPATCHER
+            data={'fixture':'disposable-strategy-operator-mtls-v1','plan':payload,'password':pg.ROLES[role],
+                  'ca':Path(os.environ['ROLE052_TEST_CA']).read_text(),'cert':Path(os.environ['STRATEGY_'+mode.upper()+'_CERT']).read_text(),'key':Path(os.environ['STRATEGY_'+mode.upper()+'_KEY']).read_text(),'variant':variant}
+            child=subprocess.run(['sudo','-n',sys.executable,str(pg.ROOT/'tests/postgres/customer_strategy_operator_root_fixture.py')],input=json.dumps(data).encode(),capture_output=True,timeout=60)
+            if child.returncode!=0:raise AssertionError('strategy operator root fixture failed')
+            obj=json.loads(child.stdout);assert obj['actual_root_fd_process'] is True;return obj['outcome']
+        expect('run_operator_starts',launch('start'),'STARTED')
     else:expect('run_operator_starts',start.start(key,240),'STARTED')
     began=time.time()
     with admin() as c:jobs=dict(c.execute('SELECT stage,job_key FROM snapshot_v1.customer_strategy_run_job WHERE request_key=%s',(key,)).fetchall())
     expect('run_five_stages',(sorted(jobs),jobs['GM']),(['A01','A02','A13','A14','GM'],key))
     if os.getenv('STRATEGY_OPERATOR_CASE')=='yes':
-        # Actual canonical customer request/one-start and exact five dependent
-        # queue jobs; invoke the same production operator composition with
-        # fixture-only dedicated principals. No provider or worker is started.
-        from internal.runtime.customer_strategy_operator_process import perform
-        from internal.runtime.customer_strategy_operator_process import plan as parse_plan
-        import json
-        start_plan=parse_plan(json.dumps({'purpose':'customer-strategy-operator-once-v1','mode':'start','subject':subject,'uid':1176,'gid':1176,'expires_at':int(time.time())+180,'db_ca_sha256':'a'*64,'client_cert_sha256':'b'*64,'request_key':key,'minutes':240}).encode())
-        round_plan=parse_plan(json.dumps({'purpose':'customer-strategy-operator-once-v1','mode':'round','tenant':tenant,'subject':subject,'uid':1177,'gid':1177,'expires_at':int(time.time())+180,'db_ca_sha256':'a'*64,'client_cert_sha256':'b'*64}).encode())
-        expect('operator_actual_replay_already',perform(start_plan,factory(request.STARTER),expected_database=pg.DB),'ALREADY')
-        expect('operator_actual_round_started',perform(round_plan,factory(request.DISPATCHER),expected_database=pg.DB),'STARTED')
+        # Actual separate root-FD processes, unchanged SQL, real exact customer
+        # request and independent role certificates. No worker/provider call.
+        expect('operator_actual_replay_already',launch('start'),'ALREADY')
+        expect('operator_actual_round_started',launch('round'),'STARTED')
+        expect('operator_actual_wrong_process_denied',launch('start','wrong_uid'),'HOLD')
+        expect('operator_actual_root_denied',launch('round','root'),'HOLD')
+        expect('operator_actual_ambient_provider_denied',launch('round','ambient'),'HOLD')
         with admin() as c:
             expect('operator_actual_five_jobs_same_bound_request',c.execute('SELECT count(*) FROM snapshot_v1.customer_strategy_run_job WHERE tenant_id=%s AND subject=%s AND request_key=%s',(tenant,subject,key)).fetchone(),(5,))
             expect('operator_actual_no_provider_dispatch',c.execute('SELECT count(*) FROM snapshot_v1.production_dispatch').fetchone(),(0,))
-        # New actual request cannot be admitted while the existing one is open.
         expect('operator_actual_open_request_blocks_duplicate',api.ask(digest,secrets.token_hex(24)).status,429)
-        print(json.dumps({'actual_pg16':True,'actual_managed_operator_composition':True,'actual_root_fd_process':False,'actual_five_jobs':True,'external_calls':0,'provider_calls':0,'production':False,'passed':6,'failed':0,'checks':['run_operator_starts','operator_actual_replay_already','operator_actual_round_started','operator_actual_five_jobs_same_bound_request','operator_actual_no_provider_dispatch','operator_actual_open_request_blocks_duplicate']}))
+        print(json.dumps({'actual_pg16':True,'actual_managed_operator_composition':True,'actual_root_fd_process':True,'actual_role_mtls':True,'actual_five_jobs':True,'external_calls':0,'provider_calls':0,'production':False,'passed':9,'failed':0,'checks':['run_operator_starts','operator_actual_replay_already','operator_actual_round_started','operator_actual_wrong_process_denied','operator_actual_root_denied','operator_actual_ambient_provider_denied','operator_actual_five_jobs_same_bound_request','operator_actual_no_provider_dispatch','operator_actual_open_request_blocks_duplicate']}))
         raise SystemExit(0)
     if os.getenv('MANIFEST_METADATA_ONLY')=='yes':
         import customer_strategy_manifest_case as proof
