@@ -1,0 +1,80 @@
+name: SMARTon actual parallel A13 V5 scoped claim
+on:
+  push:
+    branches: ['ci/roky-openai-a13-late-v5-2022']
+permissions: {}
+jobs:
+  metadata-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "19b43c65623cdbc04992752e5395891f19c3adde"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual PG16 and metadata-only owner/reader proof
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          MANAGED_A01_RESPONSE_CASE: positive
+          SMARTON_MANAGED_A02_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_CURRENT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_OPENAI_FOUR_LATE_RPC_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_V5_DISPOSABLE_ONLY: 'yes'
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t openai-meta-pg16 deploy/smarton
+          docker run -d --name openai-meta-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" openai-meta-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" openai-meta-pg16:/tmp/pgreview.pem
+          docker exec -u root openai-meta-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_managed_a13_late_v5_claim_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/openai-meta.jsonl"
+          python - "$RUNNER_TEMP/openai-meta.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_a01_positive_loopback_pg16'] and x['case']=='positive' and not x['execution_authorized']
+          assert x['passed']==len(set(x['checks'])) and x['external_provider_calls']==0 and x['actual_wire_calls']==1
+          assert all(k in x['checks'] for k in ('managed_response_actual_queue_accept_after_review','managed_complete_exact_single_TLS_POST','late_A02_owner_append_only_actual_source','late_A02_exact_committed_source_and_immutable_base','late_A02_wrong_actual_source_digest_denied','late_A02_revoked_refinement_blocks_hold','late_A02_actual_bound_hold','late_A02_actual_derived_OpenAI_authority','late_A02_actual_same_catalog_A01_A02_plan_hold','late_A02_claim_intentionally_HOLD_pending_runtime_repin','late_A02_prior_A01_receipt_pins_still_exact','late_A02_current_actual_old_startup_pin_query_refuses','late_A02_current_new_startup_profile_exact','late_A02_current_wire_fingerprint_unchanged','late_A02_current_actual_canonical_queue_claim','late_A02_current_actual_audited_request','late_A02_current_revoked_durable_attempt_denied','late_A02_current_actual_durable_attempt','late_A02_current_presend_intentionally_HOLD','late_A02_current_direct_dispatch_denied','late_A02_current_canonical_A01_A02_progression','late_A02_current_A01_singleton_not_reused','late_A02_current_A01_exact_release_still_true','stage_A02_actual_independent_job_epoch_approval','stage_A02_actual_source_not_initial_marker','stage_A02_reviewer_revocation_denies_presend','stage_A02_actual_independent_presend_observation','stage_A02_exact_durable_metadata_observation','stage_A02_actual_direct_provider_dispatch_still_denied','stage_A02_original_A01_singleton_history_exact','stage_A02_A01_receipt_release_exact','v4_late_A02_all_four_stage_exact_pins','v4_late_A02_fixed_startup_pins','v4_late_A02_old_v3_pin_refuses','v4_late_A02_revoked_worker_current_claim_denied','v4_late_A02_wrong_request_denied','v4_late_A02_claim_only_clean_worker_no_DSN_no_IP','v4_late_A02_actual_isolated_current_claim','v4_late_A02_duplicate_claim_denied','v4_late_A02_claim_has_no_output_presend','v4_late_A02_held_no_dispatch','late_A13_parallel_no_A02_predecessor','late_A13_actual_canonical_form2_receipt','late_A13_actual_form2_setup_and_latest_credential','late_A13_actual_owner_late_source_and_plan_atomic','late_A13_failed_owner_attempts_atomic_no_refinement','late_A13_revoked_source_no_hold','late_A13_actual_parallel_bound_hold','late_A13_actual_derived_OpenAI_authority','late_A13_actual_parallel_planned_HELD','late_A13_claim_intentionally_HOLD_pending_runtime_repin','late_A13_prior_A01_A02_profiles_exact','v5_late_A13_revoked_queue_claim_denied','v5_late_A13_actual_canonical_queue_claim','v5_late_A13_actual_skill_load_and_request_exact','v5_late_A13_fixed_startup_pins','v5_late_A13_old_v4_pin_refuses','v5_late_A13_revoked_worker_current_claim_denied','v5_late_A13_actual_isolated_current_claim','v5_late_A13_duplicate_claim_denied','v5_late_A13_direct_presend_held','v5_late_A13_direct_dispatch_denied','v5_late_A13_prior_A01_A02_pins_exact'))
+          PY
