@@ -101,4 +101,11 @@ def install():
         assert body.count("from gm_openai_commit_hold_case import run as positive_hold")==1
         body=body.replace("from gm_openai_commit_hold_case import run as positive_hold","from gm_actual_hold_claim_case import run as positive_hold",1)
         file.write_text(body)
+        # Earlier actual runs identified variable A14 original-permit timing;
+        # measure/review the same source plan before any A14 lease, then
+        # optimize only disposable PostgreSQL role JIT settings.
+        edit('openai_managed_a14_late_actual_case.py',"    check('late_A14_actual_three_normalized_sources',plan.ready(),True)","    from gm_actual_a14_jit_fixture import compare as compare_jit\n    compare_jit(admin,plan,check)")
+        edit('openai_managed_a14_stage_launch_case.py',"        customer._logins(c,(reviewer,))","        customer._logins(c,(reviewer,))\n        from gm_actual_a14_jit_fixture import set_role as fixture_jit_role\n        fixture_jit_role(c,reviewer);c.commit()")
+        edit('openai_managed_a14_stage_broker_case.py',"        customer._logins(c,(role,))","        customer._logins(c,(role,))\n        from gm_actual_a14_jit_fixture import set_role as fixture_jit_role\n        fixture_jit_role(c,role);c.commit()")
+        edit('openai_managed_a13_stage_positive_case.py',"        continue_a14(factory,admin,t,s,root,key,digest,proof,verdict,receipt,check)","        try:continue_a14(factory,admin,t,s,root,key,digest,proof,verdict,receipt,check)\n        finally:\n            from gm_actual_a14_jit_fixture import restore as restore_jit\n            restore_jit(admin,check)")
 if __name__=='__main__':install()
