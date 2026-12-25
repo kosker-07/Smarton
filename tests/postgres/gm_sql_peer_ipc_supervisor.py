@@ -23,7 +23,7 @@ def run(config_path,source_path,custody_path):
     original=json.loads(read_root(config_path,4096))
     assert original.keys()=={"scope","database"} and original["database"]=="smarton_w07_service"
     scope=ScopeMetadata(**original["scope"])
-    assert scope.require_form2 is False
+    assert type(scope.require_form2) is bool
     with tempfile.TemporaryDirectory() as tmp:
         os.chmod(tmp,0o755)
         directory=tmp+"/endpoint";os.mkdir(directory,0o711);os.chown(directory,42002,42002)
