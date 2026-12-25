@@ -61,12 +61,18 @@ def main():
             # Even valid inventory cannot activate with an unapproved digest.
             p=subprocess.run(["docker","run","--rm","--network","none",*opts,"-e","SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256="+"0"*64,image],capture_output=True,timeout=20)
             check("wrong_digest_HOLD",p.returncode==78)
-            cmd("docker","create","--name",en,"--network",nets[0],"-p","127.0.0.1::8443",*opts,image)
+            cmd("docker","create","--name",en,"--network",nets[0],*opts,image)
             cmd("docker","network","connect",nets[1],en)
             cmd("docker","start",en)
-            port=cmd("docker","port",en,"8443/tcp").decode().strip().rsplit(":",1)[1]
+            edge_state=json.loads(cmd("docker","inspect",en))[0]
+            if not edge_state["State"]["Running"]:
+                log=subprocess.run(["docker","logs",en],capture_output=True,timeout=10).stderr
+                print(json.dumps({"edge_exit":edge_state["State"]["ExitCode"],"hold":b"edge HOLD" in log,"missing_openssl":b"openssl: not found" in log,"nginx_emerg":b"emerg" in log}),flush=True)
+                raise AssertionError("edge startup rejected before private TLS")
+            check("actual_no_published_port",not edge_state["HostConfig"]["PortBindings"])
+            ip=edge_state["NetworkSettings"]["Networks"][nets[0]]["IPAddress"];port="8443"
             def request(path,method="GET",host=HOST,extra=()):
-                cmdline=["curl","--noproxy","*","--silent","--show-error","--max-time","15","--cacert",str(ca),"--resolve",HOST+":"+port+":127.0.0.1","--path-as-is","-H","Host: "+host,"-X",method,"-w","\\n%{http_code}",*extra,"https://"+HOST+":"+port+path]
+                cmdline=["curl","--noproxy","*","--silent","--show-error","--max-time","15","--cacert",str(ca),"--resolve",HOST+":"+port+":"+ip,"--path-as-is","-H","Host: "+host,"-X",method,"-w","\\n%{http_code}",*extra,"https://"+HOST+":"+port+path]
                 p=subprocess.run(cmdline,capture_output=True,timeout=20)
                 if p.returncode:return 0,b""
                 body,code=p.stdout.rsplit(b"\n",1);return int(code),body
