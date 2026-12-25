@@ -1,0 +1,121 @@
+"""A14 bounded hold only; independently accepted A13 and sealed history. Disposable only."""
+import copy,json
+from hashlib import sha256
+from pathlib import Path
+from psycopg.types.json import Jsonb
+import psycopg
+from internal.skills.role_execution import RoleExecutionCoordinator,REVIEWED_MANIFEST,AttemptBinding,AuditEvent
+from internal.runtime.worker_authority import _reviewed
+from internal.runtime.a14_atomic_hold import A14AtomicHold
+from internal.budget.postgres import StorageError
+import w07_service_harness as pg
+import customer_run_case as customer
+import role_provider_055 as rp
+
+def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
+    tests=[]
+    def check(name,actual,wanted):
+        assert actual==wanted,(name,actual,wanted)
+        tests.append(name)
+    def h(v):return sha256(v.encode() if isinstance(v,str) else v).hexdigest()
+    def call(role,stmt,args):
+        with factory(role)() as c:
+            r=c.execute(stmt,args).fetchone()[0];c.commit();return r
+    assert rp.FRESH and customer.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
+    mig=Path(__file__).resolve().parents[2]/'internal/db'
+    up=(mig/'customer_strategy_manifest_a14_hold_bridge.proposal.sql').read_text();down=(mig/'customer_strategy_manifest_a14_hold_bridge_down.proposal.sql').read_text()
+    with admin() as c:
+        customer._logins(c,('customer_strategy_manifest_gate','customer_strategy_manifest_a14_gate'))
+        c.execute((mig/'customer_strategy_manifest_v1.proposal.sql').read_text(),prepare=False);c.commit()
+        c.execute(up,prepare=False);c.commit()
+        c.execute(down,prepare=False);c.commit()
+        check('empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a14(text,text,text,text,jsonb,jsonb)') IS NULL").fetchone()[0],True)
+        c.execute(up,prepare=False);c.commit()
+    contract,content=_reviewed()
+    _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
+    with db('production_provider_approver') as c:
+        pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.deepseek_execution_configuration VALUES(%s,%s,%s,%s,%s,clock_timestamp()+interval '1 hour',true)",(t,config,rp.TOKENIZER,rp.PRICE,rp.ds.RATE));c.commit()
+    p={'grant':vals,'provider':{'request_sha256':request.request_sha256,'payload_sha256':h(rp._payload(request)),'evidence_sha256':[x.sha256 for x in request.evidence]}}
+    root=customer._run['key'];j=key.job_id
+    with admin() as c:
+        generation=c.execute('SELECT generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(t,)).fetchone()[0]
+        source=c.execute("SELECT encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex')",(Jsonb([[r.kind,r.id,r.digest,r.producer_id] for r in sorted(refs,key=lambda v:v.kind)]),)).fetchone()[0]
+        check('actual_accepted_A13_predecessor',c.execute("SELECT state FROM snapshot_v1.queue_job WHERE request_key=%s",(customer._run['jobs']['A13'],)).fetchone()[0],'ACCEPTED')
+    env={stage:dict(provider='deepseek',model='deepseek-flash',config_sha=config,credential_ref=vref,credential_generation=generation,source_version_sha=source if stage=='A14' else h('fixture-'+stage),purpose='strategy-draft:'+stage,cap_micro=10000) for stage in ('A01','A02','A13','A14','GM')}
+    gate='customer_strategy_manifest_a14_gate';owner='customer_strategy_limit_admin'
+    def phase(which,other=None,w=None,execution=None):
+        return call(gate,'SELECT snapshot_v1.'+which+'_manifest_a14(%s,%s,%s,%s,%s,%s)',(t,s,root,other or j,Jsonb(w or env['A14']),Jsonb(execution or p)))
+    def counts():
+        with admin() as c:return c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.a14_hold_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.a14_hold_binding WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_provider_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.deepseek_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(j,)*6).fetchone()
+    def money():
+        with admin() as c:return c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE request_key=%s),(SELECT count(*) FROM snapshot_v1.outbox WHERE request_key=%s)",(a.reservation_id,a.reservation_id)).fetchone()
+    holder=A14AtomicHold(factory('a14_hold_writer'),expected_database=pg.DB)
+    check('actual_sealed_A14_plan_ready',plan.ready(),True)
+    check('default_off',phase('prepare'),False)
+    check('missing_manifest_no_hold',(holder.reserve(plan,enabled=True).reason,money()),('stopped',(0,0)))
+    check('owner_manifest',call(owner,"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '5 minutes',50000,%s)",(s,root,Jsonb(env))),True)
+    check('missing_later_plan_cannot_prepare',phase('prepare'),False)
+    # Deliberately planted fixture hold approval tests that the mapped manifest
+    # itself closes ordinary manual hold; no such approval in successful path.
+    with db('production_grant_issuer') as c:
+        pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.a14_hold_approval VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+          (t,s,j,key.worker_actor,1,a.scope_grant_id,a.scope_generation,vals['role_job_sha256'],vals['authority_sha256'],a.reservation_id,1,period,a.model,config,vref,a.grant_expires_at,a.reservation_expires_at,a.lease_until));c.commit()
+    try:holder.reserve(plan,enabled=True)
+    except StorageError:check('mapped_manifest_missing_later_plan_rolls_back',True,True)
+    else:raise AssertionError('missing plan hold')
+    check('missing_plan_no_financial_side_effect',money(),(0,0))
+    with admin() as c:c.execute("DELETE FROM snapshot_v1.a14_hold_approval WHERE job_id=%s",(j,));c.commit()
+    check('later_independent_owner_exact_plan',call(owner,'SELECT snapshot_v1.approve_manifest_a14_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(p))),True)
+    check('immutable_plan_no_replay',call(owner,'SELECT snapshot_v1.approve_manifest_a14_plan(%s,%s,%s,%s)',(s,root,j,Jsonb(p))),False)
+    check('unbound_stage_no_prepare',phase('prepare'),False)
+    with factory('snapshot_owner')() as c:
+        c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(t,s))
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_gate_binding VALUES('customer_strategy_manifest_gate',%s,%s,%s)",(t,s,root))
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_manifest_a14_binding VALUES(%s,%s,%s,%s,%s)",(gate,t,s,root,j));c.commit()
+    check('no_generic_cap_receipt_no_prepare',phase('prepare'),False)
+    check('generic_admission_exact_cap',call('customer_strategy_manifest_gate',"SELECT snapshot_v1.admit_customer_strategy_manifest_stage(%s,%s,%s,%s,'A14',%s,%s)",(t,s,root,j,Jsonb(env['A14']),10000)),True)
+    check('separate_gate_exact_job',phase('prepare',other=customer._run['jobs']['A13']),False)
+    with admin() as c:
+        check('gate_no_generic_source_or_grant_access',c.execute("SELECT NOT has_function_privilege('customer_strategy_manifest_gate','snapshot_v1.prepare_manifest_a14(text,text,text,text,jsonb,jsonb)','EXECUTE'),NOT has_function_privilege(%s,'snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)','EXECUTE'),NOT has_function_privilege(%s,'snapshot_v1.a14_sources_current(text,text,text,text,bigint,text,bigint,text)','EXECUTE'),NOT has_table_privilege(%s,'snapshot_v1.a14_history_snapshot','SELECT'),NOT has_table_privilege(%s,'snapshot_v1.role_attempt_grant','INSERT')",(gate,gate,gate,gate)).fetchone(),(True,True,True,True,True))
+    bad=copy.deepcopy(p);bad['grant']['reserved_microusd']=20000
+    check('forged_plan',phase('prepare',execution=bad),False)
+    check('forged_source',phase('prepare',w={**env['A14'],'source_version_sha':h('forged')}),False)
+    check('forged_key_generation',phase('prepare',w={**env['A14'],'credential_generation':generation+1}),False)
+    with admin() as c:c.execute("UPDATE snapshot_v1.deepseek_execution_configuration SET active=false WHERE tenant_id=%s AND configuration_sha256=%s",(t,config));c.commit()
+    check('configuration_revoked',phase('prepare'),False)
+    with admin() as c:c.execute("UPDATE snapshot_v1.deepseek_execution_configuration SET active=true WHERE tenant_id=%s AND configuration_sha256=%s",(t,config));c.commit()
+    check('all_negatives_no_A14_authority',counts(),(0,0,0,0,0,0))
+    check('exact_hold_approval_prepared',phase('prepare'),True)
+    check('prepare_replay',phase('prepare'),False)
+    check('only_hold_approval',counts(),(1,0,0,0,0,0))
+    check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+    try:holder.reserve(plan,enabled=True)
+    except StorageError:check('revoked_hold_rolled_back',True,True)
+    else:raise AssertionError('revoked A14 hold')
+    check('no_binding_or_grant_after_revoke',counts(),(1,0,0,0,0,0))
+    check('no_financial_side_effect_after_revoke',money(),(0,0))
+    with admin() as c:
+        # Disposable fixture-only rights restoration, not actual recovery.
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root));c.commit()
+        receipt=c.execute("SELECT receipt_id FROM snapshot_v1.a14_history_approval WHERE (tenant_id,subject,job_id)=(%s,%s,%s) AND kind='campaign_receipts'",(t,s,j)).fetchone()[0]
+    check('actual_history_revocation',call('a14_history_approver','SELECT snapshot_v1.a14_revoke_history(%s,%s,%s)',(t,s,receipt)),True)
+    check('revoked_history_blocks_hold',holder.reserve(plan,enabled=True).reason,'stopped')
+    check('revoked_history_no_financial_side_effect',money(),(0,0))
+    with admin() as c:
+        c.execute("DELETE FROM snapshot_v1.a14_history_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt));c.commit()
+        c.execute("UPDATE snapshot_v1.connector_grant SET active=false WHERE tenant_id=%s AND subject=%s AND source='ga4_firebase' AND account='acct-a13-fixture' AND generation=1",(t,s));c.commit()
+    check('revoked_A13_lineage_blocks_hold',holder.reserve(plan,enabled=True).reason,'stopped')
+    check('revoked_A13_lineage_no_financial_side_effect',money(),(0,0))
+    with admin() as c:c.execute("UPDATE snapshot_v1.connector_grant SET active=true WHERE tenant_id=%s AND subject=%s AND source='ga4_firebase' AND account='acct-a13-fixture' AND generation=1",(t,s));c.commit()
+    result=holder.reserve(plan,enabled=True);check('canonical_A14_hold',(result.reason,result.state),('reserved','HELD'))
+    result=holder.reserve(plan,enabled=True);check('canonical_A14_hold_replay',(result.reason,result.state),('replay','HELD'))
+    check('no_A14_attempt_provider_or_dispatch',counts(),(1,1,0,0,0,0))
+    check('one_A14_reservation_outbox',money(),(1,1))
+    with admin() as c:
+        check('exact_A14_current_held_amount_month',c.execute("SELECT r.amount,r.period_start,o.state FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key) WHERE r.request_key=%s",(a.reservation_id,)).fetchone(),(1,period,'HELD'))
+        before=counts()
+        try:c.execute(down,prepare=False)
+        except psycopg.errors.RaiseException as exc:check('populated_rollback_refused',exc.diag.message_primary,'manifest A14 authority evidence exists');c.rollback()
+        else:raise AssertionError('rollback accepted')
+        check('populated_evidence_preserved',counts(),before)
+    print(json.dumps(dict(manifest_a14_hold_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=0,canonical_provider_approval_rows=0,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True)),flush=True)
