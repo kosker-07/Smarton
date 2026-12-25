@@ -1,0 +1,38 @@
+name: SMARTon private customer key enrollment exact product fixture
+on:
+  push:
+    branches: ['ci/roky-customer-key-enrollment-1613']
+permissions: {}
+jobs:
+  enrollment:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact candidate (public source only)
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Pinned fixture runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          python3 -B -m py_compile internal/runtime/customer_key_enrollment.py tests/deploy/customer_key_enrollment_ci.py
+          node --check web/customer-key-enrollment/app.mjs
+      - name: Build independent provider-closed image
+        run: |
+          docker pull postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+          docker build -q -f Dockerfile.customer-key-enrollment -t smarton-key-enrollment:local .
+      - name: Actual PG16 and mTLS enrollment service with independent synthetic MFA identity
+        env:
+          SMARTON_KEY_ENROLLMENT_DISPOSABLE_ONLY: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+        run: /usr/bin/python3 -B tests/deploy/customer_key_enrollment_ci.py
