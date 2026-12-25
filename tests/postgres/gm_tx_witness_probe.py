@@ -21,6 +21,9 @@ def run(admin,db,authority,sha):
     def check(name,ok):
         if ok is not True:raise AssertionError(name)
         checks.append(name)
+    migration_dir=pg.ROOT/"internal/db"
+    witness_up=(migration_dir/"gm_commitment_tx_witness_v1.proposal.sql").read_text()
+    witness_down=(migration_dir/"gm_commitment_tx_witness_v1_down.proposal.sql").read_text()
     with admin() as c:
         for role in (APP,READ):
             pg.ROLES[role]="fixture_"+secrets.token_hex(24)
@@ -31,6 +34,12 @@ def run(admin,db,authority,sha):
             c.execute((pg.ROOT/"internal/db"/file).read_text(),prepare=False);c.commit()
         check("actual_pg16_restricted_extension",c.execute("""SELECT current_setting('server_version_num')::int/10000=16,
              EXISTS(SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pgrowlocks' AND n.nspname='gm_witness_ext')""").fetchone()==(True,True))
+        c.commit()
+        c.execute(witness_down,prepare=False);c.commit()
+        check("empty_witness_reverse_removes_only_own_extension_schema",c.execute("""SELECT to_regnamespace('gm_witness_v1') IS NULL,to_regnamespace('gm_witness_ext') IS NULL,
+           NOT EXISTS(SELECT 1 FROM pg_extension WHERE extname='pgrowlocks'),to_regnamespace('gm_commitment_v1') IS NOT NULL,to_regnamespace('gm_custody_v1') IS NOT NULL""").fetchone()==(True,)*5)
+        c.commit();c.execute(witness_up,prepare=False);c.commit()
+        check("empty_witness_reapply",c.execute("SELECT count(*) FROM gm_witness_v1.source_row").fetchone()==(0,))
         e=c.execute("SELECT tenant,subject,job,worker,generation,scope,expiry,sources FROM gm_commitment_v1.enrollment").fetchone()
         expiry=e[-2]
         src=sorted([v for v in e[-1] if v[0].startswith("A")],key=lambda v:v[0])
@@ -61,6 +70,13 @@ def run(admin,db,authority,sha):
     check("wrong_expired_witness_row_denied",call(PLAN,PUB)==[])
     with admin() as c:
         c.execute("UPDATE gm_witness_v1.source_row SET expires_at=%s WHERE enrollment_sha=%s",(expiry,sha))
+    with admin() as c:
+        try:c.execute(witness_down,prepare=False)
+        except psycopg.errors.RaiseException as exc:
+            primary=exc.diag.message_primary;c.rollback()
+            check("populated_witness_reverse_refused",primary=="GM witness enrollment or observation exists")
+        else:raise AssertionError("populated witness rollback accepted")
+        check("populated_witness_reversal_preserves_data",c.execute("SELECT (SELECT count(*) FROM gm_witness_v1.source_row),(SELECT count(*) FROM gm_commitment_v1.enrollment),(SELECT count(*) FROM gm_custody_v1.enrollment)").fetchone()==(2,1,1))
     check("no_independent_custody_approval_denies",call(READ,BEGIN)==[])
     with db(APP) as c:
         check("actual_independent_custody_approval",c.execute("SELECT gm_custody_v1.decide(%s,%s,'approve')",(sha,cs)).fetchone()==(True,))
