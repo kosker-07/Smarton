@@ -110,11 +110,11 @@ class Authority:
 
 TOOK={}
 @contextmanager
-def customer_program(idp,secret,bindings,expect,asking=False,display=False):
+def customer_program(idp,secret,bindings,expect,asking=False,display=False,budget_only=False,budget_enabled=False):
     """The deployed program, reached the way its host would reach it. Nothing in it is patched."""
     import w07_service_harness as pg
     from internal.runtime.launch import _ROLES
-    b64=lambda b:base64.b64encode(b).decode();roles=(*_ROLES,*READERS,*(('customer_strategy_requester',) if asking else ()));authority=Authority();usual=pg.DB
+    b64=lambda b:base64.b64encode(b).decode();roles=(*_ROLES,'oidc_challenge_runtime','browser_session_runtime',*(('customer_budget_reader',) if budget_enabled else ())) if budget_only else (*_ROLES,*READERS,*(('customer_strategy_requester',) if asking else ()));authority=Authority();usual=pg.DB
     psql=lambda command:sh('docker','exec','-u','postgres','role055-pg16','psql','-U',pg.ADMIN_USER,'-d','postgres','-v','ON_ERROR_STOP=1','-Atc',command).stdout.strip()
     def rename(old,new):
         end=time.monotonic()+15
@@ -127,8 +127,8 @@ def customer_program(idp,secret,bindings,expect,asking=False,display=False):
         for name,pem in zip(('idp.pem','idp.key'),authority.pair('test identity provider',ExtendedKeyUsageOID.SERVER_AUTH,(IDP,))):(root/name).write_bytes(pem)
         policy={'issuer':ISSUER,'authorization_endpoint':ISSUER+'/authorize','token_endpoint':ISSUER+'/token','jwks_endpoint':ISSUER+'/jwks','client_id':CLIENT,'provider_ref':'smarton-customer','keys':{'k1':idp.key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode()},
             'bindings':{who:{'tenant':b.tenant,'subject':b.subject} for who,b in bindings.items()},'mfa_acr':[ACR]}
-        env={'SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE':'1','SMARTON_RAILWAY_CUSTOMER_MTLS_ENABLE':'1','SMARTON_ORIGIN':ORIGIN,'SMARTON_DATABASE':'smarton','SMARTON_OIDC_ENABLE':'1','SMARTON_PROVIDER_MODE':'local_chatgpt','SMARTON_DELIVERY_AUTHORIZED':'0','SMARTON_GA4_ENABLE':'0','SMARTON_PROFILE_ENABLE':'1',
-            **{'SMARTON_'+x+y:'1' for x in ON[1:] for y in ('_ENABLE','_READ_AUTHORIZED')},**({'SMARTON_CUSTOMER_STRATEGY_REQUEST'+y:'1' for y in ('_ENABLE','_AUTHORIZED')} if asking else {}),**({'SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1':'1'} if display else {}),'SMARTON_RAILWAY_DB_CA_B64':b64(Path(os.environ['ROLE052_TEST_CA']).read_bytes()),'SMARTON_CUSTOMER_OIDC_POLICY_B64':b64(json.dumps(policy).encode()),
+        env={'SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE':'1','SMARTON_RAILWAY_CUSTOMER_MTLS_ENABLE':'1','SMARTON_ORIGIN':ORIGIN,'SMARTON_DATABASE':'smarton','SMARTON_OIDC_ENABLE':'1','SMARTON_PROVIDER_MODE':'local_chatgpt','SMARTON_DELIVERY_AUTHORIZED':'0','SMARTON_GA4_ENABLE':'0','SMARTON_PROFILE_ENABLE':'0' if budget_only else '1',
+            **({} if budget_only else {'SMARTON_'+x+y:'1' for x in ON[1:] for y in ('_ENABLE','_READ_AUTHORIZED')}),**({'SMARTON_CUSTOMER_BUDGET_READ_ENABLE':'1','SMARTON_CUSTOMER_BUDGET_READ_AUTHORIZED':'1'} if budget_enabled else {}),**({'SMARTON_CUSTOMER_STRATEGY_REQUEST'+y:'1' for y in ('_ENABLE','_AUTHORIZED')} if asking else {}),**({'SMARTON_GM_CUSTOMER_DRAFT_DISPLAY_V1':'1'} if display else {}),'SMARTON_RAILWAY_DB_CA_B64':b64(Path(os.environ['ROLE052_TEST_CA']).read_bytes()),'SMARTON_CUSTOMER_OIDC_POLICY_B64':b64(json.dumps(policy).encode()),
             'SMARTON_CUSTOMER_OIDC_CLIENT_SECRET_B64':b64(secret.encode()),'SMARTON_CUSTOMER_OIDC_COOKIE_KEY_B64':b64(secrets.token_bytes(32)),'SMARTON_CUSTOMER_SESSION_VIEW_KEY_B64':b64(secrets.token_bytes(32))}
         for role in roles:
             crt,key=authority.pair(role,ExtendedKeyUsageOID.CLIENT_AUTH);name=role.upper();env['SMARTON_RAILWAY_DB_CLIENT_'+name+'_CERT_B64']=b64(crt);env['SMARTON_RAILWAY_DB_CLIENT_'+name+'_KEY_B64']=b64(key)

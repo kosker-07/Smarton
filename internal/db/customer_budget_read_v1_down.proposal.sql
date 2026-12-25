@@ -2,6 +2,7 @@
 -- have an unrestricted view, otherwise row_security=off rejects inspection.
 BEGIN;
 SET LOCAL row_security=off;
+LOCK TABLE snapshot_v1.customer_budget_read_approval IN ACCESS EXCLUSIVE MODE;
 DO $guard$ BEGIN
  IF EXISTS(SELECT 1 FROM snapshot_v1.customer_budget_read_approval) THEN
  RAISE EXCEPTION 'customer budget approvals are enrolled';

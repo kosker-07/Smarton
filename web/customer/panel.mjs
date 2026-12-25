@@ -43,7 +43,7 @@ async function boundedResult(fn,ms=8000){
 }
 async function bounded(fn){const result=await boundedResult(fn);return result.ok?result.value:null;}
 const unknown=()=>({state:"UNAVAILABLE"});
-export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
+export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,mayReadBudget=false,client=null,session=null,ownerMode=false,readOwner=null,readOwnerRegister=null,readOwnerAssets=null}={}){
  if(ownerMode===true){client=null;session=null;}else{ownerMode=false;readOwner=null;readOwnerRegister=null;readOwnerAssets=null;}
  let ownerConnected=false,ownerChecked=false,ownerRegister=null,ownerAssets=null,ownerFirebase=null,ownerTimer=null;
  const ownerVisible=()=>document.visibilityState!=="hidden";
@@ -343,15 +343,17 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
    head.append(el("h2",null,t(titleKey)),badge);section.append(head,el("p","queue-note",t(noteKey)));content.append(section);
  }
  function renderBudget(){
+   const fixedScope=readOnly&&mayReadBudget;
+   if(fixedScope){const utc=new Date(),periodStart=utc.toISOString().slice(0,7)+'-01';if(budgetSelection.kind!=='operating'||budgetSelection.periodStart!==periodStart||budgetSelection.currency!=='USD'){clearBudget();budgetSelection={kind:'operating',periodStart,currency:'USD'};}}
    const section=el("section","queue-block budget-block");
    const head=el("div","queue-heading"),summary=el("div");
-   summary.append(el("h2",null,t("budget.report_title")),el("p","subline",t("budget.report_scope")));
+   summary.append(el("h2",null,t("budget.report_title")),el("p","subline",t(fixedScope?"budget.current_scope":"budget.report_scope")));
    const badge=el("span","queue-badge");badge.setAttribute("role","status");head.append(summary,badge);section.append(head);
    const form=el("form","budget-scope"),kind=el("select"),month=el("input"),currency=el("select");
    kind.name="kind";month.name="period";currency.name="currency";month.type="month";month.min="2000-01";month.max="9999-12";
    for(const [control,key] of [[kind,"budget.select_kind"],[month,"budget.select_period"],[currency,"budget.select_currency"]]){
      const field=el("label","budget-field");field.append(el("span",null,t(key)),control);form.append(field);
-     control.required=true;control.disabled=!account||loading||authBusy||logoutPending||typeof client?.budgetReport!=="function";
+     control.required=true;control.disabled=fixedScope||!account||loading||authBusy||logoutPending||typeof client?.budgetReport!=="function";
    }
    function option(select,value,title){const item=el("option",null,title);item.value=value;select.append(item)}
    option(kind,"",t("budget.choose"));for(const item of BUDGET_KINDS)option(kind,item,t(item==="operating"?"budget.operating":"budget.ad_spend"));
@@ -371,7 +373,7 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
      const pending=loading||budgetLoading;
      badge.textContent=t(pending?"state.loading":report?"budget.report_verified":"budget.report_unavailable");
      badge.dataset.state=report?"AVAILABLE":"UNKNOWN";grid.setAttribute("aria-busy",String(pending));
-     submit.disabled=kind.disabled||pending||!validBudgetScope(budgetSelection);
+     submit.disabled=(fixedScope?(!account||authBusy||logoutPending||typeof client?.budgetReport!=="function"):kind.disabled)||pending||!validBudgetScope(budgetSelection);
      for(const key of Object.keys(cells))cells[key].textContent=report
        ?key==="unknownHoldCount"?new Intl.NumberFormat(locale==="tr"?"tr-TR":"en-GB").format(report[key]):budgetMinor(locale,report[key],report.currency)
        :t("data.no_value");
@@ -491,7 +493,7 @@ export function mountCustomerPanel(root,{readOnly=false,mayAsk=false,client=null
    if(view==="strategy"){if(readOnly&&!mayAsk)renderClosed("strategy.title","closed.strategy");else{strategyRender=renderStrategy(content,{t,...strategyView(),narrow:readOnly,onSubmit:()=>void submitStrategy(),onRead:()=>void readAsked()});if(!askedTried)void readAsked();}gmRender=renderGMReadiness(content,{t,enabled:gmEnabled(),loading:gmLoading,readiness:gm,onRead:()=>void readGM()});finalGMRender=renderGMFinalStatus(content,{t,enabled:finalGMEnabled(),loading:finalGMLoading,finalStatus:finalGM,onRead:()=>void readFinalGM()});gmDraftRender=renderGMCustomerDraft(content,{t,locale,enabled:gmDraftEnabled(),loading:gmDraftLoading,draft:gmDraft,onRead:()=>void readGMDraft()});a13Render=renderA13Analysis(content,{t,locale,enabled:a13Enabled(),loading:a13Loading,analysis:a13,onRead:()=>void readA13()});return;}
    if(view==="reports"){ga4Render=renderGA4Observation(content,{t,locale,enabled:ga4Enabled(),loading:ga4Loading,observation:ga4,onRead:()=>void readGA4()});extRender=renderGA4Extended(content,{t,locale,enabled:extEnabled(),loading:extLoading,kind:extKind,report:ext,onSelect:selectExt,onRead:()=>void readExt()});return;}
    if(view==="connections"){renderSources();if(readOnly)renderClosed("vault.title","closed.vault");else renderVault();return;}
-   if(view==="budget"){if(readOnly)renderClosed("budget.report_title","closed.budget");else renderBudget();return;}
+   if(view==="budget"){if(readOnly&&!mayReadBudget)renderClosed("budget.report_title","closed.budget");else renderBudget();return;}
    if(view==="profiles"){profileRender=renderProfiles(content,{t,locale,enabled:profileEnabled(),kind:profileKind,version:profileVersion,loading:profileLoading,profile,onScope:setProfileScope,onRead:(k,v)=>void readProfile(k,v)});return;}
    if(view==="agents"&&readOnly){renderClosed("panel.queue_title","closed.queue");return;}
    if(view==="agents"){

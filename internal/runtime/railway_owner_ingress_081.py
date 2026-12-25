@@ -39,6 +39,7 @@ _ROUTES=frozenset({'/customer','/customer/','/login','/login/status','/oidc/call
 # The one thing a customer may ask for. It carries a fresh key in a header and never a body.
 STRATEGY_REQUEST='/v1/customer/strategy/request'
 STRATEGY_STATE='/v1/customer/strategy/request-status'
+BUDGET_READ=re.compile(r'/v1/budgets/operating/[0-9]{4}-(?:0[1-9]|1[0-2])-01/USD',re.ASCII)
 _MAX_BODY=2*1024*1024
 ASSET_DEADLINE_SECONDS=10
 ASSET_SLOTS=4
@@ -47,7 +48,7 @@ _CB_QUERY=re.compile(r'[^\x00-\x20\x7f#]{1,4096}',re.ASCII)
 OWNER_FORMS=frozenset(('/owner/login','/owner/setup','/owner/logout'))
 OWNER_READS=OWNER_FORMS|{'/owner/assets','/owner/source-register','/owner/status','/customer','/customer/','/health','/ready'}
 
-def route_ok(target,method,assets,owner_only=False):
+def route_ok(target,method,assets,owner_only=False,budget_read=False):
     if type(target) is not str or not target.startswith('/') or target.startswith('//') or '\\' in target or len(target)>8192:return False
     if not target.isascii() or any(ord(c)<33 or ord(c)==127 for c in target):return False
     u=urlsplit(target)
@@ -57,6 +58,7 @@ def route_ok(target,method,assets,owner_only=False):
     if '?' in target:return False
     if u.path in ('/v1/session/logout',STRATEGY_REQUEST):return method=='POST'
     if u.path in ('/',STRATEGY_STATE):return method=='GET'
+    if BUDGET_READ.fullmatch(u.path):return budget_read is True and method=='GET'
     if u.path in _ROUTES or u.path in assets:return method in ('GET','HEAD') and (method!='HEAD' or u.path in assets or u.path in ('/health','/ready'))
     return method=='GET' and bool(re.fullmatch(r'/v1/profiles/[a-z]+/(?:latest|versions/[1-9][0-9]{0,15})',u.path,re.ASCII))
 
@@ -79,6 +81,7 @@ def _host_ok(headers):
 
 def _extract_headers(headers,method='GET',target='',owner_only=False,healthcheck=False):
     if not (_host_ok(headers) or (healthcheck and headers.get_all('Host')==['healthcheck.railway.app'])) or any(headers.get_all(h) for h in ('Transfer-Encoding','Authorization','Expect')):raise ValueError('request')
+    if not owner_only and BUDGET_READ.fullmatch(target) and any(headers.get_all(h) for h in ('X-Account','X-Subject','X-Tenant','X-Budget','X-Period','X-Currency','X-Smarton-Request-Key')):raise ValueError('budget scope header')
     host=headers.get_all('Host')[0] if _host_ok(headers) else PANEL_HOST
     lengths=headers.get_all('Content-Length') or []
     form=owner_only and method=='POST' and target in OWNER_FORMS
@@ -127,7 +130,7 @@ class AuthenticatedPrivateRequest(WSGIRequestHandler):
         if not _host_ok(self.headers):env['HTTP_HOST']=''
         try:
             _extract_headers(self.headers,self.command,self.path,self.server.owner_only)
-            if not route_ok(self.path,self.command,self.server.assets,self.server.owner_only):raise ValueError('route')
+            if not route_ok(self.path,self.command,self.server.assets,self.server.owner_only,getattr(self.server,'budget_read',False)):raise ValueError('route')
             if self.server.owner_only:
                 env['CONTENT_TYPE']=self.headers.get('Content-Type','');env['CONTENT_LENGTH']=self.headers.get('Content-Length','')
         except ValueError:env['smarton.gateway.peer_verified']=False
@@ -137,9 +140,9 @@ class AuthenticatedPrivateRequest(WSGIRequestHandler):
         return env
 
 class PrivateApp(WSGIServer):
-    def __init__(self,bind,ctx,gateway_pin,app,assets,owner_only=False,*,binary_only=False,control_only=False):
+    def __init__(self,bind,ctx,gateway_pin,app,assets,owner_only=False,*,binary_only=False,control_only=False,budget_read=False):
         if not _tls_server(ctx,mtls=True) or type(gateway_pin) is not str or not _HEX.fullmatch(gateway_pin):raise ValueError('private TLS')
-        self.gateway_pin=gateway_pin;self.assets=frozenset(assets);self.owner_only=owner_only is True;self.binary_only=binary_only is True;self.control_only=control_only is True
+        self.gateway_pin=gateway_pin;self.assets=frozenset(assets);self.owner_only=owner_only is True;self.binary_only=binary_only is True;self.control_only=control_only is True;self.budget_read=budget_read is True and not self.owner_only
         if (self.binary_only or self.control_only) and not self.owner_only or self.binary_only and self.control_only:raise ValueError("private route partition")
         # wsgiref's scheme calculation happens in WSGI handler; HTTPS is set
         # only by AuthenticatedPrivateRequest after verified peer certificate.
@@ -152,7 +155,7 @@ class PrivateApp(WSGIServer):
             target=env.get('PATH_INFO','');query=env.get('QUERY_STRING','')
             if query:target+='?'+query
             binary=SHARE.fullmatch(target) is not None
-            if self.binary_only and not binary or self.control_only and binary or not route_ok(target,env.get('REQUEST_METHOD'),self.assets,self.owner_only):
+            if self.binary_only and not binary or self.control_only and binary or not route_ok(target,env.get('REQUEST_METHOD'),self.assets,self.owner_only,self.budget_read):
                 start('404 Not Found',[('Content-Length','0')]);return [b'']
             return app(env,start)
         self.set_app(guarded)
@@ -200,7 +203,7 @@ class PublicRequest(BaseHTTPRequestHandler):
     def _forward_untrusted(self):
         healthcheck=self.server.owner_only and self.path=='/health' and self.command=='GET' and self.headers.get_all('Host')==['healthcheck.railway.app']
         if not (_host_ok(self.headers) or healthcheck):return self._reject(421)
-        if not route_ok(self.path,self.command,self.server.assets,self.server.owner_only):return self._reject(404)
+        if not route_ok(self.path,self.command,self.server.assets,self.server.owner_only,getattr(self.server,'budget_read',False)):return self._reject(404)
         try:
             headers=_extract_headers(self.headers,self.command,self.path,self.server.owner_only,healthcheck)
             body=None

@@ -73,7 +73,30 @@ reader=CustomerBudgetReader(f('customer_budget_reader'),expected_database=pg.DB,
 expect('default_off',CustomerBudgetReader(f('customer_budget_reader'),expected_database=pg.DB).latest(a),Response(503))
 expect('reader_ready',reader.ready(),True)
 expect('not_enrolled',reader.latest(a),Response(404))
-for t in ('alpha','beta','gamma'):expect('enrolled_'+t,enroll(t),True)
+# An offline grant transaction queued before rollback must be observed,
+# not erased between a populated check and the DDL table lock.
+def rollback_after_enroll():
+    with admin() as c:
+        try:c.execute(down,prepare=False)
+        except errors.RaiseException as exc:
+            c.rollback();return exc.diag.message_primary
+        return 'unexpected rollback'
+with db('snapshot_owner') as c:
+    pg.bind(c,'alpha')
+    c.execute("INSERT INTO snapshot_v1.customer_budget_read_approval VALUES('alpha','viewer',clock_timestamp()+interval '1 hour',true)")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending=pool.submit(rollback_after_enroll)
+        seen=False
+        for _ in range(100):
+            with admin() as probe:
+                seen=probe.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename=%s AND wait_event_type='Lock' AND query LIKE '%%LOCK TABLE snapshot_v1.customer_budget_read_approval%%')",(pg.ADMIN_USER,)).fetchone()[0]
+            if seen:break
+            time.sleep(.01)
+        expect('rollback_waits_for_enrollment',seen,True)
+        c.commit()
+        expect('rollback_refuses_concurrently_enrolled_grant',pending.result(timeout=5),'customer budget approvals are enrolled')
+expect('enrolled_alpha',reader.latest(a).status,200)
+for t in ('beta','gamma'):expect('enrolled_'+t,enroll(t),True)
 with admin() as c:
     before_grants=c.execute('SELECT to_jsonb(x) FROM snapshot_v1.customer_budget_read_approval x ORDER BY to_jsonb(x)::text').fetchall()
     try:c.execute(down,prepare=False)
