@@ -186,5 +186,9 @@ docker rm -f "$BAD" >/dev/null
 printf '%s\n' '{"actualIsolatedIdentityEdge":true,"issuerPrivateTLS":true,"adminMasterAccountDenied":true,"wrongClientAndHostDenied":true,"wrongPrivateTrustDenied":true,"managedRailwayIngress":false}'
 # Actual JDBC uses TLS and a separate database; no plaintext connections from the issuer.
 docker exec -u postgres "$DB" psql -U smarton_idp_ci_admin -d postgres -At -v ON_ERROR_STOP=1 -c "SELECT count(*)>0 AND bool_and(s.ssl) FROM pg_stat_activity a JOIN pg_stat_ssl s USING(pid) WHERE a.datname='smarton_customer_identity' AND a.client_addr IS NOT NULL" | grep -Fx t
-SMARTON_CUSTOMER_NATIVE_PAIR_DISPOSABLE_ONLY=1 PYTHONPATH=. python -B tests/deploy/railway_customer_native_pair_ci.py smarton-customer-vault-db-test smarton-customer-vault-app-test smarton-customer-vault-key-test "$D" "$FRONT"
+if [[ "${SMARTON_NATIVE_GA4_COMBINED_CI:-}" == yes ]]; then
+  SMARTON_CUSTOMER_NATIVE_GA4_PAIR_DISPOSABLE_ONLY=1 PYTHONPATH=. python -B tests/deploy/railway_customer_native_ga4_pair_ci.py smarton-customer-vault-db-test smarton-customer-vault-app-test smarton-customer-vault-key-test "$D" "$FRONT"
+else
+  SMARTON_CUSTOMER_NATIVE_PAIR_DISPOSABLE_ONLY=1 PYTHONPATH=. python -B tests/deploy/railway_customer_native_pair_ci.py smarton-customer-vault-db-test smarton-customer-vault-app-test smarton-customer-vault-key-test "$D" "$FRONT"
+fi
 printf '%s\n' '{"separateIdentityDatabase":true,"actualIdentityDatabaseTLS":true,"defaultDisabledRealm":true,"actualProductionDeployment":false,"externalProviderCalls":0}'
