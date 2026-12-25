@@ -16,6 +16,7 @@ from threading import Lock
 import time
 from urllib.parse import parse_qsl
 from internal.auth.oidc_challenge import _token
+from internal.runtime.ga4_native_consent_profile import compile_action
 from internal.runtime.ga4_core_consent import GA4ConsentOperator, PendingConsent, VerifiedConsentMetadata, ISSUER, CLIENT, REDIRECT, PURPOSE, STATUS
 
 ORIGIN="https://consent.smarton.4you-tech.com"
@@ -64,13 +65,25 @@ class GA4ConsentSurfaceReview:
     The one typed metadata receipt is only available to the trusted test caller.
     Restart or ambiguous completion fails closed; durable SQL consumes action.
     """
-    def __init__(self,operator,*,clock=time.monotonic):
+    def __init__(self,operator,*,clock=time.monotonic,native_scope=None):
         # Require the exact existing fixture identity and dedicated client.
         if (os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("CORE_CONSENT_SURFACE_REVIEW")!="yes"
             or type(operator) is not GA4ConsentOperator or operator._tenant!="Lale" or operator._subject!="Okur"
             or operator._policy.issuer!=ISSUER or operator._policy.client_id!=CLIENT
-            or set(operator._policy.bindings)!={"fixture-presence"} or type(operator.action) is not bytes or len(operator.action)!=32):
+            or type(operator.action) is not bytes or len(operator.action)!=32):
             raise ValueError("consent surface review unavailable")
+        self._presentation=None
+        if native_scope is None:
+            if set(operator._policy.bindings)!={"fixture-presence"}:
+                raise ValueError("consent fixture identity unavailable")
+        else:
+            if os.environ.get("CORE_CONSENT_NATIVE_REVIEW")!="yes" or type(native_scope) is not tuple or len(native_scope)!=3:
+                raise ValueError("native consent review unavailable")
+            fields,scope,generation=native_scope
+            action,presentation,_=compile_action(fields,scope,operator._policy,operator._db.peer,generation)
+            if action!=operator.action:
+                raise ValueError("native consent scope mismatch")
+            self._presentation=presentation
         self._op=operator;self._clock=clock;self._lock=Lock();self._browser=None;self.receipt=None
     def _live(self,env):
         b=self._browser;token=_cookie(env)
@@ -82,7 +95,8 @@ class GA4ConsentSurfaceReview:
               "<h1>GA4 read-only sessions consent</h1><p>Approve the independently reviewed exact GA4 property scope "
               "for read-only aggregate session reporting. No settings or campaign changes, publication, advertising spend, "
               "or Google request is authorized by this page. The separate consent identity provider must authenticate "
-              "and explicitly attest your approval before this review can record verified delegation.</p>"
+              "and explicitly attest your approval before this review can record verified delegation.</p>"+
+              ("<p>"+escape(self._presentation)+"</p>" if self._presentation is not None else "")+
               "<p>Action SHA-256: <code>"+self._op.action.hex()+"</code></p>"
               "<form method='post' action='/ga4/approve'>"
               "<input type='hidden' name='action' value='"+self._op.action.hex()+"'>"
@@ -130,7 +144,7 @@ class GA4ConsentSurfaceReview:
                     return _reply(start,"303 See Other",headers=(("Location",url),))
             if path=="/ga4/callback" and method=="GET":
                 args=_fields(query,4);fields=set(args)
-                if fields not in ({"state","code","iss"},{"state","code","iss","session_state"}) or args["iss"]!=ISSUER or ("session_state" in args and UUID.fullmatch(args["session_state"]) is None):
+                if fields not in ({"state","code","iss"},{"state","code","iss","session_state"}) or args["iss"]!=ISSUER or ("session_state" in args and (UUID.fullmatch(args["session_state"]) is None if self._presentation is None else re.fullmatch(r"[!-~]{1,256}",args["session_state"]) is None)):
                     return _reply(start,"403 Forbidden")
                 if not _token(args["state"]) or not re.fullmatch(r"[!-~]{1,2048}",args["code"]):return _reply(start,"403 Forbidden")
                 with self._lock:

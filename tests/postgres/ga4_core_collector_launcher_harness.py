@@ -165,17 +165,26 @@ def main():
         scope=c.execute("""SELECT sha256(convert_to(jsonb_build_array('ga4-core-preflight-v1',%s::text,%s::text,%s::text,%s::text,%s::bigint,%s::bigint,%s::text,%s::bigint,%s::text,%s::text,%s::text,%s::text,%s::text,%s::text,%s::text)::text,'UTF8'))""",fields).fetchone()[0]
         c.execute("INSERT INTO snapshot_v1.ga4_core_preflight_scope VALUES(true,%s,%s,%s,%s,%s,%s,'acct',1,1,%s,1,%s,'222','333','Android','UTC')",(scope,preflight_peer,reviewer_peer,tenant,subject,actor,inv.fingerprint,ref))
     before=admin("SELECT (SELECT count(*) FROM snapshot_v1.ga4_live_observation),(SELECT count(*) FROM snapshot_v1.customer_session)")
-    key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-    secret=secrets.token_urlsafe(32)
-    policy=ProviderPolicy(issuer=ISSUER,authorization_endpoint=ISSUER+"/protocol/openid-connect/auth",token_endpoint=ISSUER+"/protocol/openid-connect/token",jwks_endpoint=ISSUER+"/protocol/openid-connect/certs",client_id=CLIENT,provider_ref=CLIENT,
-        keys={"fixture":key.public_key()},bindings={"fixture-presence":SubjectBinding(tenant,subject)},mfa_acr=frozenset({"mfa-test"}))
+    native=os.environ.get("CORE_CONSENT_NATIVE_REVIEW")=="yes"
+    if native:
+        from ga4_native_consent_fixture import NativeFixture
+        fixture=NativeFixture(ROOT,PEM,tenant,subject)
+        import atexit
+        atexit.register(fixture.close)
+        policy=fixture.policy;secret=fixture.secret
+        expect("native_separate_actual_keycloak_keys",bool(policy.keys),True)
+    else:
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        secret=secrets.token_urlsafe(32)
+        policy=ProviderPolicy(issuer=ISSUER,authorization_endpoint=ISSUER+"/protocol/openid-connect/auth",token_endpoint=ISSUER+"/protocol/openid-connect/token",jwks_endpoint=ISSUER+"/protocol/openid-connect/certs",client_id=CLIENT,provider_ref=CLIENT,
+            keys={"fixture":key.public_key()},bindings={"fixture-presence":SubjectBinding(tenant,subject)},mfa_acr=frozenset({"mfa-test"}))
     policy_pin=_policy_pin(policy,tenant,subject)
     def put(name,value):
         p=MOUNT/name;p.write_text(value);p.chmod(0o600)
     for a,b in (("ca.pem","ga4-consent-db-ca.pem"),(ROLE+".crt","ga4-consent.crt"),(ROLE+".key","ga4-consent.key")):
         put(b,(PEM/a).read_text())
     put("ga4-consent-dsn",f"host={HOST} port=5432 dbname={pg.DB} user={ROLE} password={pg.ROLES[ROLE]} sslmode=verify-full sslrootcert=/run/secrets/ga4-consent-db-ca.pem sslcert=/run/secrets/ga4-consent.crt sslkey=/run/secrets/ga4-consent.key connect_timeout=3")
-    put("ga4-consent-oidc-policy.json",json.dumps(dict(issuer=policy.issuer,authorization_endpoint=policy.authorization_endpoint,token_endpoint=policy.token_endpoint,jwks_endpoint=policy.jwks_endpoint,client_id=CLIENT,provider_ref=CLIENT,keys={"fixture":key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode("ascii")},bindings={"fixture-presence":{"tenant":tenant,"subject":subject}},mfa_acr=["mfa-test"])))
+    put("ga4-consent-oidc-policy.json",json.dumps(dict(issuer=policy.issuer,authorization_endpoint=policy.authorization_endpoint,token_endpoint=policy.token_endpoint,jwks_endpoint=policy.jwks_endpoint,client_id=CLIENT,provider_ref=CLIENT,keys={k:v.public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode("ascii") for k,v in policy.keys.items()},bindings={k:{"tenant":v.tenant,"subject":v.subject} for k,v in policy.bindings.items()},mfa_acr=sorted(policy.mfa_acr))))
     put("ga4-consent-oidc-client-secret",secret)
     # Product operator refuses ambient libpq / provider values. Fixture
     # setup above used admin-only env; remove those before loading it.
@@ -190,19 +199,22 @@ def main():
         return load_operator()
     def approve(g,evidence=True):
         action=action_digest(scope,g,consent_peer,policy_pin,tenant,subject)
+        if native:expect("native_action_exact_compilation_"+str(g),fixture.configure(fields,scope,consent_peer,g,expect),action)
         with db("snapshot_owner") as c:
             c.execute("INSERT INTO snapshot_v1.ga4_core_consent_enrollment VALUES(%s,%s,%s,%s,%s,%s,%s)",(scope,g,consent_peer,policy_pin,tenant,subject,action))
         if evidence:
             got=raw(REVIEWER,"SELECT snapshot_v1.ga4_core_record_review(%s,%s,%s,%s)",(scope,g,action,datetime.now(timezone.utc)+timedelta(minutes=5)))
             expect("independent_review_"+str(g),got,(True,))
         return configure(g)
-    fixture=IdPFixture(key,secret)
-    expect("issuer_name_loopback_only",{a[4][0] for a in socket.getaddrinfo("identity.smarton.4you-tech.com",443,type=socket.SOCK_STREAM)},{"127.0.0.1"})
-    server=http.server.ThreadingHTTPServer(("127.0.0.1",443),fixture.handler())
-    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(str(PEM/"idp.pem"),str(PEM/"idp.key"))
-    server.socket=tls.wrap_socket(server.socket,server_side=True)
-    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    expect("issuer_name_loopback_only",{a[4][0] for a in socket.getaddrinfo("identity.smarton.4you-tech.com",443,type=socket.SOCK_STREAM)},{"127.0.0.2"} if native else {"127.0.0.1"})
+    server=None;thread=None
+    if not native:
+        fixture=IdPFixture(key,secret)
+        server=http.server.ThreadingHTTPServer(("127.0.0.1",443),fixture.handler())
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(str(PEM/"idp.pem"),str(PEM/"idp.key"))
+        server.socket=tls.wrap_socket(server.socket,server_side=True)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         op=approve(1,evidence=False)
         expect("missing_independent_review_denies",op.begin(),None)
@@ -216,20 +228,24 @@ def main():
             with db("snapshot_owner") as c:c.execute("REVOKE SELECT ON snapshot_v1.ga4_core_consent_challenge FROM ga4_core_consent_operator")
         expect("alternate_peer_wrong_scope",configure(1,alt_peer).begin(),None)
         op=configure(1)
-        start=op.begin()
-        if start is None:raise AssertionError("actual issue did not succeed")
-        pending,url=start
-        q=parse_qs(urlsplit(url).query)
-        expect("authorization_exact_pkce_scope_and_explicit_prompt",(q["client_id"],q["code_challenge"],q["prompt"],q["smarton_action_sha256"]),( [CLIENT],[pending.challenge],["consent"],[action.hex()]))
-        code=fixture.prepare(pending)
-        expect("wrong_state_no_exchange",op.complete(pending,state=secrets.token_urlsafe(32),code=code),None)
-        expect("no_exchange_before_durable_claim",fixture.count,0)
-        proof=op.complete(pending,state=pending.state,code=code)
+        if native:
+            fixture.decline(expect)
+            pending,code,proof=fixture.ceremony(op,fields,scope,1,expect)
+        else:
+            start=op.begin()
+            if start is None:raise AssertionError("actual issue did not succeed")
+            pending,url=start
+            q=parse_qs(urlsplit(url).query)
+            expect("authorization_exact_pkce_scope_and_explicit_prompt",(q["client_id"],q["code_challenge"],q["prompt"],q["smarton_action_sha256"]),( [CLIENT],[pending.challenge],["consent"],[action.hex()]))
+            code=fixture.prepare(pending)
+            expect("wrong_state_no_exchange",op.complete(pending,state=secrets.token_urlsafe(32),code=code),None)
+            expect("no_exchange_before_durable_claim",fixture.count,0)
+            proof=op.complete(pending,state=pending.state,code=code)
         expect("actual_tls_signed_mfa_exact_consent",(type(proof),proof.action_sha256,proof.status,proof.execution_authorized),(VerifiedConsentMetadata,action,STATUS,False))
         expect("durable_verified_digest_only",admin("SELECT phase,token_sha256= %s FROM snapshot_v1.ga4_core_consent_challenge WHERE action_sha256=%s",(proof.token_sha256,action)),[("VERIFIED",True)])
         expect("one_shot_replay",op.complete(pending,state=pending.state,code=code),None)
         expect("one_shot_issue_replay",op.begin(),None)
-        expect("one_tls_exchange",fixture.count,1)
+        expect("native_one_approved_code" if native else "one_tls_exchange",fixture.count,1)
         # New execution reviews exact independently verified consent. Neither
         # the consent operator nor the preflight reader receives these roles.
         execution_up="internal/db/ga4_core_execution_v1.proposal.sql"
@@ -263,7 +279,7 @@ def main():
         roles=[CoreExecutionRole(lambda role=role:mtls(role),expected_database=pg.DB,role=kind,peer=peers[role]) for kind,role in (("source",SOURCE),("audit",AUDIT),("append",APPEND))]
         binding=Binding(inv,subject,"ga4-mvp-viewer",1)
         collector=GA4CoreExecution(*roles,tokens,enabled=True)
-        server.shutdown();server.server_close();thread.join(timeout=3)
+        if server is not None:server.shutdown();server.server_close();thread.join(timeout=3)
         def restart_idp():
             sv=http.server.ThreadingHTTPServer(("127.0.0.1",443),fixture.handler());sv.socket=tls.wrap_socket(sv.socket,server_side=True)
             th=threading.Thread(target=sv.serve_forever,daemon=True);th.start();return sv,th
@@ -454,11 +470,14 @@ print('TLS_ONLY')"""
             with mounts(proof) as (source,worker,finish,wrong_peer):
                 worker('audit');worker('append');source('HOLD')
                 expect('new_process_replay_no_wire',len(google.calls),3)
-        server,thread=restart_idp()
-        op=approve(2);p,_=op.begin();v=fixture.prepare(p);second=op.complete(p,state=p.state,code=v)
+        if not native:server,thread=restart_idp()
+        op=approve(2)
+        if native:p,v,second=fixture.ceremony(op,fields,scope,2,expect)
+        else:
+            p,_=op.begin();v=fixture.prepare(p);second=op.complete(p,state=p.state,code=v)
         expect('second_actual_signed_consent',type(second),VerifiedConsentMetadata);enrollment(op.action)
         expect('independent_current_consent_revocation',raw(REVIEWER,"SELECT snapshot_v1.ga4_core_revoke_review(%s,3)",(scope,)),(True,))
-        server.shutdown();server.server_close();thread.join(timeout=3)
+        if server is not None:server.shutdown();server.server_close();thread.join(timeout=3)
         with mock_google():
             google.calls.clear()
             with mounts(second,'revoked') as (source,worker,finish,wrong_peer):
@@ -469,9 +488,10 @@ print('TLS_ONLY')"""
         print(json.dumps({'checks':CHECKS,'passed':len(CHECKS),'failed':0,'prerequisites_excluded':len(prerequisites),
             'actual_pg16':True,'actual_signed_fixture_consent':True,'actual_three_independent_os_processes':True,
             'actual_separate_source_audit_append_role_mounts':True,'actual_kernel_peer_auth':True,
-            'actual_canonical_receipt':True,'real_google_calls':0,'external_calls':0,'actual_customer_consent':False,
+            'actual_canonical_receipt':True,'actual_native_keycloak':native,'native_checks':[x for x in (*prerequisites,*CHECKS) if x.startswith('native_')],'real_google_calls':0,'external_calls':0,'actual_customer_consent':False,
             'customer_data':False,'production':False},sort_keys=True))
     finally:
-        server.shutdown();server.server_close();thread.join(timeout=3)
+        if server is not None:server.shutdown();server.server_close();thread.join(timeout=3)
+        if native:fixture.close();atexit.unregister(fixture.close)
         if "base_image" in locals() and image!=base_image:subprocess.run(["docker","image","rm","-f",image],capture_output=True,timeout=30)
 if __name__=="__main__":main()
