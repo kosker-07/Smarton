@@ -1,0 +1,40 @@
+name: SMARTon branded key transport exact separate product fixture
+on:
+  push:
+    branches: ['ci/roky-key-gateway-1642']
+permissions: {}
+jobs:
+  key-transport:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact public source candidate
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "88aae43835b245e58b40e18951559d2f01fc1166"
+          test "$(git rev-parse HEAD^{tree})" != "2ece8c1ce8dba17fb60d27bc2daada260946caf5"
+      - name: Pinned fixture runtime and local transport controls
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m unittest discover -s tests/deploy -p test_customer_key_gateway.py -v
+      - name: Build both separately restricted product images
+        run: |
+          docker pull postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+          docker build -q -f Dockerfile.customer-key-enrollment -t smarton-key-enrollment:local .
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-customer-gateway:local .
+          docker run --rm --network none --entrypoint /usr/bin/python3 smarton-customer-gateway:local -B -c "import os; from internal.runtime.customer_key_gateway import GATE; assert os.geteuid()==65534; assert not os.getenv(GATE)"
+      - name: Actual PG16 signed synthetic customer and TLS edge to key enrollment
+        env:
+          SMARTON_KEY_ENROLLMENT_DISPOSABLE_ONLY: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          PGPASSWORD: smarton_disposable_test_only
+        run: /usr/bin/python3 -B tests/deploy/customer_key_enrollment_ci.py
