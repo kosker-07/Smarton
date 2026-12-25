@@ -1,7 +1,7 @@
 const gmDraftChoices=Object.freeze({channel:["website","organic_search","email","organic_social","app_store","research","analytics"],proposed_work:["research","draft_content","improve_measurement","review_experiment","review_existing_asset"],metric:["sessions","qualified_leads","conversion_rate","engagement_rate","organic_visibility","retention","not_available"],horizon:["next_7_days","next_30_days","next_90_days"],priority:["high","medium","low"]});
 const draftUnsafe=/(<|>|https?:\/\/|www\.|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:sk|bearer)[ _-][A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|[0-9]{7,}|[a-f0-9]{20,}|[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/i;
 const gmDraftLoc=(v,n)=>exact(v,["tr","en"])&&Object.values(v).every(x=>typeof x==="string"&&[...x].length>=1&&[...x].length<=n&&x===x.trim()&&x===x.normalize("NFC")&&!draftUnsafe.test(x)&&!/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/u.test(x));
-export const STRATEGY_REQUEST_STATES=Object.freeze(["NONE","QUEUED","WORKING","REVIEW","READY","EXPIRED","RIGHT_ENDED","FAILED","UNKNOWN"]);
+export const STRATEGY_REQUEST_STATES=Object.freeze(["NONE","QUEUED","WORKING","REVIEW","READY","EXPIRED","RIGHT_ENDED","FAILED","UNKNOWN","CHECK_REQUIRED"]);
 export function projectGMCustomerDraft(v){
  if(!exact(v,["kind","strategy","generationAuthorized","executionAuthorized"])||v.kind!=="GM_FINAL_DRAFT"||v.generationAuthorized!==false||v.executionAuthorized!==false)return null;
  const s=v.strategy,keys=Object.keys(gmDraftChoices);

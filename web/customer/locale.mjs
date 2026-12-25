@@ -106,6 +106,7 @@ const copy = {
     "strategy.request_state.RIGHT_ENDED":"Ended because the right to request was withdrawn or ran out",
     "strategy.request_state.FAILED":"Ended without a draft",
     "strategy.request_state.UNKNOWN":"Outcome unknown; it has to be checked by a person",
+    "strategy.request_state.CHECK_REQUIRED":"A strategy step needs verification before sending. Please do not request it again.",
     "strategy.state.PENDING":"Submitting request",
     "strategy.state.QUEUED":"Queued only",
     "strategy.state.DUPLICATE":"Existing request; do not resubmit",
@@ -373,6 +374,7 @@ const copy = {
     "strategy.request_state.RIGHT_ENDED":"İsteme hakkı kaldırıldığı veya süresi dolduğu için sona erdi",
     "strategy.request_state.FAILED":"Taslak çıkmadan sona erdi",
     "strategy.request_state.UNKNOWN":"Sonucu belirsiz; bir kişinin kontrol etmesi gerekiyor",
+    "strategy.request_state.CHECK_REQUIRED":"Bir strateji adımı gönderim öncesi doğrulama bekliyor. Tekrar istekte bulunmayın.",
     "strategy.state.PENDING":"İstek gönderiliyor",
     "strategy.state.QUEUED":"Yalnızca kuyruğa alındı",
     "strategy.state.DUPLICATE":"Mevcut istek; tekrar göndermeyin",
@@ -601,4 +603,3 @@ export function budgetMinor(locale,minor,currency){
   const units=BigInt(minor),fmt=new Intl.NumberFormat(localeFormat(locale),{style:"currency",currency,currencyDisplay:"code",minimumFractionDigits:2,maximumFractionDigits:2});
   return fmt.formatToParts(units/100n).map(part=>part.type==="fraction"?String(units%100n).padStart(2,"0"):part.value).join("");
 }
-
