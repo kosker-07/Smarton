@@ -91,10 +91,10 @@ BEGIN
 EXCEPTION WHEN lock_not_available OR deadlock_detected OR data_exception THEN RETURN false;END;$f$;
 CREATE POLICY gm_actual_attempt_provider_read ON snapshot_v1.production_provider_approval FOR SELECT TO snapshot_owner USING(
  session_user='gm_hold_writer' AND EXISTS(SELECT FROM gm_openai_commitment_v1.commitment c WHERE
- c.scope_sha=current_setting('smarton.gm_actual_attempt_scope',true) AND (c.tenant,c.subject,c.job,c.generation)=(tenant_id,subject,job_id,lease_generation)));
+ c.scope_sha=current_setting('smarton.gm_actual_attempt_scope',true) AND (c.tenant,c.subject,c.job,c.generation)=(production_provider_approval.tenant_id,production_provider_approval.subject,production_provider_approval.job_id,production_provider_approval.lease_generation)));
 CREATE POLICY gm_actual_attempt_provider_lock ON snapshot_v1.production_provider_approval FOR UPDATE TO snapshot_owner USING(
  session_user='gm_hold_writer' AND EXISTS(SELECT FROM gm_openai_commitment_v1.commitment c WHERE
- c.scope_sha=current_setting('smarton.gm_actual_attempt_scope',true) AND (c.tenant,c.subject,c.job,c.generation)=(tenant_id,subject,job_id,lease_generation))) WITH CHECK(false);
+ c.scope_sha=current_setting('smarton.gm_actual_attempt_scope',true) AND (c.tenant,c.subject,c.job,c.generation)=(production_provider_approval.tenant_id,production_provider_approval.subject,production_provider_approval.job_id,production_provider_approval.lease_generation))) WITH CHECK(false);
 CREATE FUNCTION gm_openai_actual_attempt_v1.candidate(t text,s text,j text,g bigint,h text)
  RETURNS TABLE(candidate_sha text,lease_until bigint,attempt_id text,request_sha text,authority_sha text,worker text,skill_sha text,manifest_sha text,payload_sha text,payload_device bigint,payload_inode bigint,payload_size bigint,payload_uid bigint)
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
@@ -129,7 +129,7 @@ CREATE POLICY gm_actual_attempt_insert ON snapshot_v1.role_attempt FOR INSERT TO
  WITH CHECK(state='CLAIMED' AND gm_openai_actual_attempt_v1.same_xid(tenant_id,subject,job_id,lease_generation,worker_actor,attempt_id,request_sha256,authority_sha256));
 CREATE POLICY gm_actual_attempt_audit_insert ON snapshot_v1.role_attempt_audit FOR INSERT TO snapshot_owner WITH CHECK(
  session_user='gm_hold_writer' AND EXISTS(SELECT FROM gm_openai_actual_attempt_v1.issued i JOIN gm_openai_actual_attempt_v1.binding b USING(scope_sha)
- WHERE i.source_xid=pg_current_xact_id() AND (b.tenant,b.subject,b.job,b.generation,i.worker)=(tenant_id,subject,job_id,lease_generation,worker_actor)
+ WHERE i.source_xid=pg_current_xact_id() AND (b.tenant,b.subject,b.job,b.generation,i.worker)=(role_attempt_audit.tenant_id,role_attempt_audit.subject,role_attempt_audit.job_id,role_attempt_audit.lease_generation,role_attempt_audit.worker_actor)
  AND b.expiry>extract(epoch FROM clock_timestamp()) AND output_sha256 IS NULL
  AND ((stage='SKILL_LOAD' AND state='ALLOW' AND request_sha256 IS NULL) OR (stage='PRECLAIM' AND state='AUTHORIZED' AND request_sha256=i.request_sha) OR (stage='CLAIM' AND state='CLAIMED' AND request_sha256=i.request_sha))));
 CREATE POLICY gm_actual_attempt_stop_scope ON snapshot_v1.customer_strategy_manifest FOR SELECT TO snapshot_owner USING(
