@@ -483,14 +483,17 @@ print(json.dumps(out))
                 args=dict(raw_pairs)
                 print("NATIVE CALLBACK FIELD NAMES",sorted(args),flush=True)
                 require("native_callback_exact_default_fields_"+report_name,len(raw_pairs)==4 and set(args)=={"state","code","iss","session_state"})
-                require("native_actual_session_hint_uuid_"+report_name,bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",args["session_state"])))
+                hint_ok=bool(re.fullmatch(r"[A-Za-z0-9._~:-]{16,256}",args["session_state"]))
+                print("NATIVE SESSION HINT",json.dumps({"length":len(args["session_state"]),"safe_shape":hint_ok}),flush=True)
+                require("native_actual_session_hint_opaque_"+report_name,hint_ok)
                 require("native_actual_callback_exact_issuer_"+report_name,args["iss"]==ISSUER)
                 # Real native response is retained verbatim for the successful
                 # callback. Every adversarial variant precedes it and must not
                 # consume the legitimate challenge or code.
                 if who=="customer" and label is None:
                     def variant(pairs):return ask(u.path+"?"+urlencode(pairs),headers=browser_headers("cross-site"))[0]
-                    require("native_malformed_session_hint_denied",variant({**args,"session_state":"not-a-uuid"})==403)
+                    require("native_malformed_session_hint_denied",variant({**args,"session_state":"invalid whitespace hint"})==403)
+                    require("native_oversized_session_hint_denied",variant({**args,"session_state":"x"*257})==403)
                     require("native_session_hint_without_issuer_denied",variant({k:v for k,v in args.items() if k!="iss"})==403)
                     require("native_wrong_issuer_with_session_hint_denied",variant({**args,"iss":"https://other.example.invalid"})==403)
                     require("native_duplicate_hint_denied",variant(raw_pairs+[("session_state",args["session_state"])]) in (400,403))
