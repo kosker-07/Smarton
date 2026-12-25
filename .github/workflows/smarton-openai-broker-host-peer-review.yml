@@ -1,0 +1,29 @@
+name: SMARTon isolated managed OpenAI broker worker host peer review
+on:
+  push:
+    branches: ['ci/roky-openai-broker-host-peer-review-20261225']
+permissions: {}
+jobs:
+  host-peer-compose:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "49139aa6e9a03c3da8721661201e223136d2f87c"
+      - name: Actual Docker Compose isolated peer readiness
+        run: |
+          set -euo pipefail
+          sudo -n env GITHUB_ACTIONS=true SMARTON_BROKER_HOST_DISPOSABLE_ONLY=yes python3 -B tests/deploy/openai_broker_host_peer_ci.py | tee "$RUNNER_TEMP/openai-host-peer.jsonl"
+          python3 - "$RUNNER_TEMP/openai-host-peer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_openai_host_peer'] and not x['database_connected'] and not x['execution_authorized']
+          assert x['external_provider_calls']==0 and x['passed']==len(set(x['checks']))
+          assert all(k in x['checks'] for k in ('valid_broker_actual_peer_and_pins','valid_worker_actual_no_ip_no_secret_peer','wrong-peer_broker_actual_peer_and_pins','wrong-peer_worker_actual_no_ip_no_secret_peer','valid_actual_shared_private_pid_namespace'))
+          PY
