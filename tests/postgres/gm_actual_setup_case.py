@@ -1,0 +1,127 @@
+"""Disposable actual managed-GM setup following four independently accepted stages.
+Uses the existing full_chain_055 synthetic customer profile inputs through
+their real independent approval/import endpoints before the immutable owner
+manifest. No fabricated predecessor, rewritten source, or existing lease.
+"""
+from dataclasses import asdict,replace
+from hashlib import sha256
+from pathlib import Path
+import json,os,secrets,time
+from psycopg.types.json import Jsonb
+import w07_service_harness as pg
+from customer_run_case import _logins
+from internal.runtime.profile_repository import ProfileRepository
+from internal.runtime.gm_input_repository import GMInputRepository
+from internal.runtime.gm_preclaim import read_preclaim_proof
+from internal.skills.role_execution import Authority,ExecutionKey,REVIEWED_MANIFEST,_json
+from internal.skills.role_envelope import ArtifactInput,RoleJob
+from gm_actual_same_catalog_sources import accepted_bytes,project,enrollment_candidate
+PROFILES={}
+REVIEWER='fixture-gm-actual-config-reviewer'
+READER='customer_strategy_gm_openai_metadata_reader'
+SCOPE='fixture-gm-grant'
+
+def safety():
+    assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY')=='yes' and os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+    assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
+
+def profiles(factory,admin,expect,t,s,d):
+    safety()
+    assert not PROFILES
+    profile=ProfileRepository(factory('profile_reader'),writer=factory('profile_writer'),approver=factory('profile_approver'),expected_database=pg.DB)
+    # Exact established full_chain_055_harness.gm_fixture inputs, not a
+    # substitute source receipt or arbitrary real customer facts.
+    until=int(time.time())+3600
+    for kind,value in (('brand',{'name':'Fixture Brand'}),('goal',{'registrations':100})):
+        token=secrets.token_bytes(32);source='fixture-gm-'+kind
+        expect('actual_GM_initial_independent_profile_approval_'+kind,profile.approve_import(d,token,kind,source,value,until,300),True)
+        result=profile.import_profile(d,token,kind,source,value,until)
+        expect('actual_GM_initial_versioned_profile_import_'+kind,result.status,200)
+        PROFILES[kind]=(result.body['version'],result.body['payload_sha256'])
+    with admin() as c:
+        expect('actual_GM_two_genuine_versioned_profiles_before_owner_manifest',c.execute("SELECT count(*) FROM profile_v1.profile WHERE tenant_id=%s",(t,)).fetchone(),(2,))
+
+def config(factory,admin,t,s,root,original,env,check):
+    safety()
+    # Same independently reviewed provider/model/tokenizer/pricing and rates;
+    # a separate scoped GM context with input+output quote <= original cap.
+    cfg=replace(original,context_tokens=10000)
+    cap=env['GM']['cap_micro'];assert cfg.input_rate_microusd_per_million==cfg.output_rate_microusd_per_million==1000000
+    assert cap==10000 and cfg.max_output_tokens==1000
+    body=_json({'domain':'smarton-managed-openai-config-v1-review','configuration':asdict(cfg)}).decode('ascii')
+    digest=cfg.commitment()
+    assert sha256(body.encode('ascii')).hexdigest()==digest and digest!=original.commitment()
+    with admin() as c:
+        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_reviewer_A15',true)",(t,REVIEWER));c.commit()
+    with factory('snapshot_owner')() as c:
+        c.execute("SELECT set_config('smarton.openai_meta_tenant',%s,true),set_config('smarton.openai_meta_subject',%s,true),set_config('smarton.openai_meta_request',%s,true)",(t,s,root))
+        c.execute("INSERT INTO snapshot_v1.managed_openai_review_configuration(tenant_id,configuration_sha,config_body,reviewed_by) VALUES(%s,%s,%s,%s)",(t,digest,body,REVIEWER));c.commit()
+    env['GM']['config_sha']=digest
+    check('actual_GM_separate_preapproved_config_and_original_cap',(env['GM']['config_sha'],env['A01']['config_sha'],env['GM']['cap_micro']),(digest,original.commitment(),cap))
+
+def run(factory,admin,t,s,root,check):
+    safety()
+    # Caller reached this only after the actual four independent ACCEPTED
+    # outputs and exact protected custody verification. No synthetic artifact.
+    out=accepted_bytes(admin,t,s,root)
+    check('actual_GM_four_protected_inputs_before_bundle',out is not None,True)
+    rows,store,raw=out
+    assert set(PROFILES)=={'brand','goal'}
+    k=ExecutionKey(t,s,root,'gm-worker',1)
+    def call(role,stmt,args=()):
+        with factory(role)() as c:
+            result=c.execute(stmt,args).fetchall();c.commit();return result
+    with admin() as c:
+        m=c.execute("""SELECT m.envelope->'GM',floor(extract(epoch FROM m.expires_at))::bigint,
+          floor(extract(epoch FROM q.deadline))::bigint,
+          p.period_start,p.cap_minor,p.server_receipt_sha256,v.monthly_cap_minor
+          FROM snapshot_v1.customer_strategy_manifest m JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(m.tenant_id,m.subject,m.request_key)
+          JOIN snapshot_v1.owner_monthly_spend_policy p ON p.period_start=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date
+          JOIN snapshot_v1.customer_api_vault v ON v.tenant_id=m.tenant_id AND v.active
+          WHERE (m.tenant_id,m.subject,m.request_key)=(%s,%s,%s) AND q.state='PLANNED' AND q.generation=0""",(t,s,root)).fetchone()
+        check('actual_GM_existing_owner_policy_vault_and_planned_job',m is not None,True)
+        desc,manifest_until,deadline,period,owner_cap,server_receipt,customer_cap=m
+        check('actual_GM_original_config_is_independently_registered',c.execute("SELECT reviewed_by FROM snapshot_v1.managed_openai_review_configuration WHERE (tenant_id,configuration_sha)=(%s,%s)",(t,desc['config_sha'])).fetchone(),(REVIEWER,))
+        check('actual_GM_preexisting_profiles_exact',c.execute("SELECT kind,version,payload_sha256 FROM profile_v1.profile WHERE tenant_id=%s ORDER BY kind",(t,)).fetchall(),[(kind,*PROFILES[kind]) for kind in sorted(PROFILES)])
+        # Original proposed GM lease is created once and bounded. It does
+        # not change any upstream approved lease or consent.
+        upstream=c.execute("""SELECT
+          (SELECT min(consent_until) FROM snapshot_v1.a01_public_approval WHERE tenant_id=%s AND subject=%s),
+          (SELECT min(consent_until) FROM snapshot_v1.a02_source_approval WHERE tenant_id=%s AND subject=%s),
+          (SELECT min(consent_until) FROM snapshot_v1.a13_provider_consent WHERE tenant_id=%s AND subject=%s),
+          (SELECT min(consent_until) FROM snapshot_v1.a14_history_approval WHERE tenant_id=%s AND subject=%s),
+          (SELECT min(expires_epoch) FROM snapshot_v1.a01_public_derived_consent WHERE tenant_id=%s AND subject=%s),
+          (SELECT min(floor(extract(epoch FROM expires_at))::bigint) FROM snapshot_v1.a14_aggregate_handoff WHERE tenant_id=%s AND subject=%s)""",(t,s)*6).fetchone()
+        assert all(type(x) is int for x in upstream)
+        expires=min(manifest_until,deadline,*upstream,int(time.time())+180)
+        check('actual_GM_original_projected_lease_current_before_enrollment',expires>int(time.time())+30,True)
+    with factory('gm_evidence_approver')() as c:
+        pg.bind(c,t);c.execute("SELECT set_config('smarton.gm_subject',%s,true)",(s,))
+        c.execute("""INSERT INTO snapshot_v1.gm_evidence_bundle(tenant_id,subject,job_id,worker_actor,scope_grant_id,brand_version,brand_sha256,goal_version,goal_sha256,period_start,owner_cap_minor,server_receipt_sha256,customer_cap_minor,expires_at,model_input_authorized) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s),true)""",(t,s,root,k.worker_actor,SCOPE,*PROFILES['brand'],*PROFILES['goal'],period,owner_cap,server_receipt,customer_cap,expires))
+        for kind,rid,digest,j,g,producer in rows:
+            c.execute("INSERT INTO snapshot_v1.gm_evidence_handoff(tenant_id,subject,job_id,kind,source_job,source_generation,receipt_id,output_sha256) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,root,kind,j,g,rid,digest))
+        c.commit()
+    with admin() as c:
+        seal=c.execute("""SELECT encode(sha256(convert_to(jsonb_build_array('gm-seal-v1',b.tenant_id,b.subject,b.job_id,b.worker_actor,b.scope_grant_id,b.brand_version,b.brand_sha256,b.goal_version,b.goal_sha256,to_char(b.period_start,'YYYY-MM-DD'),b.owner_cap_minor,b.server_receipt_sha256,b.customer_cap_minor,extract(epoch FROM b.expires_at),(SELECT jsonb_agg(jsonb_build_array(x.kind,x.source_job,x.source_generation,x.receipt_id,x.output_sha256) ORDER BY x.kind) FROM snapshot_v1.gm_evidence_handoff x WHERE (x.tenant_id,x.subject,x.job_id)=(b.tenant_id,b.subject,b.job_id)))::text,'UTF8')),'hex') FROM snapshot_v1.gm_evidence_bundle b WHERE (b.tenant_id,b.subject,b.job_id)=(%s,%s,%s)""",(t,s,root)).fetchone()[0]
+    with factory('gm_evidence_approver')() as c:
+        pg.bind(c,t);c.execute("SELECT set_config('smarton.gm_subject',%s,true)",(s,))
+        check('actual_GM_independent_exact_bundle_seal',c.execute("SELECT snapshot_v1.seal_gm_evidence(%s,%s,%s,%s)",(t,s,root,seal)).fetchone(),(True,));c.commit()
+    binding=GMInputRepository(factory('gm_input_reader'),expected_database=pg.DB)
+    planned=read_preclaim_proof(k,SCOPE,binding,clock=time.time)
+    check('actual_GM_canonical_planned_proof',planned is not None,True)
+    out=project(admin,t,s,root)
+    check('actual_GM_genuine_six_source_projection',out is not None,True)
+    rows,source,store,raw=out
+    check('actual_GM_exact_independent_source_tuple',(planned.source_tuple_sha256,planned.seal_sha256),(source,seal))
+    check('actual_GM_no_raw_worker_before_claim',binding.resolve(k,SCOPE),())
+    refs=tuple(ArtifactInput(rid,t,kind,digest,'VERSIONED_FACTS' if kind=='versioned_brand_facts' else 'OWNER_POLICY' if kind=='approved_goals_caps' else 'AGENT_ARTIFACT',kind[:3] if producer else None,True,producer_id=producer) for kind,rid,digest,j,g,producer in rows)
+    job=RoleJob(t,refs,(),k.worker_actor)
+    lease=min(expires,planned.expires_at)
+    assert lease>int(time.time())+20
+    authority=Authority(k,'GM','marketing-marketing-plan','w10-v1','ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30','50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca',REVIEWED_MANIFEST,job,'gm-strategy-v2',SCOPE,1,'fixture-gm-bound-hold',1,'operating','USD',desc['cap_micro'],desc['model'],'gpt-primary','openai','fixture-gm-idem',deadline,lease,lease,lease,9000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
+    candidate=enrollment_candidate(admin,t,s,root,authority,planned)
+    check('actual_GM_exact_candidate_under_original_projected_lease',candidate is not None,True)
+    # No grant; exact six source enrollment, independent plan, raw custody,
+    # materialization, hold and claim each require separate current authority.
+    from gm_actual_setup_approvals_case import continue_approvals
+    continue_approvals(factory,admin,authority,candidate,planned,binding,store,raw,check)

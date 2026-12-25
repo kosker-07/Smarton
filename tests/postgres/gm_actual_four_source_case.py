@@ -75,6 +75,23 @@ def install():
     data=data.replace(verify_line,"        verify(admin,lambda n,a,b:check('before_fourth_'+n,a,b))",1)
     mark="        continue_a14(factory,admin,t,s,root,key,digest,proof,verdict,receipt,check)"
     assert data.count(mark)==1
-    data=data.replace(mark,"        from gm_actual_four_source_case import before as gm_before,after as gm_after\n        gm_before(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_PRECHECK_ONLY')=='yes':return\n"+mark+"\n        gm_after(admin,t,s,root,check)",1)
+    data=data.replace(mark,"        from gm_actual_four_source_case import before as gm_before,after as gm_after\n        gm_before(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_PRECHECK_ONLY')=='yes':return\n"+mark+"\n        gm_after(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes':\n            from gm_actual_setup_case import run as actual_setup\n            actual_setup(factory,admin,t,s,root,check)",1)
     path.write_text(data)
+    if os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes':
+        def edit(name,old,new):
+            f=folder/name;content=f.read_text();assert content.count(old)==1,(name,old)
+            f.write_text(content.replace(old,new,1))
+        # Genuine versioned inputs before the owner manifest; keep source
+        # fixture flow intact. No late rewrite of its existing config or cap.
+        edit('full_chain_055_a02.py',"    run.begin(factory,admin,expect,tenant,subject,d);jobid=run.job('A01',jobid)","    run.begin(factory,admin,expect,tenant,subject,d);jobid=run.job('A01',jobid)\n    from gm_actual_setup_case import profiles\n    profiles(factory,admin,expect,tenant,subject,d)")
+        edit('customer_strategy_manifest_a01_openai_case.py',"    env['A01']['execution_plan_sha']=commit","    from gm_actual_setup_case import config as actual_gm_config\n    actual_gm_config(factory,admin,tenant,subject,root,reviewed_cfg,env,check)\n    env['A01']['execution_plan_sha']=commit")
+        # These schemas must be installed empty before the actual late
+        # refinement/current plan. Reuse them instead of reinstalling later.
+        edit('gm_openai_materialize_case.py',"authority.max_input_tokens==10000","authority.max_input_tokens==9000")
+        edit('gm_openai_materialize_case.py',"            _logins(c,(custody,))","            assert 'gm_openai_storage_reader' in pg.ROLES")
+        edit('gm_openai_materialize_case.py',"            c.execute((mig/'gm_openai_materialize_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_materialize_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_materialize_case.py',"            if durable:c.execute((mig/'gm_openai_commitment_record_v1.proposal.sql').read_text(),prepare=False);c.commit()","            if durable:assert c.execute(\"SELECT to_regnamespace('gm_openai_commitment_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_materialize_case.py',"                c.execute((mig/'gm_openai_payload_custody_v1.proposal.sql').read_text(),prepare=False);c.commit()","                assert c.execute(\"SELECT to_regnamespace('gm_openai_payload_custody_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_commit_hold_case.py',"        _logins(c,(reviewer,))\n        c.execute((pg.ROOT/'internal/db/gm_openai_commit_hold_v1.proposal.sql').read_text(),prepare=False);c.commit()","        assert c.execute(\"SELECT to_regnamespace('gm_openai_hold_review_v1') IS NOT NULL\").fetchone()==(True,)")
+        edit('gm_openai_commit_hold_case.py',"            c.execute((pg.ROOT/'internal/db/gm_openai_phase_current_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_phase_review_v1') IS NOT NULL\").fetchone()==(True,)")
 if __name__=='__main__':install()
