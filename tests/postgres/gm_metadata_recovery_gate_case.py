@@ -24,6 +24,13 @@ def run(admin,db,expect,pg):
         with admin() as c:return c.execute("""SELECT c.relname,c.relowner::regrole::text,c.relacl::text,
             c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) ORDER BY 1""",(LAUNCH,)).fetchall()
+    raw_purpose=__import__('os').getenv('SMARTON_COMBINED_RAW_PURPOSE')=='yes'
+    RAW=[('gm_raw_purpose_v1','enrollment'),('gm_raw_purpose_v1','decision')]
+    RAW_EXPECTED=sorted('.'.join(x) for x in RAW) if raw_purpose else []
+    def raw_acl():
+        with admin() as c:return c.execute("""SELECT c.relname,c.relowner::regrole::text,c.relacl::text,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='gm_raw_purpose_v1' AND c.relname IN ('enrollment','decision') ORDER BY 1""").fetchall()
+    raw_before=raw_acl()
+    if raw_purpose:assert len(raw_before)==2 and all(row[1]=='snapshot_owner' and row[3] and row[4] for row in raw_before)
     broker_metadata=__import__('os').getenv('SMARTON_COMBINED_BROKER_METADATA')=='yes'
     def broker_acl():
         with admin() as c:return c.execute("""SELECT c.relname,c.relowner::regrole::text,c.relacl::text,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) ORDER BY 1""",(BROKER,)).fetchall()
@@ -38,13 +45,13 @@ def run(admin,db,expect,pg):
         c.execute((m/'profile_recovery_gate_v1.proposal.sql').read_text(),prepare=False);c.commit()
     def before():
         with admin() as c:
-            acl=c.execute("""SELECT n.nspname,c.relname,c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_full_witness_v1','gm_projection_v1') AND c.relkind IN ('r','p','f') ORDER BY 1,2""").fetchall()
+            acl=c.execute("""SELECT n.nspname,c.relname,c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_full_witness_v1','gm_projection_v1','gm_raw_purpose_v1') AND c.relkind IN ('r','p','f') ORDER BY 1,2""").fetchall()
             old=c.execute("""SELECT n.nspname,c.relname,t.tgname,t.tgtype,t.tgfoid,t.tgenabled FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','owner_password_v1') AND (left(t.tgname,15)='a_recovery_gate' OR t.tgname='end_owner_session_on_quarantine') ORDER BY 1,2,3""").fetchall()
             return acl,old
     def missing():
         with admin() as c:return gate_problems(c)
     baseline=before()
-    expect('gm_recovery_exact_missing_eight',missing(),EXPECTED)
+    expect('gm_recovery_exact_missing_eight',missing(),sorted(EXPECTED+RAW_EXPECTED))
     with admin() as c:
         expect('launch_recovery_existing_exact_four_gates',c.execute("""SELECT count(*) FROM pg_trigger x JOIN pg_class c ON c.oid=x.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
           WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) AND x.tgname='a_recovery_gate' AND x.tgfoid=to_regprocedure('snapshot_v1.write_recovery_gate()')
@@ -52,13 +59,22 @@ def run(admin,db,expect,pg):
     if broker_metadata:
         with admin() as c:expect('broker_recovery_existing_exact_five_gates',c.execute("""SELECT count(*) FROM pg_trigger x JOIN pg_class c ON c.oid=x.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relname=ANY(%s) AND x.tgname='a_recovery_gate' AND x.tgfoid=to_regprocedure('snapshot_v1.write_recovery_gate()') AND x.tgtype=62 AND x.tgenabled='O' AND x.tgqual IS NULL AND x.tgattr::text='' AND x.tgnargs=0 AND x.tgconstraint=0 AND x.tgparentid=0 AND NOT x.tgisinternal""",(BROKER,)).fetchone()[0],5)
     owner_install('gm_metadata_recovery_gate_v1.proposal.sql')
+    if raw_purpose:
+        expect('raw_recovery_only_two_exact_missing',missing(),RAW_EXPECTED)
+        owner_install('gm_raw_purpose_recovery_gate_v1.proposal.sql')
+        expect('raw_recovery_full_inventory_gated',missing(),[])
     expect('gm_recovery_full_inventory_gated',missing(),[])
     expect('gm_recovery_existing_trigger_acl_unchanged',before(),baseline)
     down=(m/'gm_metadata_recovery_gate_v1_down.proposal.sql').read_text()
+    if raw_purpose:
+        raw_down=(m/'gm_raw_purpose_recovery_gate_v1_down.proposal.sql').read_text()
+        with admin() as c:c.execute(raw_down,prepare=False);c.commit()
+        expect('raw_recovery_empty_rollback_only_two',missing(),RAW_EXPECTED)
     with admin() as c:c.execute(down,prepare=False);c.commit()
-    expect('gm_recovery_empty_rollback_only_new',missing(),EXPECTED)
+    expect('gm_recovery_empty_rollback_only_new',missing(),sorted(EXPECTED+RAW_EXPECTED))
     expect('gm_recovery_empty_rollback_preserves_old',before(),baseline)
     owner_install('gm_metadata_recovery_gate_v1.proposal.sql')
+    if raw_purpose:owner_install('gm_raw_purpose_recovery_gate_v1.proposal.sql')
     expect('gm_recovery_reapply_full_inventory',missing(),[])
     with db('snapshot_owner') as c:
         c.execute("""INSERT INTO gm_commitment_v1.enrollment VALUES(true,'fixture','fixture','fixture','fixture',1,'fixture','deepseek','deepseek-flash',repeat('0',64),repeat('1',64),repeat('2',64),floor(extract(epoch FROM clock_timestamp()))::bigint+600,'[[],[],[],[],[],[]]'::jsonb)""")
@@ -80,6 +96,25 @@ def run(admin,db,expect,pg):
         with admin() as c:return tuple(c.execute(sql.SQL('SELECT count(*) FROM {}.{}').format(sql.Identifier(s),sql.Identifier(t))).fetchone()[0] for s,t in TABLES)
     expect('gm_recovery_metadata_only_fixture_counts',counts(),(1,1,0,0,0,0,1,0))
     with db('gm_plan_projector') as c:expect('gm_recovery_no_actual_source_authority',c.execute('SELECT * FROM gm_commitment_v1.locked_enrollment()').fetchall(),[])
+    if raw_purpose:
+        # Deliberately expired and mismatched scope, no owner approval or actual
+        # data. Offline metadata only; revoke remains legitimate OPEN operation.
+        with db('snapshot_owner') as c:
+            c.execute("""INSERT INTO gm_raw_purpose_v1.enrollment
+              (purpose,base_sha,custody_sha,tenant,subject,run_key,job,worker,generation,owner_actor,operator_actor,source_owner_actor,storage_owner_actor,
+              manifest_sha,policy_version,limit_version,gm_descriptor,provider,model,seal,source_tuple,authority_sha,sources,files,source_login,custody_login,source_uid,storage_uid,store_device,store_inode,expiry)
+              VALUES('GM_PRECLAIM_DIGEST_ONLY',%s,repeat('1',64),'fixture','fixture','absent-fixture','absent-fixture','fixture-worker',1,
+              'fixture-owner','fixture-operator','fixture-source-owner','fixture-storage-owner',repeat('2',64),1,1,'{}'::jsonb,'deepseek','deepseek-flash',repeat('3',64),repeat('4',64),repeat('5',64),
+              '[[],[],[],[],[],[]]'::jsonb,'[[],[],[],[]]'::jsonb,'gm_plan_projector','customer_strategy_gm_custody_reader',42001,42002,0,1,floor(extract(epoch FROM clock_timestamp()))::bigint-1)""",(digest,))
+            raw_digest=c.execute("SELECT gm_raw_purpose_v1.record_sha(e) FROM gm_raw_purpose_v1.enrollment e").fetchone()[0];c.commit()
+        with db('gm_raw_owner_approver') as c:
+            expect('raw_recovery_expired_scope_approve_denied',c.execute("SELECT gm_raw_purpose_v1.decide(%s,'approve')",(raw_digest,)).fetchone()[0],False)
+            expect('raw_recovery_open_independent_revoke_only',c.execute("SELECT gm_raw_purpose_v1.decide(%s,'revoke')",(raw_digest,)).fetchone()[0],True);c.commit()
+        with admin() as c:
+            try:c.execute(raw_down,prepare=False)
+            except psycopg.Error as e:expect('raw_recovery_populated_rollback_denied',e.diag.message_primary,'GM raw-purpose recovery rollback populated');c.rollback()
+            else:raise AssertionError('raw populated down accepted')
+        expect('raw_recovery_populated_gate_retained',missing(),[])
     # Actual irreversible canonical quarantine on this disposable database only.
     with admin() as c:
         c.execute('SET SESSION AUTHORIZATION recovery_operator')
@@ -144,6 +179,23 @@ def run(admin,db,expect,pg):
     with admin() as c:
         expect('launch_recovery_no_observation_or_approval',tuple(c.execute(sql.SQL('SELECT count(*) FROM snapshot_v1.{}').format(sql.Identifier(t))).fetchone()[0] for t in LAUNCH),(0,0,0,0))
         expect('launch_recovery_managed_dispatch_still_denied',c.execute("SELECT snapshot_v1.manifest_transport_catalog(),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding)").fetchone(),(True,0,0))
+    if raw_purpose:
+        expect('raw_recovery_quarantined_independent_revoke_denied',denied('gm_raw_source_approver',"SELECT gm_raw_purpose_v1.decide(%s,'revoke')",(raw_digest,)),True)
+        for sc,t in RAW:
+            with admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",(sc+'.'+t,)).fetchone()[0]
+            rel=sql.SQL('{}.{}').format(sql.Identifier(sc),sql.Identifier(t));field=sql.Identifier(col)
+            for op,stmt in (
+                ('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),
+                ('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),
+                ('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),
+                ('truncate',sql.SQL('TRUNCATE {}').format(rel))):
+                expect('raw_recovery_'+t+'_'+op+'_statement_denied',denied('snapshot_owner',stmt),True)
+        expect('raw_recovery_acl_preserved',raw_acl(),raw_before)
+        with admin() as c:
+            expect('raw_recovery_no_approval_or_dispatch',c.execute("SELECT (SELECT count(*) FROM gm_raw_purpose_v1.enrollment),(SELECT count(*) FROM gm_raw_purpose_v1.decision WHERE action='revoke'),(SELECT count(*) FROM gm_raw_purpose_v1.decision WHERE action='approve'),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone(),(1,1,0,0))
+            try:c.execute(raw_down,prepare=False)
+            except psycopg.Error as e:expect('raw_recovery_quarantine_rollback_denied',e.diag.message_primary,'GM raw-purpose recovery rollback quarantine');c.rollback()
+            else:raise AssertionError('raw quarantined down accepted')
     expect('gm_recovery_metadata_evidence_preserved',counts(),(1,1,0,0,0,0,1,0))
     expect('gm_recovery_full_catalog_post_quarantine',missing(),[])
     expect('gm_recovery_existing_gates_and_acl_preserved',before(),baseline)
