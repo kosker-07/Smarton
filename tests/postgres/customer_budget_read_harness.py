@@ -150,7 +150,7 @@ expect('revoked_grant_denied',reader.latest(b),Response(404))
 
 with admin() as c:
     expect('exact_body_pin',c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.read_customer_budget(bytea)')").fetchone(),('ff13470f03c142276037c486bfcc7aa659617dd0f3c5347f34f3f85e06bfee27',))
-    c.execute("CREATE OR REPLACE FUNCTION snapshot_v1.read_customer_budget(bytea) RETURNS TABLE(status integer,body jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $ BEGIN RETURN QUERY SELECT 404,'{}'::jsonb;END $")
+    c.execute("CREATE OR REPLACE FUNCTION snapshot_v1.read_customer_budget(bytea) RETURNS TABLE(status integer,body jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $tamper$ BEGIN RETURN QUERY SELECT 404,'{}'::jsonb;END $tamper$")
 expect('body_drift_ready_refused',reader.ready(),False)
 expect('body_drift_read_refused',reader.latest(g),Response(503))
 with admin() as c:
