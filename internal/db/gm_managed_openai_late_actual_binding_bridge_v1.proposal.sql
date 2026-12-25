@@ -38,7 +38,7 @@ CREATE POLICY gm_actual_offline_binding_insert ON snapshot_v1.managed_gm_actual_
 CREATE POLICY gm_actual_binding_read ON snapshot_v1.managed_gm_actual_review_binding FOR SELECT TO snapshot_owner USING(
  session_user=reader_login OR gm_managed_openai_v1.enrolled(tenant_id,subject,job_id)
  OR (session_user IN ('gm_openai_raw_owner_approver','gm_openai_raw_source_approver','gm_openai_raw_storage_approver','gm_openai_commit_reviewer','production_grant_issuer','gm_hold_writer')
- AND EXISTS(SELECT FROM gm_raw_openai_purpose_v1.enrollment a WHERE (a.tenant,a.subject,a.run_key,a.job)=(tenant_id,subject,request_key,job_id))));
+ AND EXISTS(SELECT FROM gm_raw_openai_purpose_v1.enrollment a WHERE (a.tenant,a.subject,a.run_key,a.job)=(managed_gm_actual_review_binding.tenant_id,managed_gm_actual_review_binding.subject,managed_gm_actual_review_binding.request_key,managed_gm_actual_review_binding.job_id))));
 -- The reader is restricted to the independently enrolled run from its
 -- immutable binding, never to an arbitrary caller-supplied tenant or job.
 DO $gm_actual$ DECLARE tab text;
