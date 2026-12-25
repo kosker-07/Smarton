@@ -212,10 +212,14 @@ def claim_actual(panel,key,envelope):
     check("claim_actual_presend_audit",repo.audit(AuditEvent("PRESEND","AUTHORIZED",request.request_sha256)))
     with db() as c:
         c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,k.worker_actor))
-        try:c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,j,k.worker_actor,1,request.request_sha256,p["provider"]["payload_sha256"],a.model)).fetchall()
+        try:permits=c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,j,k.worker_actor,1,request.request_sha256,p["provider"]["payload_sha256"],a.model)).fetchall()
         except psycopg.errors.InsufficientPrivilege as exc:
             check("claim_default_send_fence",exc.diag.message_primary,"manifest A01 send remains disabled");c.rollback()
-        else:raise AssertionError("default dispatch unexpectedly allowed")
+        else:
+            # The installed routed guard may return an empty set instead of raising.
+            # Never accept a nonempty permit, even if ciphertext is unavailable.
+            check("claim_default_send_fence",permits,[])
+    check("claim_default_send_denial_zero_durable_dispatch_usage",count_state(),[("RUNNING",1,1,0,0)])
     check("claim_no_ciphertext_after_send_denial",no_cipher(),0)
     with panel.pg.connect("customer_strategy_limit_admin",panel.passwords["customer_strategy_limit_admin"]) as c:
         check("claim_actual_owner_revocation",c.execute("SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)",(s,key)).fetchone(),(True,));c.commit()
