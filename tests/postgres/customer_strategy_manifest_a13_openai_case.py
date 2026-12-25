@@ -48,6 +48,12 @@ def run(factory,db,admin,tenant,subject,vref,period):
             c.execute(runtime_up,prepare=False);c.commit()
             check('runtime_exact_pins_and_seams',c.execute("SELECT snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True))
             check('runtime_private_no_direct_execute_or_raw',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','EXECUTE'),NOT has_any_column_privilege('role_attempt_runtime','snapshot_v1.customer_strategy_manifest_a13_prepared','SELECT'),NOT has_any_column_privilege('role_attempt_runtime','snapshot_v1.ga4_live_credential','SELECT')").fetchone(),(True,True,True))
+    if os.getenv('MANAGED_OPENAI_COINSTALL_3')=='yes':
+        with admin() as c:
+            customer._logins(c,('customer_strategy_manifest_a02_gate',))
+            for name in ('customer_strategy_manifest_a01_openai_derivation.proposal.sql','customer_strategy_manifest_a01_openai_runtime.proposal.sql','customer_strategy_manifest_a02_openai_derivation.proposal.sql','customer_strategy_manifest_a02_openai_runtime.proposal.sql'):
+                c.execute((migration/name).read_text(),prepare=False);c.commit()
+            check('coinstalled_all_three_OpenAI_runtime_pins_seams',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a01_runtime_seams(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True,True,True,True,True))
     with db('snapshot_seed') as c:
         pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_producer_A13',true)",(tenant,worker))
     def bind(c):
@@ -339,6 +345,8 @@ def run(factory,db,admin,tenant,subject,vref,period):
         except psycopg.errors.InsufficientPrivilege as exc:check('normal_provider_send_fence',exc.diag.message_primary,'manifest A13 send remains disabled');c.rollback()
         else:raise AssertionError('manifest A13 dispatch unexpectedly permitted')
     assert_no_key_material('after_dispatch_denial_worker_has_no_ciphertext')
+    if os.getenv('MANAGED_OPENAI_COINSTALL_3')=='yes':
+        with admin() as c:check('coinstalled_all_three_pins_after_A13_claim',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a01_runtime_seams(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True,True,True,True,True))
     with admin() as c:check('no_dispatch_or_result_consent',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
     print(json.dumps(dict(manifest_a13_pg16=True,passed=len(checks),checks=checks,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,runtime_guard=runtime_guard)),flush=True)
 
