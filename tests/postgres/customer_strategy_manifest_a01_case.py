@@ -25,6 +25,11 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
         customer._logins(c,('customer_strategy_manifest_gate',))
         for name in ('customer_strategy_manifest_v1.proposal.sql','customer_strategy_manifest_a01_derivation.proposal.sql'):
             c.execute((migration/name).read_text(),prepare=False);c.commit()
+    down=(migration/'customer_strategy_manifest_a01_derivation_down.proposal.sql').read_text()
+    with admin() as c:
+        c.execute(down,prepare=False);c.commit()
+        check('empty_derivation_rollback_removes_objects',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a01(text,text,text,text,jsonb,jsonb)') IS NULL,NOT EXISTS(SELECT FROM pg_trigger WHERE tgname IN ('manifest_a01_dispatch_stopped','manifest_a01_hold_binding_fence'))").fetchone(),(True,True))
+        c.execute((migration/'customer_strategy_manifest_a01_derivation.proposal.sql').read_text(),prepare=False);c.commit()
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     config=h('fixture-config')
@@ -67,6 +72,11 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     check('actual_vault_rotated_denied',phase('prepare'),False)
     with admin() as c:
         c.execute('SET session_replication_role=replica')
+        c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=%s,active=false WHERE tenant_id=%s',(gen,tenant));c.commit()
+    check('actual_vault_revoked_denied',phase('prepare'),False)
+    with admin() as c:c.execute("UPDATE snapshot_v1.deepseek_vault SET active=true WHERE tenant_id=%s",(tenant,));c.commit()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
         c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s',(gen,tenant));c.commit()
         c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(tenant,));c.commit()
     check('actual_window_changed_denied',phase('prepare'),False)
@@ -76,8 +86,53 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     check('prepare_replay_denied',phase('prepare'),False)
     check('still_no_provider_before_reservation',counts(),(1,0,0,0,0,0))
     check('derive_rejects_unbound_hold',phase('derive'),False)
+    def revoke():return call('customer_strategy_limit_admin','SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(subject,root))
+    def fixture_restore_revoke():
+        with admin() as c:c.execute('DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)',(tenant,subject,root));c.commit()
+    check('owner_revokes_after_prepare',revoke(),True)
+    from internal.budget.postgres import StorageError
+    try:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True)
+    except StorageError:check('revoked_hold_transaction_refused',True,True)
+    else:raise AssertionError('hold after revocation accepted')
+    with admin() as c:
+        check('revoked_hold_rolls_back_reservation_outbox_and_binding',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.reservation WHERE tenant_id=%s AND request_key=%s),(SELECT count(*) FROM snapshot_v1.outbox WHERE tenant_id=%s AND request_key=%s),(SELECT count(*) FROM snapshot_v1.a01_hold_binding)",(tenant,a.reservation_id,tenant,a.reservation_id)).fetchone(),(0,0,0))
+    fixture_restore_revoke()
+    other_job=customer._run['jobs']['A13']
+    def set_other_state(state):
+        with admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute("UPDATE snapshot_v1.queue_job SET state=%s WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(state,tenant,subject,other_job));c.commit()
+    for state in ('FAILED','UNKNOWN_EXTERNAL'):
+        set_other_state(state)
+        try:A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True)
+        except StorageError:check('other_stage_'+state+'_hold_denied',True,True)
+        else:raise AssertionError('hold after stage failure accepted')
+        check('other_stage_'+state+'_derive_denied',phase('derive'),False)
+        set_other_state('PLANNED')
     check('canonical_atomic_hold_reserved',A01AtomicHold(factory('a01_hold_writer'),expected_database=pg.DB).reserve(plan,enabled=True).reason,'reserved')
     check('canonical_bound_hold_present',counts(),(1,1,0,0,0,0))
+    for state in ('FAILED','UNKNOWN_EXTERNAL','RETRY_WAIT'):
+        set_other_state(state)
+        check('other_stage_'+state+'_after_hold_derivation_denied',phase('derive'),False)
+        set_other_state('PLANNED')
+    check('owner_revokes_after_bound_hold',revoke(),True)
+    check('revoked_after_binding_derivation_denied',phase('derive'),False)
+    check('no_grants_after_bound_hold_revoked',counts(),(1,1,0,0,0,0))
+    fixture_restore_revoke()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        for state in ('SETTLED','UNKNOWN_EXTERNAL'):
+            c.execute("UPDATE snapshot_v1.outbox SET state=%s WHERE (tenant_id,request_key)=(%s,%s)",(state,tenant,a.reservation_id));c.commit()
+            check('outbox_'+state+'_derivation_denied',phase('derive'),False)
+        c.execute("UPDATE snapshot_v1.outbox SET state='HELD' WHERE (tenant_id,request_key)=(%s,%s)",(tenant,a.reservation_id));c.commit()
+        c.execute("CREATE TEMP TABLE kept_manifest_reservation AS SELECT * FROM snapshot_v1.reservation WHERE (tenant_id,request_key)=(%s,%s)",(tenant,a.reservation_id))
+        c.execute("DELETE FROM snapshot_v1.reservation WHERE (tenant_id,request_key)=(%s,%s)",(tenant,a.reservation_id));c.commit()
+        check('missing_reservation_derivation_denied',phase('derive'),False)
+        c.execute("INSERT INTO snapshot_v1.reservation SELECT * FROM kept_manifest_reservation");c.commit()
+        c.execute("UPDATE snapshot_v1.reservation SET amount=amount+1 WHERE (tenant_id,request_key)=(%s,%s)",(tenant,a.reservation_id));c.commit()
+        check('reservation_amount_mismatch_denied',phase('derive'),False)
+        c.execute("UPDATE snapshot_v1.reservation SET amount=amount-1,period_start=period_start-interval '1 month' WHERE (tenant_id,request_key)=(%s,%s)",(tenant,a.reservation_id));c.commit()
+        check('reservation_month_mismatch_denied',phase('derive'),False)
+        c.execute("UPDATE snapshot_v1.reservation SET period_start=%s WHERE (tenant_id,request_key)=(%s,%s)",(period,tenant,a.reservation_id));c.commit()
     check('derive_exact_attempt_and_provider_rows',phase('derive'),True)
     check('derive_replay_denied',phase('derive'),False)
     check('one_each_no_dispatch',counts(),(1,1,1,1,1,0))
@@ -85,4 +140,33 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
         row=c.execute("SELECT g.role_job_sha256,g.authority_sha256,p.request_sha256,p.payload_sha256,p.configuration_sha256,p.credential_ref,d.credential_generation,d.evidence_sha256 FROM snapshot_v1.role_attempt_grant g JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.deepseek_approval d USING(tenant_id,subject,job_id,lease_generation) WHERE g.job_id=%s",(key.job_id,)).fetchone()
         check('every_derived_digest_and_provider_field_exact',row,(vals['role_job_sha256'],vals['authority_sha256'],request.request_sha256,execution['provider']['payload_sha256'],config,vref,gen,execution['provider']['evidence_sha256']))
         check('send_fence_installed',c.execute("SELECT tgenabled FROM pg_trigger WHERE tgname='manifest_a01_dispatch_stopped' AND tgrelid='snapshot_v1.production_dispatch'::regclass").fetchone()[0],'O')
+    with admin() as c:
+        before=counts()
+        evidence_before=c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_used x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a01_hold_binding x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x)").fetchone()
+        try:c.execute(down,prepare=False)
+        except __import__('psycopg').errors.RaiseException as exc:check('populated_derivation_rollback_refused',exc.diag.message_primary,'manifest A01 authority evidence exists');c.rollback()
+        else:raise AssertionError('populated derivation rollback accepted')
+        check('populated_derivation_preserved_authority',counts(),before)
+        check('populated_derivation_preserved_exact_receipt_and_hold',c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.customer_strategy_manifest_used x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a01_hold_binding x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x)").fetchone(),evidence_before)
+    # Actual canonical claim and attempt creation, then exact genuine dispatch procedure; no transport is instantiated.
+    from internal.runtime.a01_claim import A01Claim
+    from internal.runtime.worker import WorkerScope
+    from internal.skills.role_attempts import RoleAttemptRepository
+    from internal.skills.role_execution import AttemptBinding,AuditEvent
+    scope=WorkerScope(tenant,subject,key.worker_actor)
+    holder=A01Claim(factory('role_attempt_runtime'),scope=scope,job_key=key.job_id,scope_grant_id=a.scope_grant_id,credential_ref=vref,configuration_sha256=config,expected_database=pg.DB)
+    check('actual_canonical_claim_from_derived_rows',holder.claim() is not None,True)
+    repository=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
+    check('actual_derived_attempt_authority_current',repository.current(key)==a,True)
+    check('actual_preclaim_audit',repository.audit(AuditEvent('PRECLAIM','AUTHORIZED',request.request_sha256)),True)
+    check('actual_durable_attempt_created',repository.claim(AttemptBinding(a,request.request_sha256)) is not None,True)
+    check('actual_presend_audit',repository.audit(AuditEvent('PRESEND','AUTHORIZED',request.request_sha256)),True)
+    import psycopg
+    with factory('role_attempt_runtime')() as c:
+        c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,key.worker_actor))
+        try:c.execute("SELECT * FROM snapshot_v1.deepseek_dispatch(%s,%s,%s,%s,%s,%s,%s,false)",(tenant,subject,key.job_id,key.worker_actor,1,request.request_sha256,execution['provider']['payload_sha256'])).fetchall()
+        except psycopg.errors.InsufficientPrivilege as exc:
+            check('actual_dispatch_fence_rejected',exc.diag.message_primary,'manifest A01 send remains disabled');c.rollback()
+        else:raise AssertionError('manifest dispatch unexpectedly authorized')
+    with admin() as c:check('no_actual_dispatch_or_presend_rows',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.deepseek_presend)").fetchone(),(0,0,0))
     print(json.dumps({'manifest_a01_pg16':True,'passed':len(tests),'checks':tests,'canonical_hold_rows':1,'canonical_attempt_grant_rows':1,'canonical_provider_approval_rows':1,'external_provider_calls':0,'dispatch_rows':0,'execution_authorized':False}),flush=True)

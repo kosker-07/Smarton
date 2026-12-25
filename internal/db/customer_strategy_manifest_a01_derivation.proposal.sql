@@ -4,11 +4,14 @@
 BEGIN;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
 DO $pol$ DECLARE tab text; BEGIN
- FOREACH tab IN ARRAY ARRAY['a01_public_approval','a01_public_snapshot','a01_public_revocation','a01_hold_approval','a01_hold_binding','role_attempt_grant','production_provider_approval','deepseek_approval','reservation'] LOOP
+ FOREACH tab IN ARRAY ARRAY['a01_public_approval','a01_public_snapshot','a01_public_revocation','a01_hold_approval','a01_hold_binding','role_attempt_grant','production_provider_approval','deepseek_approval','reservation','outbox'] LOOP
  EXECUTE format('CREATE POLICY manifest_a01_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''customer_strategy_manifest_gate'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
  END LOOP;
  FOREACH tab IN ARRAY ARRAY['a01_hold_approval','role_attempt_grant','production_provider_approval','deepseek_approval'] LOOP
  EXECUTE format('CREATE POLICY manifest_a01_insert ON snapshot_v1.%I FOR INSERT TO snapshot_owner WITH CHECK(session_user=''customer_strategy_manifest_gate'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''') AND subject=nullif(current_setting(''smarton.request_subject'',true),'''') AND job_id=nullif(current_setting(''smarton.manifest_a01_job'',true),''''))',tab);
+ END LOOP;
+ FOREACH tab IN ARRAY ARRAY['reservation','outbox'] LOOP
+ EXECUTE format('CREATE POLICY manifest_a01_hold_lock ON snapshot_v1.%I FOR UPDATE TO snapshot_owner USING(session_user=''customer_strategy_manifest_gate'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),'''')) WITH CHECK(false)',tab);
  END LOOP;
 END $pol$;
 -- Read existing independent approvals; mirror exact canonical kinds, freshness and same receipt advisory locks, not new approvals.
@@ -76,6 +79,10 @@ BEGIN
  IF NOT FOUND OR l.version<>m.limit_version OR l.max_open=0 OR l.max_day=0 OR NOT snapshot_v1.customer_strategy_manifest_map_exact(t,s,k) OR NOT snapshot_v1.customer_strategy_run_open(t,s,j)
  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k))
  OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x WHERE (x.tenant_id,x.subject,x.request_key,x.job_key,x.stage)=(t,s,k,j,'A01')) THEN RETURN false;END IF;
+ PERFORM 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job y ON (x.tenant_id,x.subject,x.job_key)=(y.tenant_id,y.subject,y.request_key)
+ WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k) ORDER BY x.stage FOR SHARE OF y NOWAIT;
+ IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job y ON (x.tenant_id,x.subject,x.job_key)=(y.tenant_id,y.subject,y.request_key)
+ WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k) AND y.state IN ('UNKNOWN_EXTERNAL','FAILED','RETRY_WAIT')) THEN RETURN false;END IF;
  SELECT * INTO job FROM snapshot_v1.queue_job x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,j) AND x.state='PLANNED' AND x.generation=0 FOR SHARE;
  IF NOT FOUND OR g.deadline IS DISTINCT FROM floor(extract(epoch FROM job.deadline))::bigint THEN RETURN false;END IF;
  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=t AND x.active AND x.key_ref=w->>'credential_ref' AND x.generation=(w->>'credential_generation')::bigint FOR SHARE) THEN RETURN false;END IF;
@@ -103,7 +110,7 @@ BEGIN
 END;$f$;
 CREATE FUNCTION snapshot_v1.derive_manifest_a01(t text,s text,k text,j text,w jsonb,p jsonb) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE g snapshot_v1.role_attempt_grant%ROWTYPE;h snapshot_v1.a01_hold_approval%ROWTYPE;provider jsonb;
+DECLARE g snapshot_v1.role_attempt_grant%ROWTYPE;h snapshot_v1.a01_hold_approval%ROWTYPE;provider jsonb;r snapshot_v1.reservation%ROWTYPE;o snapshot_v1.outbox%ROWTYPE;
 BEGIN
  IF NOT snapshot_v1.manifest_a01_plan_current(t,s,k,j,w,p) THEN RETURN false;END IF;
  g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p->'grant');provider:=p->'provider';
@@ -112,6 +119,12 @@ BEGIN
  WHERE (a.tenant_id,a.subject,a.job_id,a.generation)=(t,s,j,1);
  IF NOT FOUND OR (h.worker_actor,h.scope_id,h.scope_generation,h.job_sha,h.authority_sha,h.reservation_id,h.amount*10000,h.model,h.config_sha,h.credential_ref,h.grant_expiry,h.reservation_expiry,h.lease_until)
  IS DISTINCT FROM (g.worker_actor,g.scope_grant_id,g.scope_generation,g.role_job_sha256,g.authority_sha256,g.reservation_id,g.reserved_microusd,g.model,w->>'config_sha',w->>'credential_ref',g.grant_expires_at,g.reservation_expires_at,g.lease_until) THEN RETURN false;END IF;
+ -- Canonical budget lock key; try-lock to avoid a tenant/reservation lock cycle with the holder's in-progress transaction.
+ IF NOT pg_try_advisory_xact_lock(hashtextextended(t||':'||g.reservation_id,289547)) THEN RETURN false;END IF;
+ SELECT * INTO r FROM snapshot_v1.reservation x WHERE (x.tenant_id,x.request_key)=(t,g.reservation_id) FOR SHARE;
+ IF NOT FOUND OR (r.kind,r.currency,r.period_start,r.amount) IS DISTINCT FROM ('operating'::text,'USD'::text,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,g.reserved_microusd/10000) THEN RETURN false;END IF;
+ SELECT * INTO o FROM snapshot_v1.outbox x WHERE (x.tenant_id,x.request_key)=(t,g.reservation_id) FOR SHARE;
+ IF NOT FOUND OR o.state<>'HELD' THEN RETURN false;END IF;
  IF EXISTS(SELECT 1 FROM snapshot_v1.role_attempt_grant x WHERE (x.tenant_id,x.subject,x.job_id,x.lease_generation)=(t,s,j,1)) THEN RETURN false;END IF;
  INSERT INTO snapshot_v1.role_attempt_grant(tenant_id,subject,job_id,worker_actor,lease_generation,role,skill,version,skill_sha256,envelope_sha256,manifest_sha256,role_job_sha256,authority_sha256,policy_version,scope_grant_id,scope_generation,reservation_id,reservation_generation,reserved_microusd,model,route,idempotency_key,deadline,lease_until,grant_expires_at,reservation_expires_at,max_input_tokens,max_output_tokens,fixture_only,active,kill_switch_clear,inputs_reviewed)
  VALUES(g.tenant_id,g.subject,g.job_id,g.worker_actor,g.lease_generation,g.role,g.skill,g.version,g.skill_sha256,g.envelope_sha256,g.manifest_sha256,g.role_job_sha256,g.authority_sha256,g.policy_version,g.scope_grant_id,g.scope_generation,g.reservation_id,g.reservation_generation,g.reserved_microusd,g.model,g.route,g.idempotency_key,g.deadline,g.lease_until,g.grant_expires_at,g.reservation_expires_at,g.max_input_tokens,g.max_output_tokens,g.fixture_only,g.active,g.kill_switch_clear,g.inputs_reviewed);
@@ -120,6 +133,52 @@ BEGIN
  INSERT INTO snapshot_v1.deepseek_approval VALUES(t,s,j,1,(w->>'credential_generation')::bigint,ARRAY(SELECT jsonb_array_elements_text(provider->'evidence_sha256')),to_timestamp(g.lease_until),true);
  RETURN true;
 END;$f$;
+-- Existing A01 holder remains the only budget mutation path. A revoked/ended manifest must roll back its attempted hold binding
+-- in the same transaction as budget_apply (including the reservation and outbox), rather than leave money held.
+DO $p$ DECLARE tab text; BEGIN
+ FOREACH tab IN ARRAY ARRAY['customer_strategy_manifest','customer_strategy_manifest_used','customer_strategy_manifest_revoked','customer_strategy_principal','customer_strategy_limit'] LOOP
+ EXECUTE format('CREATE POLICY manifest_a01_holder_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user=''a01_hold_writer'' AND tenant_id=nullif(current_setting(''smarton.run_tenant'',true),''''))',tab);
+ END LOOP;
+END $p$;
+CREATE POLICY manifest_a01_holder_principal_lock ON snapshot_v1.customer_strategy_principal FOR UPDATE TO snapshot_owner USING(session_user='a01_hold_writer' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'')) WITH CHECK(false);
+CREATE FUNCTION snapshot_v1.manifest_a01_hold_binding_fence() RETURNS trigger
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE m snapshot_v1.customer_strategy_manifest%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;w jsonb;h snapshot_v1.a01_hold_approval%ROWTYPE;
+BEGIN
+ IF session_user<>'a01_hold_writer' THEN RETURN NEW;END IF;
+ PERFORM set_config('smarton.run_tenant',NEW.tenant_id,true);PERFORM set_config('smarton.request_subject',NEW.subject,true);
+ SELECT mm.* INTO m FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.customer_strategy_manifest mm USING(tenant_id,subject,request_key)
+ WHERE (x.tenant_id,x.subject,x.job_key,x.stage)=(NEW.tenant_id,NEW.subject,NEW.job_id,'A01') AND mm.envelope->'A01'?'execution_plan_sha';
+ IF NOT FOUND THEN RETURN NEW;END IF;
+ -- Same shared policy lock as all owner revocations, version changes and manifest approval.
+ IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||NEW.tenant_id,0)) THEN RAISE EXCEPTION 'manifest A01 hold policy busy' USING ERRCODE='42501';END IF;
+ w:=m.envelope->'A01';
+ PERFORM 1 FROM snapshot_v1.customer_strategy_principal x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.duty='POLICY' AND x.actor=m.owner_actor) OR (x.duty='START' AND x.actor=m.operator_actor)) ORDER BY x.duty FOR SHARE NOWAIT;
+ PERFORM 1 FROM snapshot_v1.membership x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.subject=m.owner_actor AND x.member_role='customer_strategy_owner') OR (x.subject=m.operator_actor AND x.member_role='customer_strategy_operator') OR (x.subject=NEW.subject AND x.member_role='viewer')) ORDER BY x.subject FOR SHARE NOWAIT;
+ PERFORM 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job y ON (x.tenant_id,x.subject,x.job_key)=(y.tenant_id,y.subject,y.request_key)
+ WHERE (x.tenant_id,x.subject,x.request_key)=(NEW.tenant_id,NEW.subject,m.request_key) ORDER BY x.stage FOR SHARE OF y NOWAIT;
+ PERFORM 1 FROM snapshot_v1.deepseek_execution_configuration x WHERE x.tenant_id=NEW.tenant_id AND x.configuration_sha256=w->>'config_sha' AND x.active AND x.expires_at>clock_timestamp() FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION 'manifest A01 hold configuration changed' USING ERRCODE='42501';END IF;
+ SELECT * INTO l FROM snapshot_v1.customer_strategy_limit x WHERE x.tenant_id=NEW.tenant_id ORDER BY x.version DESC LIMIT 1;
+ IF NOT FOUND OR l.version<>m.limit_version OR l.max_open=0 OR l.max_day=0 OR least(l.valid_until,m.expires_at)<=clock_timestamp()
+ OR NOT snapshot_v1.customer_strategy_manifest_map_exact(NEW.tenant_id,NEW.subject,m.request_key)
+ OR NOT snapshot_v1.customer_strategy_run_open(NEW.tenant_id,NEW.subject,NEW.job_id)
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job y ON (x.tenant_id,x.subject,x.job_key)=(y.tenant_id,y.subject,y.request_key)
+ WHERE (x.tenant_id,x.subject,x.request_key)=(NEW.tenant_id,NEW.subject,m.request_key) AND y.state IN ('UNKNOWN_EXTERNAL','FAILED','RETRY_WAIT'))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked x WHERE (x.tenant_id,x.subject,x.request_key)=(NEW.tenant_id,NEW.subject,m.request_key))
+ OR (SELECT count(*) FROM snapshot_v1.customer_strategy_principal x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.duty='POLICY' AND x.actor=m.owner_actor) OR (x.duty='START' AND x.actor=m.operator_actor)))<>2
+ OR (SELECT count(*) FROM snapshot_v1.membership x WHERE x.tenant_id=NEW.tenant_id AND x.active AND ((x.subject=m.owner_actor AND x.member_role='customer_strategy_owner') OR (x.subject=m.operator_actor AND x.member_role='customer_strategy_operator') OR (x.subject=NEW.subject AND x.member_role='viewer')))<>3
+ OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault x WHERE x.tenant_id=NEW.tenant_id AND x.active AND x.generation=(w->>'credential_generation')::bigint AND x.key_ref=w->>'credential_ref')
+ OR NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_execution_configuration x WHERE x.tenant_id=NEW.tenant_id AND x.configuration_sha256=w->>'config_sha' AND x.active AND x.expires_at>clock_timestamp())
+ THEN RAISE EXCEPTION 'manifest A01 hold authority changed' USING ERRCODE='42501';END IF;
+ SELECT * INTO h FROM snapshot_v1.a01_hold_approval x WHERE (x.tenant_id,x.subject,x.job_id,x.generation,x.reservation_id)=(NEW.tenant_id,NEW.subject,NEW.job_id,NEW.generation,NEW.reservation_id);
+ IF NOT FOUND OR h.amount*10000>(w->>'cap_micro')::bigint OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_used u WHERE
+ (u.tenant_id,u.subject,u.request_key,u.stage,u.cap_micro)=(NEW.tenant_id,NEW.subject,m.request_key,'A01',h.amount*10000))
+ THEN RAISE EXCEPTION 'manifest A01 hold receipt mismatch' USING ERRCODE='42501';END IF;
+ RETURN NEW;
+END;$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.manifest_a01_hold_binding_fence() FROM PUBLIC;
+CREATE TRIGGER manifest_a01_hold_binding_fence BEFORE INSERT ON snapshot_v1.a01_hold_binding FOR EACH ROW EXECUTE FUNCTION snapshot_v1.manifest_a01_hold_binding_fence();
 -- Even with exact derived authority, no autonomous provider send may occur in this proposal.
 CREATE FUNCTION snapshot_v1.manifest_a01_dispatch_stopped() RETURNS trigger
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
