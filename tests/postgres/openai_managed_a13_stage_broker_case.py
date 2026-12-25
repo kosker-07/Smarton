@@ -60,7 +60,7 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
     check('a13_stage_broker_policy_drift_request_denied',request(),False)
     with admin() as c:
         c.execute("ALTER POLICY a13_stage_broker_exact_read ON snapshot_v1.manifest_a13_stage_launch_observed USING(session_user='customer_strategy_a13_stage_transport_broker' AND tenant_id=current_setting('smarton.run_tenant',true) AND subject=current_setting('smarton.request_subject',true) AND job_id=current_setting('smarton.a13_stage_broker_job',true) AND epoch::text=current_setting('smarton.a13_stage_broker_epoch',true))");c.commit()
-        check('a13_stage_broker_exact_policy_restored',c.execute("SELECT snapshot_v1.a13_stage_broker_prereqs(),snapshot_v1.a13_stage_broker_catalog_fingerprint()").fetchone(),(True,'f789a2e91995daff5d61518c29ef4322793f1ec799958a55ae91d234e60e6b82'))
+        check('a13_stage_broker_exact_policy_restored',c.execute("SELECT snapshot_v1.a13_stage_broker_prereqs(),snapshot_v1.a13_stage_broker_catalog_fingerprint()").fetchone(),(True,'fcd7259607c119d9dcd50330d8286e84496cb2333b6f0a9b65d8a2ef547bc064'))
     with factory('snapshot_seed')() as c:
         pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'customer_strategy_transport_broker',true)",(t,actor));c.commit()
     # An owner binding is not sufficient when the actor equals the launch reviewer.
