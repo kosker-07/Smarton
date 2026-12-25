@@ -33,6 +33,9 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,c_ref,check):
         c.execute((Path(__file__).resolve().parents[2]/'internal/db/customer_strategy_manifest_openai_a14_stage_broker.proposal.sql').read_text(),prepare=False);c.commit()
         check('a14_stage_broker_exact_new_prerequisites',c.execute("SELECT snapshot_v1.a14_stage_broker_prereqs(),snapshot_v1.a14_stage_launch_prereqs(),snapshot_v1.broker_metadata_prerequisites(),snapshot_v1.broker_wire_prereqs(),snapshot_v1.managed_a01_response_prereqs()").fetchone(),(True,)*5)
         print('A14_STAGE_BROKER_FINGERPRINT='+c.execute("SELECT snapshot_v1.a14_stage_broker_catalog_fingerprint()").fetchone()[0],flush=True)
+        c.execute((Path(__file__).resolve().parents[2]/'internal/db/customer_strategy_manifest_openai_a14_stage_wire_draft.proposal.sql').read_text(),prepare=False);c.commit()
+        print('A14_STAGE_WIRE_FINGERPRINT='+c.execute("SELECT snapshot_v1.stage_a14_wire_catalog_fingerprint()").fetchone()[0],flush=True)
+        check('a14_wire_default_dormant_exact',c.execute("SELECT snapshot_v1.stage_a14_wire_prereqs(),snapshot_v1.a14_stage_broker_prereqs(),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.stage_a14_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text)','EXECUTE')").fetchone(),(True,)*3)
         launch,plan,source,review_actor=c.execute("SELECT encode(sha256(convert_to(to_jsonb(x)::text,'UTF8')),'hex'),plan_sha,source_sha,reviewer_actor FROM snapshot_v1.manifest_a14_stage_launch_approval x WHERE job_id=%s",(j,)).fetchone()
         marker=c.execute("SELECT envelope->'A14'->>'source_version_sha' FROM snapshot_v1.customer_strategy_manifest WHERE request_key=%s",(root,)).fetchone()[0]
         check('a14_stage_broker_actual_observed_predecessor',c.execute("SELECT state,attempt_id,request_sha256 FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone(),('PRESEND',attempt.attempt_id,req.request_sha256))
