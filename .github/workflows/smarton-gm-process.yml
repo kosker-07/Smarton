@@ -1,3 +1,4 @@
+# Isolated canonical remainder: normal, deepseek and deepseek-run independently passed on the identical source tree.
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
