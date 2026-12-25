@@ -78,7 +78,7 @@
         "minimum.acr.value": "2",
         "use.refresh.tokens": "false"
       },
-      "defaultClientScopes": ["acr"],
+      "defaultClientScopes": ["basic", "acr"],
       "optionalClientScopes": [],
       "protocolMappers": [
         {"name": "smarton-completed-authentication-methods", "protocol": "openid-connect", "protocolMapper": "oidc-amr-mapper", "consentRequired": false, "config": {"id.token.claim": "true", "access.token.claim": "false"}}

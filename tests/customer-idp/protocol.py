@@ -10,11 +10,11 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode,urlsplit,parse_qs,urljoin
 from urllib.request import build_opener,HTTPSHandler,HTTPCookieProcessor,HTTPRedirectHandler,ProxyHandler,Request
-import hmac,json,os,secrets,socket,ssl,struct,sys,time
+import hmac,importlib.util,json,os,secrets,socket,ssl,struct,sys,time
 import jwt
 from internal.auth.oidc_callback import ExchangeRequest
 from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
-from internal.runtime.public_oidc import ProviderPolicy,PinnedTokenExchange
+from internal.runtime.public_oidc import load_provider_files
 
 HOST='identity.smarton.4you-tech.com'; ISS='https://'+HOST+'/realms/smarton-customers'
 AUTH=ISS+'/protocol/openid-connect/auth'; TOKEN=ISS+'/protocol/openid-connect/token'; JWKS=ISS+'/protocol/openid-connect/certs'
@@ -74,6 +74,11 @@ def main():
     assert status in (302,400) and (status!=302 or ('error=' in location and 'code=' not in location));passed('pkce_missing_denied')
     status,location,_=call(new_browser(),AUTH+'?'+urlencode({**params,'redirect_uri':'https://wrong.example.invalid/oidc/callback'}))
     assert status==400 and location is None;passed('foreign_callback_denied')
+    downgraded=new_browser()
+    status,location,raw=call(downgraded,AUTH+'?'+urlencode({**params,'acr_values':'1'}));assert status==200 and location is None
+    action,fields=form(raw,'username');fields.update(username='fixture-customer',password=facts['password'])
+    status,location,raw=call(downgraded,action,fields);assert status==200 and location is None
+    form(raw,'otp');passed('lower_acr_request_still_requires_otp')
     status,location,raw=call(browser,AUTH+'?'+urlencode(params));assert status==200 and location is None
     action,fields=form(raw,'username');fields.update(username='fixture-customer',password=facts['password'])
     status,location,raw=call(browser,action,fields);assert status==200 and location is None;passed('password_alone_has_no_code')
@@ -86,9 +91,28 @@ def main():
     u=urlsplit(location);assert u._replace(query='').geturl()==CALLBACK and not u.fragment
     query=parse_qs(u.query,strict_parsing=True);assert query.get('state')==[state] and query.get('iss')==[ISS] and len(query.get('code',[]))==1;passed('correct_factors_code_exact_callback')
     status,_,raw=call(new_browser(),JWKS);assert status==200
-    jwk=json.loads(raw)['keys'];keys={x['kid']:jwt.algorithms.RSAAlgorithm.from_jwk(x) for x in jwk if x.get('use')=='sig' and x.get('alg')=='RS256'};assert keys
-    policy=ProviderPolicy(ISS,AUTH,TOKEN,JWKS,CLIENT,PROVIDER,keys,{facts['subject']:SubjectBinding('fixture-tenant','fixture-customer')},frozenset({'2'}))
-    exchange=PinnedTokenExchange(policy,client_secret=facts['client_secret'])
+    # Reviewed public keys and real fixture subject -> private customer policy,
+    # then load the exact existing product configuration/transport.
+    spec=importlib.util.spec_from_file_location('customer_idp_compile','deploy/smarton/customer-idp/compile-policy.py')
+    compiler=importlib.util.module_from_spec(spec);spec.loader.exec_module(compiler)
+    jwk=json.loads(raw)['keys'];kids=sorted(x['kid'] for x in jwk if x.get('use')=='sig' and x.get('alg')=='RS256');assert kids
+    enc=lambda value:json.dumps(value,sort_keys=True,separators=(',',':')).encode()
+    bindings=enc({'schema':1,'bindings':[{'external_sub':facts['subject'],'tenant':'fixture-tenant','subject':'fixture-customer','approved_enrollment_sha256':secrets.token_hex(32)}]})
+    review=enc({'schema':1,'issuer':ISS,'client_id':CLIENT,'provider_ref':PROVIDER,'mfa_acr':['2'],'jwks_sha256':compiler.digest(raw),'bindings_sha256':compiler.digest(bindings),'vetted_kids':kids})
+    try:compiler.verified_policy(raw,bindings,review,'0'*64)
+    except ValueError:passed('unreviewed_policy_digest_denied')
+    else:raise AssertionError('unreviewed policy digest')
+    try:compiler.verified_policy(raw,bindings+b' ',review,compiler.digest(review))
+    except ValueError:passed('binding_drift_denied')
+    else:raise AssertionError('binding drift')
+    policy_doc=compiler.verified_policy(raw,bindings,review,compiler.digest(review))
+    private=root/'fixture-customer-policy';private.mkdir(mode=0o700,exist_ok=False)
+    files={'smarton-oidc-policy.json':enc(policy_doc),'smarton-oidc-client-secret':facts['client_secret'].encode(),
+           'smarton-oidc-cookie-key':secrets.token_bytes(32),'smarton-session-view-key':secrets.token_bytes(32)}
+    for name,value in files.items():
+        path=private/name;path.write_bytes(value);path.chmod(0o400)
+    policy,_,_,exchange=load_provider_files(private)
+    assert policy.provider_ref==PROVIDER and set(policy.keys)==set(kids);passed('compiled_actual_customer_policy_loaded')
     result=exchange(ExchangeRequest(PROVIDER,query['code'][0],code_verifier,CALLBACK))
     token=result.id_token
     consumed=set()
@@ -98,8 +122,17 @@ def main():
     verifier=OIDCIdentityVerifier(issuer=policy.issuer,audience=policy.client_id,keys=policy.keys,bindings=policy.bindings,mfa_acr=policy.mfa_acr,redeem_nonce=redeem)
     assert verifier.verify(token,expected_nonce='x'*43) is None and not consumed;passed('wrong_nonce_denied')
     actual=verifier.verify(token,expected_nonce=nonce)
+    claims=jwt.decode(token,options={'verify_signature':False});header=jwt.get_unverified_header(token)
+    # Redacted compatibility diagnostics only. Never print the token, claim
+    # values, credentials, subjects, authorization code, or JWT identifiers.
+    if actual is None:
+        now=int(time.time())
+        times=(claims.get('auth_time'),claims.get('iat'),claims.get('exp'))
+        required=('iss','sub','aud','exp','iat','auth_time','nonce','acr','amr')
+        valid_times=all(type(x) is int for x in times) and times[0]<=times[1]<=now<times[2] and now-times[0]<=300 and times[2]-times[1]<=600
+        print(json.dumps({'fixtureCompatibility':{'requiredPresent':{k:k in claims for k in required},'headerShape':not bool(set(header)-{'alg','kid','typ'}),'rs256':header.get('alg')=='RS256','typOk':header.get('typ','JWT')=='JWT','knownKid':header.get('kid') in policy.keys,'issuerMatches':claims.get('iss')==ISS,'audienceMatches':claims.get('aud') in (CLIENT,[CLIENT]),'azpMatches':claims.get('azp',CLIENT)==CLIENT,'subjectMatches':claims.get('sub')==facts['subject'],'nonceMatches':claims.get('nonce')==nonce,'timesValid':valid_times,'acrMatches':claims.get('acr')=='2','amrMatches':type(claims.get('amr')) is list and set(claims['amr'])=={'pwd','mfa'},'nonceRedeemed':bool(consumed)}}))
     assert actual is not None and actual.tenant=='fixture-tenant' and actual.subject=='fixture-customer' and actual.mfa is True
-    claims=jwt.decode(token,options={'verify_signature':False});assert claims['acr']=='2' and set(claims['amr'])=={'pwd','mfa'};passed('unchanged_verifier_accepted_actual_rs256_mfa')
+    assert claims['acr']=='2' and set(claims['amr'])=={'pwd','mfa'};passed('unchanged_verifier_accepted_actual_rs256_mfa')
     assert verifier.verify(token,expected_nonce=nonce) is None;passed('nonce_replay_denied')
     try:exchange(ExchangeRequest(PROVIDER,query['code'][0],code_verifier,CALLBACK))
     except ValueError:passed('provider_code_replay_denied')
