@@ -37,15 +37,16 @@ CREATE FUNCTION gm_full_witness_v1.source_current() RETURNS TABLE(
  enrollment_sha256 text,seal_sha256 text,source_tuple_sha256 text,brand_sha256 text,goals_caps_sha256 text,expires_at bigint,
  canonical_sources_current boolean,source_access_authorized boolean,storage_read_authorized boolean)
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
- DECLARE g record;e gm_commitment_v1.enrollment%ROWTYPE;tid_value tid;r record;brand text;goals text;
+ DECLARE e gm_commitment_v1.enrollment%ROWTYPE;tid_value tid;r record;brand text;goals text;enrolled_sha text;
  BEGIN
  IF session_user<>'gm_plan_projector' OR NOT gm_full_witness_v1.role_exact(session_user)
- OR pg_current_xact_id_if_assigned() IS NULL THEN RETURN; END IF;
- SELECT * INTO g FROM gm_witness_v1.locked_source_enrollment();
- IF NOT FOUND OR g.source_access_authorized IS DISTINCT FROM false THEN RETURN; END IF;
+ OR pg_current_xact_id_if_assigned() IS NULL
+ OR NOT EXISTS(SELECT 1 FROM pg_locks l WHERE l.pid=pg_backend_pid() AND l.locktype='advisory' AND l.mode='ShareLock' AND l.granted AND l.classid=0::oid AND l.objid=726485108::oid AND l.objsubid=1)
+ THEN RETURN; END IF;
  SELECT * INTO e FROM gm_commitment_v1.enrollment WHERE singleton FOR SHARE;
- IF NOT FOUND OR gm_commitment_v1.enrollment_sha(e)<>g.enrollment_sha256 THEN RETURN; END IF;
- SELECT x.ctid INTO tid_value FROM gm_full_witness_v1.source_row x WHERE (x.enrollment_sha,x.expires_at)=(g.enrollment_sha256,g.expires_at);
+ IF NOT FOUND OR e.expiry<=extract(epoch FROM clock_timestamp()) OR NOT gm_commitment_v1.approved(e) THEN RETURN; END IF;
+ enrolled_sha:=gm_commitment_v1.enrollment_sha(e);
+ SELECT x.ctid INTO tid_value FROM gm_full_witness_v1.source_row x WHERE (x.enrollment_sha,x.expires_at)=(enrolled_sha,e.expiry);
  IF NOT FOUND THEN RETURN; END IF;
  SELECT * INTO r FROM gm_witness_ext.pgrowlocks('gm_full_witness_v1.source_row') x WHERE x.locked_row=tid_value;
  IF NOT FOUND OR r.multi IS DISTINCT FROM false OR cardinality(r.xids)<>1 OR cardinality(r.pids)<>1 OR r.modes IS DISTINCT FROM ARRAY['For Update']::text[]
@@ -59,7 +60,7 @@ CREATE FUNCTION gm_full_witness_v1.source_current() RETURNS TABLE(
  SELECT x->>2 INTO brand FROM jsonb_array_elements(e.sources) x WHERE x->>0='versioned_brand_facts';
  SELECT x->>2 INTO goals FROM jsonb_array_elements(e.sources) x WHERE x->>0='approved_goals_caps';
  IF brand IS NULL OR goals IS NULL THEN RETURN; END IF;
- RETURN QUERY SELECT g.enrollment_sha256,g.seal_sha256,g.source_tuple_sha256,brand,goals,g.expires_at,true,false,false;
+ RETURN QUERY SELECT enrolled_sha,e.seal,e.source_tuple,brand,goals,e.expiry,true,false,false;
  END;$f$;
 CREATE FUNCTION gm_full_witness_v1.observe_current() RETURNS TABLE(
  enrollment_sha256 text,custody_sha256 text,private_sources_sha256 text,expires_at bigint,
