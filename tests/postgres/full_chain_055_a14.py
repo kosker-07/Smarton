@@ -349,6 +349,10 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
       reserved_microusd=a.reserved_microusd,model=a.model,route=a.route,idempotency_key=a.idempotency_key,deadline=deadline,lease_until=lease_until,
       grant_expires_at=a.grant_expires_at,reservation_expires_at=a.reservation_expires_at,max_input_tokens=a.max_input_tokens,max_output_tokens=a.max_output_tokens,
       fixture_only=False,active=True,kill_switch_clear=True,inputs_reviewed=True)
+    if os.getenv('MANIFEST_A14_HOLD_ONLY')=='yes':
+        import customer_strategy_manifest_a14_hold_case as proof
+        proof.run(factory,db,admin,tenant,subject,key,job,plan,a,vals,config,vref,period,refs)
+        raise SystemExit(0)
     def insert_grant():
         with db('production_grant_issuer') as c:
             pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(['%s']*len(_COLUMNS))+")",tuple(vals[k] for k in _COLUMNS))
