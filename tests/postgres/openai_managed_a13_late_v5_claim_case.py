@@ -72,7 +72,18 @@ def isolated_claim(factory,admin,t,s,root,key,a,req,base,check):
         decision=adapter.claim()
         check('v5_late_A13_actual_canonical_queue_claim',decision is not None,True)
         repo=RoleAttemptRepository(factory(role),key,lambda _:a.role_job,expected_database=pg.DB,production_mode=True,provider_mode='openai')
-        check('v5_late_A13_preclaim_audit',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
+        with admin() as c:
+            row=c.execute("SELECT state,generation,lease_owner,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE request_key=%s",(key.job_id,)).fetchone()
+            check('v5_late_A13_exact_queue_lease',row,('RUNNING',1,key.worker_actor,a.lease_until))
+        check('v5_late_A13_exact_current_before_audit',strict_probe(),1)
+        event=AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)
+        with factory(role)() as c:
+            c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+            try:result=c.execute("SELECT snapshot_v1.role_attempt_audit_event(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,key.job_id,key.worker_actor,key.lease_generation,event.stage,event.state,event.request_sha256,event.output_sha256,_digest(event),event.manifest_sha256,event.skill_sha256)).fetchone()
+            except Exception as exc:raise AssertionError(('v5_late_A13_raw_audit_denied',type(exc).__name__,getattr(exc,'sqlstate',None),getattr(getattr(exc,'diag',None),'message_primary',None))) from None
+            c.rollback();check('v5_late_A13_raw_audit_probe',result,(True,))
+        check('v5_late_A13_preclaim_audit',repo.audit(event),True)
         with factory(owner)() as c:
             check('v5_late_A13_source_revoked_after_queue',c.execute("SELECT snapshot_v1.revoke_manifest_a13_late_source(%s,%s,%s)",(s,root,key.job_id)).fetchone(),(True,));c.commit()
         negative=invoke(['revoked'])['revoked']
