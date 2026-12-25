@@ -1,0 +1,38 @@
+name: SMARTon actual strategy OpenAI key image and independent DeepSeek mTLS
+on:
+  push:
+    branches: ['ci/roky-provider-vault-mtls-1812']
+permissions: {}
+jobs:
+  provider-vault-mtls:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "93116f5766309004b61116a722021246787a6329"
+          test "$(git hash-object internal/runtime/customer_key_enrollment.py)" = e8915a2528bdaaa2f44aa53ac2da2daeeae76f83
+          python3 -m py_compile tests/postgres/provider_vault_writer_split_case.py tests/deploy/strategy_provider_vault_mtls_case.py internal/runtime/provider_vault_split_catalog.py internal/runtime/strategy_customer_key_enrollment.py internal/runtime/strategy_deepseek_vault_admin.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact dependency and review-only image builds
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/vault-mtls"
+          "$RUNNER_TEMP/vault-mtls/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.strategy-customer-key-enrollment -t smarton-strategy-key-enrollment:review .
+      - name: Actual prospective schema, preinstall NULL rejection, split services and signed synthetic fixture
+        env:
+          SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY: 'yes'
+          PYTHONDONTWRITEBYTECODE: '1'
+          PGPASSWORD: 'fixture-import-only-never-used'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/vault-mtls/bin/python" -B tests/deploy/strategy_provider_vault_mtls_case.py
