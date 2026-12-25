@@ -37,7 +37,7 @@ def postclaim(admin,db,authority,scope,check):
     with admin() as c:
         meta=c.execute("""SELECT a.gm_descriptor->>'config_sha',b.commit_sha FROM gm_raw_openai_purpose_v1.enrollment a
         CROSS JOIN gm_openai_hold_review_v1.approved b WHERE b.scope_sha=%s""",(scope,)).fetchone()
-        exact=c.execute("SELECT encode(sha256(convert_to(jsonb_build_array('gm-actual-attempt-candidate-v1',%s,%s,%s,%s,%s,%s,%s,%s::jsonb)::text,'UTF8')),'hex')",(scope,line[0],expected[5],expected[6],expected[7],meta[0],meta[1],Jsonb(grant))).fetchone()[0]
+        exact=c.execute("SELECT encode(sha256(convert_to(jsonb_build_array('gm-actual-attempt-candidate-v1',%s::text,%s::text,%s::text,%s::text,%s::text,%s::text,%s::text,%s::jsonb)::text,'UTF8')),'hex')",(scope,line[0],expected[5],expected[6],expected[7],meta[0],meta[1],Jsonb(grant))).fetchone()[0]
         check('actual_GM_independent_exact_32_field_candidate_digest',candidate[0],exact)
         check('actual_GM_metadata_candidate_no_role_provider_attempt_dispatch_usage',c.execute("""SELECT
             (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),
