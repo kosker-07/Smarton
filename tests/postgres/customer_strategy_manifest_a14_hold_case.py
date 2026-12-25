@@ -1,5 +1,5 @@
 """A14 bounded hold only; independently accepted A13 and sealed history. Disposable only."""
-import copy,json
+import copy,json,os
 from hashlib import sha256
 from pathlib import Path
 from psycopg.types.json import Jsonb
@@ -31,6 +31,14 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         c.execute(down,prepare=False);c.commit()
         check('empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a14(text,text,text,text,jsonb,jsonb)') IS NULL").fetchone()[0],True)
         c.execute(up,prepare=False);c.commit()
+        form2=os.getenv('MANIFEST_A14_FORM2_ONLY')=='yes'
+        if form2:
+            formup=(mig/'customer_strategy_manifest_a14_form2.proposal.sql').read_text()
+            formdown=(mig/'customer_strategy_manifest_a14_form2_down.proposal.sql').read_text()
+            c.execute(formup,prepare=False);c.commit()
+            c.execute(formdown,prepare=False);c.commit()
+            check('form2_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a14_latest_ga4_fence()') IS NULL").fetchone()[0],True)
+            c.execute(formup,prepare=False);c.commit()
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     with db('production_provider_approver') as c:
@@ -124,6 +132,43 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j));c.commit()
         check('missing_actual_stage_map_hold_denied',hold_denied(),True)
         c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM kept_a14_mapping");c.commit()
+    if form2:
+        with admin() as c:
+            ga4=c.execute("SELECT l.source_receipt_sha256,f.credential_generation,f.credential_sha256,l.account,l.grant_generation,l.binding_generation FROM snapshot_v1.a13_ga4_lineage l JOIN snapshot_v1.ga4_live_request_form f ON (l.tenant_id,l.subject,l.source_receipt_sha256)=(f.tenant_id,f.subject,f.receipt_sha256) JOIN snapshot_v1.ga4_live_setup_proof p ON (f.tenant_id,f.subject,f.receipt_sha256)=(p.tenant_id,p.subject,p.receipt_sha256) WHERE (l.tenant_id,l.subject,l.job_id)=(%s,%s,%s) AND f.form=2",(t,s,customer._run['jobs']['A13'])).fetchone()
+            check('accepted_A13_exact_form2_lineage',ga4 is not None,True)
+            receipt2,cg,cred,account,gg,bg=ga4
+        def form2_denied(expected):
+            try:actual_hold()
+            except psycopg.errors.InsufficientPrivilege as exc:return exc.diag.message_primary==expected
+            return False
+        with admin() as c:
+            c.execute('SET session_replication_role=replica')
+            c.execute("CREATE TEMP TABLE kept_a14_form AS SELECT * FROM snapshot_v1.ga4_live_request_form WHERE receipt_sha256=%s",(receipt2,))
+            c.execute("DELETE FROM snapshot_v1.ga4_live_request_form WHERE receipt_sha256=%s",(receipt2,));c.commit()
+            check('missing_exact_GA4_request_form_denied',form2_denied('manifest A14 form2 request missing'),True)
+            c.execute("INSERT INTO snapshot_v1.ga4_live_request_form SELECT * FROM kept_a14_form");c.commit()
+        with admin() as c:
+            c.execute('SET session_replication_role=replica')
+            c.execute("CREATE TEMP TABLE kept_a14_setup AS SELECT * FROM snapshot_v1.ga4_live_setup_proof WHERE receipt_sha256=%s",(receipt2,))
+            c.execute("DELETE FROM snapshot_v1.ga4_live_setup_proof WHERE receipt_sha256=%s",(receipt2,));c.commit()
+            check('missing_exact_GA4_setup_proof_hold_denied',form2_denied('manifest A14 form2 setup proof invalid'),True)
+            c.execute("INSERT INTO snapshot_v1.ga4_live_setup_proof SELECT * FROM kept_a14_setup");c.commit()
+        with admin() as c:
+            setup_hash=c.execute("SELECT response_sha256 FROM snapshot_v1.ga4_live_setup_proof WHERE receipt_sha256=%s",(receipt2,)).fetchone()[0]
+        fixture_sql("UPDATE snapshot_v1.ga4_live_setup_proof SET response_sha256=%s WHERE receipt_sha256=%s",(bytes.fromhex(h('tampered setup')),receipt2))
+        check('changed_setup_response_exact_receipt_denied',form2_denied('manifest A14 form2 receipt proof mismatch'),True)
+        fixture_sql("UPDATE snapshot_v1.ga4_live_setup_proof SET response_sha256=%s WHERE receipt_sha256=%s",(setup_hash,receipt2))
+        with db('ga4_binding_approver') as c:
+            pg.bind(c,t);c.execute("SELECT set_config('smarton.connector_subject',%s,true)",(s,))
+            c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,%s,%s,%s,'222','333',%s,%s,true,clock_timestamp()+interval '1 hour')",(t,s,account,gg,bg,cg+1,bytes.fromhex(h('rotated latest GA4 fixture'))));c.commit()
+        check('latest_GA4_credential_rotation_denied',form2_denied('manifest A14 form2 credential changed'),True)
+        fixture_sql("DELETE FROM snapshot_v1.ga4_live_credential WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg+1))
+        with admin() as c:
+            cred_exp=c.execute("SELECT expires_at FROM snapshot_v1.ga4_live_credential WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg)).fetchone()[0]
+            check('no_form2_metadata_privilege_on_stage_gate_or_holder',c.execute("SELECT NOT has_table_privilege(%s,'snapshot_v1.ga4_live_setup_proof','SELECT'),NOT has_table_privilege('a14_hold_writer','snapshot_v1.ga4_live_credential','SELECT'),NOT has_function_privilege('a14_hold_writer','snapshot_v1.manifest_a14_latest_ga4_fence()','EXECUTE')",(gate,)).fetchone(),(True,True,True))
+        fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg))
+        check('shortened_latest_GA4_credential_denied',form2_denied('manifest A14 form2 credential changed'),True)
+        fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=%s WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(cred_exp,t,s,account,gg,bg,cg))
     check('post_prepare_negatives_no_money',money(),(0,0))
     check('post_prepare_negatives_no_A14_authority',counts(),(1,0,0,0,0,0))
     check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
@@ -174,8 +219,12 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
     with admin() as c:
         check('exact_A14_current_held_amount_month',c.execute("SELECT r.amount,r.period_start,o.state FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key) WHERE r.request_key=%s",(a.reservation_id,)).fetchone(),(1,period,'HELD'))
         before=counts()
+        if form2:
+            try:c.execute(formdown,prepare=False)
+            except psycopg.errors.RaiseException as exc:check('form2_populated_rollback_refused',exc.diag.message_primary,'manifest A14 form2 plan evidence exists');c.rollback()
+            else:raise AssertionError('form2 rollback accepted')
         try:c.execute(down,prepare=False)
         except psycopg.errors.RaiseException as exc:check('populated_rollback_refused',exc.diag.message_primary,'manifest A14 authority evidence exists');c.rollback()
         else:raise AssertionError('rollback accepted')
         check('populated_evidence_preserved',counts(),before)
-    print(json.dumps(dict(manifest_a14_hold_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=0,canonical_provider_approval_rows=0,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True)),flush=True)
+    print(json.dumps(dict(manifest_a14_hold_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=0,canonical_provider_approval_rows=0,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True,current_form2_lineage=form2)),flush=True)
