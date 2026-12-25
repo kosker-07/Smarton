@@ -172,17 +172,23 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
                 check('execution_metadata_worker_no_access',c.execute("""SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_execution_review_v1','USAGE'),NOT has_table_privilege('gm_hold_writer','gm_openai_execution_review_v1.binding','SELECT')""").fetchone(),(True,True))
                 # Count actual strict evidence, not ACCEPTED queue labels. Each
                 # predecessor needs matching real grant/provider/attempt/dispatch/usage.
-                lineage=c.execute("""SELECT h.kind,EXISTS(SELECT 1 FROM snapshot_v1.role_attempt_grant g
-                  JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id,lease_generation)
-                  JOIN snapshot_v1.role_attempt a USING(tenant_id,subject,job_id,lease_generation)
-                  JOIN snapshot_v1.production_dispatch d USING(tenant_id,subject,job_id)
+                lineage=c.execute("""SELECT x->>0,EXISTS(SELECT 1 FROM snapshot_v1.queue_job q
+                  WHERE (q.tenant_id,q.subject,q.request_key,q.generation,q.draft_sha256,q.producer,q.state)
+                    =(e.tenant,e.subject,x->>3,(x->>4)::bigint,x->>2,x->>5,'ACCEPTED')),
+                  EXISTS(SELECT 1 FROM snapshot_v1.gm_evidence_handoff h
+                  JOIN snapshot_v1.role_attempt_grant g ON (g.tenant_id,g.subject,g.job_id,g.lease_generation)=(h.tenant_id,h.subject,h.source_job,h.source_generation)
+                  JOIN snapshot_v1.production_provider_approval p ON (p.tenant_id,p.subject,p.job_id,p.lease_generation)=(g.tenant_id,g.subject,g.job_id,g.lease_generation)
+                  JOIN snapshot_v1.role_attempt a ON (a.tenant_id,a.subject,a.job_id,a.lease_generation)=(g.tenant_id,g.subject,g.job_id,g.lease_generation)
+                  JOIN snapshot_v1.production_dispatch d ON (d.tenant_id,d.subject,d.job_id)=(g.tenant_id,g.subject,g.job_id)
                   JOIN snapshot_v1.production_usage_receipt u ON (u.tenant_id,u.subject,u.job_id,u.request_sha256,u.payload_sha256,u.configuration_sha256)=(d.tenant_id,d.subject,d.job_id,d.request_sha256,d.payload_sha256,d.configuration_sha256)
-                  WHERE (g.tenant_id,g.subject,g.job_id,g.lease_generation)=(h.tenant_id,h.subject,h.source_job,h.source_generation)
+                  WHERE (h.tenant_id,h.subject,h.job_id,h.kind,h.source_job,h.source_generation,h.output_sha256)=(e.tenant,e.subject,e.job,x->>0,x->>3,(x->>4)::bigint,x->>2)
                   AND NOT g.fixture_only AND g.active AND p.active AND a.state='REVIEW_PENDING' AND a.output_sha256=h.output_sha256
                   AND d.request_sha256=a.request_sha256 AND d.request_sha256=p.request_sha256 AND d.payload_sha256=p.payload_sha256
                   AND d.configuration_sha256=p.configuration_sha256 AND u.reply_sha256=a.raw_reply_sha256)
-                  FROM snapshot_v1.gm_evidence_handoff h WHERE (h.tenant_id,h.subject,h.job_id)=(%s,%s,%s) ORDER BY h.kind""",(k.tenant,k.subject,k.job_id)).fetchall()
-                check('synthetic_accepted_custody_not_full_upstream_lineage',len(lineage)==4 and not all(v for _,v in lineage),True)
+                  FROM gm_raw_openai_purpose_v1.enrollment e CROSS JOIN LATERAL jsonb_array_elements(e.sources) x
+                  WHERE (e.tenant,e.subject,e.job)=(%s,%s,%s) AND x->>0 LIKE 'A%%' ORDER BY x->>0""",(k.tenant,k.subject,k.job_id)).fetchall()
+                check('synthetic_accepted_custody_not_full_upstream_lineage',len(lineage)==4 and all(v for _,v,_ in lineage) and not all(v for _,_,v in lineage),True)
+                print(json.dumps(dict(gm_candidate_predecessor_metadata=[dict(stage=a.split('_')[0],queue_accepted=b,strict_handoff_dispatch_usage=c) for a,b,c in lineage],gm_external_wire_calls=0)),flush=True)
                 c.execute("UPDATE snapshot_v1.membership SET active=false WHERE (tenant_id,subject)=(%s,%s)",(k.tenant,ep));c.commit()
             check('execution_metadata_reviewer_membership_drift_denied',call('gm_hold_writer',esql,oargs),[])
             with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=true WHERE (tenant_id,subject)=(%s,%s)",(k.tenant,ep));c.commit()
