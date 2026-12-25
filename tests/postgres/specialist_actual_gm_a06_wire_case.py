@@ -63,7 +63,7 @@ def prepare(ctx):
 def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,config,ref,generation,expires):
     guard()
     f=wire_pins["f"];pins=wire_pins["pins"];db=f["connect"];ad=f["admin"];k=a.key;stage=a.role
-    assert stage in ("A06","A07","A08","A09","A10","A12")
+    assert stage in ("A06","A07","A08","A09","A10","A12") or (stage in ("A03","A11") and os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes")
     local=[];base_check=globals()["check"]
     def check(n,v):
         name=n if stage=="A06" else stage+"_"+n.replace("A06",stage)
