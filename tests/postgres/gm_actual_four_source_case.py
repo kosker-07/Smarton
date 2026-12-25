@@ -70,6 +70,9 @@ def install():
     manifest.write_text(raw.replace(line[0],line[0]+'\n'+seed,1))
     path=folder/'openai_managed_a13_stage_positive_case.py'
     data=path.read_text()
+    verify_line='        verify(admin,check)'
+    assert data.count(verify_line)==1
+    data=data.replace(verify_line,"        verify(admin,lambda n,a,b:check('before_fourth_'+n,a,b))",1)
     mark="        continue_a14(factory,admin,t,s,root,key,digest,proof,verdict,receipt,check)"
     assert data.count(mark)==1
     data=data.replace(mark,"        from gm_actual_four_source_case import before as gm_before,after as gm_after\n        gm_before(admin,t,s,root,check)\n        if os.getenv('SMARTON_GM_ACTUAL_PRECHECK_ONLY')=='yes':return\n"+mark+"\n        gm_after(admin,t,s,root,check)",1)
