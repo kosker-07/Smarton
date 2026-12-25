@@ -1,0 +1,93 @@
+name: SMARTon A02 exact composed response grant-aware catalog
+on:
+  push:
+    branches: ['ci/roky-openai-a02-response-composed-private']
+permissions: {}
+jobs:
+  metadata-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "5590e4ac5b1b671ea6f7eb176120788b6ee969bf"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual PG16 and metadata-only owner/reader proof
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_DUAL_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_CURRENT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_OPENAI_FOUR_LATE_RPC_DISPOSABLE_ONLY: 'yes'
+          MANAGED_A01_RESPONSE_CASE: positive
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t openai-meta-pg16 deploy/smarton
+          docker run -d --name openai-meta-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" openai-meta-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" openai-meta-pg16:/tmp/pgreview.pem
+          docker exec -u root openai-meta-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          python - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          p=Path('tests/postgres/openai_managed_a02_stage_wire_private_grants_case.py');raw=p.read_bytes();assert sha256(raw).hexdigest()=="be7fe06b1fc12ff06d047b4673a76290ead00279a1ea6e098033c60119334a37"
+          marker="\ndef install():"
+          extra="\n    # Exact composed response schema only; this metadata fixture has already\n    # consumed/marked UNKNOWN, so it cannot prove a positive A02 wire.\n    import importlib\n    module=importlib.import_module('internal.runtime.provider_openai_a02_composed_receipt_reviewer_process')\n    check('stage_A02_response_composed_reviewer_exact_fixed_profiles',len(module.PINS),6)\n    with admin() as c:\n        prior_a01=c.execute(\"SELECT snapshot_v1.broker_wire_catalog_fingerprint()\").fetchone()[0]\n        migration=Path(__file__).resolve().parents[2]/'internal/db/customer_strategy_manifest_openai_a02_response_review.proposal.sql'\n        c.execute(migration.read_text(),prepare=False);c.commit()\n        check('stage_A02_response_composed_schema_exact',c.execute(\"SELECT snapshot_v1.managed_a02_response_prereqs(),snapshot_v1.stage_a02_wire_prereqs(),snapshot_v1.stage_broker_prereqs(),snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.broker_wire_prereqs()\").fetchone(),(True,)*5)\n        check('stage_A02_response_composed_catalog_exact',c.execute(\"SELECT snapshot_v1.stage_broker_catalog_fingerprint(),snapshot_v1.stage_a02_response_catalog_fingerprint(),snapshot_v1.broker_wire_catalog_fingerprint()\").fetchone(),('d09eaf50115ee67f8a19fab8c457414c871bb8dc0ba2173bb704bd5e8b2c5ac1','3459200318a014836e14969b4ef7169770d2e477d23c3b2d63b9ed3a1a350da4',prior_a01))\n        check('stage_A02_response_composed_default_off',c.execute(\"SELECT NOT has_function_privilege('production_usage_reviewer',%s,'EXECUTE'),NOT has_function_privilege('role_attempt_runtime',%s,'EXECUTE'),NOT has_table_privilege('production_usage_reviewer','snapshot_v1.manifest_stage_broker_unknown','SELECT'),NOT has_table_privilege('role_attempt_runtime','snapshot_v1.manifest_stage_a02_response_reviewed','INSERT')\",(module.A02_CONFIRM,'snapshot_v1.broker_observe_openai_a02_response(text,text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,text,bigint,bigint,bigint)')).fetchone(),(True,)*4)\n        check('stage_A02_response_composed_no_wire_receipt_output',c.execute(\"SELECT (SELECT count(*) FROM snapshot_v1.manifest_stage_a02_response_observed),(SELECT count(*) FROM snapshot_v1.manifest_stage_a02_response_reviewed),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s),(SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s)\",(j,j,j)).fetchone(),(0,0,0,0,'PRESEND'))\n        c.execute(\"ALTER POLICY stage_a02_response_reviewed_receipt_read ON snapshot_v1.manifest_stage_a02_response_reviewed USING(false)\");c.commit()\n        check('stage_A02_response_composed_policy_drift_denied',c.execute(\"SELECT snapshot_v1.managed_a02_response_prereqs()\").fetchone(),(False,))\n        c.execute(\"ALTER POLICY stage_a02_response_reviewed_receipt_read ON snapshot_v1.manifest_stage_a02_response_reviewed USING(session_user='production_usage_reviewer' AND tenant_id=current_setting('smarton.tenant',true) AND subject=current_setting('smarton.receipt_subject',true) AND job_id=current_setting('smarton.receipt_job',true))\");c.commit()\n        check('stage_A02_response_composed_policy_restored',c.execute(\"SELECT snapshot_v1.managed_a02_response_prereqs()\").fetchone(),(True,))\n\n        c.execute(\"ALTER TABLE snapshot_v1.manifest_stage_broker_unknown DISABLE TRIGGER zz_stage_a02_response_unknown_after_output_fence\");c.commit()\n        check('stage_A02_response_composed_unknown_guard_drift_denied',c.execute(\"SELECT snapshot_v1.managed_a02_response_prereqs(),snapshot_v1.stage_a02_wire_prereqs()\").fetchone(),(False,False))\n        c.execute(\"ALTER TABLE snapshot_v1.manifest_stage_broker_unknown ENABLE TRIGGER zz_stage_a02_response_unknown_after_output_fence\");c.commit()\n        check('stage_A02_response_composed_unknown_guard_restored',c.execute(\"SELECT snapshot_v1.managed_a02_response_prereqs(),snapshot_v1.stage_a02_wire_prereqs()\").fetchone(),(True,True))\n        actual_attempt=c.execute(\"SELECT attempt_id FROM snapshot_v1.role_attempt WHERE job_id=%s\",(j,)).fetchone()[0]\n    # Existing actual PRESEND attempt with durable metadata UNKNOWN only;\n    # direct worker finish cannot falsely turn it into NOT_SENT or a draft.\n    from internal.skills.role_attempts import RoleAttemptRepository,AttemptUnavailable\n    from internal.skills.role_execution import AttemptClaim,AttemptBinding,Completion,State\n    actual_repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:a.role_job,expected_database='smarton_w07_service',production_mode=True,provider_mode='openai')\n    actual_claim=AttemptClaim(key,req.request_sha256,a.reservation_id,actual_attempt)\n    def blocked(completion):\n        try:return actual_repo.finish(actual_claim,AttemptBinding(a,req.request_sha256),completion) is None\n        except AttemptUnavailable:return True\n    check('stage_A02_response_composed_unknown_metadata_not_sent_denied',blocked(Completion(State.NOT_SENT,req.request_sha256,None,None,None,None)),True)\n    forged=b'{\"status\":\"DRAFT\",\"forged\":true}'\n    check('stage_A02_response_composed_unknown_metadata_draft_denied',blocked(Completion(State.REVIEW_PENDING,req.request_sha256,sha256(forged).hexdigest(),forged,'f'*64,None)),True)\n    with admin() as c:\n        check('stage_A02_response_composed_unknown_metadata_preserved',c.execute(\"SELECT state,output_sha256,(SELECT count(*) FROM snapshot_v1.manifest_stage_broker_unknown WHERE job_id=%s) FROM snapshot_v1.role_attempt WHERE job_id=%s\",(j,j)).fetchone(),('PRESEND',None,1))\n"
+          s=raw.decode();assert s.count(marker)==1;p.write_text(s.replace(marker,extra+marker,1))
+          PY
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_managed_a02_stage_wire_private_grants_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/openai-meta.jsonl"
+          python - "$RUNNER_TEMP/openai-meta.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_a01_dual_to_a02_v4_pg16'] and x['case']=='positive' and not x['execution_authorized']
+          assert x['passed']==len(set(x['checks'])) and x['external_provider_calls']==0 and x['actual_wire_calls']==1
+          assert all(k in x['checks'] for k in ('managed_positive_OS_exact_approved_payload','managed_positive_OS_broker_observed','managed_positive_OS_single_actual_TLS_POST','managed_positive_OS_restart_no_second_wire','managed_positive_OS_observation_committed_before_review','managed_positive_OS_handoff_exact_request_response_normalization','dual_process_distinct_role_uids','dual_process_exact_protected_handoff_fields','dual_process_independent_response_sha','dual_process_independent_normalized_sha','dual_process_independent_exact_request_payload','reviewer_process_actual_nonroot_receipt','reviewer_process_all_private_path_access_denied','reviewer_process_fresh_replay_denied_before_receipt','reviewer_process_exact_independent_receipt','reviewer_process_one_confirmation_one_receipt','managed_response_actual_canonical_finish','managed_response_actual_independent_pass','managed_response_actual_queue_accept_after_review','managed_response_actual_distinct_derived_artifact','managed_response_accepted_role_no_autocharge'))
+          assert all(k in x['checks'] for k in ('late_A02_actual_managed_A01_receipt_predecessor','late_A02_actual_bound_hold','late_A02_actual_derived_OpenAI_authority','late_A02_prior_A01_receipt_pins_still_exact','late_A02_current_actual_durable_attempt','late_A02_current_canonical_A01_A02_progression','late_A02_current_presend_intentionally_HOLD','late_A02_current_A01_accepted_receipt_retained','v4_late_A02_actual_isolated_current_claim','v4_late_A02_duplicate_claim_denied','stage_A02_actual_independent_presend_observation','stage_A02_actual_direct_provider_dispatch_still_denied','stage_A02_A01_receipt_release_exact'))
+          assert all(k in x['checks'] for k in ('stage_broker_exact_new_prerequisites','stage_broker_wrong_independent_actor_denied','stage_broker_owner_revoked_request_denied','stage_broker_stage_launch_revoked_request_denied','stage_broker_independent_disable_denies_request','stage_broker_actual_OS_peer_ungranted','stage_broker_actual_OS_peer_consumed','stage_broker_one_exact_metadata_consume_unknown_no_A02_send','stage_broker_exact_actual_lineage','stage_broker_actual_OS_peer_restart','stage_broker_canonical_A02_still_PRESEND_HELD','stage_broker_old_A01_singleton_exact','stage_broker_private_callback_restored','stage_broker_policy_drift_fingerprint_denied','stage_broker_exact_policy_restored','stage_broker_launch_revoked_consume_denied','stage_broker_owner_revoked_consume_denied','stage_broker_postconsume_A02_cipher_denied','stage_broker_postconsume_A02_reverify_denied'))
+          assert all(k in x['checks'] for k in ('stage_wire_draft_exact_prereqs','stage_wire_draft_prior_catalog_unchanged','stage_wire_draft_private_no_grants','stage_wire_draft_all_tables_empty','stage_wire_draft_stage_login_grant_drift_denied','stage_wire_draft_stage_login_grant_restored','stage_wire_draft_no_direct_dispatch','stage_wire_draft_no_direct_reverify','stage_wire_draft_policy_drift_denied','stage_wire_draft_policy_restored'))
+          assert all(k in x['checks'] for k in ('stage_wire_private_grant_profile','stage_wire_four_private_callbacks_only','stage_wire_disabled_stage_a02_arm_dispatch','stage_wire_disabled_stage_a02_admit_wire','stage_wire_disabled_stage_a02_committed_wire_current','stage_wire_disabled_stage_a02_finish_wire_unknown','stage_wire_no_grant_burn_or_dispatch'))
+          PY
