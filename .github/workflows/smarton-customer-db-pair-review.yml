@@ -1,0 +1,41 @@
+name: SMARTon actual private customer DB and entry pair review
+on:
+  push:
+    branches: ['review/roky-customer-db-pair-ci-1538']
+permissions: {}
+jobs:
+  private-customer-pair:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact isolated source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture Python dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/pair"
+          "$RUNNER_TEMP/pair/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual customer PG16 and customer entry images
+        run: |
+          set -euo pipefail
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f deploy/smarton/Dockerfile.railway-postgres-customer -t smarton-customer-db-pair-test .
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-customer-app-pair-test .
+      - name: Actual Unix peer provisioning, canonical migration and product pair (fixture login denied)
+        env:
+          SMARTON_CUSTOMER_PAIR_DISPOSABLE_ONLY: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+          PGPASSWORD: 'fixture-import-only-never-used'
+        run: |
+          set -euo pipefail
+          sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=443
+          "$RUNNER_TEMP/pair/bin/python" -B tests/deploy/railway_customer_db_pair_ci.py smarton-customer-db-pair-test smarton-customer-app-pair-test
