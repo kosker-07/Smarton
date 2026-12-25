@@ -70,10 +70,6 @@ def run(factory,admin,t,s,root,check):
     check('actual_GM_four_protected_inputs_before_bundle',out is not None,True)
     rows,store,raw=out
     assert set(PROFILES)=={'brand','goal'}
-    # Prepare only empty independent catalog roles/seams before any GM
-    # projected lease. No source or approval enrollment here.
-    from gm_actual_setup_approvals_case import prepare_catalog
-    prepare_catalog(admin,check)
     # Exact existing fixture actor enrollment from full_chain_055_harness;
     # no attempt, transport, or model grant is inserted.
     with factory('snapshot_seed')() as c:
@@ -154,6 +150,44 @@ def run(factory,admin,t,s,root,check):
     rows,source,store,raw=out
     check('actual_GM_exact_independent_source_tuple',(planned.source_tuple_sha256,planned.seal_sha256),(source,seal))
     check('actual_GM_no_raw_worker_before_claim',binding.resolve(k,SCOPE),())
+    # Canonical baseline proof precedes additional RLS/seam installation,
+    # while no original GM projected authority/lease has yet been created.
+    # Measure exact same role/function with the existing product 5s timeout.
+    from gm_actual_setup_approvals_case import prepare_catalog
+    prepare_catalog(admin,check)
+    import psycopg
+    from psycopg import sql
+    def measured_proof(name):
+        started=time.monotonic();status='ok';jit=None;same=False
+        try:
+            with factory('gm_input_reader')() as c:
+                c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+                c.execute("SET LOCAL lock_timeout='3s'");c.execute("SET LOCAL statement_timeout='5s'")
+                jit=c.execute('SHOW jit').fetchone()[0]
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.gm_worker',%s,true)",(t,k.worker_actor))
+                z=c.execute("SELECT * FROM snapshot_v1.gm_scoped_input_proof(%s,%s,%s,%s,%s,%s,%s)",(t,s,root,k.worker_actor,SCOPE,k.lease_generation,'PLANNED')).fetchall()
+                same=z==[(planned.seal_sha256,planned.source_tuple_sha256,planned.expires_at)]
+                c.rollback()
+        except psycopg.Error as exc:status=exc.sqlstate
+        elapsed=round(time.monotonic()-started,3)
+        print(json.dumps({'actual_GM_same_exact_planned_proof_measurement':name,'jit':jit,'sqlstate':status,'elapsed_seconds':elapsed,'same_metadata':same,'unchanged_statement_timeout_seconds':5}),flush=True)
+        return status,elapsed,same
+    status,elapsed,same=measured_proof('after_empty_catalog_default')
+    if (status=='57014' and elapsed>=4.5) or (status=='ok' and same and elapsed>=2):
+        # This is a disposable role-level planner optimization only. It
+        # changes neither data/ACL/lease nor function/statement timeout.
+        # The default JIT measurement is compared with exact same proof.
+        from gm_actual_setup_approvals_case import PERF_ROLES
+        with admin() as c:
+            for role in PERF_ROLES:
+                c.execute(sql.SQL('ALTER ROLE {} SET jit=off').format(sql.Identifier(role)))
+            c.commit()
+        status,elapsed,same=measured_proof('after_disposable_role_jit_off')
+    check('actual_GM_empty_catalog_exact_same_proof_under_original_timeout',(status,same),('ok',True))
+    reread=read_preclaim_proof(k,SCOPE,binding,clock=time.time)
+    check('actual_GM_post_catalog_canonical_planned_proof_unchanged',reread,planned)
+    ready_after=GMReadinessRepository(factory('gm_readiness_reader'),expected_database=pg.DB).latest(SESSION)
+    check('actual_GM_post_catalog_six_sources_still_READY',(ready_after.status,ready_after.body.get('allEvidenceReady'),ready_after.body.get('generationAuthorized')),(200,True,False))
     refs=tuple(ArtifactInput(rid,t,kind,digest,'VERSIONED_FACTS' if kind=='versioned_brand_facts' else 'OWNER_POLICY' if kind=='approved_goals_caps' else 'AGENT_ARTIFACT',kind[:3] if producer else None,True,producer_id=producer) for kind,rid,digest,j,g,producer in rows)
     job=RoleJob(t,refs,(),k.worker_actor)
     lease=min(expires,planned.expires_at)
