@@ -19,6 +19,8 @@ import jwt
 import psycopg
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,PrivateFormat,NoEncryption
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 from internal.connectors.ga4_live import Binding,GoogleServiceAccountTokens
 from internal.runtime.ga4_core_execution import CoreExecutionRole,GA4CoreExecution
 from ga4_tls_harness import Google,served,OAUTH,ADMIN,DATA
