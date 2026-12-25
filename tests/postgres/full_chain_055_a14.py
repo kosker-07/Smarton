@@ -327,6 +327,40 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
     for ref,raw in ((g_ref,aggregate_content),(c_ref,cb),(e_ref,eb)):
         expect('planned_exact_'+ref.kind,plan.planned(key,ref.id).content,raw)
         expect('running_before_lease_denied_'+ref.kind,plan.current(key,ref.id),None)
+    if os.getenv("MANIFEST_A14_GATE_PROBE")=="yes":
+        # Disposable-only witness: a new exact least-role login cannot reuse the
+        # existing source verifier merely by wrapping it in a definer. Do not grant
+        # existing source approver/reader identities or modify canonical functions.
+        import customer_run_case as manifest_fixture
+        probe='manifest_a14_probe_gate'
+        with admin() as c:
+            assert c.info.dbname==pg.DB and pg.DB=='smarton_w07_service'
+            manifest_fixture._logins(c,(probe,))
+            c.execute("SET LOCAL ROLE snapshot_owner")
+            c.execute("CREATE FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) RETURNS TABLE(actor name, expiry bigint) LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $ SELECT session_user,snapshot_v1.a14_sources_current($1,$2,$3,$4,$5,$6,$7,$8) $")
+            c.execute("REVOKE ALL ON FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) FROM PUBLIC")
+            c.execute("GRANT USAGE ON SCHEMA snapshot_v1 TO manifest_a14_probe_gate")
+            c.execute("GRANT EXECUTE ON FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) TO manifest_a14_probe_gate")
+            c.commit()
+        witness=[]
+        def verify(name,condition):
+            assert condition,name
+            witness.append(name)
+        verify('actual_independently_sealed_A14_sources_ready',plan.ready())
+        verify('exact_three_distinct_source_digests',len(set(r.digest for r in refs))==3)
+        with factory(probe)() as c:
+            direct=c.execute("SELECT has_function_privilege(session_user,'snapshot_v1.a14_sources_current(text,text,text,text,bigint,text,bigint,text)','EXECUTE')").fetchone()[0]
+            verify('gate_no_direct_canonical_source_execute',not direct)
+            actor,expiry=c.execute("SELECT * FROM snapshot_v1.manifest_a14_probe(%s,%s,%s,%s,%s,%s,%s,%s)",plan._args()).fetchone()
+            verify('definer_keeps_original_session_identity',actor==probe)
+            verify('canonical_current_source_denies_new_gate',expiry is None)
+            c.rollback()
+        with admin() as c:
+            args=(tenant,subject,jobid)
+            for table in ('a14_hold_approval','a14_hold_binding','role_attempt_grant','production_provider_approval','production_dispatch'):
+                verify('no_A14_'+table,c.execute(f"SELECT count(*) FROM snapshot_v1.{table} WHERE tenant_id=%s AND subject=%s AND job_id=%s",args).fetchone()[0]==0)
+        print(json.dumps({'a14_gate_probe_actual_pg16':True,'passed':len(witness),'checks':witness,'external_provider_calls':0,'a14_execution_authorized':False}))
+        raise SystemExit(0)
     def history_revoke():
         with db('a14_history_approver') as c:
             expect('a14_history_revoked',c.execute('SELECT snapshot_v1.a14_revoke_history(%s,%s,%s)',(tenant,subject,c_ref.id)).fetchone(),(True,))
