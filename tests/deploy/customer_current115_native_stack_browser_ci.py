@@ -64,7 +64,12 @@ def main():
                         with page.expect_response(lambda r:urlsplit(r.url).path=="/v1/customer/strategy/request" and r.request.method=="POST") as event:button(say("strategy.request")).click()
                         response=event.value;key=response.request.headers.get("x-smarton-request-key")
                         print("STACK_BROWSER_REQUEST "+json.dumps({"label":label,"status":response.status,"bodyless":response.request.post_data is None,"key_shape":type(key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",key))}),file=__import__("sys").stderr,flush=True)
-                        check(label+"_absent_queue_grant_exact_403",response.status==403 and response.json()=={} and response.request.post_data is None and type(key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",key)))
+                        check(label+"_absent_queue_grant_exact_403",response.status==403 and response.request.post_data is None and type(key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",key)))
+                        # CDP response bytes can disappear after the UI rerenders;
+                        # a distinct intentional negative request reads exact bytes
+                        # in Chromium JS, never replay the prior key.
+                        denial=page.evaluate("""async key=>{const s=await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json());const r=await fetch('/v1/customer/strategy/request',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'x-smarton-session-view':s.viewTag,'x-smarton-csrf':'1','x-smarton-request-key':key}});return [r.status,await r.json()]}""",os.urandom(24).hex())
+                        check(label+"_independent_denial_exact_body",denial==[403,{}])
                         shown("NONE",label+"_after_denial")
                     if label=="own_tr":
                         with page.expect_response(lambda r:urlsplit(r.url).path=="/v1/customer/strategy/request" and r.request.method=="POST") as event:button(say("strategy.request")).click()
