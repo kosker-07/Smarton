@@ -1,0 +1,29 @@
+name: Review private provider broker literal TLS only
+on:
+  push:
+    branches: ['review/roky-private-provider-broker-ci']
+    paths: ['internal/runtime/provider_transport_broker_proposal.py','tests/unit/test_provider_transport_broker_proposal.py','.github/workflows/smarton-private-provider-broker-review.yml']
+permissions: {}
+jobs:
+  broker-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact candidate
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Actual literal loopback TLS, fictional secret, no external provider
+        run: |
+          set -euo pipefail
+          export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
+          python -B -m unittest discover -s tests/unit -p 'test_provider_transport_broker_proposal.py' -v 2>&1 | tee "$RUNNER_TEMP/private-broker.log"
+          grep -E '^Ran 27 tests in ' "$RUNNER_TEMP/private-broker.log"
+          grep -x 'OK' "$RUNNER_TEMP/private-broker.log"
