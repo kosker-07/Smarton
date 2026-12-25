@@ -45,31 +45,31 @@ CREATE OR REPLACE FUNCTION snapshot_v1.consume_production_dispatch(t text,sub te
  p snapshot_v1.production_provider_approval%ROWTYPE;
  q snapshot_v1.queue_grant%ROWTYPE; source_deadline bigint;
  BEGIN
- IF snapshot_v1.attempt_bound(t,sub,jk,worker,gen) IS DISTINCT FROM true THEN RETURN; END IF;
- IF snapshot_v1.manifest_transport_identity(t,sub,jk) IS NOT NULL AND (snapshot_v1.manifest_dispatch_scope_current(t,sub,jk,worker,gen,request_hash,payload_hash,model_value) IS DISTINCT FROM true) THEN RETURN;END IF;
+ IF snapshot_v1.attempt_bound(t,sub,jk,worker,gen) IS DISTINCT FROM true THEN RAISE NOTICE 'A14_DISPATCH_DIAG_1'; RETURN; END IF;
+ IF snapshot_v1.manifest_transport_identity(t,sub,jk) IS NOT NULL AND (snapshot_v1.manifest_dispatch_scope_current(t,sub,jk,worker,gen,request_hash,payload_hash,model_value) IS DISTINCT FROM true) THEN RAISE NOTICE 'A14_DISPATCH_DIAG_2'; RETURN;END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||sub||':'||jk,721204));
  SELECT * INTO g FROM snapshot_v1.attempt_current_row(t,sub,jk,worker,gen);
- IF NOT FOUND OR g.fixture_only OR g.model='deepseek-flash' OR g.model IS DISTINCT FROM model_value THEN RETURN; END IF;
+ IF NOT FOUND OR g.fixture_only OR g.model='deepseek-flash' OR g.model IS DISTINCT FROM model_value THEN RAISE NOTICE 'A14_DISPATCH_DIAG_3'; RETURN; END IF;
  IF g.role='A01' THEN
    source_deadline:=snapshot_v1.a01_sources_current(t,sub,jk,worker,gen,g.scope_grant_id,g.scope_generation,g.role_job_sha256);
-   IF source_deadline IS NULL THEN RETURN; END IF;
+   IF source_deadline IS NULL THEN RAISE NOTICE 'A14_DISPATCH_DIAG_4'; RETURN; END IF;
  ELSIF g.role='A02' THEN
    source_deadline:=snapshot_v1.a02_sources_current(t,sub,jk,worker,gen,g.scope_grant_id,g.scope_generation,g.role_job_sha256);
-   IF source_deadline IS NULL THEN RETURN; END IF;
+   IF source_deadline IS NULL THEN RAISE NOTICE 'A14_DISPATCH_DIAG_5'; RETURN; END IF;
  ELSIF g.role='A13' THEN
    source_deadline:=snapshot_v1.a13_sources_current(t,sub,jk,worker,gen,g.scope_grant_id,g.scope_generation,g.role_job_sha256);
-   IF source_deadline IS NULL THEN RETURN; END IF;
-   IF snapshot_v1.manifest_transport_identity(t,sub,jk)='A13_PLAN' AND snapshot_v1.manifest_a13_runtime_current(t,sub,jk,worker,gen,request_hash) IS DISTINCT FROM true THEN RETURN;END IF;
+   IF source_deadline IS NULL THEN RAISE NOTICE 'A14_DISPATCH_DIAG_6'; RETURN; END IF;
+   IF snapshot_v1.manifest_transport_identity(t,sub,jk)='A13_PLAN' AND snapshot_v1.manifest_a13_runtime_current(t,sub,jk,worker,gen,request_hash) IS DISTINCT FROM true THEN RAISE NOTICE 'A14_DISPATCH_DIAG_7'; RETURN;END IF;
  ELSIF g.role='A14' THEN
    source_deadline:=snapshot_v1.a14_sources_current(t,sub,jk,worker,gen,g.scope_grant_id,g.scope_generation,g.role_job_sha256);
-   IF source_deadline IS NULL THEN RETURN; END IF;
-   IF snapshot_v1.manifest_transport_identity(t,sub,jk)='A14_PLAN' AND snapshot_v1.manifest_a14_runtime_current(t,sub,jk,worker,gen,request_hash) IS DISTINCT FROM true THEN RETURN;END IF;
+   IF source_deadline IS NULL THEN RAISE NOTICE 'A14_DISPATCH_DIAG_8'; RETURN; END IF;
+   IF snapshot_v1.manifest_transport_identity(t,sub,jk)='A14_PLAN' AND snapshot_v1.manifest_a14_runtime_current(t,sub,jk,worker,gen,request_hash) IS DISTINCT FROM true THEN RAISE NOTICE 'A14_DISPATCH_DIAG_9'; RETURN;END IF;
  ELSIF g.role='GM' THEN
    source_deadline:=snapshot_v1.gm_bound_sources_current(t,sub,jk,worker,gen,g.scope_grant_id,g.scope_generation,g.role_job_sha256,g.authority_sha256,'RUNNING');
-   IF source_deadline IS NULL THEN RETURN; END IF;
+   IF source_deadline IS NULL THEN RAISE NOTICE 'A14_DISPATCH_DIAG_10'; RETURN; END IF;
  END IF;
  IF snapshot_v1.manifest_transport_identity(t,sub,jk) IS NOT NULL THEN
-   IF snapshot_v1.manifest_dispatch_scope_current(t,sub,jk,worker,gen,request_hash,payload_hash,model_value) IS DISTINCT FROM true THEN RETURN;END IF;
+   IF snapshot_v1.manifest_dispatch_scope_current(t,sub,jk,worker,gen,request_hash,payload_hash,model_value) IS DISTINCT FROM true THEN RAISE NOTICE 'A14_DISPATCH_DIAG_11'; RETURN;END IF;
    IF snapshot_v1.manifest_transport_identity(t,sub,jk)='A02_PLAN' THEN
     SELECT least(source_deadline,floor(extract(epoch FROM e.expires_at))::bigint) INTO source_deadline FROM snapshot_v1.manifest_stage_a02_send_enable e WHERE (e.tenant_id,e.subject,e.job_id)=(t,sub,jk) AND e.epoch::text=current_setting('smarton.stage_broker_epoch',true);
    ELSIF snapshot_v1.manifest_transport_identity(t,sub,jk)='A14_PLAN' THEN
@@ -79,18 +79,18 @@ CREATE OR REPLACE FUNCTION snapshot_v1.consume_production_dispatch(t text,sub te
    ELSE
     SELECT least(source_deadline,floor(extract(epoch FROM e.expires_at))::bigint) INTO source_deadline FROM snapshot_v1.manifest_broker_send_enable e WHERE (e.tenant_id,e.subject,e.job_id)=(t,sub,jk);
    END IF;
-   IF NOT FOUND OR source_deadline IS NULL OR source_deadline<=floor(extract(epoch FROM clock_timestamp()))::bigint THEN RETURN;END IF;
+   IF NOT FOUND OR source_deadline IS NULL OR source_deadline<=floor(extract(epoch FROM clock_timestamp()))::bigint THEN RAISE NOTICE 'A14_DISPATCH_DIAG_12'; RETURN;END IF;
  END IF;
  SELECT * INTO p FROM snapshot_v1.production_provider_approval WHERE tenant_id=t AND subject=sub AND job_id=jk AND lease_generation=gen FOR SHARE;
  IF NOT FOUND OR NOT p.active OR p.expires_at<=clock_timestamp() OR p.request_sha256 IS DISTINCT FROM request_hash OR p.payload_sha256 IS DISTINCT FROM payload_hash
   OR NOT EXISTS(SELECT 1 FROM snapshot_v1.role_attempt a WHERE a.tenant_id=t AND a.subject=sub AND a.job_id=jk
-    AND a.worker_actor=worker AND a.lease_generation=gen AND a.request_sha256=request_hash AND a.state='PRESEND') THEN RETURN; END IF;
+    AND a.worker_actor=worker AND a.lease_generation=gen AND a.request_sha256=request_hash AND a.state='PRESEND') THEN RAISE NOTICE 'A14_DISPATCH_DIAG_13'; RETURN; END IF;
  INSERT INTO snapshot_v1.production_dispatch(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256,
    approved_input_tokens,max_output_tokens,quoted_ceiling_microusd,owner_cap_microusd,reserved_microusd)
  VALUES(t,sub,jk,request_hash,payload_hash,p.configuration_sha256,p.approved_input_tokens,g.max_output_tokens,
    ceil((p.approved_input_tokens::numeric*p.input_rate_microusd_per_million+g.max_output_tokens::numeric*p.output_rate_microusd_per_million)/1000000)::bigint,
    p.owner_cap_microusd,g.reserved_microusd) ON CONFLICT DO NOTHING;
- IF NOT FOUND THEN RETURN; END IF;
+ IF NOT FOUND THEN RAISE NOTICE 'A14_DISPATCH_DIAG_14'; RETURN; END IF;
  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.attempt_current_row(t,sub,jk,worker,gen)) THEN RAISE EXCEPTION 'dispatch fence expired'; END IF;
  SELECT * INTO q FROM snapshot_v1.queue_grant WHERE tenant_id=t AND subject=sub FOR SHARE;
  IF NOT FOUND OR NOT q.active OR q.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'dispatch queue fence expired'; END IF;
@@ -168,7 +168,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_transport_catalog() RETURNS bool
  ('snapshot_v1.consume_deepseek_dispatch_base(text,text,text,text,bigint,text,text,text)','7ff97f3b3312a7543c7c2efe2e38f0ca8e99aa013f4dd689bd353581602a3c22',true,'v'),
  ('snapshot_v1.reverify_deepseek_dispatch_base(text,text,text,text,bigint,text,text,text)','76a8ff2c17a6929cced9a5a01a9997f4e0df4cbfaa94579c4dd799c8b45e509d',true,'v')
 ,
- ('snapshot_v1.consume_production_dispatch(text,text,text,text,bigint,text,text,text)','30abdc6e77f1b27e9d4c54bb2691657cea8d18e234a5d88a9b0d2866ba0f1532',true,'v'),
+ ('snapshot_v1.consume_production_dispatch(text,text,text,text,bigint,text,text,text)','f2384b275cf78c73a6494c6cd6dc23f572b7f17783f26e3e19f6f7a1ad1ce769',true,'v'),
  ('snapshot_v1.reverify_production_dispatch(text,text,text,text,bigint,text,text,text)','e344ab7241913314449a0a8901d91d94b981540d8d9dc1fa46742a20a6d52167',true,'v'),
  ('snapshot_v1.resolve_customer_key_cipher(text,text,text,text,bigint,text,text)','08af963a9571295bc7116813619c8d5d4fb8b861390b6ef06e711fb02d769d0f',true,'v'),
  ('snapshot_v1.broker_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','ebec18ee6096b8eda7278782f9bf15165856e91eb8b1eae2794a182a95cb732a',false,'v'),
@@ -315,7 +315,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_launch_prerequisites() RETURNS b
  FROM (VALUES ('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','065e5b2ad2d3089669850a4c433c3b75d8097a04ed1ad7d8e033a852750d729a',false,'v'),
 ('snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','a3163367aab6669df63a1b16839a2d7740aaf941c8e891cb200eb0f9cb7fac67',false,'v'),
 ('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','ac93eb900c41c6be6cde48d643545b495bb14ae299d42140048ec9ee5f10d05f',false,'v'),
-('snapshot_v1.manifest_transport_catalog()','5b86336896081dfb38ac24832c26b6aa78d987fb6cebae02f295931ea70831b3',false,'s'),
+('snapshot_v1.manifest_transport_catalog()','be814783fa39b66c6fbb407c0db485d6fc2e0e1354a16f08092d1bc14ce6944a',false,'s'),
 ('snapshot_v1.manifest_transport_deny()','84b42c7d3f401df31db5957f6aeb59f015673a3b4102711c63b0949d43b518b3',true,'v')) v(sig,digest,definer,volatility) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
  $f$;
 CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
@@ -323,7 +323,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS b
  AND snapshot_v1.manifest_launch_prerequisites()
  AND snapshot_v1.stage_launch_prereqs()
  AND EXISTS(SELECT 1 FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.role_attempt'::regclass AND x.tgname='zz_manifest_launch_observe_presend' AND x.tgfoid=to_regprocedure('snapshot_v1.manifest_launch_observe_presend()') AND x.tgtype=17 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgconstraint=0 AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text=(SELECT attnum::text FROM pg_attribute WHERE attrelid=x.tgrelid AND attname='state' AND NOT attisdropped))
- FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','35650e9198408b2ef5ca42a6182eb923f330a1dd7ff6ba3a66cb9a06e7110d6e',false,'s',false),
+ FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','4fc87c6d7efffbed52756b390d8f3df81e7f486b86d05c0aa9ccfba39c1a5a0c',false,'s',false),
 ('snapshot_v1.manifest_launch_plan(text,text,text,text)','ffac07f0478a0b01f6e2450fe4489132c4fbd1c656cbc26204f89e5b910f0e8a',false,'v',false),
 ('snapshot_v1.manifest_launch_reviewer_acl()','7af978255c93950a806ab8971797efa76d5293fe33ea0a12503eec8fe242f38a',false,'s',false),
 ('snapshot_v1.approve_manifest_launch(text,text,text,timestamptz)','2df37586a513b4b178df68aa03f8889d676794aea86bfddb2ea77ac93f01d6fc',true,'v',true),
