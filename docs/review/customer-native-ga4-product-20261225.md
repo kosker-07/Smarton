@@ -1,0 +1,3 @@
+# Review-only combined native identity, GA4 roles and customer offboarding product
+
+Combines the verified native Keycloak signed synthetic login (190 distinct checks) with the hardened fresh GA4/offboard product profile (244 unique checks). The actual native identity DB and separate identity edge, actual business DB/reader/key service, six independent GA4 mTLS DB roles and three local offboarding peers share only the explicitly isolated fixture route. Production Google consent, real customer and provider execution remain unprovisioned; external requests and production are prohibited in this fixture. Exact combined hosted result pending.
