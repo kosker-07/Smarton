@@ -20,6 +20,8 @@ REVIEW_DB='smarton_w07_service'
 REVIEW_HOST='127.0.0.1'
 REVIEW_PORT='55432'
 CONSUME='snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)'
+WITNESS='snapshot_v1.broker_consumed_current(text,text,text,text,bigint,bigint,bytea,text,text,text)'
+WITNESS_DIGEST='99a92206d8f1e7703959b4a4a05d78312c4b6496346030d527788c527fcf05fb'
 CONSUME_DIGEST='9b6a683ff47a3c490d97ab735531e46b5a3380a16f999e144c3865c5ceee2357'
 _PINS=tuple((sig,({"snapshot_v1.broker_metadata_prerequisites()":"89734aaed9f7ab8fb219c3a6005702f0b467ddc9a5d89f9336ab94723cf46ff0","snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)":"9b6a683ff47a3c490d97ab735531e46b5a3380a16f999e144c3865c5ceee2357"}).get(sig,digest),definer,volatility,grant) for sig,digest,definer,volatility,grant in _BASE_PINS)
 
@@ -92,6 +94,7 @@ class CanonicalAdmissionReview:
     def _canonical_preflight(self,db):
         need(db.execute(_IDENTITY_SQL).fetchone()==(self.database,CANONICAL_ROLE,CANONICAL_ROLE,'read committed','off',True,None,None,True,True,True,True,True,'0','0'))
         need(db.execute(_PIN_SQL,(True,CONSUME)).fetchone()==(CONSUME_DIGEST,True,'v','snapshot_owner',True,True,True))
+        need(db.execute(_PIN_SQL,(True,WITNESS)).fetchone()==(WITNESS_DIGEST,True,'v','snapshot_owner',True,True,True))
 
     def _metadata_pins(self,db):
         for sig,digest,definer,volatility,grant in _PINS:
@@ -136,8 +139,25 @@ class CanonicalAdmissionReview:
                     setup_tx(db);self._canonical_preflight(db)
                     need(db.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(b.tenant,b.worker_actor)).fetchone()==(b.tenant,b.worker_actor))
                     self._active()
+                    def witness(db,cap=challenge,request=b.request_sha256,payload=b.payload_sha256,model='gpt-approved-test',epoch=b.launch_epoch):
+                        return db.execute("SELECT snapshot_v1.broker_consumed_current(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (b.tenant,b.subject,b.job_id,b.worker_actor,b.generation,epoch,cap,request,payload,model)).fetchone()
+                    need(witness(db)==(False,))
                     need(db.execute("SELECT snapshot_v1.broker_consume_launch(%s,%s,%s,%s,%s,%s,%s)",
                       (b.tenant,b.subject,b.job_id,b.worker_actor,b.generation,b.launch_epoch,challenge)).fetchone()==(True,))
+                    need(witness(db)==(True,))
+                    need(witness(db,cap=bytes([challenge[0]^1])+challenge[1:])==(False,))
+                    need(witness(db,request='0'*64)==(False,))
+                    need(witness(db,payload='1'*64)==(False,))
+                    need(witness(db,model='unapproved-test-model')==(False,))
+                    need(witness(db,epoch=b.launch_epoch+1)==(False,))
+            # A committed metadata witness cannot be used even with the same
+            # original challenge in another canonical transaction.
+            with closing(self.canonical()) as db:
+                with db.transaction():
+                    setup_tx(db);self._canonical_preflight(db)
+                    need(db.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(b.tenant,b.worker_actor)).fetchone()==(b.tenant,b.worker_actor))
+                    need(witness(db)==(False,))
             # No transport follows; record terminal UNKNOWN. If unconfirmed,
             # unique request/consume remains and this process never retries.
             challenge=None

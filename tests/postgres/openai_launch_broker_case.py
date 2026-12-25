@@ -20,7 +20,7 @@ def run(factory,db,admin,t,s,key,a,req,p,repo,check):
     mig=Path(__file__).resolve().parents[2]/'internal/db'
     with admin() as c:
         customer._logins(c,(rr,br))
-        for name in ('customer_strategy_manifest_openai_transport_deny.proposal.sql','customer_strategy_manifest_openai_launch_observation.proposal.sql','customer_strategy_manifest_openai_broker_capability.proposal.sql'):
+        for name in ('customer_strategy_manifest_openai_transport_deny.proposal.sql','customer_strategy_manifest_openai_launch_observation.proposal.sql','customer_strategy_manifest_openai_broker_capability.proposal.sql','customer_strategy_manifest_openai_broker_consumed_current.proposal.sql'):
             c.execute((mig/name).read_text(),prepare=False);c.commit()
         check('actual_openai_launch_deny_exact_prerequisites',c.execute("SELECT snapshot_v1.manifest_launch_prerequisites(),snapshot_v1.broker_metadata_prerequisites()").fetchone(),(True,True))
         plan_sha=c.execute("SELECT execution_plan_sha FROM snapshot_v1.customer_strategy_manifest_a01_prepared WHERE job_id=%s",(j,)).fetchone()[0]

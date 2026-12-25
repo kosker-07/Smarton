@@ -19,6 +19,7 @@ def exercise(admin,t,s,j,key,a,req,p,plan_sha,brole,epoch,check):
     canonical_role='role_attempt_runtime'
     settings=('log_parameter_max_length','log_parameter_max_length_on_error')
     sig='snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)'
+    witness='snapshot_v1.broker_consumed_current(text,text,text,text,bigint,bigint,bytea,text,text,text)'
     def counts(c):
         return c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_request WHERE job_id=%s),
           (SELECT count(*) FROM snapshot_v1.manifest_broker_consumed WHERE job_id=%s),
@@ -46,6 +47,7 @@ def exercise(admin,t,s,j,key,a,req,p,plan_sha,brole,epoch,check):
         launch_sha=c.execute("SELECT encode(sha256(convert_to(to_jsonb(x)::text,'UTF8')),'hex') FROM snapshot_v1.manifest_launch_approval x WHERE job_id=%s",(j,)).fetchone()[0]
         before={role:dict(v.split('=',1) for v in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or [])) for role in (brole,canonical_role)}
         check('broker_canonical_initial_private_callback',c.execute("SELECT NOT has_function_privilege(%s,%s,'EXECUTE'), NOT has_function_privilege(%s,%s,'EXECUTE')",(canonical_role,sig,brole,sig)).fetchone(),(True,True))
+        check('broker_current_witness_initial_private',c.execute("SELECT NOT has_function_privilege(%s,%s,'EXECUTE'), NOT has_function_privilege(%s,%s,'EXECUTE')",(canonical_role,witness,brole,witness)).fetchone(),(True,True))
         check('broker_canonical_no_initial_metadata_send',counts(c),(0,0,0,0,0))
         for role in before:
             for setting in settings:c.execute(sql.SQL('ALTER ROLE {} SET {}=0').format(sql.Identifier(role),sql.Identifier(setting)))
@@ -55,8 +57,11 @@ def exercise(admin,t,s,j,key,a,req,p,plan_sha,brole,epoch,check):
         run_process(False)
         with admin() as c:
             check('broker_canonical_ungranted_no_burn',counts(c),(0,0,0,0,0))
-            c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+sig+' TO {}').format(sql.Identifier(canonical_role)));c.commit()
+            c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+sig+' TO {}').format(sql.Identifier(canonical_role)));c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+witness+' TO {}').format(sql.Identifier(canonical_role)));c.commit()
         run_process(True)
+        # The actual broker process exits HOLD/consumed only when all eight
+        # exact same-transaction and cross-transaction witness checks pass.
+        check('broker_current_witness_8_exact_process_assertions',seen==[False,True],True)
         with admin() as c:
             check('broker_canonical_real_one_shot_unknown_no_send',counts(c),(1,1,1,0,0))
             receipt=c.execute("""SELECT r.challenge_sha,x.challenge_sha,u.challenge_sha,r.attempt_id,x.attempt_id
@@ -68,10 +73,12 @@ def exercise(admin,t,s,j,key,a,req,p,plan_sha,brole,epoch,check):
     finally:
         with admin() as c:
             c.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION '+sig+' FROM {}').format(sql.Identifier(canonical_role)))
+            c.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION '+witness+' FROM {}').format(sql.Identifier(canonical_role)))
             for role,config in before.items():
                 for setting in settings:
                     if setting in config:c.execute(sql.SQL('ALTER ROLE {} SET {} TO {}').format(sql.Identifier(role),sql.Identifier(setting),sql.Literal(config[setting])))
                     else:c.execute(sql.SQL('ALTER ROLE {} RESET {}').format(sql.Identifier(role),sql.Identifier(setting)))
             c.commit()
             check('broker_canonical_callback_remains_private',c.execute("SELECT NOT has_function_privilege(%s,%s,'EXECUTE'),NOT has_function_privilege(%s,%s,'EXECUTE')",(canonical_role,sig,brole,sig)).fetchone(),(True,True))
+            check('broker_current_witness_grants_restored',c.execute("SELECT NOT has_function_privilege(%s,%s,'EXECUTE'), NOT has_function_privilege(%s,%s,'EXECUTE')",(canonical_role,witness,brole,witness)).fetchone(),(True,True))
             check('broker_canonical_config_restored',{role:dict(v.split('=',1) for v in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or [])) for role in before},before)
