@@ -60,10 +60,13 @@ def root_fd(fd,limit):
     return data
 
 def scoped_review(plan_raw,raw):
+    return _scoped_review(plan_raw,raw,PURPOSE,DATABASE)
+
+def _scoped_review(plan_raw,raw,purpose,database):
     p=_parse(plan_raw,131072)
     need(set(p)=={'purpose','database','reviewer_uid','reviewer_pid','reviewer_start','expires_at',
          'authority','authority_sha','request_sha','payload_sha','response_sha','permit','evidence'}
-         and p['purpose']==PURPOSE and p['database']==DATABASE
+         and p['purpose']==purpose and p['database']==database
          and all(_hex(p[k]) for k in ('authority_sha','request_sha','payload_sha','response_sha')))
     identity(p);need(h(raw)==p['response_sha'])
     au=p['authority']
@@ -125,9 +128,12 @@ def database_config(uid):
     finally:os.close(d)
 
 def reviewer_preflight(db):
+    return _reviewer_preflight(db,DATABASE)
+
+def _reviewer_preflight(db,database):
     # Generic login/TLS/role isolation, then exact reviewer-specific sole
     # INSERT exception plus one private confirmation function grant.
-    verify_connection(db,ROLE,DATABASE,{})
+    verify_connection(db,ROLE,database,{})
     with db.transaction():
         db.execute('SET TRANSACTION READ ONLY')
         db.execute('SET LOCAL search_path=pg_catalog,pg_temp')
