@@ -1,6 +1,6 @@
 """Review-only actual GM protected local synthetic wire. No real key or network."""
 from hashlib import sha256
-import hmac,http.client,ssl,time,os,socket,threading,secrets
+import hmac,http.client,ssl,time,os,socket,threading,secrets,stat
 from internal.runtime.gm_openai_payload_vault_review import ProtectedPayloadVault
 from internal.skills.openai_transport import json_body_length,verified_body
 
@@ -63,6 +63,11 @@ def launch_local(db,*,binding,scope,tenant,subject,job,generation,broker_key_hex
                         if lease-time.time()<=0:raise TimeoutError()
                         if os.write(response_fd,raw)!=len(raw):raise OSError()
                         os.fsync(response_fd)
+                        st=os.fstat(response_fd)
+                        if not stat.S_ISREG(st.st_mode) or (st.st_uid,stat.S_IMODE(st.st_mode),st.st_nlink,st.st_size)!=(0,0o600,1,len(raw)):raise ValueError()
+                        rh=sha256(raw).hexdigest();identity=(st.st_dev,st.st_ino,st.st_size,st.st_uid)
+                        observation=hmac.new(key,('gm-actual-response-observe-v1:'+scope+':'+digest+':'+rh+':'+':'.join(map(str,identity))).encode('ascii'),sha256).hexdigest()
+                        if db.execute('SELECT gm_openai_actual_response_v1.observe(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',args+(digest,rh,*identity,observation)).fetchone()!=(True,):raise ValueError()
                     except Exception:raw=None
                     finally:
                         if 'timer' in locals():timer.cancel()

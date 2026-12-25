@@ -92,6 +92,10 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
         c.execute("SELECT set_config('smarton.attempt_worker',%s,true)",(k.worker_actor,))
         check('actual_GM_generic_manifest_dispatch_still_denied',c.execute('SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)',(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,req,payload,authority.model)).fetchall(),[])
         c.rollback()
+    response_reviewer='gm_openai_actual_response_reviewer';response_actor='fixture-independent-GM-response'
+    with admin() as c:c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_reviewer_A15',true)",(k.tenant,response_actor));c.commit()
+    with db('snapshot_owner') as c:
+        c.execute('INSERT INTO gm_openai_actual_response_v1.binding VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(scope,response_reviewer,response_actor,k.tenant,k.subject,k.job_id,k.lease_generation,digest,lease));c.commit()
     request=dict(claim=dict(operation='launch',broker_key_hex=broker_key.hex(),binding=payload_binding,scope=scope,tenant=k.tenant,subject=k.subject,job=k.job_id,generation=k.lease_generation,expected=digest,wire_port=wire.port),
         password=pg.ROLES['gm_hold_writer'],ca=ca,wire_ca=wire.ca.read_text(),response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'))
     print(json.dumps({'actual_GM_before_launch_broker_lease_seconds':round(lease-time.time(),2)}),flush=True)
@@ -119,19 +123,39 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
           WHERE (p.tenant_id,p.subject,p.job_id,p.lease_generation)=(%s,%s,%s,%s) AND p.active AND d.provider='openai'""",(k.tenant,k.subject,k.job_id,k.lease_generation)).fetchone()
         check('actual_GM_response_independent_exact_current_permit',(v[0],v[1],v[4],v[5],v[10],v[11],v[12]),(req,payload,config,lease,req,payload,config))
     permit=dict(zip(('request_sha256','payload_sha256','model','credential_ref','configuration_sha256','deadline','approved_input_tokens','input_rate_microusd_per_million','output_rate_microusd_per_million','owner_cap_microusd'),v[:10]))
-    review=supervisor('--review-response',dict(response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'),authority=asdict(authority),sources={kind:value.hex() for kind,value in source_bytes.items()},permit=permit,response_sha256=result['response_sha256']),timeout=20)
+    check('actual_GM_usage_default_off_before_independent_confirmation',call('production_usage_reviewer','SELECT gm_openai_actual_response_v1.issue_usage(%s,%s)',(scope,'0'*64)),[(False,)])
+    review=supervisor('--review-response',dict(response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'),authority=asdict(authority),sources={kind:value.hex() for kind,value in source_bytes.items()},permit=permit,response_sha256=result['response_sha256'],scope=scope,source_tuple=source_tuple,reviewer_password=pg.ROLES[response_reviewer],db_ca=ca),timeout=20)
     check('actual_GM_independent_nonroot_strategy_v2_normalization',(review.get('ok'),review.get('reviewer_uid'),review.get('status'),review.get('strategy_state'),review.get('evidence_count'),review.get('execution_authorized'),review.get('canonical_receipt')),(True,42004,'DRAFT','DRAFT_REVIEW_REQUIRED',6,False,False))
-    assert len(review['normalized_sha256'])==64
+    assert len(review['normalized_sha256'])==len(review['confirmation_sha'])==64
     with admin() as c:
         check('actual_GM_canonical_presend_dispatch_wire_started',c.execute("""SELECT
          (SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),
          (SELECT count(*) FROM gm_openai_actual_launch_v1.wire_started WHERE scope_sha=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(k.job_id,k.job_id,scope,k.job_id)).fetchone(),('PRESEND',1,1,0))
         remain=float(c.execute("SELECT %s-extract(epoch FROM clock_timestamp())",(lease,)).fetchone()[0])
         check('actual_GM_local_wire_under_original_current_lease',remain>0,True)
+        receipt,confirm=c.execute("SELECT receipt_body,confirmation_sha FROM gm_openai_actual_response_v1.confirmed WHERE scope_sha=%s",(scope,)).fetchone()
+        check('actual_GM_independent_protected_response_confirmation',confirm,review['confirmation_sha'])
+    import psycopg
+    try:
+        with db('production_usage_reviewer') as c:
+            pg.bind(c,k.tenant);cols=('tenant_id','subject','job_id','request_sha256','payload_sha256','configuration_sha256','response_id_sha256','response_sha256','reply_sha256','input_tokens','output_tokens','cost_microusd','provider')
+            c.execute('INSERT INTO snapshot_v1.production_usage_receipt('+','.join(cols)+') VALUES('+','.join(['%s']*len(cols))+')',tuple(receipt[z] for z in cols))
+    except psycopg.errors.InsufficientPrivilege as ex:check('actual_GM_generic_direct_usage_receipt_denied',ex.diag.message_primary,'managed OpenAI GM usage separately disabled')
+    else:raise AssertionError('direct actual GM usage unexpectedly allowed')
+    check('actual_GM_canonical_independent_usage_receipt_issued',call('production_usage_reviewer','SELECT gm_openai_actual_response_v1.issue_usage(%s,%s)',(scope,confirm)),[(True,)])
+    with admin() as c:
+        check('actual_GM_exact_canonical_usage_receipt',c.execute("SELECT to_jsonb(u) FROM snapshot_v1.production_usage_receipt u WHERE job_id=%s",(k.job_id,)).fetchone()[0],receipt)
+    check('actual_GM_canonical_usage_replay_denied',call('production_usage_reviewer','SELECT gm_openai_actual_response_v1.issue_usage(%s,%s)',(scope,confirm)),[(False,)])
+    finish=supervisor('--finalize-response',dict(response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'),scope=scope,tenant=k.tenant,subject=k.subject,job=k.job_id,generation=k.lease_generation,expected=confirm,broker_key_hex=broker_key.hex(),password=pg.ROLES['gm_hold_writer'],db_ca=ca),timeout=20)
+    check('actual_GM_protected_terminal_attempt',finish,dict(ok=True,normalized_sha256=review['normalized_sha256'],lease_until=lease,terminal_state='REVIEW_PENDING',raw_to_worker=False,execution_authorized=False))
+    with admin() as c:
+        check('actual_GM_exact_terminal_attempt_usage',c.execute("SELECT state,output_sha256,raw_reply_sha256,input_tokens,output_tokens,cost_microusd FROM snapshot_v1.role_attempt WHERE job_id=%s",(k.job_id,)).fetchone(),('REVIEW_PENDING',review['normalized_sha256'],receipt['reply_sha256'],receipt['input_tokens'],receipt['output_tokens'],receipt['cost_microusd']))
+        check('actual_GM_exact_terminal_attempt_audits',c.execute("SELECT stage,state,output_sha256 FROM snapshot_v1.role_attempt_audit WHERE job_id=%s AND stage IN ('PRECOMMIT','FINISH','FINAL') ORDER BY observed_at",(k.job_id,)).fetchall(),[(z,'REVIEW_PENDING',review['normalized_sha256']) for z in ('PRECOMMIT','FINISH','FINAL')])
+        check('actual_GM_terminal_response_no_queue_promotion_or_settlement',c.execute("SELECT q.state,o.state FROM snapshot_v1.queue_job q JOIN snapshot_v1.outbox o ON o.tenant_id=q.tenant_id AND o.request_key=%s WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)",(authority.reservation_id,k.tenant,k.subject,k.job_id)).fetchone(),('RUNNING','HELD'))
     check('actual_GM_launch_replay_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
     wire_tag=hmac.new(broker_key,('gm-actual-launch-wire-v1:'+scope+':'+digest+':'+nonce).encode('ascii'),sha256).hexdigest()
     check('actual_GM_wire_other_backend_and_unbound_nonce_denied',call('gm_hold_writer','SELECT * FROM gm_openai_actual_launch_v1.begin_wire(%s,%s,%s,%s,%s,%s,%s,%s)',args+(digest,nonce,wire_tag)),[])
-    print(json.dumps(dict(actual_GM_protected_local_TLS_once=True,actual_GM_raw_response_custody=True,remaining_original_lease_seconds=round(remain,2),independent_strategy_v2_normalized=True,normalized_sha256=review['normalized_sha256'],canonical_receipt=False,independent_response_accepted=False,external_provider_calls=0)),flush=True)
+    print(json.dumps(dict(actual_GM_protected_local_TLS_once=True,actual_GM_raw_response_custody=True,remaining_original_lease_seconds=round(remain,2),independent_strategy_v2_normalized=True,normalized_sha256=review['normalized_sha256'],canonical_receipt=True,canonical_attempt_review_pending=True,independent_response_accepted=False,external_provider_calls=0)),flush=True)
 
 if __name__=='__main__':
     assert len(sys.argv)==4 and sys.argv[1]=='--serve';_serve(sys.argv[2],sys.argv[3])

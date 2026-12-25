@@ -12,7 +12,7 @@ from internal.runtime.worker_authority import PrivateDraftStore
 from gm_actual_setup_case import REVIEWER,READER,safety
 from gm_raw_openai_purpose_case import ROLES
 from gm_openai_materialize_case import fixture,prepare_store,run as materialize
-PERF_ROLES=('gm_input_reader','gm_readiness_reader','gm_evidence_approver','gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',*ROLES,'gm_openai_storage_reader','gm_openai_commit_reviewer','gm_openai_claim_reviewer','gm_openai_actual_grant_reviewer','gm_openai_actual_provider_reviewer','gm_openai_actual_attempt_reviewer','gm_openai_actual_launch_reviewer','production_provider_approver','role_attempt_runtime','gm_hold_writer',READER,'customer_strategy_limit_admin','production_grant_issuer')
+PERF_ROLES=('gm_input_reader','gm_readiness_reader','gm_evidence_approver','gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',*ROLES,'gm_openai_storage_reader','gm_openai_commit_reviewer','gm_openai_claim_reviewer','gm_openai_actual_grant_reviewer','gm_openai_actual_provider_reviewer','gm_openai_actual_attempt_reviewer','gm_openai_actual_launch_reviewer','gm_openai_actual_response_reviewer','production_provider_approver','production_usage_reviewer','role_attempt_runtime','gm_hold_writer',READER,'customer_strategy_limit_admin','production_grant_issuer')
 
 def prepare_catalog(admin,check):
     safety()
@@ -23,8 +23,8 @@ def prepare_catalog(admin,check):
        'gm_openai_materialize_v1.proposal.sql','gm_openai_commitment_record_v1.proposal.sql',
        'gm_openai_payload_custody_v1.proposal.sql','gm_openai_commit_hold_v1.proposal.sql',
        'gm_openai_phase_current_v1.proposal.sql','gm_managed_openai_late_actual_source_v1.proposal.sql',
-       'gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql','gm_openai_claim_only_v1.proposal.sql','gm_openai_actual_execution_lineage_v1.proposal.sql','gm_openai_actual_attempt_candidate_v1.proposal.sql','gm_openai_actual_grant_issue_v1.proposal.sql','gm_openai_actual_provider_issue_v1.proposal.sql','gm_openai_actual_attempt_issue_v1.proposal.sql','gm_openai_actual_launch_v1.proposal.sql')
-    roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',*ROLES,'gm_openai_storage_reader','gm_openai_commit_reviewer','gm_openai_claim_reviewer','gm_openai_actual_grant_reviewer','gm_openai_actual_provider_reviewer','gm_openai_actual_attempt_reviewer','gm_openai_actual_launch_reviewer',READER)
+       'gm_managed_openai_late_actual_binding_bridge_v1.proposal.sql','gm_openai_claim_only_v1.proposal.sql','gm_openai_actual_execution_lineage_v1.proposal.sql','gm_openai_actual_attempt_candidate_v1.proposal.sql','gm_openai_actual_grant_issue_v1.proposal.sql','gm_openai_actual_provider_issue_v1.proposal.sql','gm_openai_actual_attempt_issue_v1.proposal.sql','gm_openai_actual_launch_v1.proposal.sql','gm_openai_actual_response_v1.proposal.sql')
+    roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',*ROLES,'gm_openai_storage_reader','gm_openai_commit_reviewer','gm_openai_claim_reviewer','gm_openai_actual_grant_reviewer','gm_openai_actual_provider_reviewer','gm_openai_actual_attempt_reviewer','gm_openai_actual_launch_reviewer','gm_openai_actual_response_reviewer',READER)
     with admin() as c:
         _logins(c,roles)
         for name in migrations:
