@@ -3,6 +3,8 @@ BEGIN;
 SET LOCAL ROLE snapshot_owner;
 SELECT pg_advisory_xact_lock(726485108::bigint);
 SELECT pg_advisory_xact_lock(726485109::bigint);
+ALTER TABLE gm_raw_purpose_v1.enrollment NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE gm_raw_purpose_v1.decision NO FORCE ROW LEVEL SECURITY;
 DO $f$ BEGIN
  IF EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment) OR EXISTS(SELECT 1 FROM gm_raw_purpose_v1.decision) THEN RAISE EXCEPTION 'nonempty independent raw purpose history'; END IF;
 END;$f$;
