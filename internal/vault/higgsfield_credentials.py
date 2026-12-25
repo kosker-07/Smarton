@@ -23,7 +23,7 @@ _PROVIDER = "higgsfield"
 _KEY_VERSION = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
 # The official Authorization form separates key ID and secret with a colon.
 # Reject ambiguous values, whitespace, controls, and header injection.
-_KEY_PART = re.compile(r"[!-9;-~]{1,512}", re.ASCII)
+_KEY_PART = re.compile(r"[A-Za-z0-9_-]{1,512}", re.ASCII)
 _MAX_FILE = 8192
 
 class MediaCredentialUnavailable(ValueError):

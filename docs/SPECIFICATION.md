@@ -1,5 +1,9 @@
 # SMARTon AI Growth Engine — V1.6
 
+## Owner technical media connection clarification — 25 December 2026, 22:51 TRT
+
+Higgsfield technical connector and secure private credential enrollment are to be completed before requesting credits. Do not fund the account, request payment, run real media generation, upload customer assets, enable paid/deployment routes or treat received credentials as a verified live connection. Independent media-specific authority, rights, current funding and cap remain separate; no use of the LLM/owner vault or shared credentials. Offline technical review and network-isolated fixtures are permitted; record actual credential enrollment and eventual live verification separately.
+
 ## Owner technical priority clarification — 25 December 2026, 16:36–16:41 TRT
 
 Owner explicitly asks that both already received corporate OpenAI and Higgsfield credentials be securely connected, and DeepSeek temporarily be used for strategy tests while technical work completes. This permits the temporary test path only; not a production provider substitution, uncontrolled paid calls, customer-data transmission, new card/funding or permission to increase the existing USD100 combined ceiling. Real service-specific OpenAI and Higgsfield acceptance remains separate. Keep credentials only in an approved separate private runtime enrollment path, never the customer-reader/owner service, source, logs, browser storage or mail replay. Higgsfield must have separate media-specific credential and separately approved cost scope. Customer Google/Apple grants are external dependencies while the team finishes all internal work.
