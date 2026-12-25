@@ -1,0 +1,162 @@
+-- Review-only raw-purpose approval ledger. No raw endpoint, role provisioning,
+-- existing permission/ACL change, actual approval, or activation. A separate
+-- independently reviewed broker deployment must additionally establish the
+-- exact live canonical source/custody transaction proof, current managed
+-- manifest and kernel identities before using this record. An approval is
+-- never itself authority to read bytes or authorize provider execution.
+BEGIN;
+DO $p$
+DECLARE n text; r record;
+BEGIN
+ IF to_regclass('gm_commitment_v1.enrollment') IS NULL OR to_regclass('gm_custody_v1.enrollment') IS NULL
+ OR to_regclass('snapshot_v1.customer_strategy_manifest') IS NULL
+ OR to_regprocedure('gm_full_witness_v1.source_current()') IS NULL
+ OR to_regprocedure('gm_form2_v1.current()') IS NULL THEN RAISE EXCEPTION 'exact raw purpose prerequisites'; END IF;
+ FOREACH n IN ARRAY ARRAY['gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver'] LOOP
+ SELECT * INTO r FROM pg_roles WHERE rolname=n;
+ IF NOT FOUND OR NOT r.rolcanlogin OR r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication
+ OR EXISTS(SELECT 1 FROM pg_auth_members a WHERE a.member=r.oid OR a.roleid=r.oid)
+ OR EXISTS(SELECT 1 FROM pg_namespace z WHERE z.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext') AND (has_schema_privilege(r.oid,z.oid,'USAGE') OR has_schema_privilege(r.oid,z.oid,'CREATE')))
+ OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace z ON z.oid=p.pronamespace WHERE z.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext') AND has_function_privilege(r.oid,p.oid,'EXECUTE'))
+ OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace z ON z.oid=c.relnamespace WHERE z.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE,TRIGGER')))
+ THEN RAISE EXCEPTION 'independent raw approval principal missing or unsafe'; END IF;
+ END LOOP;
+END;$p$;
+CREATE SCHEMA gm_raw_purpose_v1 AUTHORIZATION snapshot_owner;
+REVOKE ALL ON SCHEMA gm_raw_purpose_v1 FROM PUBLIC;
+SET LOCAL ROLE snapshot_owner;
+SET LOCAL search_path=pg_catalog,pg_temp;
+-- New separate explicit-purpose envelope. Offline insert only. One exact
+-- immutable enrollment; source/custody readers have NO ACL here.
+CREATE TABLE gm_raw_purpose_v1.enrollment(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ purpose text NOT NULL CHECK(purpose='GM_PRECLAIM_DIGEST_ONLY'),
+ base_sha text NOT NULL CHECK(base_sha~'^[a-f0-9]{64}$'),
+ custody_sha text NOT NULL CHECK(custody_sha~'^[a-f0-9]{64}$'),
+ tenant text NOT NULL CHECK(tenant~'^[A-Za-z0-9_-]{1,96}$'),
+ subject text NOT NULL CHECK(subject~'^[A-Za-z0-9_-]{1,96}$'),
+ run_key text NOT NULL CHECK(run_key~'^[A-Za-z0-9_-]{1,96}$'),
+ job text NOT NULL CHECK(job~'^[A-Za-z0-9_-]{1,64}$'),
+ worker text NOT NULL CHECK(worker~'^[A-Za-z0-9_-]{1,96}$'),
+ generation bigint NOT NULL CHECK(generation BETWEEN 1 AND 2),
+ owner_actor text NOT NULL,operator_actor text NOT NULL,
+ source_owner_actor text NOT NULL,storage_owner_actor text NOT NULL,
+ manifest_sha text NOT NULL CHECK(manifest_sha~'^[a-f0-9]{64}$'),
+ policy_version int NOT NULL,limit_version int NOT NULL,
+ gm_descriptor jsonb NOT NULL CHECK(jsonb_typeof(gm_descriptor)='object'),
+ provider text NOT NULL,model text NOT NULL,
+ seal text NOT NULL CHECK(seal~'^[a-f0-9]{64}$'),
+ source_tuple text NOT NULL CHECK(source_tuple~'^[a-f0-9]{64}$'),
+ authority_sha text NOT NULL CHECK(authority_sha~'^[a-f0-9]{64}$'),
+ sources jsonb NOT NULL CHECK(jsonb_typeof(sources)='array' AND jsonb_array_length(sources)=6),
+ files jsonb NOT NULL CHECK(jsonb_typeof(files)='array' AND jsonb_array_length(files)=4),
+ source_login name NOT NULL CHECK(source_login='gm_plan_projector'),
+ custody_login name NOT NULL CHECK(custody_login='customer_strategy_gm_custody_reader'),
+ source_uid bigint NOT NULL CHECK(source_uid>0),storage_uid bigint NOT NULL CHECK(storage_uid>0),
+ store_device bigint NOT NULL CHECK(store_device>=0),store_inode bigint NOT NULL CHECK(store_inode>0),
+ expiry bigint NOT NULL,
+ CHECK(source_uid<>storage_uid),
+ CHECK(owner_actor NOT IN (operator_actor,source_owner_actor,storage_owner_actor,subject,worker)
+ AND source_owner_actor NOT IN (operator_actor,storage_owner_actor,subject,worker)
+ AND storage_owner_actor NOT IN (operator_actor,subject,worker))
+);
+CREATE TABLE gm_raw_purpose_v1.decision(
+ scope_sha text NOT NULL CHECK(scope_sha~'^[a-f0-9]{64}$'),
+ principal name NOT NULL CHECK(principal IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')),
+ action text NOT NULL CHECK(action IN ('approve','revoke')),
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(scope_sha,principal,action)
+);
+ALTER TABLE gm_raw_purpose_v1.enrollment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gm_raw_purpose_v1.enrollment FORCE ROW LEVEL SECURITY;
+ALTER TABLE gm_raw_purpose_v1.decision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gm_raw_purpose_v1.decision FORCE ROW LEVEL SECURITY;
+CREATE POLICY raw_read ON gm_raw_purpose_v1.enrollment FOR SELECT TO snapshot_owner USING(session_user IN ('snapshot_owner','gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver'));
+CREATE POLICY raw_insert ON gm_raw_purpose_v1.enrollment FOR INSERT TO snapshot_owner WITH CHECK(session_user='snapshot_owner');
+CREATE POLICY raw_lock ON gm_raw_purpose_v1.enrollment FOR UPDATE TO snapshot_owner USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')) WITH CHECK(false);
+CREATE POLICY raw_decision_read ON gm_raw_purpose_v1.decision FOR SELECT TO snapshot_owner USING(session_user IN ('snapshot_owner','gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver'));
+CREATE POLICY raw_decision_insert ON gm_raw_purpose_v1.decision FOR INSERT TO snapshot_owner WITH CHECK(principal=session_user AND session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver'));
+REVOKE ALL ON ALL TABLES IN SCHEMA gm_raw_purpose_v1 FROM PUBLIC;
+-- No new LOGIN table grants. These two owner-internal policies allow exact
+-- manifest identity checks at decision time, never expose raw data to approvers.
+CREATE POLICY gm_raw_manifest_read ON snapshot_v1.customer_strategy_manifest FOR SELECT TO snapshot_owner
+ USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')
+ AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE (e.tenant,e.subject,e.run_key)=(tenant_id,subject,request_key)));
+CREATE POLICY gm_raw_manifest_revoke_read ON snapshot_v1.customer_strategy_manifest_revoked FOR SELECT TO snapshot_owner
+ USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')
+ AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE (e.tenant,e.subject,e.run_key)=(tenant_id,subject,request_key)));
+CREATE POLICY gm_raw_custody_read ON gm_custody_v1.enrollment FOR SELECT TO snapshot_owner
+ USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_enrollment_sha));
+CREATE POLICY gm_raw_custody_decision_read ON gm_custody_v1.decision FOR SELECT TO snapshot_owner
+ USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_enrollment_sha AND e.custody_sha=custody_sha));
+CREATE FUNCTION gm_raw_purpose_v1.record_sha(e gm_raw_purpose_v1.enrollment) RETURNS text
+ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT encode(sha256(convert_to(jsonb_build_array('smarton-gm-raw-purpose-v1',to_jsonb(e))::text,'UTF8')),'hex')
+ $f$;
+CREATE FUNCTION gm_raw_purpose_v1.role_exact(r name) RETURNS boolean
+ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT r IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver')
+ AND EXISTS(SELECT 1 FROM pg_roles p WHERE p.rolname=r AND p.rolcanlogin AND NOT(p.rolsuper OR p.rolbypassrls OR p.rolcreaterole OR p.rolcreatedb OR p.rolinherit OR p.rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members a WHERE a.member=p.oid OR a.roleid=p.oid))
+ AND has_schema_privilege(r,'gm_raw_purpose_v1','USAGE') AND NOT has_schema_privilege(r,'gm_raw_purpose_v1','CREATE')
+ AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext') AND (has_schema_privilege(r,n.oid,'USAGE') OR has_schema_privilege(r,n.oid,'CREATE')))
+ AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext','gm_raw_purpose_v1') AND has_function_privilege(r,p.oid,'EXECUTE') AND p.oid<>to_regprocedure('gm_raw_purpose_v1.decide(text,text)')::oid)
+ AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_projection_v1','gm_witness_v1','gm_full_witness_v1','gm_form2_v1','gm_witness_ext','gm_raw_purpose_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(r,c.oid,'DELETE,TRUNCATE,TRIGGER')))
+ $f$;
+-- Compare exact existing independently approved six descriptors and four
+-- file names/digests. All components constrained ASCII; jsonb array text
+-- without separator spaces matches PrivateDraftStore._name canonical JSON.
+CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+ DECLARE e gm_commitment_v1.enrollment%ROWTYPE;c gm_custody_v1.enrollment%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;
+ fs jsonb;
+ BEGIN
+ SELECT * INTO e FROM gm_commitment_v1.enrollment WHERE singleton;
+ IF NOT FOUND OR a.base_sha<>gm_commitment_v1.enrollment_sha(e)
+ OR NOT gm_commitment_v1.approved(e)
+ OR (a.tenant,a.subject,a.job,a.worker,a.generation,a.provider,a.model,a.seal,a.source_tuple,a.authority_sha,a.sources)
+ IS DISTINCT FROM (e.tenant,e.subject,e.job,e.worker,e.generation,e.provider,e.model,e.seal,e.source_tuple,e.authority_sha,e.sources)
+ OR a.expiry>e.expiry OR a.expiry<=extract(epoch FROM clock_timestamp()) THEN RETURN false;END IF;
+ SELECT * INTO c FROM gm_custody_v1.enrollment WHERE singleton;
+ IF NOT FOUND OR NOT gm_custody_v1.matches(c,e) OR a.custody_sha<>gm_custody_v1.record_sha(c)
+ OR NOT EXISTS(SELECT 1 FROM gm_custody_v1.decision d WHERE d.custody_sha=a.custody_sha AND d.gm_enrollment_sha=a.base_sha AND d.action='approve')
+ OR EXISTS(SELECT 1 FROM gm_custody_v1.decision d WHERE d.custody_sha=a.custody_sha AND d.gm_enrollment_sha=a.base_sha AND d.action='revoke') THEN RETURN false;END IF;
+ SELECT jsonb_agg(jsonb_build_array(x->>0,
+ encode(sha256(convert_to(replace(jsonb_build_array(e.tenant,e.subject,x->>3,x->>5,(x->>4)::bigint,x->>2)::text,', ',','),'UTF8')),'hex')||'.json',x->>2) ORDER BY (x->>0) COLLATE "C") INTO fs
+ FROM jsonb_array_elements(c.private_sources) x;
+ IF a.files IS DISTINCT FROM fs THEN RETURN false;END IF;
+ SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest v WHERE (v.tenant_id,v.subject,v.request_key)=(a.tenant,a.subject,a.run_key);
+ IF NOT FOUND OR a.manifest_sha<>encode(sha256(convert_to(to_jsonb(m)::text,'UTF8')),'hex')
+ OR (a.owner_actor,a.operator_actor,a.policy_version,a.limit_version,a.gm_descriptor)
+ IS DISTINCT FROM (m.owner_actor,m.operator_actor,m.run_policy_version,m.limit_version,m.envelope->'GM')
+ OR a.provider IS DISTINCT FROM a.gm_descriptor->>'provider' OR a.model IS DISTINCT FROM a.gm_descriptor->>'model'
+ OR a.job IS DISTINCT FROM snapshot_v1.customer_strategy_stage_key(a.run_key,'GM')
+ OR a.expiry>extract(epoch FROM m.expires_at)
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked v WHERE (v.tenant_id,v.subject,v.request_key)=(a.tenant,a.subject,a.run_key))
+ THEN RETURN false;END IF;
+ RETURN true;
+ END;$f$;
+CREATE FUNCTION gm_raw_purpose_v1.decide(expected_sha text,action_value text) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+ DECLARE a gm_raw_purpose_v1.enrollment%ROWTYPE;
+ BEGIN
+ IF NOT gm_raw_purpose_v1.role_exact(session_user) OR coalesce(expected_sha,'')!~'^[a-f0-9]{64}$'
+ OR action_value IS NULL OR action_value NOT IN ('approve','revoke') THEN RETURN false;END IF;
+ -- Revoke serializes with the SAME source/custody shared root lock;
+ -- this also serializes old metadata enrollment and custody revocations.
+ PERFORM pg_advisory_xact_lock(726485108::bigint);
+ PERFORM pg_advisory_xact_lock(726485109::bigint);
+ SELECT * INTO a FROM gm_raw_purpose_v1.enrollment WHERE singleton FOR SHARE;
+ IF NOT FOUND OR gm_raw_purpose_v1.record_sha(a)<>expected_sha THEN RETURN false;END IF;
+ IF action_value='approve' THEN
+ PERFORM pg_advisory_xact_lock(hashtextextended('customer_strategy_limit:'||a.tenant,0));
+ IF NOT gm_raw_purpose_v1.scope_matches(a)
+ OR EXISTS(SELECT 1 FROM gm_raw_purpose_v1.decision d WHERE d.scope_sha=expected_sha AND d.action='revoke') THEN RETURN false;END IF;
+ END IF;
+ INSERT INTO gm_raw_purpose_v1.decision(scope_sha,principal,action) VALUES(expected_sha,session_user,action_value) ON CONFLICT DO NOTHING;
+ RETURN FOUND;
+ END;$f$;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA gm_raw_purpose_v1 FROM PUBLIC;
+GRANT USAGE ON SCHEMA gm_raw_purpose_v1 TO gm_raw_owner_approver,gm_raw_source_approver,gm_raw_storage_approver;
+GRANT EXECUTE ON FUNCTION gm_raw_purpose_v1.decide(text,text) TO gm_raw_owner_approver,gm_raw_source_approver,gm_raw_storage_approver;
+RESET ROLE;
+COMMIT;
