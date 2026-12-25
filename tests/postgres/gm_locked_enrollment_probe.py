@@ -13,6 +13,17 @@ def run(admin,db,repo,planned,authority,accepted,producers):
     def check(name,ok):
         if ok is not True:raise AssertionError(name)
         checks.append(name)
+    up=(pg.ROOT/"internal/db/gm_commitment_enrollment_v1.proposal.sql").read_text()
+    down=(pg.ROOT/"internal/db/gm_commitment_enrollment_v1_down.proposal.sql").read_text()
+    def catalog(c):
+        return c.execute("""SELECT
+          (SELECT md5(string_agg(pg_get_functiondef(p.oid)||coalesce(p.proacl::text,'')||p.proowner::text,'' ORDER BY p.oid::regprocedure::text))
+             FROM pg_proc p WHERE p.pronamespace IN ('snapshot_v1'::regnamespace,'profile_v1'::regnamespace) AND p.prokind='f'),
+          (SELECT md5(string_agg(p::text,'' ORDER BY p.schemaname,p.tablename,p.policyname)) FROM pg_policies p WHERE p.schemaname IN ('snapshot_v1','profile_v1')),
+          (SELECT md5(string_agg(c.relname||coalesce(c.relacl::text,'')||c.relrowsecurity::text||c.relforcerowsecurity::text,'' ORDER BY c.relnamespace,c.relname))
+             FROM pg_class c WHERE c.relnamespace IN ('snapshot_v1'::regnamespace,'profile_v1'::regnamespace)),
+          (SELECT md5(string_agg(n.nspname||coalesce(n.nspacl::text,''),'' ORDER BY n.nspname)) FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1'))
+          """).fetchone()
     with admin() as c:
         assert c.execute("SELECT current_database(),session_user").fetchone()==("smarton_w07_service","smarton_ci")
         for role in roles:
@@ -20,7 +31,15 @@ def run(admin,db,repo,planned,authority,accepted,producers):
             c.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS").format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
             c.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(pg.DB),sql.Identifier(role)))
         c.commit()
-        c.execute((pg.ROOT/"internal/db/gm_commitment_enrollment_v1.proposal.sql").read_text(),prepare=False)
+        before=catalog(c)
+        c.commit()
+        c.execute(up,prepare=False)
+        c.execute(down,prepare=False)
+        check("empty_reverse_removes_only_new_schema",c.execute("SELECT to_regnamespace('gm_commitment_v1') IS NULL").fetchone()==(True,))
+        check("empty_reverse_preserves_canonical_catalog",catalog(c)==before)
+        c.commit()
+        c.execute(up,prepare=False)
+        check("empty_reapply_success",c.execute("SELECT count(*) FROM gm_commitment_v1.enrollment").fetchone()==(0,))
     def gate():
         with db(roles[0]) as c:return c.execute("SELECT * FROM gm_commitment_v1.locked_enrollment()").fetchall()
     def decide(role,sha,action="approve"):
@@ -50,6 +69,16 @@ def run(admin,db,repo,planned,authority,accepted,producers):
     check("owner_approved_once",decide(roles[1],sha) and not decide(roles[1],sha))
     check("one_independent_decision_insufficient",gate()==[])
     check("source_approved_once",decide(roles[2],sha) and not decide(roles[2],sha))
+    with admin() as c:
+        prior=catalog(c);c.commit()
+        try:c.execute(down,prepare=False)
+        except Exception as exc:
+            primary=exc.diag.message_primary
+            c.rollback()
+            check("populated_reverse_refused",primary=="GM commitment enrollment or decisions exist")
+        else:raise AssertionError("populated reverse accepted")
+        check("populated_reverse_preserves_decisions_and_catalog",catalog(c)==prior and
+              c.execute("SELECT (SELECT count(*) FROM gm_commitment_v1.enrollment),(SELECT count(*) FROM gm_commitment_v1.decision)").fetchone()==(1,2))
     check("no_exact_a13_downstream_consent_denied",gate()==[])
     sj,gen,rid,digest=accepted["A13_attribution_evidence"]
     with db("a13_consent_approver") as c:
