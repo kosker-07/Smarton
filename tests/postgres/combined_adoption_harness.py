@@ -127,6 +127,50 @@ def run():
     install('customer_strategy_manifest_a14_derivation.proposal.sql')
     with admin() as c:_logins(c,('customer_budget_reader',))
     install('customer_budget_read_v1.proposal.sql')
+    # New review-only runtime layers are optional individually. Never infer A02 inclusion
+    # from A02's earlier stage/hold proposal or silently skip an explicitly requested layer.
+    a02_runtime=os.getenv('SMARTON_COMBINED_A02_RUNTIME','no')
+    if a02_runtime not in ('yes','no'):raise AssertionError('exact A02 flag required')
+    runtime_stages=('a01','a02','a13') if a02_runtime=='yes' else ('a01','a13')
+    new_order=tuple('customer_strategy_manifest_'+stage+'_runtime' for stage in runtime_stages)+(
+      'customer_strategy_manifest_transport_deny','gm_commitment_enrollment_v1','gm_custody_enrollment_v1')
+    gm_roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver')
+    custody_roles=('customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader')
+    authority_roles=gm_roles+custody_roles
+    with admin() as c:_logins(c,authority_roles)
+    # Effective privileges for *every* existing ordinary fixture login, at individual
+    # schema/function/table/column/sequence granularity, including PUBLIC inheritance.
+    # New GM roles must remain independent; snapshot_owner is the new schema object owner.
+    existing_acl_roles=sorted(set(pg.ROLES)-set(authority_roles)-{'snapshot_owner'})
+    def all_existing_acl():
+        with admin() as c:
+            schemas=c.execute("""SELECT r.rolname::text,n.nspname::text,v.priv FROM pg_roles r CROSS JOIN pg_namespace n
+              CROSS JOIN (VALUES('USAGE'),('CREATE')) v(priv)
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              AND has_schema_privilege(r.oid,n.oid,v.priv) ORDER BY 1,2,3""",(existing_acl_roles,)).fetchall()
+            funcs=c.execute("""SELECT r.rolname::text,n.nspname::text,p.proname::text,pg_get_function_identity_arguments(p.oid)
+              FROM pg_roles r CROSS JOIN pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
+            relations=c.execute("""SELECT r.rolname::text,n.nspname::text,p.relname::text,v.priv
+              FROM pg_roles r CROSS JOIN pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
+              CROSS JOIN (VALUES('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'),('REFERENCES'),('TRIGGER')) v(priv)
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              AND p.relkind IN ('r','p','v','m','f') AND has_table_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
+            columns=c.execute("""SELECT r.rolname::text,n.nspname::text,p.relname::text,a.attname::text,v.priv
+              FROM pg_roles r CROSS JOIN pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
+              JOIN pg_attribute a ON a.attrelid=p.oid CROSS JOIN (VALUES('SELECT'),('INSERT'),('UPDATE'),('REFERENCES')) v(priv)
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              AND p.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
+              AND has_column_privilege(r.oid,p.oid,a.attnum,v.priv) ORDER BY 1,2,3,4,5""",(existing_acl_roles,)).fetchall()
+            sequences=c.execute("""SELECT r.rolname::text,n.nspname::text,p.relname::text,v.priv
+              FROM pg_roles r CROSS JOIN pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
+              CROSS JOIN (VALUES('USAGE'),('SELECT'),('UPDATE')) v(priv)
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              AND p.relkind='S' AND has_sequence_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
+            return schemas,funcs,relations,columns,sequences
+    before_new_acl=all_existing_acl()
+    for name in new_order:install(name+'.proposal.sql')
     def scope_checks(label):
         expect(label+'_budget_acl_ready',CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).ready(),True)
         expect(label+'_budget_not_enrolled',CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).latest(b'0'*32),Response(401))
@@ -159,8 +203,39 @@ def run():
             expect(label+'_a14_form2_exact_rls',c.execute("SELECT count(*) FROM pg_policy WHERE polname IN ('manifest_a14_exact_form2_read','manifest_a14_exact_credential_read','manifest_a14_exact_credential_lock')").fetchone()[0],4)
             expect(label+'_a14_derivation_pins_seams',c.execute("SELECT snapshot_v1.manifest_a14_derivation_pins(),snapshot_v1.manifest_a14_derivation_seams()").fetchone(),(True,True))
             expect(label+'_a14_derivation_private',c.execute("SELECT NOT has_function_privilege('a14_hold_writer','snapshot_v1.manifest_a14_derive_at_hold()','EXECUTE'),NOT has_table_privilege('a14_hold_writer','snapshot_v1.role_attempt_grant','INSERT'),NOT has_table_privilege('customer_strategy_manifest_a14_gate','snapshot_v1.production_provider_approval','INSERT'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)','EXECUTE')").fetchone(),(True,True,True,True))
+            for stage in runtime_stages:
+                expect(label+'_'+stage+'_runtime_pins_seams',c.execute('SELECT snapshot_v1.manifest_'+stage+'_runtime_pins(),snapshot_v1.manifest_'+stage+'_runtime_seams()').fetchone(),(True,True))
+                expect(label+'_'+stage+'_runtime_private',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime',%s,'EXECUTE'),NOT has_function_privilege('role_attempt_runtime',%s,'EXECUTE')",
+                    ('snapshot_v1.manifest_'+stage+'_runtime_current(text,text,text,text,bigint,text)','snapshot_v1.manifest_'+stage+'_runtime_pins()')).fetchone(),(True,True))
+            expect(label+'_exact_runtime_stage_fences',c.execute("""SELECT array_agg(tgname::text ORDER BY tgname::text) FROM pg_trigger
+              WHERE tgname ~ '^manifest_a(01|02|13|14)_(claim_fence|attempt_fence)$' AND tgenabled='O'""").fetchone()[0],
+              sorted('manifest_'+stage+'_'+suffix for stage in runtime_stages+('a14',) for suffix in ('claim_fence','attempt_fence')))
+            expect(label+'_shared_two_denial_seams',c.execute("SELECT snapshot_v1.manifest_transport_catalog(),(SELECT count(*) FROM pg_trigger WHERE tgname='zz_manifest_transport_deny' AND tgenabled='O' AND tgrelid IN ('snapshot_v1.production_dispatch'::regclass,'snapshot_v1.deepseek_presend'::regclass))").fetchone(),(True,2))
+            expect(label+'_shared_private_functions',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_transport_identity(text,text,text)','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_transport_catalog()','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_transport_deny()','EXECUTE')").fetchone(),(True,True,True))
+            for role,allowed,own_schema in ((gm_roles[0],['gm_commitment_v1.locked_enrollment'],'gm_commitment_v1'), (gm_roles[1],['gm_commitment_v1.decide'],'gm_commitment_v1'), (gm_roles[2],['gm_commitment_v1.decide'],'gm_commitment_v1'), (custody_roles[0],['gm_custody_v1.decide'],'gm_custody_v1'), (custody_roles[1],['gm_custody_v1.locked_metadata','gm_custody_v1.witness_current'],'gm_custody_v1')):
+                expect(label+'_'+role+'_exact_metadata_only_acl',c.execute("""SELECT array_agg((n.nspname||'.'||p.proname)::text ORDER BY n.nspname,p.proname),count(*)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND has_function_privilege(%s,p.oid,'EXECUTE')""",(role,)).fetchone(),(allowed,len(allowed)))
+                expect(label+'_'+role+'_no_raw_or_schema_expansion',c.execute("""SELECT
+                    NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER'))),
+                    NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND n.nspname<>%s AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
+                    has_schema_privilege(%s,%s,'USAGE') AND NOT has_schema_privilege(%s,%s,'CREATE')""",(role,role,own_schema,role,role,role,own_schema,role,own_schema)).fetchone(),(True,True,True))
+            expect(label+'_gm_no_enrollment_or_decisions',c.execute("SELECT (SELECT count(*) FROM gm_commitment_v1.enrollment),(SELECT count(*) FROM gm_commitment_v1.decision),(SELECT count(*) FROM gm_custody_v1.enrollment),(SELECT count(*) FROM gm_custody_v1.decision)").fetchone(),(0,0,0,0))
+            expect(label+'_new_runtime_no_provider_presend_or_gm_authority',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.deepseek_presend),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='GM'),(SELECT count(*) FROM snapshot_v1.gm_hold_binding)").fetchone(),(0,0,0))
             expect(label+'_a14_no_hold_or_grants',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.a14_hold_approval),(SELECT count(*) FROM snapshot_v1.a14_hold_binding),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='A14')").fetchone(),(0,0,0))
             expect(label+'_stage_no_provider_outputs',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
+        # No direct privilege changes to pre-existing logins after all new overlays are installed.
+        expect(label+'_all_existing_login_acl_exact',all_existing_acl(),before_new_acl)
+        with db(gm_roles[0]) as c:
+            expect(label+'_gm_unbound_metadata_denied',c.execute("SELECT * FROM gm_commitment_v1.locked_enrollment()").fetchall(),[])
+        for role in gm_roles[1:]:
+            with db(role) as c:
+                expect(label+'_'+role+'_unbound_decide_denied',c.execute("SELECT gm_commitment_v1.decide(%s,'approve')",('0'*64,)).fetchone()[0],False)
+        with db(custody_roles[0]) as c:
+            expect(label+'_custody_unbound_decide_denied',c.execute("SELECT gm_custody_v1.decide(%s,%s,'approve')",('0'*64,'1'*64)).fetchone()[0],False)
+        with db(custody_roles[1]) as c:
+            expect(label+'_custody_unbound_metadata_denied',c.execute("SELECT * FROM gm_custody_v1.locked_metadata()").fetchall(),[])
+            expect(label+'_custody_unbound_witness_denied',c.execute("SELECT gm_custody_v1.witness_current(%s,%s,'123',pg_backend_pid())",('0'*64,'1'*64)).fetchone()[0],False)
         for role,inventory in pre_a14_acl.items():expect(label+'_'+role+'_derivation_no_direct_acl_change',acl_inventory(role),inventory)
         for stage,role in (('a01','customer_strategy_manifest_gate'),('a02','customer_strategy_manifest_a02_gate'),('a13','customer_strategy_manifest_a13_gate')):
             with db(role) as c:
@@ -173,11 +248,26 @@ def run():
         expect(label+'_canonical_and_seeded_rows',digest_rows(),before)
     scope_checks('joined')
     # Existing fixture-proven empty rollback pairs only, in reverse order. Seed rows remain populated throughout.
+    for name in reversed(new_order):install(name+'_down.proposal.sql')
+    # Reverse review-only removal occurs while the older proposals and seeded data remain present.
+    # Compare exact privilege and data snapshots before further rollback.
+    expect('new_runtime_rollback_acl_exact',all_existing_acl(),before_new_acl)
+    expect('new_runtime_rollback_seed_exact',digest_rows(),before)
+    with admin() as c:
+        expect('new_runtime_rollback_removes_only_new_objects',c.execute("""SELECT
+          to_regnamespace('gm_commitment_v1') IS NULL AND to_regnamespace('gm_custody_v1') IS NULL,
+          to_regprocedure('snapshot_v1.manifest_transport_catalog()') IS NULL,
+          NOT EXISTS(SELECT FROM pg_trigger WHERE tgname='zz_manifest_transport_deny'),
+          NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND p.proname=ANY(%s)),
+          snapshot_v1.manifest_a14_derivation_seams()""",([f'manifest_{stage}_runtime_current' for stage in runtime_stages],)).fetchone(),(True,True,True,True,True))
+        expect('new_runtime_rollback_preserves_old_stage_fences',c.execute("""SELECT count(*) FROM pg_trigger
+          WHERE tgname ~ '^manifest_a(01|02|13|14)_(dispatch_stopped|hold_binding_fence)$' AND tgenabled='O'""").fetchone()[0],8)
     for name in ('customer_budget_read_v1','customer_strategy_manifest_a14_derivation','customer_strategy_manifest_a14_form2','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a02_derivation','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
         install(name+'_down.proposal.sql')
     for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_strategy_manifest_a02_derivation','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a14_form2','customer_strategy_manifest_a14_derivation','customer_budget_read_v1'):
         install(name+'.proposal.sql')
+    for name in new_order:install(name+'.proposal.sql')
     scope_checks('reapplied')
-    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
