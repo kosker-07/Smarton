@@ -76,7 +76,7 @@ def leaf(root,name,cn,issuer,kind,san=None):
 def main():
     global STAGE
     if os.environ.get("SMARTON_KEY_ENROLLMENT_DISPOSABLE_ONLY")!="1" or os.environ.get("GITHUB_ACTIONS")!="true":raise RuntimeError("disposable CI only")
-    pg.DB="smarton"
+    pg.DB="smarton";pg.HOST="172.31.119.2";pg.PORT="5432"
     fixture_roles="queue_runtime queue_reviewer session_issuer session_resolver session_revoker connector_reader connector_seed connector_revoker connector_audit connector_audit_review budget_runtime budget_receipt_issuer budget_reconciler budget_audit_review oidc_challenge_runtime artifact_writer artifact_evidence_writer artifact_reviewer artifact_reader artifact_audit_review recovery_operator recovery_auditor role_attempt_runtime role_attempt_fixture_seed role_attempt_revoker role_attempt_audit_review budget_report_reader budget_read_fixture_seed budget_read_revoker production_grant_issuer production_provider_approver production_provider_revoker production_usage_reviewer ga4_binding_approver ga4_observation_writer ga4_strategy_reader browser_session_runtime vault_writer vault_admin_issuer vault_admin_revoker vault_audit_reviewer owner_spend_approver tenant_onboarding_issuer tenant_onboarding_revoker tenant_onboarding_runtime tenant_onboarding_auditor"
     pg.ROLES.update({r:"fixture_"+secrets.token_urlsafe(36) for r in fixture_roles.split()})
     # Keep all fixture passwords in memory/files and never log command diagnostics.
@@ -88,7 +88,7 @@ def main():
         ca(root,"db-ca");ca(root,"gateway-ca")
         leaf(root,"db-server",DB_HOST,"db-ca","serverAuth","DNS:"+DB_HOST)
         leaf(root,"db-client","vault_writer","db-ca","clientAuth")
-        leaf(root,"server","smarton-key-enrollment.internal","gateway-ca","serverAuth","DNS:smarton-key-enrollment.internal,IP:127.0.0.1")
+        leaf(root,"server","smarton-key-enrollment.internal","gateway-ca","serverAuth","DNS:smarton-key-enrollment.internal,IP:"+APP_IP+"")
         gateway=leaf(root,"gateway","fixture-gateway","gateway-ca","clientAuth")
         leaf(root,"wrong-gateway","fixture-gateway","gateway-ca","clientAuth")
         master=secrets.token_bytes(32);view=secrets.token_bytes(32)
@@ -105,7 +105,7 @@ def main():
         STAGE="actual disposable PG16 TLS"
         cmd("docker","network","create","--internal","--subnet",SUBNET,NET)
         cmd("docker","run","--pull=never","-d","--name",DB,"--network",NET,"--network-alias",DB_HOST,
-            "--ip","172.31.119.2","-p","127.0.0.1:"+str(pg.PORT)+":5432",
+            "--ip","172.31.119.2",
             "-e","POSTGRES_USER="+pg.ADMIN_USER,"-e","POSTGRES_PASSWORD="+pg.ADMIN_PASSWORD,"-e","POSTGRES_DB=postgres",PG_IMAGE)
         def ready_pg():
             for _ in range(50):
@@ -124,10 +124,13 @@ def main():
         cmd("docker","exec","-u","root",DB,"chmod","0644","/tmp/hba-prefix")
         cmd("docker","exec","-u","postgres",DB,"sh","-ec","cat /tmp/hba-prefix \"$PGDATA/pg_hba.conf\" > \"$PGDATA/pg_hba.fixture\"; mv \"$PGDATA/pg_hba.fixture\" \"$PGDATA/pg_hba.conf\"")
         cmd("docker","restart",DB);ready_pg()
+        STAGE="private network role and database bootstrap"
         pg.ensure_roles_and_database()
         def factory(role):return lambda:pg.connect(role,pg.ROLES[role])
+        STAGE="exact canonical migrations"
         with factory("snapshot_owner")() as db:
             expect("canonical_migrated_018",migrate(db,expected_database=pg.DB)["applied"][-1],"018_tenant_onboarding")
+        STAGE="fixture seed and scoped SQL proposal"
         pg.seed()
         with closing(pg.connect("snapshot_owner",pg.ROLES["snapshot_owner"],autocommit=True)) as db:
             db.execute((ROOT/"internal/db/vault_enrollment_binding.proposal.sql").read_text(),prepare=False)
@@ -167,12 +170,12 @@ def main():
         image_user=cmd("docker","image","inspect","--format","{{.Config.User}}",APP_IMAGE).decode().strip()
         expect("image_nonroot",image_user,"65534:65534")
         cmd("docker","run","--pull=never","-d","--name",APP,"--network",NET,"--ip",APP_IP,
-            "-p","127.0.0.1:8444:8444","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
+            "--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
             "-e","SMARTON_KEY_ENROLLMENT_ENABLE=1","-v",str(private)+":/run/secrets/smarton-key-enrollment:ro",APP_IMAGE)
         def request(path=PREFIX+"status",method="GET",cookie=a,data=None,tag=None,origin=None,site="same-origin",client="gateway",host=HOST,extras=None,raw=None):
             tls=ssl.create_default_context(cafile=str(root/"gateway-ca.pem"))
             if client:tls.load_cert_chain(str(root/(client+".pem")),str(root/(client+".key")))
-            c=http.client.HTTPSConnection("127.0.0.1",8444,context=tls,timeout=10)
+            c=http.client.HTTPSConnection(APP_IP,8444,context=tls,timeout=10)
             headers={"Host":host,"Sec-Fetch-Site":site}
             if cookie is not None:headers["Cookie"]=COOKIE+"="+cookie
             if origin is not None:headers["Origin"]=origin
@@ -245,7 +248,7 @@ def main():
         # Independently valid other tenant allocation, through the same canonical repository.
         # Hostname verification from host must use the real service alias with explicit hostaddr.
         def writer():
-            return psycopg.connect(host=DB_HOST,hostaddr="127.0.0.1",port=pg.PORT,dbname=pg.DB,user="vault_writer",password=pg.ROLES["vault_writer"],
+            return psycopg.connect(host=DB_HOST,hostaddr=pg.HOST,port=pg.PORT,dbname=pg.DB,user="vault_writer",password=pg.ROLES["vault_writer"],
                 sslmode="verify-full",sslrootcert=str(root/"db-ca.pem"),sslcert=str(root/"db-client.pem"),sslkey=str(root/"db-client.key"))
         cipher=VaultCipher(lambda _:master,"fixture-v1")
         other_repo=VaultAdminRepository(writer,cipher,expected_database=pg.DB,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
@@ -292,7 +295,10 @@ def main():
         with closing(pg.connect("snapshot_owner",pg.ROLES["snapshot_owner"],autocommit=True)) as db:
             db.execute("GRANT EXECUTE ON FUNCTION snapshot_v1.recovery_is_open() TO vault_writer")
         expect("unexpected_writer_acl_fails_closed",code(),503)
-        log=cmd("docker","logs",APP)
+        log=b""
+        for container in (APP,DB):
+            result=subprocess.run(["docker","logs",container],capture_output=True,timeout=15)
+            log+=result.stdout+result.stderr
         expect("no_key_cookie_password_diagnostic",all(x not in log for x in (fake.encode(),other_fake.encode(),a.encode(),token.encode(),pg.ROLES["vault_writer"].encode())))
         print(json.dumps({"actual_pg16":True,"actual_nonroot_key_image":True,"actual_private_gateway_mtls":True,
           "actual_fixture_signed_mfa_session":True,"actual_customer_key":False,"actual_customer_identity":False,
@@ -307,5 +313,5 @@ if __name__=="__main__":
     except Exception as exc:
         # Assert labels are fixed, no raw wire/driver/credential values.
         label=exc.args[0] if type(exc) is AssertionError and exc.args and isinstance(exc.args[0],str) and re.fullmatch(r'[A-Za-z0-9_ -]{1,100}',exc.args[0]) else ""
-        print("FAIL stage="+STAGE+" class="+type(exc).__name__+" label="+label,file=sys.stderr)
+        print("FAIL stage="+STAGE+" class="+type(exc).__name__+" sqlstate="+str(getattr(exc,"sqlstate",None))+" checked="+str(len(CHECKS))+" label="+label,file=sys.stderr)
         raise SystemExit(1)
