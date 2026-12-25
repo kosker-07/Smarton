@@ -1,0 +1,36 @@
+name: SMARTon managed OpenAI three actor host custody review
+on:
+  push:
+    branches: ['ci/roky-openai-three-actor-host-custody-review']
+permissions: {}
+jobs:
+  host-receipt-custody:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "f98f178bcc7dd41cb2b40f60598295ab19259e35"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/tri"
+          "$RUNNER_TEMP/tri/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual three-container root-owned raw response handoff
+        run: |
+          set -euo pipefail
+          sudo -n env GITHUB_ACTIONS=true SMARTON_RECEIPT_HOST_DISPOSABLE_ONLY=yes "$RUNNER_TEMP/tri/bin/python" -B tests/deploy/openai_receipt_host_custody_ci.py | tee "$RUNNER_TEMP/openai-three-custody.jsonl"
+          python - "$RUNNER_TEMP/openai-three-custody.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_openai_three_actor_host'] and not x['database_connected'] and not x['receipt_committed'] and not x['execution_authorized']
+          assert x['external_provider_calls']==0 and x['passed']==len(set(x['checks']))
+          assert all(k in x['checks'] for k in ('actual_broker_exact_writeonly_handoff','actual_worker_no_raw_secret_ip_or_ipc_payload','root_exact_handoff_raw_permit_digests','positive_reviewer_actual_independent_scope','tampered_reviewer_actual_independent_scope','positive_reviewer_distinct_actual_pid_namespace','positive_sanitized_reviewer_plan'))
+          PY
