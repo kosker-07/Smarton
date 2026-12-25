@@ -84,6 +84,7 @@ BEGIN
   ELSE
    SELECT * INTO q FROM snapshot_v1.queue_job x WHERE (x.tenant_id,x.subject,x.request_key)=(b.tenant_id,b.subject,j);
    IF NOT FOUND THEN st:='MAPPING_INVALID';
+   ELSIF q.state IN ('PLANNED','RETRY_WAIT') AND rr.role IN ('A04','A05') THEN st:='MEDIA_EXECUTION_HOLD';
    ELSIF q.state='ACCEPTED' AND rr.role IN ('A04','A05') THEN st:='MEDIA_CUSTODY_HOLD';
    ELSIF q.state='ACCEPTED' THEN
     SELECT v.receipt_id INTO verdict FROM snapshot_v1.artifact_receipt a

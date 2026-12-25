@@ -20,7 +20,7 @@ def classify(data):
         by[row["role"]]=row
     if set(by)!=_ROLES:return None
     states={r:by[r].get("state") for r in _ROLES}
-    known={"EXACT_DRAFT_ACCEPTED","WAIT_CANONICAL_ADMISSION","WAIT_EXISTING_AUTHORITY","MEDIA_ADMISSION_HOLD","MEDIA_CUSTODY_HOLD","ACCEPTANCE_UNVERIFIED","MAPPING_INVALID","RUNNING","REVIEW_PENDING","FAILED","CANCELLED","CLOSED","EXPIRED","RETRY_WAIT","UNKNOWN_EXTERNAL","INDEPENDENT_REVIEWS"}
+    known={"EXACT_DRAFT_ACCEPTED","WAIT_CANONICAL_ADMISSION","WAIT_EXISTING_AUTHORITY","MEDIA_ADMISSION_HOLD","MEDIA_CUSTODY_HOLD","MEDIA_EXECUTION_HOLD","ACCEPTANCE_UNVERIFIED","MAPPING_INVALID","RUNNING","REVIEW_PENDING","FAILED","CANCELLED","CLOSED","EXPIRED","RETRY_WAIT","UNKNOWN_EXTERNAL","INDEPENDENT_REVIEWS"}
     if any(type(s) is not str or s not in known for s in states.values()):return None
     actions=[]
     first=("A01","A02","A13","A14","GM")
@@ -28,7 +28,8 @@ def classify(data):
     if any(states[r]!="EXACT_DRAFT_ACCEPTED" for r in first):actions.append("CHECK_INITIAL_CANONICAL_ROUND")
     elif any(states[r]=="WAIT_CANONICAL_ADMISSION" for r in second):actions.append("CHECK_EXISTING_SPECIALIST_OWNER_PLAN")
     if states["A03"]!="EXACT_DRAFT_ACCEPTED":actions.append("CHECK_A06_MATERIALIZED_COPY_BEFORE_A03")
-    if any(states[r] in ("MEDIA_ADMISSION_HOLD","MEDIA_CUSTODY_HOLD") for r in ("A04","A05")):actions.append("CHECK_EXISTING_MEDIA_OWNER_PLAN")
+    if any(states[r]=="MEDIA_ADMISSION_HOLD" for r in ("A04","A05")):actions.append("CHECK_EXISTING_MEDIA_OWNER_PLAN")
+    if any(states[r] in ("MEDIA_EXECUTION_HOLD","MEDIA_CUSTODY_HOLD") for r in ("A04","A05")):actions.append("CHECK_EXISTING_MEDIA_RIGHTS_AND_CUSTODY_GATES")
     if any(states[r]=="WAIT_EXISTING_AUTHORITY" for r in _ROLES):actions.append("CHECK_EXISTING_QUEUE_AND_SOURCE_GATES")
     if any(states[r]=="REVIEW_PENDING" for r in _ROLES):actions.append("CHECK_INDEPENDENT_A15_REVIEW")
     if any(states[r] in ("ACCEPTANCE_UNVERIFIED","MAPPING_INVALID","UNKNOWN_EXTERNAL") for r in _ROLES):actions.append("REVIEW_CANONICAL_BLOCKER_NO_RETRY")

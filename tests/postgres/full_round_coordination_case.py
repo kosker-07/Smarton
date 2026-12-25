@@ -12,6 +12,18 @@ def main():
  def check(name,ok):
   assert name not in checks and ok,name
   checks.add(name);print("PASS "+name,flush=True)
+ media=os.getenv("SMARTON_FULL_ROUND_MEDIA")=="yes"
+ if media:
+  with admin() as c:
+   for role in ("media_gateway_runtime","media_budget_reserver"):
+    c.execute(sql.SQL("CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD NULL").format(sql.Identifier(role)))
+   c.execute("SET LOCAL ROLE snapshot_owner")
+   c.execute((ROOT/"internal/db/higgsfield_media_gateway.proposal.sql").read_text(),prepare=False);c.commit()
+   c.execute((ROOT/"internal/db/customer_strategy_media_dag_v1.proposal.sql").read_text(),prepare=False);c.commit()
+  with cn(dag.ROLE_OWNER) as c:
+   check("actual_media_owner_policy",c.execute("SELECT snapshot_v1.approve_customer_strategy_media(%s,%s,clock_timestamp()+interval '10 minutes')",(s,k)).fetchone()==(True,))
+  with cn(dag.ROLE_START) as c:
+   check("actual_media_canonical_plan",c.execute("SELECT snapshot_v1.plan_customer_strategy_media(%s,%s)",(s,k)).fetchone()==("PLANNED",))
  with admin() as c:
   c.execute("CREATE ROLE customer_strategy_full_round_reader LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD NULL")
   c.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO customer_strategy_full_round_reader").format(sql.Identifier(dag.DB)))
@@ -31,13 +43,13 @@ def main():
  check("all_sixteen_distinct",len(a)==16 and len(m)==16)
  check("initial_five_exact_independent",all(m[r]["state"]=="EXACT_DRAFT_ACCEPTED" for r in ("GM","A01","A02","A13","A14")))
  check("eight_still_existing_authority",all(m[r]["state"]=="WAIT_EXISTING_AUTHORITY" for r in ("A03","A06","A07","A08","A09","A10","A11","A12")))
- check("media_unadmitted_HOLD",all(m[r]["state"]=="MEDIA_ADMISSION_HOLD" for r in ("A04","A05")))
+ check("media_current_gate_HOLD",all(m[r]["state"]==("MEDIA_EXECUTION_HOLD" if media else "MEDIA_ADMISSION_HOLD") and ((m[r]["job"]=="md1-"+k+"-"+r) if media else m[r]["job"] is None) for r in ("A04","A05")))
  check("A15_no_fake_agent",m["A15"]["verified"]==5 and m["A15"]["required"]==15)
  check("acyclic_copy_media_dependencies",m["A03"]["dependency"]=="A06_MATERIALIZED" and m["A04"]["dependency"]=="A06" and m["A05"]["dependency"]=="A04+A06")
  check("same_round_idempotent",tick()==a)
  summary=coordinator.tick()
  check("adapter_exact_status_and_next_gates",summary is not None and len(summary.roles)==16 and not summary.live_ready and
-  set(summary.next_actions)=={"CHECK_A06_MATERIALIZED_COPY_BEFORE_A03","CHECK_EXISTING_MEDIA_OWNER_PLAN","CHECK_EXISTING_QUEUE_AND_SOURCE_GATES"})
+  set(summary.next_actions)=={"CHECK_A06_MATERIALIZED_COPY_BEFORE_A03",("CHECK_EXISTING_MEDIA_RIGHTS_AND_CUSTODY_GATES" if media else "CHECK_EXISTING_MEDIA_OWNER_PLAN"),"CHECK_EXISTING_QUEUE_AND_SOURCE_GATES"})
  with admin() as c:
   check("one_durable_snapshot",c.execute("SELECT count(*) FROM snapshot_v1.full_round_journal").fetchone()==(1,))
   check("canonical_queue_unchanged",c.execute("SELECT to_jsonb(q) FROM snapshot_v1.queue_job q ORDER BY request_key").fetchall()==before)
