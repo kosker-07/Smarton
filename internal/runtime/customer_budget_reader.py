@@ -5,12 +5,12 @@ from datetime import date
 
 READER='customer_budget_reader'
 _SIGNATURES={READER:('snapshot_v1.read_customer_budget(bytea)',)}
-_BODY='ff13470f03c142276037c486bfcc7aa659617dd0f3c5347f34f3f85e06bfee27'
+_BODY='98fa7d1c725f9bfc21b18724cdfd33df5a0df40b80f36cf5f02b5b9d74cfa62a'
 
 
 class ProjectionDenied(RuntimeError):pass
 def _need(ok):
-    if not ok:raise ProjectionDenied('analysis projection unavailable')
+    if not ok:raise ProjectionDenied('budget projection unavailable')
 
 @contextmanager
 def _transaction(factory,role,database):
@@ -35,8 +35,10 @@ def _acl(db,role):
     for sig in signatures:
         _need(db.execute("""SELECT has_function_privilege(current_user,p.oid,'EXECUTE'),p.prosecdef,
           pg_get_userbyid(p.proowner)='snapshot_owner',encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s,p.provolatile='v' AND cardinality(p.proconfig)=1
-          AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
-          FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(_BODY,sig)).fetchone()==(True,)*5)
+          AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp',
+          NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND
+           (a.grantee<>to_regrole('customer_budget_reader')::oid OR a.privilege_type<>'EXECUTE' OR a.is_grantable))
+          FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(_BODY,sig)).fetchone()==(True,)*6)
     _need(db.execute("""SELECT has_schema_privilege(current_user,'snapshot_v1','USAGE'),NOT has_schema_privilege(current_user,'snapshot_v1','CREATE'),
         NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1')
         AND NOT(p.oid=ANY(SELECT to_regprocedure(s)::oid FROM unnest(%s::text[]) AS u(s))) AND has_function_privilege(current_user,p.oid,'EXECUTE')),

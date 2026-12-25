@@ -28,6 +28,7 @@ def expect(n,a,b):
 with admin() as c:expect('real_pg16',c.execute("SELECT current_setting('server_version_num')::int/10000").fetchone(),(16,))
 with db('snapshot_owner') as c:expect('canonical018',migrate(c,expected_database=pg.DB)['applied'][-1],'018_tenant_onboarding')
 proposal=(pg.ROOT/'internal/db/customer_budget_read_v1.proposal.sql').read_text()
+down=(pg.ROOT/'internal/db/customer_budget_read_v1_down.proposal.sql').read_text()
 with admin() as c:
     try:c.execute(proposal,prepare=False)
     except errors.RaiseException: c.rollback();checks.append('absent_reader_refused')
@@ -35,6 +36,10 @@ with admin() as c:
     pg.ROLES['customer_budget_reader']='fixture_'+secrets.token_hex(24)
     c.execute(sql.SQL('CREATE ROLE customer_budget_reader LOGIN PASSWORD {} NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS').format(sql.Literal(pg.ROLES['customer_budget_reader'])))
     c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO customer_budget_reader').format(sql.Identifier(pg.DB)))
+    c.commit();c.execute(proposal,prepare=False);c.commit()
+    c.execute(down,prepare=False);c.commit()
+    expect('empty_rollback_removes_projection',c.execute("SELECT to_regprocedure('snapshot_v1.read_customer_budget(bytea)'),to_regclass('snapshot_v1.customer_budget_read_approval')").fetchone(),(None,None))
+    expect('empty_rollback_revokes_schema_usage',c.execute("SELECT has_schema_privilege('customer_budget_reader','snapshot_v1','USAGE')").fetchone(),(False,))
     c.commit();c.execute(proposal,prepare=False);c.commit()
 month=datetime.now(timezone.utc).date().replace(day=1)
 with admin() as c:
@@ -69,6 +74,12 @@ expect('default_off',CustomerBudgetReader(f('customer_budget_reader'),expected_d
 expect('reader_ready',reader.ready(),True)
 expect('not_enrolled',reader.latest(a),Response(404))
 for t in ('alpha','beta','gamma'):expect('enrolled_'+t,enroll(t),True)
+with admin() as c:
+    before_grants=c.execute('SELECT to_jsonb(x) FROM snapshot_v1.customer_budget_read_approval x ORDER BY to_jsonb(x)::text').fetchall()
+    try:c.execute(down,prepare=False)
+    except errors.RaiseException as exc:expect('populated_rollback_refused',exc.diag.message_primary,'customer budget approvals are enrolled');c.rollback()
+    else:raise AssertionError('populated rollback')
+    expect('populated_rollback_preserves_grants',c.execute('SELECT to_jsonb(x) FROM snapshot_v1.customer_budget_read_approval x ORDER BY to_jsonb(x)::text').fetchall(),before_grants)
 budget=BudgetAuthority(f('budget_runtime'),f('budget_receipt_issuer'),f('budget_reconciler'),expected_database=pg.DB)
 ctx=Context('alpha','viewer',True)
 r=Request('settled-fixture','operating',month,'USD',250)
@@ -83,6 +94,14 @@ def projection(cap,held,settled,unknown,count):
     return Response(200,dict(schemaVersion=1,unit='minor_currency_unit',kind='operating',periodStart=str(month),currency='USD',capMinor=cap,heldMinor=held,settledMinor=settled,unknownHeldMinor=unknown,unknownHoldCount=count,availableMinor=cap-held-settled))
 expect('valid_alpha',reader.latest(a),projection(4000,700,200,400,1))
 expect('valid_beta_scope',reader.latest(b),projection(3000,0,0,0,0))
+with admin() as c:c.execute("UPDATE snapshot_v1.budget SET settled=199 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+expect('settled_ledger_inconsistency_denied',reader.latest(a),Response(404))
+with admin() as c:
+    c.execute("UPDATE snapshot_v1.budget SET settled=200 WHERE tenant_id='alpha' AND period_start=%s",(month,))
+    c.execute("DELETE FROM snapshot_v1.budget_receipt WHERE tenant_id='alpha' AND request_key='settled-fixture'")
+expect('settled_missing_receipt_denied',reader.latest(a),Response(404))
+with admin() as c:c.execute("INSERT INTO snapshot_v1.budget_receipt(tenant_id,request_key,receipt_digest,actual) VALUES('alpha','settled-fixture',%s,200)",(b'r'*32,))
+expect('settled_receipt_restored',reader.latest(a),projection(4000,700,200,400,1))
 expect('stale_ledger_cap_denied',reader.latest(g),Response(404))
 expect('unapproved_other_viewer_denied',reader.latest(u),Response(404))
 expect('bad_digest_denied',reader.latest(b'x'),Response(401))
@@ -149,7 +168,7 @@ with db('snapshot_owner') as c:
 expect('revoked_grant_denied',reader.latest(b),Response(404))
 
 with admin() as c:
-    expect('exact_body_pin',c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.read_customer_budget(bytea)')").fetchone(),('ff13470f03c142276037c486bfcc7aa659617dd0f3c5347f34f3f85e06bfee27',))
+    expect('exact_body_pin',c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.read_customer_budget(bytea)')").fetchone(),('98fa7d1c725f9bfc21b18724cdfd33df5a0df40b80f36cf5f02b5b9d74cfa62a',))
     c.execute("CREATE OR REPLACE FUNCTION snapshot_v1.read_customer_budget(bytea) RETURNS TABLE(status integer,body jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $tamper$ BEGIN RETURN QUERY SELECT 404,'{}'::jsonb;END $tamper$")
 expect('body_drift_ready_refused',reader.ready(),False)
 expect('body_drift_read_refused',reader.latest(g),Response(503))
@@ -157,6 +176,12 @@ with admin() as c:
     restored=proposal[proposal.index('CREATE FUNCTION snapshot_v1.read_customer_budget'):proposal.index('REVOKE ALL ON FUNCTION snapshot_v1.read_customer_budget')].replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION',1)
     c.execute(restored,prepare=False)
 expect('restored_pin_ready',reader.ready(),True)
+for label,role in [('public','PUBLIC'),('third_party','snapshot_reader')]:
+    with admin() as c:c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION snapshot_v1.read_customer_budget(bytea) TO {}').format(sql.SQL(role)))
+    expect(label+'_execute_drift_ready_refused',reader.ready(),False)
+    expect(label+'_execute_drift_read_refused',reader.latest(g),Response(503))
+    with admin() as c:c.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION snapshot_v1.read_customer_budget(bytea) FROM {}').format(sql.SQL(role)))
+    expect(label+'_execute_drift_restored',reader.ready(),True)
 
 with admin() as c:c.execute("GRANT SELECT ON snapshot_v1.owner_monthly_spend_policy TO customer_budget_reader")
 expect('extra_acl_ready_refused',reader.ready(),False)
