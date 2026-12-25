@@ -70,6 +70,12 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     if os.getenv('SMARTON_GM_OPENAI_PHASE_CURRENT_ONLY')=='yes':
         with admin() as c:
             c.execute((pg.ROOT/'internal/db/gm_openai_phase_current_v1.proposal.sql').read_text(),prepare=False);c.commit()
+            if os.getenv('SMARTON_GM_OPENAI_LATE_FULL_BRIDGE_REGRESSION_ONLY')=='yes':
+                for name in ('gm_managed_openai_late_source_v1.proposal.sql','gm_managed_openai_late_full_bridge_v1.proposal.sql'):
+                    c.execute((pg.ROOT/'internal/db'/name).read_text(),prepare=False);c.commit()
+                check('late_full_exact_raw_plan_repin',c.execute('SELECT gm_raw_openai_purpose_v1.plan_pinned()').fetchone(),(True,))
+                check('old_manifest_remains_old_no_owner_refinement',c.execute('SELECT count(*) FROM snapshot_v1.manifest_gm_late_source').fetchone(),(0,))
+
         phase_stmt='SELECT gm_openai_phase_review_v1.held_source_current(%s,%s,%s,%s,%s,%s)'
         phase_args=(k.tenant,k.subject,k.job_id,k.lease_generation,scope_h)
         check('actual_held_PLANNED_source_phase_current',call('gm_hold_writer',phase_stmt,phase_args+('PLANNED',)),[(True,)])
