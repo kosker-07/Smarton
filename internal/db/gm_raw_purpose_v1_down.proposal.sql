@@ -20,6 +20,7 @@ DROP POLICY gm_raw_custody_decision_read ON gm_custody_v1.decision;
 DROP FUNCTION gm_raw_purpose_v1.decide(text,text);
 DROP FUNCTION gm_raw_purpose_v1.role_exact(name);
 DROP FUNCTION gm_raw_purpose_v1.scope_matches(gm_raw_purpose_v1.enrollment);
+DROP FUNCTION gm_raw_purpose_v1.record_approved(gm_raw_purpose_v1.enrollment);
 DROP FUNCTION gm_raw_purpose_v1.record_sha(gm_raw_purpose_v1.enrollment);
 DROP TABLE gm_raw_purpose_v1.decision;
 DROP TABLE gm_raw_purpose_v1.enrollment;
