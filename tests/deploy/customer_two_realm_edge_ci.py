@@ -62,9 +62,19 @@ def main():
             # Even valid inventory cannot activate with an unapproved digest.
             p=subprocess.run(["docker","run","--rm","--network","none",*opts,"-e","SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256="+"0"*64,image],capture_output=True,timeout=20)
             check("wrong_digest_HOLD",p.returncode==78)
-            cmd("docker","create","--name",en,"--network",nets[0],*opts,image)
-            cmd("docker","network","connect",nets[1],en)
-            cmd("docker","start",en)
+            compose=ROOT/"deploy/smarton/compose.customer-two-realm-edge-review.yaml"
+            env={**os.environ,"SMARTON_TWO_REALM_EDGE_ROOT":str(mount),"SMARTON_CUSTOMER_ISSUER_PRIVATE_NETWORK":nets[0],"SMARTON_CONSENT_ISSUER_PRIVATE_NETWORK":nets[1]}
+            def dc(*a,enable=False):
+                e={**env}
+                if enable:e.update(SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE="1",SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256=scope)
+                r=subprocess.run(["docker","compose","-p",prefix,"-f",str(compose),*a],env=e,capture_output=True,timeout=100)
+                if r.returncode!=0:raise AssertionError("actual edge Compose command "+str(a[:2])+" exit "+str(r.returncode))
+                return r.stdout
+            cfg=json.loads(dc("--profile","*","config","--format","json"))
+            svc=cfg["services"]["two-realm-identity-edge"]
+            check("edge_compose_default_off_private",svc["profiles"]==["two-realm-identity-review"] and not svc.get("ports") and svc["environment"]["SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE"]=="0" and svc["user"]=="101:101")
+            dc("--profile","two-realm-identity-review","up","-d",enable=True)
+            en=dc("--profile","two-realm-identity-review","ps","-q","two-realm-identity-edge",enable=True).decode().strip()
             edge_state=json.loads(cmd("docker","inspect",en))[0]
             if not edge_state["State"]["Running"]:
                 log=subprocess.run(["docker","logs",en],capture_output=True,timeout=10).stderr
@@ -121,6 +131,7 @@ def main():
             check("actual_issuer_networks_disjoint",all(set(json.loads(cmd("docker","inspect",x))[0]["NetworkSettings"]["Networks"])=={n} for x,n in zip((cn,gn),nets)))
             print(json.dumps({"two_native_realm_edge":True,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"production":False,"external_provider_calls":0},sort_keys=True),flush=True)
         finally:
+            if 'dc' in locals():dc("--profile","two-realm-identity-review","down",enable=True)
             for c in (en,gn,cn):subprocess.run(["docker","rm","-f",c],capture_output=True,timeout=30)
             for net in nets:subprocess.run(["docker","network","rm",net],capture_output=True,timeout=30)
 def config_redirect():
