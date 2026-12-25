@@ -149,7 +149,13 @@ def claim_actual(panel,key,envelope):
     from internal.skills.role_execution import AttemptBinding,AuditEvent
     a=STATE["authority"];k=a.key;t,s,j=k.tenant,k.subject,k.job_id
     p=STATE["execution"];w=envelope["A01"];request=STATE["request"]
-    def db():return connect(panel,"role_attempt_runtime")
+    from threading import Event
+    import concurrent.futures
+    connected=Event();tracked={}
+    def db():
+        c=connect(panel,"role_attempt_runtime")
+        tracked["pid"]=c.info.backend_pid;connected.set()
+        return c
     def derive(tenant=t):
         return call(panel,GATE,"SELECT snapshot_v1.derive_manifest_a01(%s,%s,%s,%s,%s,%s)",(tenant,s,key,j,Jsonb(w),Jsonb(p)))
     def holder(tenant=t):
@@ -186,7 +192,28 @@ def claim_actual(panel,key,envelope):
     check("claim_negatives_leave_original_planned",count_state(),[("PLANNED",0,0,0,0)])
     claimant=holder()
     check("claim_canonical_worker_ready",claimant.ready())
-    claim=claimant.claim()
+    # Original canonical claim, no retry/extra authority. Independent admin
+    # reads only wait-event/role categories, not SQL text or customer fields.
+    connected.clear();tracked.clear();seen=set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        pending=pool.submit(claimant.claim)
+        if connected.wait(timeout=2):
+            pid=tracked.get("pid")
+            with panel.pg.admin_connect("smarton") as observer:
+                while not pending.done():
+                    rows=observer.execute("""SELECT a.wait_event_type,a.wait_event,b.usename,b.state,
+                         floor(extract(epoch FROM clock_timestamp()-b.xact_start))::bigint
+                         FROM pg_stat_activity a LEFT JOIN LATERAL unnest(pg_blocking_pids(a.pid)) x(pid) ON true
+                         LEFT JOIN pg_stat_activity b ON b.pid=x.pid WHERE a.pid=%s""",(pid,)).fetchall()
+                    observer.commit()
+                    for row in rows:
+                        if row[:4] not in seen and row[0] is not None:
+                            seen.add(row[:4]);print("SIGNED_CLAIM_WAIT_BLOCKER_REDACTED",row,flush=True)
+                    time.sleep(.15)
+        try:claim=pending.result()
+        except AttemptUnavailable:
+            print("SIGNED_CLAIM_UNCONFIRMED_NO_RETRY",count_state(),"remaining_lease_seconds",a.lease_until-int(time.time()),flush=True)
+            raise
     check("claim_actual_lease_generation",claim.generation,1)
     check("claim_original_lease_unchanged",panel.admin("SELECT state,generation,lease_owner,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)),[("RUNNING",1,k.worker_actor,a.lease_until)])
     repo=RoleAttemptRepository(db,k,lambda _:a.role_job,expected_database="smarton",production_mode=True,provider_mode="openai")
