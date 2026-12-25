@@ -21,7 +21,7 @@ from internal.runtime.gm_input_bundle import GMInputSource,_VALID_BYTES
 from internal.runtime.gm_preclaim import GMScopedProof
 from internal.runtime.gm_metadata_peer_proposal import _start_ticks
 from internal.runtime.worker_authority import PrivateDraftStore,_reviewed
-from internal.skills.role_execution import Authority,ExecutionKey
+from internal.skills.role_execution import Authority,ExecutionKey,_json
 from internal.skills.role_envelope import ArtifactInput,RoleJob
 
 SOURCE='gm_plan_projector';CUSTODY='gm_openai_storage_reader'
@@ -101,9 +101,12 @@ class Projection(LockedSourceProjection):
         return self._rows if self.current() else ()
 
 class SQLSourceGateway(SourceAuthorityGateway):
-    def __init__(self,e,scope_sha,expiry,db_factory,sock,binding,metadata):
+    def __init__(self,e,scope_sha,expiry,db_factory,sock,binding,metadata,authority,record_enabled):
         self.e,self.h,self.expiry,self.factory,self.sock,self.binding=e,scope_sha,expiry,db_factory,sock,binding
-        self.used=False;self.completed=False;self.metadata=metadata;self.phase='start'
+        self.used=False;self.completed=False;self.metadata=metadata;self.phase='start';self.authority=authority;self.record_enabled=record_enabled is True;self.staged=None;self.recorded=False
+    def stage_commitment(self,result,schema_sha,projection):
+        if not self.record_enabled or self.staged is not None or projection.proof() is None or result.execution_authorized is not False or (result.projected_authority_sha256,result.source_tuple_sha256,result.seal_sha256,result.expires_at)!=(self.e.projected_authority_sha,self.e.source_tuple,self.e.seal,self.e.expires_at):return False
+        self.staged=(result,schema_sha);return True
     @contextmanager
     def open_locked(self,e):
         need(e==self.e and not self.used and _peer(self.sock,self.binding,'source'));self.used=True
@@ -126,6 +129,13 @@ class SQLSourceGateway(SourceAuthorityGateway):
                 # DONE is emitted only after the separate custody transaction commits.
                 need(_recv(self.sock,self.binding,'source')=={'op':'done'})
                 need(_call(db,'source_completed',self.h))
+                if self.record_enabled:
+                    self.phase='durable_commitment';need(self.staged is not None)
+                    result,schema=self.staged
+                    body=_json(asdict(self.authority)).decode('ascii')
+                    need(db.execute('SELECT gm_openai_commitment_v1.record_exact(%s,%s,%s,%s,%s,%s)',
+                        (self.h,body,schema,result.request_sha256,result.payload_sha256,result.expires_at)).fetchone()==(True,))
+                    self.recorded=True
             self.phase='commit_complete';_msg(self.sock,self.binding,'source',{'op':'ack'})
             self.completed=True
 
@@ -199,16 +209,16 @@ def run_custody(e,record,h,expiry,sock,binding,factory,store_path,metadata):
         need(_recv(sock,binding,'custody')=={'op':'ack'})
     return {'custody_files':count,'private_store_owner':True,'raw_emitted_to_worker':False}
 
-def run_source(e,authority,h,expiry,sock,binding,factory,store_path,metadata):
+def run_source(e,authority,h,expiry,sock,binding,factory,store_path,metadata,record_enabled=False):
     need(_valid_enrollment(e,authority,time.time()) and _peer(sock,binding,'source'))
     try:fd=os.open(store_path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     except PermissionError:isolated=True
     else:os.close(fd);isolated=False
     need(isolated)
-    source=SQLSourceGateway(e,h,expiry,factory,sock,binding,metadata)
+    source=SQLSourceGateway(e,h,expiry,factory,sock,binding,metadata,authority,record_enabled)
     remote=RemoteCustody(e,sock,binding)
     manifest,content=_reviewed()
-    result=GMCommitmentBrokerProposal(enrollment=e,projected_authority=authority,source_gateway=source,storage_gateway=remote,manifest=manifest,content=content,enabled=True).commitment()
+    result=GMCommitmentBrokerProposal(enrollment=e,projected_authority=authority,source_gateway=source,storage_gateway=remote,manifest=manifest,content=content,enabled=True,commitment_observer=source.stage_commitment if record_enabled else None).commitment()
     if result is None or result.execution_authorized is not False or not source.completed or len(remote.used)!=4:
         ex=Denied('GM commitment denied');ex.phase=source.phase;raise ex
-    return {'commitment':asdict(result),'source_profile_rows':2,'custody_files':len(remote.used),'private_store_denied':True,'raw_emitted_to_worker':False}
+    return {'commitment':asdict(result),'source_profile_rows':2,'custody_files':len(remote.used),'private_store_denied':True,'raw_emitted_to_worker':False,'durable_commitment':source.recorded}

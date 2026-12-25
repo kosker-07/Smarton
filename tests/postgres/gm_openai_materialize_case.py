@@ -35,7 +35,7 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
     def check(n,a,b):
         assert n not in checks and a==b,(n,a,b)
         checks.append(n)
-    mig=pg.ROOT/'internal/db';source='gm_plan_projector';custody='gm_openai_storage_reader'
+    mig=pg.ROOT/'internal/db';source='gm_plan_projector';custody='gm_openai_storage_reader';durable=os.getenv('SMARTON_GM_OPENAI_DURABLE_COMMIT_ONLY')=='yes'
     try:
         with admin() as c:
             _logins(c,(custody,))
@@ -44,6 +44,7 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
                 c.execute('ALTER ROLE '+role+' SET log_parameter_max_length_on_error=0')
             c.commit()
             c.execute((mig/'gm_openai_materialize_v1.proposal.sql').read_text(),prepare=False);c.commit()
+            if durable:c.execute((mig/'gm_openai_commitment_record_v1.proposal.sql').read_text(),prepare=False);c.commit()
             check('actual_exact_materialize_prerequisites',c.execute('SELECT gm_openai_materialize_v1.pins()').fetchone(),(True,))
             raw=c.execute('SELECT plan_sha,base_sha,custody_sha,tenant,expiry,source_uid,storage_uid,store_device,store_inode,seal,source_tuple,authority_sha,sources FROM gm_raw_openai_purpose_v1.enrollment').fetchone()
             assert (raw[0],raw[1],raw[2],raw[3],raw[5:9])==(plan[0],base_sha,custody_sha,k.tenant,(42001,42002,material['device'],material['inode']))
@@ -81,7 +82,7 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
         assert expiry>time.time()+45
         e=Enrollment(k,authority.scope_grant_id,source,'source-'+raw_scope,'owner-'+raw_scope,'storage-'+raw_scope,'openai',authority.model,raw[9],raw[10],expiry,tuple(SourceIdentity(*x) for x in raw[12]),_digest(authority))
         ca=Path(os.environ['ROLE052_TEST_CA']).read_text()
-        scope=dict(database=pg.DB,host=pg.HOST,port=int(pg.PORT),scope_sha=raw_scope,expiry=raw[4],enrollment=asdict(e),authority=asdict(authority),store_path=material['path'],ca_sha256=sha256(ca.encode('ascii')).hexdigest(),
+        scope=dict(record_commitment=durable,database=pg.DB,host=pg.HOST,port=int(pg.PORT),scope_sha=raw_scope,expiry=raw[4],enrollment=asdict(e),authority=asdict(authority),store_path=material['path'],ca_sha256=sha256(ca.encode('ascii')).hexdigest(),
           metadata=dict(base_sha=base_sha,plan_sha=plan[0],source_uid=42001,custody_uid=42002,store_device=material['device'],store_inode=material['inode']),
           custody=dict(storage_approver='gm_openai_raw_storage_approver',source_approver='gm_openai_raw_source_approver',owner_approver='gm_openai_raw_owner_approver',custodian_principal=custody,store_device=material['device'],store_inode=material['inode'],store_uid=42002,expires_at=raw[4]))
         result=supervisor('--run',dict(scope=scope,source_password=pg.ROLES[source],custody_password=pg.ROLES[custody],ca=ca))
@@ -94,6 +95,12 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
         with admin() as c:
             check('actual_durable_profile_emission_and_four_custody_receipts',c.execute("""SELECT (SELECT count(*) FROM gm_openai_materialize_v1.profile_emission),(SELECT count(*) FROM gm_openai_materialize_v1.file_receipt),(SELECT count(*) FROM gm_openai_materialize_v1.registration WHERE finished_at IS NOT NULL)""").fetchone(),(1,4,1))
             check('no_GM_hold_attempt_dispatch_usage',c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.gm_hold_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.gm_hold_binding WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(k.job_id,)*6).fetchone(),(0,0,0,0,0,0))
+        if durable:
+            check('source_metadata_commitment_committed',s['durable_commitment'],True)
+            with admin() as c:
+                check('actual_exact_durable_request_payload_authority_schema',c.execute('SELECT scope_sha,authority_sha,schema_sha,request_sha,payload_sha,expiry FROM gm_openai_commitment_v1.commitment').fetchone(),
+                  (raw_scope,_digest(authority),sha256(expected.schema_json).hexdigest(),expected.request_sha256,expected_payload,e.expires_at))
+                check('worker_no_durable_commitment_schema',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_commitment_v1','USAGE')").fetchone(),(True,))
         with db(source) as c:check('actual_new_source_transaction_replay_denied',c.execute('SELECT gm_openai_materialize_v1.source_enter(%s)',(raw_scope,)).fetchone(),(False,))
         with db(custody) as c:check('actual_registration_replay_denied',c.execute('SELECT gm_openai_materialize_v1.custody_register(%s)',(raw_scope,)).fetchone(),(False,))
         print(json.dumps(dict(gm_openai_materialize_pg16=True,passed=len(checks),checks=checks,prior_raw_checks=len(raw_checks),actual_source_profile_rows=2,actual_private_file_rows=4,external_provider_calls=0,gm_dispatch_rows=0,hold_authorized=False,execution_authorized=False,raw_emitted_to_worker=False)),flush=True)
