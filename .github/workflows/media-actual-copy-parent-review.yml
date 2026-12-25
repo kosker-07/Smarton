@@ -1,0 +1,35 @@
+name: Actual parent media hook standalone regression
+on:
+  push:
+    branches: ['review/media-actual-copy-parent-hook-strict-20261225']
+    paths: ['.github/workflows/media-actual-copy-parent-review.yml']
+permissions: {}
+jobs:
+  pg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports: ['55443:5432']
+        options: --health-cmd=pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Pin exact source
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git a72e3076d9b03181a44b75ca7df96faabf39c7ec
+          test "$(git rev-parse FETCH_HEAD)" = "a72e3076d9b03181a44b75ca7df96faabf39c7ec"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^{tree})" = "4b2e39aea2eb8f63108457611430238ea9cbac42"
+      - name: Install disposable drivers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-cryptography python3-jwt ffmpeg
+      - name: Existing canonical development media regression only
+        run: |
+          sudo /usr/bin/env SMARTON_STRATEGY_PRODUCT_DISPOSABLE_ONLY=yes SMARTON_SPECIALIST_DAG_DISPOSABLE_ONLY=yes SMARTON_MEDIA_EXECUTION_DISPOSABLE_ONLY=yes PGPORT=55443 /usr/bin/python3 -IB tests/postgres/customer_strategy_media_execution_case.py
