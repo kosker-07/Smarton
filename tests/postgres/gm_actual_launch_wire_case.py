@@ -94,7 +94,7 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     if result.get('ok') is not True:
         with admin() as c:
             state=c.execute("SELECT (SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM gm_openai_actual_launch_v1.issued WHERE scope_sha=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM gm_openai_actual_launch_v1.wire_started WHERE scope_sha=%s)",(k.job_id,scope,k.job_id,scope)).fetchone()
-        print(json.dumps({'actual_GM_launch_safe_diagnostic':{k:result.get(k) for k in ('ok','error','state','phase')},'canonical_state_counts':state}),flush=True)
+        print(json.dumps({'actual_GM_launch_safe_diagnostic':{k:result.get(k) for k in ('ok','error','state','phase','diagnostic')},'canonical_state_counts':state}),flush=True)
     check('actual_GM_isolated_broker_local_TLS_response',(result.get('ok'),result.get('attempt_id'),result.get('wire_started'),result.get('external_provider_calls')),(True,attempt,True,0))
     out,err=wire.proc.communicate(timeout=15);assert not err and wire.proc.returncode==0
     observed=json.loads(out)

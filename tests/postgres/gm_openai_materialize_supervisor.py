@@ -4,7 +4,7 @@ the independent owner directory; final result only canonical digests/counts.
 """
 from pathlib import Path
 from hashlib import sha256
-import json,os,shutil,socket,stat,subprocess,sys,tempfile,time
+import json,os,shutil,socket,stat,subprocess,sys,tempfile,time,re
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from internal.runtime.gm_metadata_peer_proposal import _start_ticks
 from internal.runtime.gm_openai_claim_broker_review import claim_only
@@ -148,7 +148,16 @@ def claim_child(config_fd,pw_fd,ca_path,response_fd=None,wire_ca_path=None):
         # Fixed internal diagnostics only; no arbitrary exception text.
         allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim','attempt connection','attempt authentication key','attempt login','attempt TLS','attempt not current','attempt custody mismatch','attempt not approved','launch connection','launch authentication key','launch local CA','launch login','launch TLS','launch not current','launch custody mismatch','launch not approved','launch expired','wire not current'}
         phase=str(ex) if type(ex) is ValueError and str(ex) in allowed else None
-        print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase)),flush=True)
+        safe={}
+        if getattr(ex,'sqlstate',None)=='42501':
+            diag=ex.diag;msg=diag.message_primary or '';context=diag.context or ''
+            allowed_sql={'managed OpenAI GM attempt separately disabled','managed OpenAI GM attempt/transport separately disabled','managed OpenAI GM audit separately disabled','dispatch provider unconfirmed'}
+            reason=msg if msg in allowed_sql else None
+            m=re.fullmatch(r'(new row violates row-level security policy for table|permission denied for table|permission denied for schema|permission denied for function) "?([A-Za-z0-9_]+)"?',msg)
+            if m:reason=m.group(1)+':'+m.group(2)
+            safe={'reason':reason or 'other privilege fence','functions':re.findall(r'PL/pgSQL function ([A-Za-z0-9_.]+)\\([^)]*\\) line ([0-9]+) at ([A-Z ]+)',context),
+                  'statements':re.findall(r'SQL statement "(?:INSERT INTO|UPDATE|SELECT) ([A-Za-z0-9_.]+)',context)}
+        print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase,diagnostic=safe)),flush=True)
 def review_response_child(config_fd,raw_fd,normalized_fd):
     assert os.geteuid()==42004
     try:
