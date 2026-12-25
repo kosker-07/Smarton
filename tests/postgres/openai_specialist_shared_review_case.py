@@ -268,6 +268,16 @@ def main():
         check("invalid_output_ambiguous",w.execute().state=="UNKNOWN_EXTERNAL" and w.calls==[True]
               and g._state()[1]=="UNKNOWN_EXTERNAL")
         check("invalid_output_no_retry",w.execute().state=="NOT_SENT" and w.calls==[True])
+    g=fixture("A10",26,manifest,content)
+    with TLSFixture(g) as w:
+        g.launch=replace(g.launch,request_sha256="0"*64)
+        check("forged_launch_request_denied",w.execute().state=="NOT_SENT" and w.calls==[]
+              and g._state()[1]=="READY" and g.resolve_count==0)
+    g=fixture("A03",27,manifest,content)
+    with TLSFixture(g) as w:
+        g.auth=replace(g.auth,role="A01")
+        check("first_four_not_routed_here",w.execute().state=="NOT_SENT" and w.calls==[]
+              and g._state()[1]=="READY")
     g=fixture("A12",25,manifest,content)
     with TLSFixture(g) as w:
         with ThreadPoolExecutor(max_workers=2) as ex:
