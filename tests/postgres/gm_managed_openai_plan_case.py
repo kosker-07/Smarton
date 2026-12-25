@@ -109,7 +109,7 @@ def install():
         # New disposable projected GM authority, BEFORE independent enrollment;
         # no existing lease is extended. Actual evidence/run deadlines still cap it.
         replace('full_chain_055_harness.py','b465de5205ab8863185b2f3931f31a837777cd4d38f08fea384c995f4e7949e9',
-          '    expires=int(time.time())+55','    expires=int(time.time())+'+('420' if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes' else '180'))
+          '    expires=int(time.time())+55','    expires=int(time.time())+'+('300' if os.getenv('SMARTON_GM_OPENAI_CLAIM_ONLY')=='yes' else '420' if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes' else '180'))
     if os.getenv('SMARTON_GM_OPENAI_MATERIALIZE_ONLY')=='yes':
         path=root/'full_chain_055_harness.py';b=path.read_text()
         old="gm_tokens=1048576 if deepseek else 1000 if os.getenv('GM_CASE')=='undercount' else 20000"
