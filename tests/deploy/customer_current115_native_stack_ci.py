@@ -210,7 +210,14 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
             if p.returncode:
                 # Do not print URL, DOM, token, password, or runner trace.
                 lines=p.stderr.decode(errors="replace").splitlines()
-                print(json.dumps({"browser_exit":p.returncode,"assertion":next((v.split("AssertionError: ",1)[1] for v in reversed(lines) if v.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",v.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines),"sandbox_error":any("No usable sandbox" in s or "namespace" in s.lower() and "operation not permitted" in s.lower() for s in lines),"error_class":next((s.split(":",1)[0] for s in reversed(lines) if re.fullmatch(r"[A-Za-z0-9_.]+(?:Error|Exception):.*",s)),""),"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),"")}),flush=True)
+                requests=[]
+                for line in lines:
+                    if line.startswith("STACK_BROWSER_REQUEST "):
+                        try:
+                            x=json.loads(line.removeprefix("STACK_BROWSER_REQUEST "))
+                            if set(x)=={"label","status","bodyless","key_shape"} and x["label"] in {"default_no_grant","own_tr","other_tenant","other_person"} and type(x["status"]) is int and type(x["bodyless"]) is bool and type(x["key_shape"]) is bool:requests.append(x)
+                        except (ValueError,TypeError):pass
+                print(json.dumps({"requests":requests,"browser_exit":p.returncode,"assertion":next((v.split("AssertionError: ",1)[1] for v in reversed(lines) if v.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",v.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines),"sandbox_error":any("No usable sandbox" in s or "namespace" in s.lower() and "operation not permitted" in s.lower() for s in lines),"error_class":next((s.split(":",1)[0] for s in reversed(lines) if re.fullmatch(r"[A-Za-z0-9_.]+(?:Error|Exception):.*",s)),""),"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),"")}),flush=True)
                 raise AssertionError("actual native browser fixture rejected")
             b=json.loads(p.stdout);assert b["actual_native_customer_chromium"] and b["failed"]==0
             check("stack_actual_native_browser_all_checks",b["passed"]>=30)
