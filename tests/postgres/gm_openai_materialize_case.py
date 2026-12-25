@@ -118,11 +118,12 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
                 check('worker_no_payload_receipt_schema',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_payload_custody_v1','USAGE')").fetchone(),(True,))
         if os.getenv('SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY')=='yes':
             from gm_openai_commit_hold_case import run as positive_hold
-            positive_hold(admin,db,authority,raw_scope,checks)
+            positive_hold(admin,db,authority,raw_scope,checks,payload_binding=payload_binding,ca=ca)
             return
         print(json.dumps(dict(gm_openai_materialize_pg16=True,passed=len(checks),checks=checks,prior_raw_checks=len(raw_checks),actual_source_profile_rows=2,actual_private_file_rows=4,external_provider_calls=0,gm_dispatch_rows=0,hold_authorized=False,execution_authorized=False,raw_emitted_to_worker=False)),flush=True)
     finally:
         # Only this disposable root-owned copy, original historical store preserved.
         if payload_binding is not None:supervisor('--cleanup-payload',dict(binding=payload_binding),timeout=30)
         if os.path.exists(material['path']):supervisor('--cleanup',{'path':material['path']},timeout=30)
+
 
