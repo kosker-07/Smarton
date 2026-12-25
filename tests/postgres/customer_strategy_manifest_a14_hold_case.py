@@ -168,7 +168,7 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
             check('no_form2_metadata_privilege_on_stage_gate_or_holder',c.execute("SELECT NOT has_table_privilege(%s,'snapshot_v1.ga4_live_setup_proof','SELECT'),NOT has_table_privilege('a14_hold_writer','snapshot_v1.ga4_live_credential','SELECT'),NOT has_function_privilege('a14_hold_writer','snapshot_v1.manifest_a14_latest_ga4_fence()','EXECUTE')",(gate,)).fetchone(),(True,True,True))
         fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg))
         check('shortened_latest_GA4_credential_denied',form2_denied('manifest A14 form2 credential changed'),True)
-        fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=%s WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s,%s)",(cred_exp,t,s,account,gg,bg,cg))
+        fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=%s WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(cred_exp,t,s,account,gg,bg,cg))
     check('post_prepare_negatives_no_money',money(),(0,0))
     check('post_prepare_negatives_no_A14_authority',counts(),(1,0,0,0,0,0))
     check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
