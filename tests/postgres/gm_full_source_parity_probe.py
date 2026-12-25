@@ -60,6 +60,12 @@ def run(admin,db,repo,authority,sha,accepted,session_digest):
         from gm_form2_current_probe import run as form2_probe
         form2_probe(admin,db,authority,sha,accepted,expected)
         return
+    if os.getenv("GM_SQL_PEER_FORM2_ONLY")=="yes":
+        with admin() as c:
+            c.execute((mig/"gm_commitment_form2_current_v1.proposal.sql").read_text(),prepare=False);c.commit()
+        with db(PLAN) as c:
+            if c.execute("SELECT * FROM gm_form2_v1.current()").fetchall()!=[(sha,e[2],True,False,False)]:
+                raise AssertionError("actual exact current form2 prerequisite required")
     if os.getenv("GM_FULL_PROOF_WITNESS_ONLY")=="yes":
         from gm_full_proof_witness_probe import run as witness_probe
         witness_probe(admin,db,authority,sha,accepted)
