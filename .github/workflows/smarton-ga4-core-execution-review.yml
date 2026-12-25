@@ -1,0 +1,75 @@
+name: SMARTon GA4 scoped source audit append actual local wire proof
+on:
+  push:
+    branches: ['ci/roky-ga4-consent-execution-1720']
+permissions: {}
+jobs:
+  consent-operator:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "1cce397743079e3026cb644f1075a4f66fbd8b3f"
+      - name: Prepare isolated synthetic credentials and driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          umask 077
+          dir="$RUNNER_TEMP/core-pki"
+          mkdir -p "$dir"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-ca' -keyout "$dir/ca.key" -out "$dir/ca.pem" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=smarton-customer-db.railway.internal' -keyout "$dir/server.key" -out "$dir/server.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:smarton-customer-db.railway.internal,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$dir/server.ext"
+          openssl x509 -req -days 1 -in "$dir/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAcreateserial -extfile "$dir/server.ext" -out "$dir/server.pem" >/dev/null 2>&1
+          printf 'extendedKeyUsage=clientAuth\n' >"$dir/client.ext"
+          for label in ga4_core_preflight_reader ga4_core_consent_reviewer ga4_core_consent_operator alternate-consent ga4_core_execution_source ga4_core_execution_audit ga4_observation_writer alternate-source; do
+            cn="$label"
+            if [[ "$label" == alternate-consent ]]; then cn=ga4_core_consent_operator; fi
+            if [[ "$label" == alternate-source ]]; then cn=ga4_core_execution_source; fi
+            openssl req -newkey rsa:2048 -nodes -subj "/CN=$cn" -keyout "$dir/$label.key" -out "$dir/$label.csr" >/dev/null 2>&1
+            openssl x509 -req -days 1 -in "$dir/$label.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/client.ext" -out "$dir/$label.crt" >/dev/null 2>&1
+          done
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=identity.smarton.4you-tech.com' -keyout "$dir/idp.key" -out "$dir/idp.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:identity.smarton.4you-tech.com\nextendedKeyUsage=serverAuth\n' >"$dir/idp.ext"
+          openssl x509 -req -days 1 -in "$dir/idp.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/idp.ext" -out "$dir/idp.pem" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=oauth2.googleapis.com' -keyout "$dir/google.key" -out "$dir/google.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:oauth2.googleapis.com,DNS:analyticsadmin.googleapis.com,DNS:analyticsdata.googleapis.com\nextendedKeyUsage=serverAuth\n' >"$dir/google.ext"
+          openssl x509 -req -days 1 -in "$dir/google.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/google.ext" -out "$dir/google.pem" >/dev/null 2>&1
+          echo '127.0.0.1 smarton-customer-db.railway.internal identity.smarton.4you-tech.com oauth2.googleapis.com analyticsadmin.googleapis.com analyticsdata.googleapis.com' | sudo tee -a /etc/hosts >/dev/null
+          sudo cp "$dir/ca.pem" /usr/local/share/ca-certificates/smarton-ga4-consent-fictional.crt
+          sudo update-ca-certificates >/dev/null
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /run/secrets
+          /usr/bin/python3 -m py_compile internal/runtime/ga4_core_execution.py tests/postgres/ga4_core_execution_harness.py
+      - name: Actual isolated PG16 with independently authenticated mTLS roles
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/core-pki"
+          docker run -d --name ga4-core-preflight-pg -p 127.0.0.1:5432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=core_preflight_disposable_test_only -e POSTGRES_DB=postgres postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea >/dev/null
+          ready() { for i in $(seq 1 30); do docker exec ga4-core-preflight-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && return; sleep 1; done; return 1; }
+          ready
+          for file in ca.pem server.pem server.key; do docker cp "$dir/$file" ga4-core-preflight-pg:/tmp/"$file"; done
+          docker exec -u root ga4-core-preflight-pg sh -ec 'chown postgres:postgres /tmp/ca.pem /tmp/server.pem /tmp/server.key; chmod 600 /tmp/server.key'
+          for s in "ssl_cert_file='/tmp/server.pem'" "ssl_key_file='/tmp/server.key'" "ssl_ca_file='/tmp/ca.pem'" "ssl=on"; do docker exec -u postgres ga4-core-preflight-pg psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -qc "ALTER SYSTEM SET $s"; done
+          docker exec -u postgres ga4-core-preflight-pg sh -ec '
+            h="$PGDATA/pg_hba.conf"
+            cp "$h" "$h.old"
+            { printf "%s\n" "hostssl all ga4_core_preflight_reader,ga4_core_consent_reviewer,ga4_core_consent_operator,ga4_core_execution_source,ga4_core_execution_audit,ga4_observation_writer all scram-sha-256 clientcert=verify-full clientname=CN" "hostnossl all ga4_core_preflight_reader,ga4_core_consent_reviewer,ga4_core_consent_operator,ga4_core_execution_source,ga4_core_execution_audit,ga4_observation_writer all reject"; cat "$h.old"; } >"$h"
+          '
+          docker restart ga4-core-preflight-pg >/dev/null
+          ready
+          PGHOST=127.0.0.1 PGPORT=5432 PGUSER=smarton_ci PGPASSWORD=core_preflight_disposable_test_only CORE_FIXTURE_PKI="$dir" GOOGLE_CERT="$dir/google.pem" GOOGLE_KEY="$dir/google.key" /usr/bin/python3 -B tests/postgres/ga4_core_execution_harness.py
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f ga4-core-preflight-pg || true
+          sudo rm -rf "$RUNNER_TEMP/core-pki"
+          sudo rm -f /run/secrets/ga4-consent-config.json /run/secrets/ga4-consent-dsn /run/secrets/ga4-consent-db-ca.pem /run/secrets/ga4-consent.crt /run/secrets/ga4-consent.key /run/secrets/ga4-consent-oidc-policy.json /run/secrets/ga4-consent-oidc-client-secret
+          sudo rm -f /usr/local/share/ca-certificates/smarton-ga4-consent-fictional.crt
