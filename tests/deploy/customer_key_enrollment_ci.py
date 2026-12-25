@@ -217,10 +217,18 @@ def main():
             pg.bind(db,"Lale");db.execute("INSERT INTO snapshot_v1.vault_admin_grant VALUES('Lale','Okur',clock_timestamp()+interval '1 hour',true)")
         with factory("vault_admin_issuer")() as db:
             pg.bind(db,"Çam");db.execute("INSERT INTO snapshot_v1.vault_admin_grant VALUES('Çam','Okur',clock_timestamp()+interval '1 hour',true)")
+        # Hostname verification from host must use the real service alias with explicit hostaddr.
+        def writer():
+            return psycopg.connect(host=DB_HOST,hostaddr=pg.HOST,port=pg.PORT,dbname=pg.DB,user="vault_writer",password=pg.ROLES["vault_writer"],
+                sslmode="verify-full",sslrootcert=str(root/"db-ca.pem"),sslcert=str(root/"db-client.pem"),sslkey=str(root/"db-client.key"))
+        with writer() as db:
+            expect("actual_exact_helper_binding",db.execute("SELECT * FROM snapshot_v1.vault_enrollment_binding(%s,%s,%s)",("Lale","Okur",_digest(a))).fetchall(),[(bp.generation,bp.session_digest)])
+        auth_repo=VaultAdminRepository(writer,VaultCipher(lambda _:master,"fixture-v1"),expected_database=pg.DB,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
+        expect("actual_canonical_status_same_binding",auth_repo.handle(Context("Lale","Okur",True),"status",None,VaultSessionBinding(_digest(a),bp.generation,bp.session_digest)),Response(200,{"deliveryAuthorized":True,"configured":False,"monthlyCapMinor":None}))
         expect("other_admin_tenant_denied",code(cookie=other),403)
         expect("cross_origin_get_denied",code(origin="https://evil.invalid",site="cross-site"),403)
         st,body,h=request();initial=json.loads(body)
-        expect("actual_authorized_vault_status",st,200);expect("initial_not_configured",initial["configured"],False)
+        expect("actual_authorized_vault_status_http_"+str(st),st,200);expect("initial_not_configured",initial["configured"],False)
         expect("no_cached_response",h["Cache-Control"],"no-store, private")
         tag=initial["viewTag"]
         expect("status_exact_safe_projection",set(initial),{"configured","monthlyCapMinor","viewTag"})
@@ -252,10 +260,6 @@ def main():
             db.execute("INSERT INTO snapshot_v1.owner_monthly_spend_policy(period_start,server_charge_minor,server_receipt_sha256) VALUES(%s,3000,%s)",(month,hashlib.sha256(b"fixture measured server bill").hexdigest()))
             expect("actual_owner_default_usd100",db.execute("SELECT cap_minor FROM snapshot_v1.owner_monthly_spend_policy").fetchone(),(10000,))
         # Independently valid other tenant allocation, through the same canonical repository.
-        # Hostname verification from host must use the real service alias with explicit hostaddr.
-        def writer():
-            return psycopg.connect(host=DB_HOST,hostaddr=pg.HOST,port=pg.PORT,dbname=pg.DB,user="vault_writer",password=pg.ROLES["vault_writer"],
-                sslmode="verify-full",sslrootcert=str(root/"db-ca.pem"),sslcert=str(root/"db-client.pem"),sslkey=str(root/"db-client.key"))
         cipher=VaultCipher(lambda _:master,"fixture-v1")
         other_repo=VaultAdminRepository(writer,cipher,expected_database=pg.DB,mode=ProviderMode.CUSTOMER_API_KEY,delivery_authorized=True)
         expect("actual_other_tenant_allocation",other_repo.handle(Context("Çam","Okur",True),"rotate",{"apiKey":other_fake,"monthlyCapMinor":2000},VaultSessionBinding(_digest(other),op.generation,op.session_digest)),Response(200,{"configured":True}))
