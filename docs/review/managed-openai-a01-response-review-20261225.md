@@ -32,3 +32,12 @@ then queue acceptance and derived source-only artifact. No publication,
 customer-visible GM draft or automatic charge. Negative: no response/receipt
 after durable UNKNOWN, no direct NOT_SENT after admission, no receipt before
 observation, no wrong digest/cost, no forged normalized result, no promotion.
+
+Independent normalization is additionally durable: the existing usage reviewer
+must first commit a private exact confirmation witness matching the broker's
+raw response digest, reply digest, normalized output digest and measured/bounded
+usage. The ordinary receipt INSERT alone cannot mint a matched receipt, even
+after broker observation. The fixture proves wrong normalized digest and
+unconfirmed receipt denial, exact one-shot reviewer confirmation, and no late
+confirmation after UNKNOWN. The auxiliary confirmation RPC has no default grant;
+the ordinary canonical receipt remains the sole usage receipt.

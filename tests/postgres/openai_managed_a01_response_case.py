@@ -33,6 +33,7 @@ SIGS=(
  'snapshot_v1.broker_finish_wire_unknown(text,text,text,text,bigint,bigint,bytea,text,text,text)',
  'snapshot_v1.broker_observe_openai_a01_response(text,text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,text,bigint,bigint,bigint)',
 )
+CONFIRM_SIG='snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)'
 def h(x):return sha256(x if type(x) is bytes else x.encode()).hexdigest()
 def safety():
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY')=='yes'
@@ -81,11 +82,19 @@ def run(factory,db,admin,t,s,key,a,req,p,repo,plan,contract,content,actual_claim
           FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key)
           JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency)
           WHERE r.tenant_id=%s AND r.request_key=%s""",(t,a.reservation_id)).fetchone()
+    def reviewer_connection():
+        return psycopg.connect(host=pg.HOST,port=pg.PORT,dbname=pg.DB,user='production_usage_reviewer',
+            password=pg.ROLES['production_usage_reviewer'],sslmode='verify-full',sslrootcert=os.environ['ROLE052_TEST_CA'],connect_timeout=5)
     def reviewer(verify):
-        def connection():
-            return psycopg.connect(host=pg.HOST,port=pg.PORT,dbname=pg.DB,user='production_usage_reviewer',
-                password=pg.ROLES['production_usage_reviewer'],sslmode='verify-full',sslrootcert=os.environ['ROLE052_TEST_CA'],connect_timeout=5)
-        return ProductionUsageReviewer(connection,key,verify,expected_database=pg.DB,provider_mode='openai',provider_marker=True)
+        return ProductionUsageReviewer(reviewer_connection,key,verify,expected_database=pg.DB,provider_mode='openai',provider_marker=True)
+    def confirmation(response,digest=None):
+        e=response.evidence;u=response.usage
+        with reviewer_connection() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true)",(t,))
+            val=c.execute("SELECT "+CONFIRM_SIG.split('(')[0]+"("+','.join(['%s']*13)+")",
+                 (t,s,j,e.request_sha256,e.payload_sha256,e.configuration_sha256,e.response_id_sha256,e.response_sha256,e.reply_sha256,
+                  response.normalized_sha256 if digest is None else digest,u.input_tokens,u.output_tokens,u.cost_microusd)).fetchone()
+            c.commit();return val
     def finish_denied(completion):
         try:r=repo.finish(actual_claim,bind,completion)
         except AttemptUnavailable:return True
@@ -105,6 +114,8 @@ def run(factory,db,admin,t,s,key,a,req,p,repo,plan,contract,content,actual_claim
             for role in before:
                 for setting in settings:c.execute(sql.SQL('ALTER ROLE {} SET {}=0').format(sql.Identifier(role),sql.Identifier(setting)))
             for sig in SIGS:c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+sig+' TO {}').format(sql.Identifier(runtime)))
+            check('managed_response_confirm_initial_private',c.execute("SELECT NOT has_function_privilege('production_usage_reviewer',%s,'EXECUTE'),NOT has_function_privilege(%s,%s,'EXECUTE')",(CONFIRM_SIG,runtime,CONFIRM_SIG)).fetchone(),(True,True))
+            c.execute('GRANT EXECUTE ON FUNCTION '+CONFIRM_SIG+' TO production_usage_reviewer')
             c.commit()
         try:
             challenge=secrets.token_bytes(32);challenge_sha=h(challenge);expires=min(int(time.time())+40,a.lease_until-1)
@@ -142,6 +153,7 @@ def run(factory,db,admin,t,s,key,a,req,p,repo,plan,contract,content,actual_claim
             # Existing reviewer with a synthetic cost callback cannot insert a
             # matching receipt before independent private response observation.
             direct=reviewer(lambda evidence:response.usage)
+            check('managed_response_confirm_before_observation_denied',confirmation(response),(False,))
             check('managed_response_receipt_before_observation_denied',direct(response.evidence),None)
             check('managed_response_no_receipt_before_observation',rows(),(1,1,0,0,0,0))
             e=response.evidence;u=response.usage
@@ -164,19 +176,25 @@ def run(factory,db,admin,t,s,key,a,req,p,repo,plan,contract,content,actual_claim
             if not positive:
                 with factory(metadata)() as c:
                     check('managed_response_metadata_unknown_durable',c.execute("SELECT snapshot_v1.broker_mark_unknown(%s,%s)",(epoch,challenge_sha)).fetchone(),(True,));c.commit()
+                check('managed_response_late_confirmation_after_unknown_denied',confirmation(response),(False,))
                 check('managed_response_late_receipt_after_unknown_denied',direct(e),None)
                 check('managed_response_unknown_no_output_or_usage',state(),('UNKNOWN_EXTERNAL',None,None,None,None,None))
                 check('managed_response_unknown_exact_rows',rows(),(1,1,0,0,1,0))
                 check('managed_response_unknown_exact_cost_pending',budget(),(b[0],'UNKNOWN_EXTERNAL',b[2],b[3],b[4]))
             else:
                 check('managed_response_observed_only_rows',rows(),(1,1,1,0,0,0))
-                check('managed_response_receipt_changed_response_digest_denied',direct(replace(e,response_sha256='0'*64)),None)
-                check('managed_response_receipt_changed_reply_digest_denied',direct(replace(e,reply_sha256='1'*64)),None)
-                check('managed_response_receipt_changed_cost_denied',reviewer(lambda _:Usage(u.input_tokens,u.output_tokens,u.cost_microusd+1))(e),None)
+                check('managed_response_receipt_without_independent_confirmation_denied',direct(e),None)
+                check('managed_response_wrong_normalized_confirmation_denied',confirmation(response,'0'*64),(False,))
                 # Independent reviewer repeats raw response parsing and
                 # normalization under independently reviewed approval/cost.
                 independent=review_managed_a01_response(req,policy,permit,raw)
                 check('managed_response_independent_raw_review_same',independent,response)
+                check('managed_response_actual_independent_confirmation',confirmation(independent),(True,))
+                check('managed_response_confirmation_replay_denied',confirmation(independent),(False,))
+                with admin() as c:check('managed_response_exact_durable_reviewer_digest',c.execute("SELECT normalized_output_sha,response_sha,reviewer_login FROM snapshot_v1.manifest_broker_response_reviewed WHERE job_id=%s",(j,)).fetchone(),(independent.normalized_sha256,independent.evidence.response_sha256,'production_usage_reviewer'))
+                check('managed_response_receipt_changed_response_digest_denied',direct(replace(e,response_sha256='0'*64)),None)
+                check('managed_response_receipt_changed_reply_digest_denied',direct(replace(e,reply_sha256='1'*64)),None)
+                check('managed_response_receipt_changed_cost_denied',reviewer(lambda _:Usage(u.input_tokens,u.output_tokens,u.cost_microusd+1))(e),None)
                 verified=reviewer(lambda candidate:independent.usage if candidate==independent.evidence else None)
                 check('managed_response_actual_independent_usage_receipt',verified(e),u)
                 check('managed_response_second_receipt_denied',verified(e),None)
@@ -186,12 +204,14 @@ def run(factory,db,admin,t,s,key,a,req,p,repo,plan,contract,content,actual_claim
         finally:
             with admin() as c:
                 for sig in SIGS:c.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION '+sig+' FROM {}').format(sql.Identifier(runtime)))
+                c.execute('REVOKE EXECUTE ON FUNCTION '+CONFIRM_SIG+' FROM production_usage_reviewer')
                 for role,config in before.items():
                     for setting in settings:
                         if setting in config:c.execute(sql.SQL('ALTER ROLE {} SET {} TO {}').format(sql.Identifier(role),sql.Identifier(setting),sql.Literal(config[setting])))
                         else:c.execute(sql.SQL('ALTER ROLE {} RESET {}').format(sql.Identifier(role),sql.Identifier(setting)))
                 c.commit()
                 check('managed_response_private_grants_restored',c.execute("SELECT bool_and(NOT has_function_privilege(%s,v,'EXECUTE')) FROM unnest(%s::text[]) v",(runtime,list(SIGS))).fetchone(),(True,))
+                check('managed_response_confirmation_grant_restored',c.execute("SELECT NOT has_function_privilege('production_usage_reviewer',%s,'EXECUTE')",(CONFIRM_SIG,)).fetchone(),(True,))
                 check('managed_response_exact_prereqs_after_grants',c.execute("SELECT snapshot_v1.managed_a01_response_prereqs(),snapshot_v1.broker_wire_prereqs()").fetchone(),(True,True))
     # Reuse exact root launch/revocation/identity and direct postcommit denial
     # fixture; replace only its exercise callback, not any source file.
