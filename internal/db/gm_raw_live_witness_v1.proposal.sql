@@ -47,11 +47,15 @@ CREATE TABLE gm_raw_live_v1.source_row(
 );
 -- Committed registration (not an uncommitted observation): custody binds
 -- the actual independently observed source transaction. No replacement or
--- retry with a new source XID after registration. A successful finish marks
+-- retry with a new source XID after registration. Do not add a FK here: its
+-- implicit KEY SHARE lock would block against the intentionally locked source
+-- marker in the independent transaction. Fixed definer insertion explicitly
+-- validates the immutable marker, and no runtime can delete either row.
+-- A successful finish marks
 -- the metadata witness consumed. Raw read would need a durable presend-style
 -- burn before any actual bytes; this proposal intentionally has no raw read.
 CREATE TABLE gm_raw_live_v1.registration(
- scope_sha text PRIMARY KEY REFERENCES gm_raw_live_v1.source_row(scope_sha),
+ scope_sha text PRIMARY KEY CHECK(scope_sha~'^[a-f0-9]{64}$'),
  source_xid xid NOT NULL,source_pid integer NOT NULL CHECK(source_pid>0),
  source_virtual text NOT NULL CHECK(source_virtual~'^[0-9]+/[0-9]+$'),
  expiry bigint NOT NULL,registered_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),registered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -224,7 +228,7 @@ CREATE FUNCTION gm_raw_live_v1.publish(h text) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
  DECLARE a gm_raw_purpose_v1.enrollment%ROWTYPE;m gm_raw_live_v1.source_row%ROWTYPE;p record;f record;
  BEGIN
- IF session_user<>'gm_plan_projector' THEN RETURN false;END IF;
+ IF session_user<>'gm_plan_projector' OR NOT gm_raw_live_v1.role_exact('gm_raw_storage_witness'::name) THEN RETURN false;END IF;
  SELECT * INTO a FROM gm_raw_live_v1.scope_locked(h);IF NOT FOUND THEN RETURN false;END IF;
  SELECT * INTO m FROM gm_raw_live_v1.source_row x WHERE x.scope_sha=h;IF NOT FOUND THEN RETURN false;END IF;
  -- Full witness may have been acquired by an old metadata entry, but its
@@ -245,7 +249,7 @@ CREATE FUNCTION gm_raw_live_v1.source_current(h text) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
  DECLARE a gm_raw_purpose_v1.enrollment%ROWTYPE;m gm_raw_live_v1.source_row%ROWTYPE;w record;p record;f record;
  BEGIN
- IF session_user<>'gm_plan_projector' THEN RETURN false;END IF;
+ IF session_user<>'gm_plan_projector' OR NOT gm_raw_live_v1.role_exact('gm_raw_storage_witness'::name) THEN RETURN false;END IF;
  SELECT * INTO a FROM gm_raw_live_v1.scope_locked(h);IF NOT FOUND THEN RETURN false;END IF;
  SELECT * INTO m FROM gm_raw_live_v1.source_row x WHERE x.scope_sha=h;IF NOT FOUND THEN RETURN false;END IF;
  SELECT * INTO w FROM gm_raw_live_v1.live_source(m);IF NOT FOUND OR w.source_pid<>pg_backend_pid() THEN RETURN false;END IF;

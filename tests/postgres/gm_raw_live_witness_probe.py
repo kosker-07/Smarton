@@ -111,6 +111,7 @@ def run(admin,db,authority,marker,check):
         with db(PLAN) as s:
             assert s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,)
             with db(CUSTODY) as c:
+                c.execute("SET LOCAL lock_timeout='3s'")
                 check("raw_live_actual_registration",c.execute("SELECT gm_raw_live_v1.register(%s)",(digest,)).fetchone()==(True,))
                 check("raw_live_uncommitted_registration_denied",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(False,))
             check("raw_live_committed_registration_alone_not_custody_proof",s.execute("SELECT gm_raw_live_v1.observe_custody(%s)",(digest,)).fetchone()==(False,))
