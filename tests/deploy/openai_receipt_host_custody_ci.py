@@ -35,7 +35,9 @@ def fixture():
     tenant='fixture-tenant';actor='fixture-actor-A01';key=ExecutionKey(tenant,'fixture-subject','fixture-host-receipt',actor,1)
     refs=[];evidence={}
     for kind,provenance,role,required in contract.envelope.inputs:
-        assert required and provenance=='PUBLIC_EVIDENCE'
+        if not required:
+            assert kind=='prior_competitor_profile' and provenance=='AGENT_ARTIFACT';continue
+        assert provenance=='PUBLIC_EVIDENCE'
         data=kind.encode();digest=h(data);refs.append(ArtifactInput(kind,tenant,kind,digest,provenance,role,True))
         evidence[kind]=ApprovedEvidence(tenant,kind,digest,data,True,'openai','fixture-scope')
     assert {x.kind for x in refs}=={'dated_public_source_snapshot','lawful_ad_library_observations'}
