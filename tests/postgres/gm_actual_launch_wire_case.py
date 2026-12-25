@@ -87,6 +87,11 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     check('actual_GM_launch_binding_without_review_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
     check('actual_GM_independent_exact_launch_approval',call(reviewer,"SELECT gm_openai_actual_launch_v1.decide(%s,%s,'approve')",(scope,digest)),[(True,)])
     check('actual_GM_forged_launch_HMAC_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,'0'*64)),[(False,)])
+    with db('role_attempt_runtime') as c:
+        c.execute("SET LOCAL lock_timeout='3s'");c.execute("SET LOCAL statement_timeout='5s'");pg.bind(c,k.tenant)
+        c.execute("SELECT set_config('smarton.attempt_worker',%s,true)",(k.worker_actor,))
+        check('actual_GM_generic_manifest_dispatch_still_denied',c.execute('SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)',(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,req,payload,authority.model)).fetchall(),[])
+        c.rollback()
     request=dict(claim=dict(operation='launch',broker_key_hex=broker_key.hex(),binding=payload_binding,scope=scope,tenant=k.tenant,subject=k.subject,job=k.job_id,generation=k.lease_generation,expected=digest,wire_port=wire.port),
         password=pg.ROLES['gm_hold_writer'],ca=ca,wire_ca=wire.ca.read_text(),response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'))
     print(json.dumps({'actual_GM_before_launch_broker_lease_seconds':round(lease-time.time(),2)}),flush=True)

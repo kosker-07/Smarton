@@ -368,4 +368,82 @@ END;$f$;
 GRANT USAGE ON SCHEMA gm_openai_actual_launch_v1 TO gm_hold_writer,gm_openai_actual_launch_reviewer;
 GRANT EXECUTE ON FUNCTION gm_openai_actual_launch_v1.candidate(text,text,text,bigint,text),gm_openai_actual_launch_v1.admit(text,text,text,bigint,text,text,text,text),gm_openai_actual_launch_v1.begin_wire(text,text,text,bigint,text,text,text,text) TO gm_hold_writer;
 GRANT EXECUTE ON FUNCTION gm_openai_actual_launch_v1.decide(text,text,text) TO gm_openai_actual_launch_reviewer;
+-- Preserve the independent older all-managed transport fence. Its prior
+-- exact body denied *all* non-role_attempt_runtime sessions, including this
+-- isolated GM broker. Add only the exact same-XID protected GM dispatch
+-- branch; generic role_attempt_runtime and every DeepSeek path stay as-is.
+DO $p$ BEGIN
+ IF snapshot_v1.manifest_transport_catalog() IS DISTINCT FROM true OR
+ (SELECT count(*) FROM (VALUES ('snapshot_v1.manifest_transport_deny()','84b42c7d3f401df31db5957f6aeb59f015673a3b4102711c63b0949d43b518b3',true,'v'),
+ ('snapshot_v1.manifest_transport_catalog()','e5b02e670dae09f91cb1c271e3c763e93400b9489b2107fc322d8f60451b3524',false,'s')) v(sig,digest,definer,vol)
+ JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.vol
+ AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'])<>2
+ THEN RAISE EXCEPTION 'GM actual generic manifest transport fence prerequisites differ';END IF;
+END $p$;
+CREATE OR REPLACE FUNCTION snapshot_v1.manifest_transport_deny() RETURNS trigger
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+BEGIN
+ IF TG_RELID='snapshot_v1.production_dispatch'::regclass AND session_user='gm_hold_writer' THEN
+  IF NEW.provider='openai' AND snapshot_v1.manifest_transport_catalog() IS TRUE
+  AND EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('gm_openai_actual_launch_v1.dispatch_allowed(jsonb)') AND NOT p.prosecdef AND p.provolatile='v'
+  AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+  AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='65aa1c3baa9dadc0ea1d47cf7a112206332d1e634014f835965c120781c6141b'
+  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) z WHERE z.grantee<>p.proowner))
+  AND gm_openai_actual_launch_v1.dispatch_allowed(to_jsonb(NEW)) THEN RETURN NEW;END IF;
+  RAISE EXCEPTION 'manifest GM actual transport send remains disabled' USING ERRCODE='42501';
+ END IF;
+ IF session_user<>'role_attempt_runtime' OR snapshot_v1.manifest_transport_catalog() IS DISTINCT FROM true THEN RAISE EXCEPTION 'manifest transport catalog or caller invalid' USING ERRCODE='42501';END IF;
+ IF snapshot_v1.manifest_transport_identity(NEW.tenant_id,NEW.subject,NEW.job_id) IS NOT NULL THEN
+  IF TG_RELID='snapshot_v1.production_dispatch'::regclass AND snapshot_v1.manifest_dispatch_scope_current(NEW.tenant_id,NEW.subject,NEW.job_id,NULL,NULL,NEW.request_sha256,NEW.payload_sha256,NULL) IS TRUE THEN RETURN NEW;END IF; RAISE EXCEPTION 'manifest transport send remains disabled' USING ERRCODE='42501';END IF;
+ RETURN NEW;
+END;$f$;
+CREATE OR REPLACE FUNCTION snapshot_v1.manifest_transport_catalog() RETURNS boolean
+ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT (
+ SELECT count(*)=18 AND coalesce(bool_and(encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=v.digest AND x.prosecdef=v.definer AND x.provolatile::text=v.volatility AND r.rolname='snapshot_owner' AND x.proconfig IS NOT NULL AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+ AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee<>x.proowner AND NOT(v.sig IN ('snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','snapshot_v1.consume_production_dispatch(text,text,text,text,bigint,text,text,text)','snapshot_v1.reverify_production_dispatch(text,text,text,text,bigint,text,text,text)','snapshot_v1.resolve_customer_key_cipher(text,text,text,text,bigint,text,text)','snapshot_v1.broker_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text)','snapshot_v1.broker_consumed_current(text,text,text,text,bigint,bigint,bytea,text,text,text)') AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname='role_attempt_runtime') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))),false)
+ FROM (VALUES
+ ('snapshot_v1.customer_strategy_stage_key(text,text)','00ec6c472dc6e2a4e492b46cf113113d4861dd22a79b3119166b9244ef9ec869',false,'i'),
+ ('snapshot_v1.manifest_a01_dispatch_stopped()','ed6377c0ba3c60575c36648f7ee14f865cc6044b88d72be561108f2e49130889',true,'v'),
+ ('snapshot_v1.manifest_a02_dispatch_stopped()','72c2223c91a03b6d2e89e0020687a5cede3642e9d3c3f294028a7170c4b29034',true,'v'),
+ ('snapshot_v1.manifest_a13_dispatch_stopped()','42a5a8c1edc67b3899f875113185437f5fcbb613e65d8997d0fa5acc8ef204f4',true,'v'),
+ ('snapshot_v1.manifest_a14_dispatch_stopped()','f930b510b4509456458bf56489a5f98f79914bd33ce660cb3894104cbb253f8e',true,'v'),
+ ('snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','3d3f98cbe2f7f010e11eb8cb282c4068c41487cac6436d2ae11d00eb621444ee',true,'v'),
+ ('snapshot_v1.consume_deepseek_dispatch_base(text,text,text,text,bigint,text,text,text)','7ff97f3b3312a7543c7c2efe2e38f0ca8e99aa013f4dd689bd353581602a3c22',true,'v'),
+ ('snapshot_v1.reverify_deepseek_dispatch_base(text,text,text,text,bigint,text,text,text)','76a8ff2c17a6929cced9a5a01a9997f4e0df4cbfaa94579c4dd799c8b45e509d',true,'v')
+,
+ ('snapshot_v1.consume_production_dispatch(text,text,text,text,bigint,text,text,text)','30abdc6e77f1b27e9d4c54bb2691657cea8d18e234a5d88a9b0d2866ba0f1532',true,'v'),
+ ('snapshot_v1.reverify_production_dispatch(text,text,text,text,bigint,text,text,text)','e344ab7241913314449a0a8901d91d94b981540d8d9dc1fa46742a20a6d52167',true,'v'),
+ ('snapshot_v1.resolve_customer_key_cipher(text,text,text,text,bigint,text,text)','08af963a9571295bc7116813619c8d5d4fb8b861390b6ef06e711fb02d769d0f',true,'v'),
+ ('snapshot_v1.broker_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','ebec18ee6096b8eda7278782f9bf15165856e91eb8b1eae2794a182a95cb732a',false,'v'),
+ ('snapshot_v1.broker_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text)','8b699006fe2ed743a3bec91af4aec570a334b00bff9587b956dae349d2935a8d',true,'v'),
+ ('snapshot_v1.broker_consumed_current(text,text,text,text,bigint,bigint,bytea,text,text,text)','99a92206d8f1e7703959b4a4a05d78312c4b6496346030d527788c527fcf05fb',true,'v')
+,
+ ('snapshot_v1.manifest_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','c62f46bff3cabb3f3af8dc8d06c19c3b011a18cb1add2d1a06d7cb71d7b4acfb',false,'v'),
+ ('snapshot_v1.stage_a02_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','6ba19d5654fb763f3b8c32dbadae0fa7e598b07ba50211db8f4de8ccf197a880',false,'v')
+,
+ ('snapshot_v1.stage_a13_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','4f5596e7e0477a6a44bd8e15f1bf1b67ebb613adb3eaa138224ba9a42db2d676',false,'v'),
+ ('snapshot_v1.stage_a14_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','0c3e7ff00aee7182e4bfec2549179caf1d3cb068f214304f14a39b263084cbc6',false,'v')
+ ) v(sig,digest,definer,volatility) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
+ ) AND (
+ SELECT count(*)=6 FROM (VALUES
+ ('snapshot_v1.production_dispatch','manifest_a01_dispatch_stopped','snapshot_v1.manifest_a01_dispatch_stopped()'),
+ ('snapshot_v1.production_dispatch','manifest_a02_dispatch_stopped','snapshot_v1.manifest_a02_dispatch_stopped()'),
+ ('snapshot_v1.production_dispatch','manifest_a13_dispatch_stopped','snapshot_v1.manifest_a13_dispatch_stopped()'),
+ ('snapshot_v1.production_dispatch','manifest_a14_dispatch_stopped','snapshot_v1.manifest_a14_dispatch_stopped()'),
+ ('snapshot_v1.production_dispatch','zz_manifest_transport_deny','snapshot_v1.manifest_transport_deny()'),
+ ('snapshot_v1.deepseek_presend','zz_manifest_transport_deny','snapshot_v1.manifest_transport_deny()')
+ ) v(rel,n,sig) JOIN pg_trigger x ON x.tgrelid=to_regclass(v.rel) AND x.tgname=v.n AND x.tgfoid=to_regprocedure(v.sig)
+ WHERE x.tgtype=7 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgconstraint=0 AND NOT x.tgdeferrable AND NOT x.tginitdeferred AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text='' AND x.tgoldtable IS NULL AND x.tgnewtable IS NULL
+ ) AND (
+ SELECT count(*)=3 AND coalesce(bool_and((v.sig='snapshot_v1.manifest_transport_catalog()' OR encode(sha256(convert_to(x.prosrc,'UTF8')),'hex')=CASE v.sig WHEN 'snapshot_v1.manifest_transport_identity(text,text,text)' THEN 'e8b6f8f83124612d1d674f3d5cb78fe6d09aab115dd9f4fb74a8937c68d98511' WHEN 'snapshot_v1.manifest_transport_deny()' THEN '2e801c787ceb20921471c71adb632a37cc97b80aaff4e8e54340506752920da5' END) AND r.rolname='snapshot_owner' AND x.prosecdef=v.definer AND x.provolatile::text=v.volatility AND x.proconfig IS NOT NULL AND cardinality(x.proconfig)=1 AND replace(x.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE a.grantee<>x.proowner)),false)
+ FROM (VALUES
+ ('snapshot_v1.manifest_transport_identity(text,text,text)',false,'v'),
+ ('snapshot_v1.manifest_transport_catalog()',false,'s'),
+ ('snapshot_v1.manifest_transport_deny()',true,'v')
+ ) v(sig,definer,volatility) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
+ ) AND (SELECT count(*)=2 FROM pg_class x WHERE x.oid IN ('snapshot_v1.manifest_broker_send_enable'::regclass,'snapshot_v1.manifest_broker_dispatch_scope'::regclass) AND x.relrowsecurity AND x.relforcerowsecurity AND pg_get_userbyid(x.relowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.relacl,acldefault('r',x.relowner))) a WHERE a.grantee<>x.relowner)) AND (SELECT count(*)=2 FROM pg_constraint x WHERE x.contype='p' AND x.conrelid IN ('snapshot_v1.production_dispatch'::regclass,'snapshot_v1.deepseek_presend'::regclass)
+ AND pg_get_constraintdef(x.oid)='PRIMARY KEY (tenant_id, subject, job_id)');
+ $f$;
+DO $p$ BEGIN IF snapshot_v1.manifest_transport_catalog() IS DISTINCT FROM true THEN RAISE EXCEPTION 'GM actual generic manifest transport fence repin failed';END IF;END $p$;
 COMMIT;
