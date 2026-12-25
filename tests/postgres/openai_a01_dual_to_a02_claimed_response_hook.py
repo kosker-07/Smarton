@@ -16,7 +16,7 @@ def install():
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
     here=Path(__file__).resolve().parent
     tests=here/'openai_managed_downstream_response_case.py'
-    data=tests.read_bytes();assert sha256(data).hexdigest()=='1f692e732eea77aea961b65843bbc6c80d961ef90248006af617471c5ecb85'
+    data=tests.read_bytes();assert sha256(data).hexdigest()=='1f692e732eea77aea961b65843bbc6c4c80d961ef90248006af617471c5ecb85'
     old="check('downstream_response_no_target_dispatch_receipt_or_output',before[:6],(0,0,'PRESEND',None,None,None))"
     new="check('downstream_response_no_target_dispatch_receipt_or_output',before[:6],(0,0,'CLAIMED',None,None,None))"
     text=data.decode();assert text.count(old)==1;tests.write_text(text.replace(old,new,1))
