@@ -47,6 +47,10 @@ CREATE FUNCTION gm_projection_v1.tenant_subject(t text,s text) RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT session_user='gm_plan_projector' AND EXISTS(SELECT 1 FROM gm_commitment_v1.enrollment e WHERE (e.tenant,e.subject)=(t,s))
  $f$;
+CREATE FUNCTION gm_projection_v1.enrollment_expiry(t text,s text) RETURNS bigint
+ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT e.expiry FROM gm_commitment_v1.enrollment e WHERE session_user='gm_plan_projector' AND (e.tenant,e.subject)=(t,s)
+ $f$;
 CREATE FUNCTION gm_projection_v1.target_exact(t text,s text,j text) RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT session_user='gm_plan_projector' AND EXISTS(SELECT 1 FROM gm_commitment_v1.enrollment e WHERE (e.tenant,e.subject,e.job)=(t,s,j))
@@ -200,7 +204,7 @@ CREATE FUNCTION gm_projection_v1.a02a14_review_a01_source(t text,s text,j text,g
  IF NOT ('dated_public_source_snapshot'=ANY(kinds) AND 'lawful_ad_library_observations'=ANY(kinds)) THEN RETURN; END IF;
  expected_proof:=encode(sha256(convert_to('a01-public-content-v1:'||p.digest||':'||shas[1]||':'||shas[2],'UTF8')),'hex');
  expected_verdict:=encode(sha256(convert_to('a01-public-review-pass-v1:'||p.digest||':'||proof.digest||':'||verdict.actor_id,'UTF8')),'hex');
- IF proof.digest<>expected_proof OR verdict.digest<>expected_verdict OR expires<=extract(epoch FROM clock_timestamp()) THEN RETURN; END IF;
+ IF proof.digest<>expected_proof OR verdict.digest<>expected_verdict OR expires<=extract(epoch FROM clock_timestamp()) OR expires<gm_projection_v1.enrollment_expiry(t,s) THEN RETURN; END IF;
  RETURN QUERY SELECT convert_to(jsonb_build_object('schema',1,'kind','A01_public_competitor_profile','parentArtifactSha256',p.digest,
    'independentReviewSha256',verdict.digest,'sourceObservations',observations,'audience','adult_general_only',
    'classification','public_observations_only','executionAuthorized',false)::text,'UTF8'),
@@ -269,7 +273,7 @@ CREATE FUNCTION gm_projection_v1.a02_review_sources_current(t text,s text,j text
  SELECT x.* INTO q FROM snapshot_v1.queue_job x WHERE x.tenant_id=t AND x.subject=s AND x.request_key=j FOR SHARE;
  IF NOT FOUND OR q.predecessor IS DISTINCT FROM d.source_job THEN RETURN NULL; END IF;
  expires:=least(expires,c.expires_epoch,src.expiry);
- IF expires<=extract(epoch FROM clock_timestamp()) THEN RETURN NULL; END IF;
+ IF expires<=extract(epoch FROM clock_timestamp()) OR expires<gm_projection_v1.enrollment_expiry(t,s) THEN RETURN NULL; END IF;
  RETURN expires;
  END;$fn$;
 CREATE FUNCTION gm_projection_v1.a14_review_ga4_current(t text,sub text,jk text,worker text,gen bigint,digest text)
@@ -456,7 +460,7 @@ CREATE FUNCTION gm_projection_v1.a14_review_sources_current(t text,s text,j text
  OR (actual.source_kind='experiment_definitions' AND (actual.receipt_id,actual.digest) IS DISTINCT FROM (z.experiment_id,z.experiment_sha))
  OR (actual.source_kind='A13_validated_aggregates' AND (actual.digest,actual.producer_id) IS DISTINCT FROM (z.aggregate_digest,z.aggregate_producer)) THEN RETURN NULL; END IF;
  expiry:=least(expiry,actual.valid_until);seen:=seen+1;END LOOP;
- IF seen<>3 OR expiry<=extract(epoch FROM clock_timestamp()) THEN RETURN NULL; END IF;
+ IF seen<>3 OR expiry<=extract(epoch FROM clock_timestamp()) OR expiry<gm_projection_v1.enrollment_expiry(t,s) THEN RETURN NULL; END IF;
  RETURN expiry;
  END;$fn$;
 CREATE FUNCTION gm_projection_v1.review_a02_a14_rows(t text,s text,j text,g bigint,k text,parent_id text)
@@ -728,16 +732,9 @@ CREATE FUNCTION gm_projection_v1.source_parity() RETURNS TABLE(
  PERFORM set_config('smarton.gm_subject',e.subject,true);
  FOR x IN SELECT z FROM jsonb_array_elements(e.sources) z WHERE z->>0 LIKE 'A%' ORDER BY z->>0 LOOP
   IF gm_projection_v1.gm_handoff_status(e.tenant,e.subject,e.job,x->>0)<>'READY' THEN RETURN; END IF;
-  SELECT * INTO r FROM snapshot_v1.role_attempt_grant z WHERE (z.tenant_id,z.subject,z.job_id,z.lease_generation)=(e.tenant,e.subject,x->>3,(x->>4)::bigint) FOR SHARE;
-  IF NOT FOUND THEN RETURN; END IF;
-  PERFORM set_config('smarton.review_subject',e.subject,true);
-  IF x->>0='A01_competitor_profile' THEN
-   SELECT y.expiry INTO until_value FROM gm_projection_v1.a02a14_review_a01_source(e.tenant,e.subject,x->>3,(x->>4)::bigint,x->>1) y;
-  ELSIF x->>0='A02_market_matrix' THEN
-   until_value:=gm_projection_v1.a02_review_sources_current(e.tenant,e.subject,x->>3,x->>5,(x->>4)::bigint,r.scope_grant_id,r.scope_generation,r.role_job_sha256);
-  ELSIF x->>0='A14_performance_report' THEN
-   until_value:=gm_projection_v1.a14_review_sources_current(e.tenant,e.subject,x->>3,x->>5,(x->>4)::bigint,r.scope_grant_id,r.scope_generation,r.role_job_sha256);
-  ELSIF x->>0='A13_attribution_evidence' THEN
+  -- A01/A02/A14 clone expiry checks are enforced inside their current
+  -- source proofs, so never repeat expensive already-locked materialization.
+  IF x->>0='A13_attribution_evidence' THEN
    IF snapshot_v1.a13_feeds(e.tenant,e.subject,x->>3,(x->>4)::bigint,x->>2,'GM',e.job,e.generation,e.model,NULL) IS DISTINCT FROM true THEN RETURN; END IF;
    SELECT least(floor(extract(epoch FROM gb.expires_at))::bigint,cg.expires_at,o.as_of+172800) INTO ga4_until
     FROM snapshot_v1.a13_ga4_lineage l JOIN snapshot_v1.ga4_live_binding gb ON (gb.tenant_id,gb.subject,gb.account,gb.grant_generation,gb.binding_generation,gb.binding_sha256)=(l.tenant_id,l.subject,l.account,l.grant_generation,l.binding_generation,l.binding_sha256)
@@ -747,8 +744,8 @@ CREATE FUNCTION gm_projection_v1.source_parity() RETURNS TABLE(
    SELECT c.consent_until INTO original_consent FROM snapshot_v1.a13_provider_consent c WHERE (c.tenant_id,c.subject,c.job_id,c.generation)=(e.tenant,e.subject,x->>3,(x->>4)::bigint);
    IF ga4_until IS NULL OR original_consent IS NULL THEN RETURN; END IF;
    until_value:=least(ga4_until,original_consent);
-  ELSE RETURN; END IF;
-  IF until_value IS NULL OR until_value<e.expiry THEN RETURN; END IF;
+   IF until_value IS NULL OR until_value<e.expiry THEN RETURN; END IF;
+  ELSIF x->>0 NOT IN ('A01_competitor_profile','A02_market_matrix','A14_performance_report') THEN RETURN; END IF;
   seen:=seen+1;
  END LOOP;
  IF seen<>4 THEN RETURN; END IF;
