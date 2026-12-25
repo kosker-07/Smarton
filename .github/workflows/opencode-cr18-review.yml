@@ -1,0 +1,22 @@
+name: CR18 optional OpenCode mock contract (network isolated)
+on:
+  push:
+    branches: ['review/roky-opencode-engine-cr18']
+    paths: ['.github/workflows/opencode-cr18-review.yml']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '32cc3c8cc87ed8dfdcad3d54ad6ffac16e1e106f'
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '32cc3c8cc87ed8dfdcad3d54ad6ffac16e1e106f'
+          test "$(git rev-parse HEAD^{tree})" = '389254b8bc7280e49e5764991b24624f18bc1101'
+          sudo unshare -n -- env PYTHONPATH="$PWD" python3 -B -m unittest discover -s tests/skills -p 'test_opencode_engine_prototype.py' -v
+          sudo unshare -n -- env PYTHONPATH="$PWD" python3 -B -m unittest discover -s tests/skills -p 'test_role_execution.py' -v
