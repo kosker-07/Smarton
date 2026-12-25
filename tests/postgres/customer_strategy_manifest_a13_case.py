@@ -1,5 +1,5 @@
 """Disposable A13 derivation; independent exact plan post-manifest, no provider sends."""
-import json,copy,time
+import json,copy,time,os
 from datetime import datetime,timezone,timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -10,7 +10,7 @@ import role_provider_055 as rp
 import w07_service_harness as pg
 from internal.skills.role_execution import Authority,ExecutionKey,RoleExecutionCoordinator,ApprovedEvidence,REVIEWED_MANIFEST,AttemptBinding,AuditEvent
 from internal.skills.role_envelope import ArtifactInput,RoleJob
-from internal.skills.role_attempts import RoleAttemptRepository,_digest
+from internal.skills.role_attempts import RoleAttemptRepository,AttemptUnavailable,_digest
 from internal.runtime.worker_authority import _reviewed,_json
 from internal.runtime.a13_atomic_hold import A13AtomicHold,A13HoldRequest
 from internal.runtime.a13_claim import A13Claim
@@ -36,6 +36,16 @@ def run(factory,db,admin,tenant,subject,vref,period):
         c.execute(down,prepare=False);c.commit()
         check('empty_rollback_removes_objects',c.execute("SELECT to_regprocedure('snapshot_v1.prepare_manifest_a13(text,text,text,text,jsonb,jsonb)') IS NULL,NOT has_schema_privilege('customer_strategy_manifest_a13_gate','snapshot_v1','USAGE')").fetchone(),(True,True))
         c.execute((migration/'customer_strategy_manifest_a13_derivation.proposal.sql').read_text(),prepare=False);c.commit()
+        runtime_guard=os.getenv('MANIFEST_A13_RUNTIME_ONLY')=='yes'
+        if runtime_guard:
+            runtime_up=(migration/'customer_strategy_manifest_a13_runtime.proposal.sql').read_text()
+            runtime_down=(migration/'customer_strategy_manifest_a13_runtime_down.proposal.sql').read_text()
+            c.execute(runtime_up,prepare=False);c.commit()
+            c.execute(runtime_down,prepare=False);c.commit()
+            check('runtime_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)') IS NULL").fetchone()[0])
+            c.execute(runtime_up,prepare=False);c.commit()
+            check('runtime_exact_pins_and_seams',c.execute("SELECT snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams()").fetchone(),(True,True))
+            check('runtime_private_no_direct_execute_or_raw',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','EXECUTE'),NOT has_any_column_privilege('role_attempt_runtime','snapshot_v1.customer_strategy_manifest_a13_prepared','SELECT'),NOT has_any_column_privilege('role_attempt_runtime','snapshot_v1.ga4_live_credential','SELECT')").fetchone(),(True,True,True))
     with db('snapshot_seed') as c:
         pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_producer_A13',true)",(tenant,worker))
     def bind(c):
@@ -191,6 +201,40 @@ def run(factory,db,admin,tenant,subject,vref,period):
         else:raise AssertionError('populated rollback')
     check('populated_rollback_authority_preserved',counts(),(1,1,1,1,1,0,0))
     adapter=A13Claim(factory('role_attempt_runtime'),scope=WorkerScope(tenant,subject,worker),job_key=jobid,scope_grant_id=scope,credential_ref=vref,configuration_sha256=config,expected_database=pg.DB)
+    if runtime_guard:
+        def denied_claim(name):
+            try:decision=adapter.claim()
+            except AttemptUnavailable:decision=None
+            check(name,decision,None)
+            with admin() as c:check(name+'_queue_planned',c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE request_key=%s",(jobid,)).fetchone(),('PLANNED',0))
+        canonical_ledger=ledger()
+        canonical_counts=counts()
+        check('runtime_owner_revoke_before_claim',manifest_revoke())
+        denied_claim('runtime_manifest_revocation_denied_claim')
+        update("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE request_key=%s",root)
+        update("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",tenant)
+        denied_claim('runtime_same_ref_key_rotation_denied_claim')
+        update("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",gen,tenant)
+        with db('ga4_binding_approver') as c:
+            bind(c);c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,%s,1,1,'222','333',2,%s,true,clock_timestamp()+interval '1 hour')",(tenant,subject,account,sha256(b'runtime rotated fixture').digest()))
+        denied_claim('runtime_ga4_generation_denied_claim')
+        update("DELETE FROM snapshot_v1.ga4_live_credential WHERE tenant_id=%s AND credential_generation=2",tenant)
+        with admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute('CREATE TEMP TABLE runtime_kept_mapping AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE job_key=%s',(jobid,))
+            c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE job_key=%s",(jobid,));c.commit()
+            denied_claim('runtime_immutable_plan_mapping_removed_denied_claim')
+            c.execute('INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM runtime_kept_mapping');c.commit()
+        with admin() as c:
+            old_grant=c.execute("SELECT expires_at FROM snapshot_v1.queue_grant WHERE tenant_id=%s AND subject=%s",(tenant,subject)).fetchone()[0]
+        update("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '1 second' WHERE tenant_id=%s AND subject=%s",tenant,subject)
+        denied_claim('runtime_shortened_expiry_denied_claim')
+        update("UPDATE snapshot_v1.queue_grant SET expires_at=%s WHERE tenant_id=%s AND subject=%s",old_grant,tenant,subject)
+        check('runtime_claim_denials_preserve_ledger',ledger(),canonical_ledger)
+        check('runtime_claim_denials_preserve_authority',counts(),canonical_counts)
+        with admin() as c:
+            try:c.execute(runtime_down,prepare=False)
+            except psycopg.errors.RaiseException as exc:check('runtime_populated_rollback_refused',exc.diag.message_primary,'A13 runtime decisions exist');c.rollback()
+            else:raise AssertionError('populated runtime rollback')
     check('actual_canonical_claim',adapter.claim() is not None)
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
     check('actual_current_authority',repo.current(key)==authority)
@@ -198,6 +242,24 @@ def run(factory,db,admin,tenant,subject,vref,period):
     check('exact_real_request',actual.request_sha256,request.request_sha256)
     check('preclaim_audit',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',actual.request_sha256)))
     check('actual_attempt',repo.claim(AttemptBinding(authority,actual.request_sha256)) is not None)
+    if runtime_guard:
+        def denied_presend(name):
+            check(name,repo.audit(AuditEvent('PRESEND','AUTHORIZED',actual.request_sha256)),False)
+            with admin() as c:check(name+'_still_claimed',c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s",(jobid,)).fetchone()[0],'CLAIMED')
+        check('runtime_manifest_revoke_before_presend',manifest_revoke())
+        denied_presend('runtime_revocation_denied_presend')
+        update("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE request_key=%s",root)
+        with db('ga4_binding_approver') as c:
+            bind(c);c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,%s,1,1,'222','333',2,%s,true,clock_timestamp()+interval '1 hour')",(tenant,subject,account,sha256(b'runtime presend rotation').digest()))
+        denied_presend('runtime_ga4_latest_generation_denied_presend')
+        update("DELETE FROM snapshot_v1.ga4_live_credential WHERE tenant_id=%s AND credential_generation=2",tenant)
+        with admin() as c:
+            c.execute('SET session_replication_role=replica');c.execute('CREATE TEMP TABLE runtime_kept_setup AS SELECT * FROM snapshot_v1.ga4_live_setup_proof')
+            c.execute("DELETE FROM snapshot_v1.ga4_live_setup_proof WHERE receipt_sha256=%s",(receipt,));c.commit()
+            denied_presend('runtime_missing_setup_denied_presend')
+            c.execute('INSERT INTO snapshot_v1.ga4_live_setup_proof SELECT * FROM runtime_kept_setup');c.commit()
+        check('runtime_presend_denials_preserve_ledger',ledger(),canonical_ledger)
+        check('runtime_presend_denials_preserve_authority',counts(),canonical_counts)
     check('presend_audit',repo.audit(AuditEvent('PRESEND','AUTHORIZED',actual.request_sha256)))
     with factory('role_attempt_runtime')() as c:
         c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,worker))
@@ -205,4 +267,4 @@ def run(factory,db,admin,tenant,subject,vref,period):
         except psycopg.errors.InsufficientPrivilege as exc:check('normal_provider_send_fence',exc.diag.message_primary,'manifest A13 send remains disabled');c.rollback()
         else:raise AssertionError('manifest A13 dispatch unexpectedly permitted')
     with admin() as c:check('no_dispatch_or_result_consent',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
-    print(json.dumps(dict(manifest_a13_pg16=True,passed=len(checks),checks=checks,external_provider_calls=0,dispatch_rows=0,execution_authorized=False)),flush=True)
+    print(json.dumps(dict(manifest_a13_pg16=True,passed=len(checks),checks=checks,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,runtime_guard=runtime_guard)),flush=True)
