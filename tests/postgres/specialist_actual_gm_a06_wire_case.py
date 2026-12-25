@@ -63,7 +63,7 @@ def prepare(ctx):
 def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,config,ref,generation,expires):
     guard()
     f=wire_pins["f"];pins=wire_pins["pins"];db=f["connect"];ad=f["admin"];k=a.key;stage=a.role
-    assert stage in ("A06","A07","A08","A09","A10","A12")
+    assert stage in ("A06","A07","A08","A09","A10","A12") or (stage in ("A03","A11") and os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes")
     local=[];base_check=globals()["check"]
     def check(n,v):
         name=n if stage=="A06" else stage+"_"+n.replace("A06",stage)
@@ -185,6 +185,10 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
         else:
             check("actual_exact_role_accepted",d.execute("SELECT state,draft_sha256 FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(k.tenant,k.subject,k.job_id)).fetchone()==("ACCEPTED",result.normalized_sha256))
             check("actual_one_dispatch_one_usage",d.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(k.job_id,k.job_id)).fetchone()==(1,1))
+    if stage=="A06" and os.getenv("SMARTON_MEDIA_ACTUAL_PARENT_ONLY")=="yes":
+        from customer_strategy_media_execution_case import run_on_accepted_parent
+        media=run_on_accepted_parent(ad,db,ctx["gm_authority"])
+        check("actual_same_catalog_media_fixture_chain",media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0)
     if stage=="A06":
         print(json.dumps(dict(actual_guarded_GM_to_A06_wire_copy=True,passed=len(CHECKS),checks=sorted(CHECKS),actual_A06_plan_accepted=True,actual_A06_copy_child_accepted=True,actual_A06_local_tls=1,specialist_dispatch=1,specialist_usage=1,external_provider_calls=0,actual_customer=False,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
     else:

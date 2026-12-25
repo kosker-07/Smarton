@@ -41,6 +41,11 @@ BEGIN
  IF to_regclass('snapshot_v1.customer_strategy_media_job') IS NOT NULL THEN
   EXECUTE format('CREATE POLICY full_round_scope_read ON snapshot_v1.customer_strategy_media_job FOR SELECT TO snapshot_owner USING(%s)',ss);
  END IF;
+ IF to_regclass('media_v1.canonical_asset') IS NOT NULL THEN
+  FOREACH tab IN ARRAY ARRAY['canonical_asset','launch','operation'] LOOP
+   EXECUTE format('CREATE POLICY full_round_scope_read ON media_v1.%I FOR SELECT TO snapshot_owner USING(%s)',tab,ss);
+  END LOOP;
+ END IF;
 END $policy$;
 CREATE FUNCTION snapshot_v1.full_round_revoke_lock() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 BEGIN
@@ -59,7 +64,7 @@ CREATE FUNCTION snapshot_v1.full_round_role_rules() RETURNS TABLE(role text,kind
  $f$;
 CREATE FUNCTION snapshot_v1.full_round_tick() RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE b snapshot_v1.full_round_binding%ROWTYPE;u snapshot_v1.customer_strategy_run%ROWTYPE;
- rr record;j text; q snapshot_v1.queue_job%ROWTYPE; verdict text;st text;report jsonb:='[]';n int:=0;h text;old snapshot_v1.full_round_journal%ROWTYPE;
+ rr record;j text; q snapshot_v1.queue_job%ROWTYPE; copyq snapshot_v1.queue_job%ROWTYPE; copy_review text;witnesses bigint;media_ok boolean;verdict text;st text;report jsonb:='[]';n int:=0;h text;old snapshot_v1.full_round_journal%ROWTYPE;
 BEGIN
  IF session_user<>'customer_strategy_full_round_reader' THEN RETURN NULL;END IF;
  SELECT * INTO b FROM snapshot_v1.full_round_binding WHERE reader_login=session_user FOR UPDATE;
@@ -85,9 +90,8 @@ BEGIN
    SELECT * INTO q FROM snapshot_v1.queue_job x WHERE (x.tenant_id,x.subject,x.request_key)=(b.tenant_id,b.subject,j);
    IF NOT FOUND THEN st:='MAPPING_INVALID';
    ELSIF q.state IN ('PLANNED','RETRY_WAIT') AND rr.role IN ('A04','A05') THEN st:='MEDIA_EXECUTION_HOLD';
-   ELSIF q.state='ACCEPTED' AND rr.role IN ('A04','A05') THEN st:='MEDIA_CUSTODY_HOLD';
    ELSIF q.state='ACCEPTED' THEN
-    SELECT v.receipt_id INTO verdict FROM snapshot_v1.artifact_receipt a
+    SELECT min(v.receipt_id::text),count(*) INTO verdict,witnesses FROM snapshot_v1.artifact_receipt a
     JOIN snapshot_v1.artifact_receipt v ON (v.tenant_id,v.job_subject,v.job_key,v.generation)=(a.tenant_id,a.job_subject,a.job_key,a.generation)
     JOIN snapshot_v1.artifact_receipt e ON (e.tenant_id,e.job_subject,e.job_key,e.generation,e.receipt_id)=(v.tenant_id,v.job_subject,v.job_key,v.generation,v.evidence_id)
     JOIN snapshot_v1.membership pm ON (pm.tenant_id,pm.subject)=(a.tenant_id,a.actor_id)
@@ -99,13 +103,38 @@ BEGIN
     AND (e.target_id,e.target_sha256,e.target_producer)=(a.receipt_id,a.digest,a.actor_id) AND e.kind='exact_test_evidence' AND e.provenance='VERIFIED_TEST_EVIDENCE'
     AND a.actor_id<>v.actor_id AND e.actor_id NOT IN (a.actor_id,v.actor_id)
     AND pm.active AND pm.member_role='artifact_producer_'||rr.role AND rm.active AND rm.member_role='artifact_reviewer_A15' AND em.active AND em.member_role='artifact_evidence';
-    IF FOUND THEN st:='EXACT_DRAFT_ACCEPTED';n:=n+1; ELSE st:='ACCEPTANCE_UNVERIFIED';END IF;
+    IF witnesses<>1 THEN verdict:=NULL;END IF;
+    IF verdict IS NOT NULL AND rr.role IN ('A04','A05') THEN
+     media_ok:=false;
+     IF to_regclass('media_v1.canonical_asset') IS NOT NULL AND EXISTS(SELECT FROM pg_policy WHERE polrelid=to_regclass('media_v1.canonical_asset') AND polname='full_round_scope_read') THEN
+      EXECUTE 'SELECT count(*)=1 FROM media_v1.canonical_asset a JOIN media_v1.launch l USING(tenant_id,subject,job_id) JOIN media_v1.operation o USING(tenant_id,subject,job_id) WHERE (a.tenant_id,a.subject,a.job_id,a.role,a.digest)=($1,$2,$3,$4,$5) AND a.fixture_only AND a.digest=encode(sha256(a.content),''hex'') AND (l.role,l.worker_actor,l.lease_generation,l.credential_environment)=($4,$6,$7,''development'') AND (o.operation,o.state,o.request_id,o.receipt_sha256,o.output_count)=(''status'',''COMPLETED'',a.request_id,a.response_sha256,1)' INTO media_ok USING b.tenant_id,b.subject,j,rr.role,q.draft_sha256,q.producer,q.generation;
+     END IF;
+     IF media_ok THEN st:='EXACT_FIXTURE_MEDIA_ACCEPTED';n:=n+1; ELSE st:='MEDIA_CUSTODY_HOLD';verdict:=NULL;END IF;
+    ELSIF verdict IS NOT NULL THEN st:='EXACT_DRAFT_ACCEPTED';n:=n+1; ELSE st:='ACCEPTANCE_UNVERIFIED';END IF;
+    IF rr.role='A06' AND st='EXACT_DRAFT_ACCEPTED' THEN
+     SELECT * INTO copyq FROM snapshot_v1.queue_job c WHERE (c.tenant_id,c.subject,c.request_key,c.predecessor,c.deadline)=(b.tenant_id,b.subject,'copy1-'||j,j,q.deadline) AND c.state='ACCEPTED' AND c.draft_sha256<>q.draft_sha256 AND c.producer=q.producer;
+     IF FOUND THEN
+      SELECT min(v.receipt_id::text),count(*) INTO copy_review,witnesses FROM snapshot_v1.artifact_receipt a
+    JOIN snapshot_v1.artifact_receipt v ON (v.tenant_id,v.job_subject,v.job_key,v.generation)=(a.tenant_id,a.job_subject,a.job_key,a.generation)
+    JOIN snapshot_v1.artifact_receipt e ON (e.tenant_id,e.job_subject,e.job_key,e.generation,e.receipt_id)=(v.tenant_id,v.job_subject,v.job_key,v.generation,v.evidence_id)
+    JOIN snapshot_v1.membership pm ON (pm.tenant_id,pm.subject)=(a.tenant_id,a.actor_id)
+    JOIN snapshot_v1.membership rm ON (rm.tenant_id,rm.subject)=(v.tenant_id,v.actor_id)
+    JOIN snapshot_v1.membership em ON (em.tenant_id,em.subject)=(e.tenant_id,e.actor_id)
+    WHERE (a.tenant_id,a.job_subject,a.job_key,a.generation,a.actor_id,a.actor_role,a.kind,a.digest)=(b.tenant_id,b.subject,copyq.request_key,copyq.generation,copyq.producer,'A06','A06_fact_checked_copy',copyq.draft_sha256)
+    AND a.provenance='AGENT_ARTIFACT' AND v.actor_id=copyq.reviewer AND v.actor_role='A15' AND v.kind='A15_exact_artifact_verdict' AND v.provenance='INDEPENDENT_VERDICT' AND v.verdict='PASS'
+    AND (v.target_id,v.target_sha256,v.target_producer)=(a.receipt_id,a.digest,a.actor_id)
+    AND (e.target_id,e.target_sha256,e.target_producer)=(a.receipt_id,a.digest,a.actor_id) AND e.kind='exact_test_evidence' AND e.provenance='VERIFIED_TEST_EVIDENCE'
+    AND a.actor_id<>v.actor_id AND e.actor_id NOT IN (a.actor_id,v.actor_id)
+    AND pm.active AND pm.member_role='artifact_producer_A06' AND rm.active AND rm.member_role='artifact_reviewer_A15' AND em.active AND em.member_role='artifact_evidence';
+      IF witnesses<>1 THEN copy_review:=NULL;END IF;
+     END IF;
+    END IF;
    ELSIF q.state IN ('PLANNED','RETRY_WAIT') THEN st:='WAIT_EXISTING_AUTHORITY';
    ELSE st:=q.state;END IF;
   END IF;
-  report:=report||jsonb_build_array(jsonb_build_object('role',rr.role,'dependency',rr.dependency,'state',st,'job',j,'review',verdict));
+  report:=report||jsonb_build_array(jsonb_build_object('role',rr.role,'dependency',rr.dependency,'state',st,'job',j,'review',verdict,'fixture_only',st='EXACT_FIXTURE_MEDIA_ACCEPTED','digest',CASE WHEN st IN ('EXACT_DRAFT_ACCEPTED','EXACT_FIXTURE_MEDIA_ACCEPTED') THEN q.draft_sha256 ELSE NULL END));
  END LOOP;
- report:=report||jsonb_build_array(jsonb_build_object('role','A15','dependency','PER_ARTIFACT','state','INDEPENDENT_REVIEWS','verified',n,'required',15));
+ report:=report||jsonb_build_array(jsonb_build_object('role','A15','dependency','PER_ARTIFACT','state','INDEPENDENT_REVIEWS','verified',n,'required',15,'materialized_copy_verified',copy_review IS NOT NULL,'materialized_copy_review',copy_review));
  h:=encode(sha256(convert_to(report::text,'UTF8')),'hex');
  SELECT * INTO old FROM snapshot_v1.full_round_journal WHERE reader_login=session_user ORDER BY revision DESC LIMIT 1;
  IF NOT FOUND OR old.state_sha<>h THEN
