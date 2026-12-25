@@ -2,8 +2,8 @@
 import os
 from pathlib import Path
 from psycopg import sql
-from internal.runtime.full_round_coordination import FullRoundCoordinator
 import customer_strategy_specialist_dag_case as dag
+from internal.runtime.full_round_coordination import FullRoundCoordinator
 ROOT=Path(__file__).resolve().parents[2]
 def main():
  assert os.getenv("SMARTON_FULL_ROUND_DISPOSABLE")=="yes"
