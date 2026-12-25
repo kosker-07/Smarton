@@ -378,6 +378,75 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
                 try:c.execute(launchdown,prepare=False)
                 except psycopg.errors.RaiseException as exc:check('launch_populated_rollback_refused',exc.diag.message_primary,'launch metadata evidence exists');c.rollback()
                 else:raise AssertionError('launch metadata rollback')
+            if os.getenv('MANIFEST_BROKER_CAPABILITY_ONLY')=='yes':
+                import secrets
+                brole='customer_strategy_transport_broker';bactor='fixture-independent-transport-broker';epoch=1
+                with admin() as c:
+                    customer._logins(c,(brole,))
+                    bup=(mig/'customer_strategy_manifest_broker_capability.proposal.sql').read_text();bdown=(mig/'customer_strategy_manifest_broker_capability_down.proposal.sql').read_text()
+                    c.execute(bup,prepare=False);c.commit();c.execute(bdown,prepare=False);c.commit()
+                    check('broker_empty_rollback',c.execute("SELECT to_regclass('snapshot_v1.manifest_broker_request') IS NULL").fetchone()[0],True)
+                    c.execute(bup,prepare=False);c.commit()
+                    check('broker_exact_launch_prerequisites',c.execute("SELECT snapshot_v1.broker_metadata_prerequisites()").fetchone()[0],True)
+                    check('broker_no_installed_consume_grant_or_raw_key',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)','EXECUTE'),NOT has_function_privilege(%s,'snapshot_v1.resolve_deepseek_key_cipher(text,text,text,text,bigint,text,text)','EXECUTE'),NOT has_function_privilege(%s,'snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','EXECUTE'),NOT has_table_privilege(%s,'snapshot_v1.deepseek_vault','SELECT')",(brole,brole,brole)).fetchone(),(True,True,True,True))
+                secret=secrets.token_bytes(32);challenge_hash=sha256(secret).hexdigest()
+                def request_broker(e=epoch,pl=plan_sha,rq=req.request_sha256,py=p['provider']['payload_sha256'],ch=challenge_hash,until=a.lease_until):
+                    return call(brole,"SELECT snapshot_v1.request_broker_launch(%s,%s,%s,%s,%s,to_timestamp(%s))",(e,pl,rq,py,ch,until))
+                check('broker_unbound_request_denied',request_broker(),False)
+                with db('snapshot_seed') as c:
+                    pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'customer_strategy_transport_broker',true)",(t,bactor));c.commit()
+                with factory('snapshot_owner')() as c:
+                    c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(t,s))
+                    c.execute("INSERT INTO snapshot_v1.manifest_broker_binding VALUES(%s,%s,%s,%s,'A14',%s,%s)",(brole,t,s,j,bactor,epoch));c.commit()
+                check('broker_wrong_epoch_rejected',request_broker(e=2),False)
+                check('broker_wrong_plan_rejected',request_broker(pl=h('other')),False)
+                check('broker_wrong_payload_rejected',request_broker(py=h('other')),False)
+                check('broker_beyond_launch_expiry_rejected',request_broker(until=a.lease_until+1),False)
+                check('broker_independent_authenticated_exact_request',request_broker(),True)
+                check('broker_request_replay_denied',request_broker(),False)
+                check('broker_unknown_before_consume_denied',call(brole,'SELECT snapshot_v1.broker_mark_unknown(%s,%s)',(epoch,challenge_hash)),False)
+                # Test-only temporary callback allowance: the isolated fixture
+                # represents the future broker-exclusive original runtime connection.
+                # Product overlay does NOT grant this function to the worker.
+                with admin() as c:c.execute("GRANT EXECUTE ON FUNCTION snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea) TO role_attempt_runtime");c.commit()
+                def consume(e=epoch,token=secret):
+                    with factory('role_attempt_runtime')() as c:
+                        c.execute("SET LOCAL log_parameter_max_length=0");c.execute("SET LOCAL log_parameter_max_length_on_error=0")
+                        c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                        # bind capability as parameter; never print it.
+                        r=c.execute("SELECT snapshot_v1.broker_consume_launch(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,1,e,token)).fetchone()[0];c.commit();return r
+                try:
+                    check('broker_wrong_challenge_denied',consume(token=secrets.token_bytes(32)),False)
+                    check('broker_wrong_epoch_consume_denied',consume(e=2),False)
+                    with factory('snapshot_owner')() as c:
+                        c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(t,s))
+                        c.execute("INSERT INTO snapshot_v1.manifest_broker_disabled(tenant_id,subject,job_id,epoch) VALUES(%s,%s,%s,%s)",(t,s,j,epoch));c.commit()
+                    check('broker_owner_disable_denies_consumption',consume(),False)
+                    fixture_sql("DELETE FROM snapshot_v1.manifest_broker_disabled WHERE job_id=%s",(j,))
+                    check('broker_launch_revoked_before_consume',call(reviewer_role,'SELECT snapshot_v1.revoke_manifest_launch()',()),True)
+                    check('broker_revoked_launch_denies_consume',consume(),False)
+                    fixture_sql("DELETE FROM snapshot_v1.manifest_launch_revoked WHERE job_id=%s",(j,))
+                    fixture_sql("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s",(t,bactor))
+                    check('broker_inactive_identity_denies_consume',consume(),False)
+                    fixture_sql("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s",(t,bactor))
+                    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+                    check('broker_rotated_credential_denies_consume',consume(),False)
+                    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+                    with admin() as c:check('broker_negatives_no_consume',c.execute("SELECT count(*) FROM snapshot_v1.manifest_broker_consumed").fetchone()[0],0)
+                    check('broker_actual_current_one_shot_metadata_consume',consume(),True)
+                    check('broker_consume_replay_denied',consume(),False)
+                finally:
+                    with admin() as c:c.execute("REVOKE EXECUTE ON FUNCTION snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea) FROM role_attempt_runtime");c.commit()
+                check('broker_wrong_terminal_epoch_denied',call(brole,'SELECT snapshot_v1.broker_mark_unknown(%s,%s)',(epoch+1,challenge_hash)),False)
+                check('broker_simulated_UNKNOWN_terminal_once',call(brole,'SELECT snapshot_v1.broker_mark_unknown(%s,%s)',(epoch,challenge_hash)),True)
+                check('broker_UNKNOWN_replay_denied',call(brole,'SELECT snapshot_v1.broker_mark_unknown(%s,%s)',(epoch,challenge_hash)),False)
+                check('broker_no_second_challenge_after_UNKNOWN',request_broker(ch=sha256(secrets.token_bytes(32)).hexdigest()),False)
+                with admin() as c:
+                    check('broker_durable_metadata_only_no_provider_rows',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_request),(SELECT count(*) FROM snapshot_v1.manifest_broker_consumed),(SELECT count(*) FROM snapshot_v1.manifest_broker_unknown),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.deepseek_presend WHERE job_id=%s)",(j,j)).fetchone(),(1,1,1,0,0))
+                    check('broker_fixture_consume_grant_removed',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)','EXECUTE')").fetchone()[0],True)
+                    try:c.execute(bdown,prepare=False)
+                    except psycopg.errors.RaiseException as exc:check('broker_populated_rollback_refused',exc.diag.message_primary,'broker metadata evidence exists');c.rollback()
+                    else:raise AssertionError('broker metadata rollback')
             check('launch_final_revoke',call(reviewer_role,'SELECT snapshot_v1.revoke_manifest_launch()',()),True)
             check('launch_revocation_replay_denied',call(reviewer_role,'SELECT snapshot_v1.revoke_manifest_launch()',()),False)
 
