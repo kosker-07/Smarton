@@ -15,7 +15,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Pinned fixture dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
       - name: Local isolated canonical PostgreSQL 16
         run: |
           docker build -q -f deploy/smarton/Dockerfile.postgres -t specialist-dag-pg16 deploy/smarton
