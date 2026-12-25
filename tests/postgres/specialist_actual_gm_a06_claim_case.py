@@ -187,6 +187,23 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
                 after=pins(con)
                 assert all(after.get(k)==v for k,v in prior.items())
             from specialist_actual_gm_dependent_sources_case import build
+            if os.getenv("SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY")=="yes":
+                assert os.getenv("SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY")!="yes"
+                # Natural expiration of the original short fixture bundle only.
+                # No clock change, no row write, no renewal, trigger or guard bypass.
+                with a() as con:
+                    remain=con.execute("SELECT extract(epoch FROM expires_at-clock_timestamp()) FROM snapshot_v1.gm_evidence_bundle WHERE (tenant_id,subject,job_id)=(%s,%s,%s)",(t,s,parent)).fetchone()[0]
+                assert remain<=60
+                if remain>0:time.sleep(float(remain)+0.1)
+                try:run(ctx,role="A03",prepared=True,source_builder=build)
+                except ValueError as exc:assert str(exc)=="GM not accepted current"
+                else:raise AssertionError("expired original GM bundle authorized source bytes")
+                with a() as con:
+                    target=ctx["jobs"]["A03"]
+                    assert con.execute("""SELECT (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(target,target,target)).fetchone()==(0,0,0)
+                    assert con.execute("SELECT state FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,parent)).fetchone()==("ACCEPTED",)
+                print(json.dumps(dict(actual_guarded_GM_expired_bundle_negative=True,protected_source_denied=True,role_attempt=0,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False)),flush=True)
+                return
             for next_role in ("A03","A11"):
                 run(ctx,role=next_role,prepared=True,source_builder=build)
         for next_role in ("A07","A08","A09","A10","A12"):
