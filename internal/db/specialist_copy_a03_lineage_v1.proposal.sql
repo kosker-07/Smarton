@@ -54,7 +54,7 @@ END $old3$)
  OR NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=to_regprocedure('snapshot_v1.specialist_job_current(text,text,text,text)') AND r.rolname='snapshot_owner' AND p.prosecdef AND p.prosrc=$old1$
 DECLARE m snapshot_v1.customer_strategy_specialist_job%ROWTYPE; a13 text; u snapshot_v1.customer_strategy_run%ROWTYPE;
 BEGIN
- IF session_user NOT IN ('customer_strategy_specialist_owner','customer_strategy_specialist_planner','queue_runtime','queue_reviewer','role_attempt_runtime') OR
+ IF session_user NOT IN ('customer_strategy_specialist_owner','customer_strategy_specialist_planner','queue_runtime','queue_reviewer','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR
     t IS NULL OR s IS NULL OR j IS NULL OR role_value IS NULL THEN RETURN false;END IF;
  PERFORM snapshot_v1.specialist_scope(t,s);
  SELECT * INTO m FROM snapshot_v1.customer_strategy_specialist_job x WHERE (x.tenant_id,x.subject,x.job_key,x.role)=(t,s,j,role_value);
@@ -74,9 +74,12 @@ END $old1$)
 DECLARE b snapshot_v1.specialist_source_binding%ROWTYPE; i jsonb; a snapshot_v1.artifact_receipt%ROWTYPE;
  q snapshot_v1.queue_job%ROWTYPE; target jsonb; n int;
 BEGIN
- IF session_user NOT IN ('queue_runtime','role_attempt_runtime') OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ IF session_user NOT IN ('queue_runtime','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
  OR s IS NULL OR j IS NULL OR w IS NULL OR st IS NULL OR st NOT IN ('A03','A06','A07','A08','A09','A10','A11','A12')
  OR (session_user='role_attempt_runtime' AND w IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),''))
+ OR (session_user IN ('specialist_response_reviewer','specialist_draft_promoter') AND
+   (t,s,j) IS DISTINCT FROM (nullif(current_setting('smarton.specialist_output_tenant',true),''),
+   nullif(current_setting('smarton.specialist_output_subject',true),''),nullif(current_setting('smarton.specialist_output_job',true),'')))
  OR NOT snapshot_v1.recovery_is_open() OR snapshot_v1.specialist_job_current(t,s,j,st) IS DISTINCT FROM true THEN RETURN false;END IF;
  PERFORM set_config('smarton.specialist_source_tenant',t,true);
  PERFORM set_config('smarton.specialist_source_subject',s,true);
@@ -163,7 +166,9 @@ CREATE FUNCTION snapshot_v1.specialist_copy_parent_sources_current(t text,s text
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE b snapshot_v1.specialist_source_binding%ROWTYPE;
 BEGIN
- IF session_user NOT IN ('queue_runtime','queue_reviewer','role_attempt_runtime') OR j!~'^sp1-[a-f0-9]{48}-A06$' THEN RETURN false;END IF;
+ IF session_user NOT IN ('queue_runtime','queue_reviewer','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR j!~'^sp1-[a-f0-9]{48}-A06$' THEN RETURN false;END IF;
+ IF session_user IN ('specialist_response_reviewer','specialist_draft_promoter') AND (t,s,left(j,length(j)-3)||'A03') IS DISTINCT FROM
+ (nullif(current_setting('smarton.specialist_output_tenant',true),''),nullif(current_setting('smarton.specialist_output_subject',true),''),nullif(current_setting('smarton.specialist_output_job',true),'')) THEN RETURN false;END IF;
  PERFORM set_config('smarton.specialist_source_tenant',t,true);
  PERFORM set_config('smarton.specialist_source_subject',s,true);
  PERFORM set_config('smarton.specialist_source_job',j,true);
@@ -187,7 +192,9 @@ CREATE FUNCTION snapshot_v1.specialist_copy_lineage(t text,s text,k text)
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE p text; q snapshot_v1.queue_job%ROWTYPE;child text;
 BEGIN
- IF session_user NOT IN ('queue_runtime','queue_reviewer','role_attempt_runtime') OR k!~'^[a-f0-9]{48}$' THEN RETURN;END IF;
+ IF session_user NOT IN ('queue_runtime','queue_reviewer','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR k!~'^[a-f0-9]{48}$' THEN RETURN;END IF;
+ IF session_user IN ('specialist_response_reviewer','specialist_draft_promoter') AND (t,s,snapshot_v1.specialist_stage_key(k,'A03')) IS DISTINCT FROM
+ (nullif(current_setting('smarton.specialist_output_tenant',true),''),nullif(current_setting('smarton.specialist_output_subject',true),''),nullif(current_setting('smarton.specialist_output_job',true),'')) THEN RETURN;END IF;
  p:=snapshot_v1.specialist_stage_key(k,'A06');child:='copy1-'||p;
  SELECT * INTO q FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(t,s,p);
  IF NOT FOUND OR q.state<>'ACCEPTED' OR NOT snapshot_v1.specialist_copy_parent_sources_current(t,s,p,q.producer) THEN RETURN;END IF;
@@ -204,7 +211,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.specialist_job_current(t text,s text,j te
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE m snapshot_v1.customer_strategy_specialist_job%ROWTYPE; a13 text; u snapshot_v1.customer_strategy_run%ROWTYPE;
 BEGIN
- IF session_user NOT IN ('customer_strategy_specialist_owner','customer_strategy_specialist_planner','queue_runtime','queue_reviewer','role_attempt_runtime') OR
+ IF session_user NOT IN ('customer_strategy_specialist_owner','customer_strategy_specialist_planner','queue_runtime','queue_reviewer','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR
     t IS NULL OR s IS NULL OR j IS NULL OR role_value IS NULL THEN RETURN false;END IF;
  PERFORM snapshot_v1.specialist_scope(t,s);
  SELECT * INTO m FROM snapshot_v1.customer_strategy_specialist_job x WHERE (x.tenant_id,x.subject,x.job_key,x.role)=(t,s,j,role_value);
@@ -225,9 +232,12 @@ CREATE OR REPLACE FUNCTION snapshot_v1.specialist_job_claim_source_current(t tex
 DECLARE b snapshot_v1.specialist_source_binding%ROWTYPE; i jsonb; a snapshot_v1.artifact_receipt%ROWTYPE;
  q snapshot_v1.queue_job%ROWTYPE; target jsonb; n int; lineage record; run_key text;
 BEGIN
- IF session_user NOT IN ('queue_runtime','role_attempt_runtime') OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ IF session_user NOT IN ('queue_runtime','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
  OR s IS NULL OR j IS NULL OR w IS NULL OR st IS NULL OR st NOT IN ('A03','A06','A07','A08','A09','A10','A11','A12')
  OR (session_user='role_attempt_runtime' AND w IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),''))
+ OR (session_user IN ('specialist_response_reviewer','specialist_draft_promoter') AND
+   (t,s,j) IS DISTINCT FROM (nullif(current_setting('smarton.specialist_output_tenant',true),''),
+   nullif(current_setting('smarton.specialist_output_subject',true),''),nullif(current_setting('smarton.specialist_output_job',true),'')))
  OR NOT snapshot_v1.recovery_is_open() OR snapshot_v1.specialist_job_current(t,s,j,st) IS DISTINCT FROM true THEN RETURN false;END IF;
  IF st='A03' THEN
    SELECT m.request_key INTO run_key FROM snapshot_v1.customer_strategy_specialist_job m WHERE (m.tenant_id,m.subject,m.job_key,m.role)=(t,s,j,'A03');
