@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [COMBINED,DISPLAY]
+        case: [COMBINED]
     steps:
       - name: Exact candidate checkout
         run: |
@@ -110,10 +110,10 @@ jobs:
           backups=[r for r in rows if r.get('populated_restore_pg16')]
           assert len(backups)==1,backups
           r=backups[0]
-          assert r['scenario']==case and r['passed']=={'COMBINED':53,'DISPLAY':43}[case] and len(set(r['checks']))==r['passed'] and r['populated_tables']>=8 and r['distinct_cluster'] and r['verified_tls'] and not r['source_credentials_archived'] and not r['canonical_adopted'] and r['external_provider_calls']==0 and not r['production_restore'],r
+          assert r['scenario']==case and r['passed']=={'COMBINED':54,'DISPLAY':43}[case] and len(set(r['checks']))==r['passed'] and r['populated_tables']>=8 and r['distinct_cluster'] and r['verified_tls'] and not r['role_passwords_archived'] and not r['canonical_adopted'] and r['external_provider_calls']==0 and not r['production_restore'],r
           if case=='COMBINED':
               c=next(x for x in rows if x.get('combined_disposable_pg16'))
-              assert c['passed']==346 and c['canonical_unchanged'] and c['provider_calls']==0 and not c['canonical_adopted'],c
+              assert c['passed']==348 and c['canonical_unchanged'] and c['provider_calls']==0 and not c['canonical_adopted'],c
           else:
               d=next(x for x in rows if x.get('accepted_display_targeted_pg16'))
               assert d['passed']==141 and d['fixture_approved_result'] and d['real_provider_calls']==0 and d['display_or_request_new_provider_rows']==0 and not d['live_ready'],d

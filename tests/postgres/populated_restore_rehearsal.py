@@ -130,7 +130,7 @@ def run_restore(label,source_admin,verify_target):
         check('restored_actual_customer_login_tls',c.execute("SELECT current_user,session_user,current_database()").fetchone(),(login,login,pg.DB))
         check('restored_login_tls_verified',tls(c)[0])
     verify_target(factory,target,source,check)
-    print(json.dumps(dict(populated_restore_pg16=True,scenario=label,passed=len(checks),checks=checks,table_count=len(source_before['rows']),populated_tables=sum(n>0 for n,d in source_before['rows'].values()),row_count=sum(n for n,d in source_before['rows'].values()),fixture_roles=len(before_roles),distinct_cluster=True,verified_tls=True,source_credentials_archived=False,canonical_adopted=False,external_provider_calls=0,production_restore=False)),flush=True)
+    print(json.dumps(dict(populated_restore_pg16=True,scenario=label,passed=len(checks),checks=checks,table_count=len(source_before['rows']),populated_tables=sum(n>0 for n,d in source_before['rows'].values()),row_count=sum(n for n,d in source_before['rows'].values()),fixture_roles=len(before_roles),distinct_cluster=True,verified_tls=True,role_passwords_archived=False,canonical_adopted=False,external_provider_calls=0,production_restore=False)),flush=True)
 
 def combined(factory,admin,expect):
     safety()
@@ -150,6 +150,22 @@ def combined(factory,admin,expect):
     authority=PostgresSessionAuthority(factory('session_resolver'),factory('session_issuer'),factory('session_revoker'),expected_database=pg.DB)
     digest=_digest(authority.issue(VerifiedIdentity(t,subject,True)))
     other=_digest(authority.issue(VerifiedIdentity('Çam',subject,True)))
+    from internal.auth.browser_generation import BrowserGenerations,BrowserPointer
+    from internal.vault.customer_keys import VaultSessionBinding
+    from internal.contracts.service import Context
+    import role_provider_055 as rp
+    # Actual existing reviewed synthetic encrypted fixture key only (no provider I/O).
+    with admin() as c:period=c.execute("SELECT date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()[0]
+    with factory('owner_spend_approver')() as c:c.execute("INSERT INTO snapshot_v1.owner_monthly_spend_policy(period_start,server_charge_minor,server_receipt_sha256) VALUES (%s,1000,%s)",(period,sha256(b'fixture restore server policy').hexdigest()))
+    browser_gen=BrowserGenerations(factory('browser_session_runtime'),expected_database=pg.DB)
+    browser=browser_gen.bootstrap();ptr=browser_gen.begin(browser,0)
+    assert browser_gen.commit(browser,ptr.generation,digest)==BrowserPointer(ptr.generation,digest)
+    rp.store_key(lambda role:factory(role)(),factory,pg.bind,pg.DB,Context(t,subject,True),VaultSessionBinding(_digest(browser),ptr.generation,digest),expect)
+    with admin() as c:ref,generation=c.execute("SELECT key_ref,generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s",(t,)).fetchone()
+    with factory('snapshot_owner')() as c:
+        pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.customer_budget_read_approval(tenant_id,subject,expires_at) VALUES(%s,%s,clock_timestamp()+interval '1 hour')",(t,subject));c.commit()
+    budget_before=CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).latest(digest)
+    expect('backup_actual_approved_customer_budget_visible',budget_before.status,200)
     key=secrets.token_hex(24)
     api=CustomerStrategyRequest(factory('customer_strategy_requester'),expected_database=pg.DB)
     expect('backup_actual_customer_request',api.ask(digest,key).status,202)
@@ -160,7 +176,7 @@ def combined(factory,admin,expect):
     digest_of=lambda v:sha256(v.encode()).hexdigest()
     # These are explicit fictional metadata witnesses, no corresponding credential or source rows.
     # The real owner approval and stage cap admission authorize metadata only, never a provider.
-    env={stage:dict(provider='deepseek',model='deepseek-flash',config_sha=digest_of('fixture-restore-no-config'),credential_ref='deepseek-ref-'+'a'*32,credential_generation=1,source_version_sha=digest_of('fixture-restore-no-source-'+stage),purpose='strategy-draft:'+stage,cap_micro=100) for stage in jobs}
+    env={stage:dict(provider='deepseek',model='deepseek-flash',config_sha=digest_of('fixture-restore-no-config'),credential_ref=ref,credential_generation=generation,source_version_sha=digest_of('fixture-restore-no-source-'+stage),purpose='strategy-draft:'+stage,cap_micro=100) for stage in jobs}
     approve_sql="SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '30 minutes',500,%s)"
     expect('backup_actual_independent_owner_metadata_manifest',call('customer_strategy_limit_admin',approve_sql,(subject,key,Jsonb(env))),True)
     with factory('snapshot_owner')() as c:
@@ -191,7 +207,9 @@ def combined(factory,admin,expect):
         check('restored_accepted_display_grant_swap',(reader.ready(),old.ready()),(True,False))
         check('restored_no_accepted_content_no_display',reader.latest(digest),Response(404))
         check('restored_no_accepted_display_cross_tenant',reader.latest(other),Response(404))
-        check('restored_budget_reader_unapproved',CustomerBudgetReader(target_factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).latest(digest),Response(404))
+        budget=CustomerBudgetReader(target_factory('customer_budget_reader'),expected_database=pg.DB,enabled=True)
+        check('restored_exact_approved_customer_budget',budget.latest(digest),budget_before)
+        check('restored_budget_foreign_unapproved',budget.latest(other),Response(404))
         with target_admin() as c:
             check('restored_all_runtime_and_transport_pins',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a01_runtime_seams(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams(),snapshot_v1.manifest_a14_derivation_pins(),snapshot_v1.manifest_a14_derivation_seams(),snapshot_v1.manifest_transport_catalog(),snapshot_v1.gm_shown_rules_unchanged()").fetchone(),(True,)*10)
             check('restored_stage_metadata_only',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_manifest),(SELECT count(*) FROM snapshot_v1.customer_strategy_manifest_used),(SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone(),(1,1,0,0))
