@@ -81,7 +81,7 @@ def exercise():
     def expect(name,actual,expected):
         if actual!=expected:raise AssertionError(name)
         checks.append(name)
-    pg.DB="smarton_copy_fixture"
+    # Reuse the existing fixture DB name; pg.connect binds it in its default argument.
     pg.ROLES.update({r:"fixture_"+secrets.token_hex(18) for r in set(pg.ROLES)|set(FIXTURE_ROLES)})
     with pg.admin_connect() as db:
         expect("actual_pg16",160000<=int(db.execute("SHOW server_version_num").fetchone()[0])<170000,True)
