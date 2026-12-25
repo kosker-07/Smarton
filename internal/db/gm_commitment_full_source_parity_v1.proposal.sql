@@ -25,7 +25,7 @@ DO $pins$ DECLARE q record; got text; BEGIN
  ('snapshot_v1.ga4_scope_lock(text,text,text)','b470f2fb1337da772ee0dd2dc1ca8d27d3bd2aa9583107c1ca1cd5bc202adb75'),
  ('snapshot_v1.a14_history_linked(bytea,bytea,bigint)','69aa840496e3c17f582d277fa968d3ca0dd17877687f157ef2ec8ecaf9413e01'),
  ('snapshot_v1.a14_history_normalized(text,bytea)','8e874191fc826c99ef20d79ce3fc59dee90ba1ff2786171c20e2b6412391e6d3'),
- ('snapshot_v1.role_job_provider(text,text,text,bigint)','90c611c2b0da1a85438081ee8e05324c32aae9cda1856cd907dd41476f255d0b'),
+ ('snapshot_v1.role_job_provider(text,text,text,text,bigint)','90c611c2b0da1a85438081ee8e05324c32aae9cda1856cd907dd41476f255d0b'),
  ('snapshot_v1.a13_result_allowed(text,text,text,text,bigint,text,bytea,boolean)','6f67017796e4e9a7e3f3139ec2dad669a042a07badef5b19656095761ae1f514'),
  ('snapshot_v1.a13_feeds(text,text,text,bigint,text,text,text,bigint,text,text)','04af50959598b0c441039d3bc6f8e81be06a3d478231ee348fb220368e700d90'),
  ('snapshot_v1.gm_vault_current(text,text,bigint)','403ba1ac217516eeb29219a45315bd20b6f3c75e4b2f6821f4ceaa57270e330e'),
