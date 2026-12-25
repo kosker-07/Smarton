@@ -16,6 +16,22 @@ def safety():
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
     assert os.getenv('MANAGED_A01_RESPONSE_CASE')=='positive'
 
+def lean_schema(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
+    # Fresh same-catalog positive path. The full negative route/broker suite
+    # already ran separately; do not consume A02 metadata or change its lease.
+    safety()
+    import customer_run_case as customer
+    migration=Path(__file__).resolve().parents[2]/'internal/db'
+    with admin() as c:
+        old=c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt),snapshot_v1.broker_wire_catalog_fingerprint()").fetchone()
+        customer._logins(c,('customer_strategy_stage_transport_broker',))
+        for filename in ('customer_strategy_manifest_openai_a02_stage_broker.proposal.sql','customer_strategy_manifest_openai_a02_stage_wire_draft.proposal.sql','customer_strategy_manifest_openai_a02_dispatch_route.proposal.sql'):
+            c.execute((migration/filename).read_text(),prepare=False);c.commit()
+        check('v6_lean_fresh_exact_catalog',c.execute("SELECT snapshot_v1.stage_broker_prereqs(),snapshot_v1.stage_a02_wire_prereqs(),snapshot_v1.manifest_transport_catalog(),snapshot_v1.broker_metadata_prerequisites(),snapshot_v1.managed_a01_response_prereqs()").fetchone(),(True,)*5)
+        check('v6_lean_unchanged_A01_history',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt),snapshot_v1.broker_wire_catalog_fingerprint()").fetchone(),old)
+        check('v6_lean_no_A02_metadata_consumed',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_stage_broker_request),(SELECT count(*) FROM snapshot_v1.manifest_stage_broker_consumed),(SELECT count(*) FROM snapshot_v1.manifest_stage_broker_unknown),(SELECT count(*) FROM snapshot_v1.manifest_stage_a02_send_enable),(SELECT count(*) FROM snapshot_v1.manifest_stage_a02_wire_admission)").fetchone(),(0,0,0,0,0))
+        check('v6_lean_original_approved_A02_lease',c.execute("SELECT lease_until FROM snapshot_v1.role_attempt_grant WHERE job_id=%s",(key.job_id,)).fetchone(),(a.lease_until,))
+
 def current_probe(admin,key,a,req,check):
     safety();stage=a.role;assert stage in ('A02','A13')
     settings=('log_parameter_max_length','log_parameter_max_length_on_error');role='role_attempt_runtime'
@@ -101,6 +117,9 @@ def install():
     assert text.count(marker)==1;late.write_text(text.replace(marker,extra,1))
     stage=folder/'openai_managed_a02_stage_launch_case.py'
     text=stage.read_text()
+    old_broker="    from openai_managed_a02_stage_broker_case import run as continue_broker\n    continue_broker(factory,admin,t,s,root,key,a,req,p,repo,attempt,check)"
+    new_broker="    from openai_managed_a13_v6_a02_route_case import lean_schema\n    lean_schema(factory,admin,t,s,root,key,a,req,p,repo,attempt,check)"
+    assert text.count(old_broker)==1;text=text.replace(old_broker,new_broker,1)
     marker="    continue_a13(factory,admin,t,s,root,check)"
     assert text.count(marker)==1;text=text.replace(marker,"    finish_a13=continue_a13(factory,admin,t,s,root,check)",1)
     marker="    post_check(factory,admin,t,s,root,key,a,req,p,check)"
