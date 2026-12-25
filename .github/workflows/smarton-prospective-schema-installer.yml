@@ -1,0 +1,40 @@
+name: SMARTon prospective fresh local-peer schema installer and phase journal
+on:
+  push:
+    branches: ['ci/smarton-prospective-schema-installer-1937']
+permissions: {}
+jobs:
+  actual-peer:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "c27ba87cd87b27f5b4b118c3be6b3e0dba5d76dd"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "45ada807ea723688ac53aadead567e8a5760415a"
+          python3 -m py_compile deploy/smarton/customer_strategy_ga4_install_review.py tests/deploy/customer_strategy_ga4_install_fault.py tests/deploy/customer_strategy_ga4_install_peer_ci.py
+      - name: Exact pinned dependencies and isolated images
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/installpeer"
+          "$RUNNER_TEMP/installpeer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-prospective-peer-review:exact .
+      - name: Actual kernel peer, fresh PG16 and append-only phase journal fault/restart
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/installpeer/bin/python" -B tests/deploy/customer_strategy_ga4_install_peer_ci.py smarton-prospective-peer-review:exact | tee "$RUNNER_TEMP/installpeer.jsonl"
+          python3 - "$RUNNER_TEMP/installpeer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['actualPG16'] and x['actualKernelPeer'] and x['freshVolume'] and x['phases']==69
+          assert x['passed']==len(set(x['checks'])) and x['failed']==0 and x['readerRoles']==19 and x['GA4NetworkRolesActivated']==0
+          assert x['providerCalls']==0 and not x['production'] and not x['activationAuthorized']
+          assert all(k in x['checks'] for k in ('actual_canonical_commit_with_durable_intent','actual_restart_completed_intent_without_reapply','actual_proposal_SQL_and_journal_rolled_back','all_phases_exact_journal','terminal_restart_idempotent','actual_terminal_catalog_drift_denied'))
+          PY
