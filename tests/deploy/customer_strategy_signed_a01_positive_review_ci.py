@@ -144,6 +144,8 @@ def after_manifest(panel,key,envelope,cmd):
 def main():
     if (os.environ.get("GITHUB_ACTIONS"),os.environ.get("GITHUB_REPOSITORY"),os.environ.get("SMARTON_SIGNED_A01_POSITIVE_DISPOSABLE_ONLY"))!=("true","kosker-07/Smarton","yes"):
         raise RuntimeError("exact positive fixture only")
+    # Consume review switch before strict native consent process preflight.
+    os.environ.pop("SMARTON_SIGNED_A01_POSITIVE_DISPOSABLE_ONLY")
     import customer_strategy_openai_v4_start_panel_ci as v4
     source=exact("tests/deploy/customer_strategy_openai_v4_start_panel_ci.py","89ed3e3778ca6a6a80e8a9a38cafc8a1a307beda")
     a='            with panel.pg.connect(LIMIT,panel.passwords[LIMIT]) as c:\n                check("v4_actual_policy_manifest_metadata_accepted"'
