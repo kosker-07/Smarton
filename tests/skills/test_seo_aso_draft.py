@@ -8,10 +8,36 @@ from internal.skills.loader import ReviewedSkillLoader, ContractDenied
 from internal.skills.model_output import Usage
 from internal.skills.role_execution import REVIEWED_MANIFEST
 from internal.skills.seo_aso_draft import (
-    ROLE_IDS, specialist_schema, normalize_specialist, fixture_reply,
+    ROLE_IDS, specialist_schema, normalize_specialist, _policy,
 )
 from test_contracts import fixture_policy, raw
 from test_role_execution import reviewed_bytes
+
+def fixture_reply(policy):
+    """Synthetic deterministic local test reply; never use as a provider fallback."""
+    role, rule, required, source_by_kind, allowed = _policy(policy)
+    # This response has no access to public/store data. It exercises evidence
+    # references only using the explicitly supplied synthetic policy.
+    def item(classification, label, note):
+        work, sources = allowed[classification]
+        value = {"classification":classification,"priority":"medium","proposed_work":work,
+                 "title":{"tr":label,"en":label},"interpretation":{"tr":note,"en":note},
+                 "evidence_ids":[source_by_kind[k] for k in sources]}
+        return value
+    if role == "A07":
+        items = [item("page_metadata", "Synthetic H1 audit", "Fixture only, recommend an editorial review.")]
+        if "observed_search_aggregate" in allowed:
+            items.append(item("observed_search_aggregate", "Synthetic search evidence","Fixture only, compare approved totals."))
+    else:
+        items = [item("metadata_variant", "Synthetic listing draft","Fixture only, no listing update."),
+                 item("observed_conversion_aggregate", "Synthetic funnel","Fixture only, no conversion claim.")]
+        items[0].update(platform="apple",variant={"locale":"tr","title":"Üç renk","short_text":"Kurmaca taslak"})
+        items[1].update(platform="both",variant=None)
+    value = {"result_schema_version":2, "status":"DRAFT","evidence_ids":sorted(policy.evidence_ids),
+             "proposed_actions":[{"action":rule[4],"artifact_hash":None}],"artifact_hashes":[],"confidence":0.2,
+             "blockers":[],"next_task_proposals":[],"artifact":{"kind":rule[3],"items":items,
+             "limitations":[{"tr":"Yalnızca sentetik test.","en":"Synthetic fixture only."}]}}
+    return json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 class SeoAsoTests(unittest.TestCase):
     def setUp(self):
