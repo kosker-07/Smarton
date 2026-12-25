@@ -50,6 +50,21 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         canonical_body(canonical)
         c.execute(up,prepare=False);c.commit()
     check('actual_canonical_exact_body_pins',call('snapshot_owner','SELECT snapshot_v1.manifest_a02_canonical_pins()',()),True)
+    runtime_enabled=__import__('os').getenv('MANIFEST_A02_RUNTIME_ONLY')=='yes'
+    if runtime_enabled:
+        runtime_up=(mig/'customer_strategy_manifest_a02_runtime.proposal.sql').read_text()
+        runtime_down=(mig/'customer_strategy_manifest_a02_runtime_down.proposal.sql').read_text()
+        with admin() as c:
+            c.execute(runtime_up,prepare=False);c.commit()
+            c.execute(runtime_down,prepare=False);c.commit()
+            check('runtime_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)') IS NULL").fetchone()[0],True);c.commit()
+            c.execute(runtime_up,prepare=False);c.commit()
+            check('runtime_exact_pins_seams',c.execute("SELECT snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams()").fetchone(),(True,True))
+            check('runtime_no_direct_acl',c.execute("""SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','EXECUTE'),
+                NOT has_function_privilege('customer_strategy_manifest_a02_gate','snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','EXECUTE'),
+                NOT has_table_privilege('role_attempt_runtime','snapshot_v1.customer_strategy_manifest_a02_prepared','SELECT'),
+                NOT has_table_privilege('role_attempt_runtime','snapshot_v1.a02_source_snapshot','SELECT')""").fetchone(),(True,True,True,True))
+
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     with db('production_provider_approver') as c:
@@ -237,6 +252,50 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         else:raise AssertionError('rollback accepted')
         check('populated_evidence_preserved',counts(),before)
     claim=A02Claim(factory('role_attempt_runtime'),scope=WorkerScope(t,s,key.worker_actor),job_key=j,scope_grant_id=a.scope_grant_id,credential_ref=vref,configuration_sha256=config,expected_database=pg.DB)
+    if runtime_enabled:
+        before_runtime_money=financial_evidence()
+        with admin() as c:
+            try:c.execute(runtime_down,prepare=False)
+            except psycopg.errors.RaiseException as exc:check('runtime_populated_rollback_refused',exc.diag.message_primary,'manifest A02 runtime authority evidence exists');c.rollback()
+            else:raise AssertionError('runtime rollback weakened populated plan')
+        def actual_claim_denied():
+            with factory('role_attempt_runtime')() as c:
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                try:
+                    val=c.execute("SELECT snapshot_v1.claim_preapproved_a02(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,a.scope_grant_id,vref,config)).fetchone()[0]
+                    c.commit();return val is None
+                except psycopg.errors.InsufficientPrivilege as exc:
+                    c.rollback();return exc.diag.message_primary=='manifest A02 current claim authority changed'
+        check('runtime_owner_revoke',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+        check('runtime_revoked_manifest_claim_denied',actual_claim_denied(),True)
+        fixture_sql("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root))
+        fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+        check('runtime_same_reference_rotation_claim_denied',actual_claim_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+        with admin() as c:
+            c.execute('SET session_replication_role=replica')
+            c.execute("CREATE TEMP TABLE kept_runtime_a02_map AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j))
+            c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j));c.commit()
+            check('runtime_missing_map_claim_denied',actual_claim_denied(),True)
+            c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM kept_runtime_a02_map");c.commit()
+        other_state('FAILED')
+        check('runtime_sibling_failed_claim_denied',actual_claim_denied(),True)
+        other_state('PLANNED')
+        fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject)=(%s,%s)",(t,s))
+        check('runtime_shortened_queue_claim_denied',actual_claim_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=%s WHERE (tenant_id,subject)=(%s,%s)",(queue_exp,t,s))
+        fixture_sql("INSERT INTO snapshot_v1.a02_source_revocation(tenant_id,subject,receipt_id,kind) VALUES(%s,%s,%s,%s)",(t,s,receipt,kind))
+        check('runtime_typed_source_claim_denied',actual_claim_denied(),True)
+        fixture_sql("DELETE FROM snapshot_v1.a02_source_revocation WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt))
+        fixture_sql("UPDATE snapshot_v1.membership SET active=false WHERE (tenant_id,subject)=(%s,%s)",(t,reviewer))
+        check('runtime_A15_claim_denied',actual_claim_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.membership SET active=true WHERE (tenant_id,subject)=(%s,%s)",(t,reviewer))
+        fixture_sql("UPDATE snapshot_v1.a02_source_snapshot SET imported_at=imported_at-interval '1 second' WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt))
+        check('runtime_source_version_drift_claim_denied',actual_claim_denied(),True)
+        fixture_sql("UPDATE snapshot_v1.a02_source_snapshot SET imported_at=imported_at+interval '1 second' WHERE (tenant_id,subject,receipt_id)=(%s,%s,%s)",(t,s,receipt))
+        with admin() as c:
+            check('runtime_negatives_unclaimed',c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)).fetchone(),('PLANNED',0))
+        check('runtime_negatives_financial_unchanged',financial_evidence(),before_runtime_money)
     check('canonical_claim',claim.claim() is not None,True)
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
     check('canonical_current',repo.current(key)==a,True)
@@ -244,6 +303,15 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
     check('same_request',req.request_sha256,request.request_sha256)
     check('preclaim',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
     check('durable_attempt',repo.claim(AttemptBinding(a,req.request_sha256)) is not None,True)
+    if runtime_enabled:
+        check('runtime_owner_revoked_before_presend',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+        check('runtime_revoked_presend_denied',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
+        fixture_sql("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root))
+        fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+        check('runtime_rotation_presend_denied',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
+        fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+        with admin() as c:
+            check('runtime_denied_presend_stays_claimed',c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE (tenant_id,subject,job_id,lease_generation)=(%s,%s,%s,1)",(t,s,j)).fetchone()[0],'CLAIMED')
     check('presend_audit',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),True)
     with factory('role_attempt_runtime')() as c:
         c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
@@ -251,4 +319,4 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         except psycopg.errors.InsufficientPrivilege as exc:check('actual_dispatch_stop',exc.diag.message_primary,'manifest A02 send remains disabled');c.rollback()
         else:raise AssertionError('A02 send authorized')
     check('final_A02_no_dispatch',counts(),(1,1,1,1,1,0))
-    print(json.dumps(dict(manifest_a02_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=1,canonical_provider_approval_rows=1,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True)),flush=True)
+    print(json.dumps(dict(manifest_a02_pg16=True,passed=len(tests),checks=tests,canonical_hold_rows=1,canonical_attempt_grant_rows=1,canonical_provider_approval_rows=1,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,independent_later_plan=True,runtime_current_guard=runtime_enabled)),flush=True)
