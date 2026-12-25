@@ -12,6 +12,7 @@ DROP FUNCTION snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,
 DROP FUNCTION snapshot_v1.revoke_customer_strategy_manifest(text,text);
 DROP FUNCTION snapshot_v1.approve_customer_strategy_manifest(text,text,timestamptz,bigint,jsonb);
 DROP FUNCTION snapshot_v1.customer_strategy_manifest_valid(jsonb,bigint);
+DROP FUNCTION snapshot_v1.customer_strategy_manifest_map_exact(text,text,text);
 DROP TABLE snapshot_v1.customer_strategy_manifest_used,snapshot_v1.customer_strategy_manifest_revoked,snapshot_v1.customer_strategy_manifest_gate_binding,snapshot_v1.customer_strategy_manifest;
 DO $rls$ DECLARE tab text; BEGIN
  FOREACH tab IN ARRAY ARRAY['customer_strategy_principal','membership','queue_grant','customer_strategy_limit','queue_job'] LOOP

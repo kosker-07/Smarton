@@ -36,6 +36,38 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
     check('missing_stage',approve({k:v for k,v in env.items() if k!='GM'}),False)
     check('sum_above_cap',approve(env,499),False)
     check('wrong_purpose',approve({**env,'A01':{**env['A01'],'purpose':'publish'}}),False)
+    def remove_map(stage):
+        with admin() as c:
+            c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,request_key,stage)=(%s,%s,%s,%s)",(tenant,subject,key,stage));c.commit()
+    def restore_map(stage):
+        with admin() as c:c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job VALUES(%s,%s,%s,%s,%s)",(tenant,subject,jobs[stage],key,stage));c.commit()
+    with admin() as c:
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy(tenant_id,version,max_minutes,set_by,set_at,valid_until) SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(tenant,));c.commit()
+    check('stale_window_before_owner_approval',approve(env),False)
+    remove_map('GM')
+    check('stale_window_missing_gm_before_approval',approve(env),False)
+    restore_map('GM')
+    with admin() as c:c.execute('DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2',(tenant,));c.commit()
+    remove_map('A14')
+    check('incomplete_map_before_owner_approval',approve(env),False)
+    restore_map('A14')
+    with admin() as c:
+        q=c.execute('SELECT expires_at,active FROM snapshot_v1.queue_grant WHERE tenant_id=%s AND subject=%s',(tenant,subject)).fetchone()
+        c.execute("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '1 minute' WHERE tenant_id=%s AND subject=%s",(tenant,subject));c.commit()
+    check('shortened_grant_before_approval',approve(env),False)
+    with admin() as c:c.execute("UPDATE snapshot_v1.queue_grant SET active=false,expires_at=%s WHERE tenant_id=%s AND subject=%s",(q[0],tenant,subject));c.commit()
+    check('revoked_grant_before_approval',approve(env),False)
+    with admin() as c:c.execute("UPDATE snapshot_v1.queue_grant SET active=%s WHERE tenant_id=%s AND subject=%s",(q[1],tenant,subject));c.commit()
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        c.execute("UPDATE snapshot_v1.customer_strategy_principal SET active=false WHERE duty='START'");c.commit()
+    check('revoked_start_enrollment_before_approval',approve(env),False)
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        c.execute("UPDATE snapshot_v1.customer_strategy_principal SET active=true WHERE duty='START'");c.commit()
+        c.execute("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s",(tenant,subject));c.commit()
+    check('viewer_revoked_before_approval',approve(env),False)
+    with admin() as c:c.execute("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s",(tenant,subject));c.commit()
     check('owner_exact_approval',approve(env),True)
     check('no_overwrite',approve(env),False)
     check('approved_but_gate_not_bound',gate(),False)
@@ -98,6 +130,15 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
     check('wrong_configuration',gate(w={**env['A01'],'config_sha':h('new-config')}),False)
     check('wrong_model',gate(w={**env['A01'],'model':'wrong-model'}),False)
     check('over_stage_cap',gate(cap=101),False)
+    remove_map('A01')
+    check('a02_missing_mapped_predecessor_denied',gate('A02'),False)
+    restore_map('A01')
+    remove_map('A13')
+    check('a14_missing_mapped_predecessor_denied',gate('A14'),False)
+    restore_map('A13')
+    remove_map('GM')
+    check('a01_missing_mapped_gm_denied',gate(),False)
+    restore_map('GM')
     check('a02_before_a01_accepted',gate('A02'),False)
     check('gm_before_sources_accepted',gate('GM'),False)
     with factory(login)() as c:
@@ -119,6 +160,14 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
     check('actual_vault_generation_rotation_denied',gate(),False)
     with admin() as c:
         c.execute('SET session_replication_role=replica');c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s',(generation,tenant));c.commit()
+    with admin() as c:
+        c.execute("GRANT SELECT ON snapshot_v1.customer_strategy_manifest TO customer_strategy_manifest_gate");c.commit()
+    check('gate_direct_table_acl_drift_denied',gate(),False)
+    with admin() as c:
+        c.execute("REVOKE SELECT ON snapshot_v1.customer_strategy_manifest FROM customer_strategy_manifest_gate")
+        c.execute("GRANT EXECUTE ON FUNCTION snapshot_v1.customer_strategy_manifest_valid(jsonb,bigint) TO customer_strategy_manifest_gate");c.commit()
+    check('gate_function_acl_drift_denied',gate(),False)
+    with admin() as c:c.execute("REVOKE EXECUTE ON FUNCTION snapshot_v1.customer_strategy_manifest_valid(jsonb,bigint) FROM customer_strategy_manifest_gate");c.commit()
     check('exact_stage_admitted',gate(),True)
     check('stage_replay_denied',gate(),False)
     check('owner_revocation',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(subject,key)),True)
