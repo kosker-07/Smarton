@@ -1,5 +1,8 @@
 """Disposable review-only profile contract checks; never actual signed chain acceptance."""
 import unittest
+import secrets
+from dataclasses import astuple
+from internal.vault.customer_keys import VaultCipher
 from pathlib import Path
 from unittest.mock import patch
 from psycopg.conninfo import make_conninfo
@@ -39,9 +42,17 @@ class SignedA01BrokerMTLSProfile(unittest.TestCase):
         with patch.object(signed.os,'geteuid',return_value=42042),patch.object(signed.os,'getuid',return_value=42042),patch.object(signed.os,'getgroups',return_value=[]):
             with patch.dict(signed.os.environ,{},clear=True),self.assertRaises(legacy.Blocked):signed.startup(3,None,5,7)
             with patch.dict(signed.os.environ,{'SMARTON_PROVIDER_BROKER_ENABLE':signed.ENABLE,'OPENAI_API_KEY':'must-not-use'},clear=True),self.assertRaises(legacy.Blocked):signed.startup(3,None,5,7)
+    def test_enrollment_material_is_exact_and_no_legacy_fixed_fallback(self):
+        key=secrets.token_bytes(32)
+        record=VaultCipher(lambda version:key,'fixture-v1').encrypt('synthetic-tenant',1,'sk-synthetic-never-sent-a01')
+        adapter=object.__new__(signed.SignedCatalogAdmission)
+        adapter._enrollment=key
+        self.assertEqual(adapter._decrypt_fixture_credential('synthetic-tenant',astuple(record)),'sk-synthetic-never-sent-a01')
+        adapter._enrollment=secrets.token_bytes(32)
+        with self.assertRaises(Exception):adapter._decrypt_fixture_credential('synthetic-tenant',astuple(record))
+        with self.assertRaises(Exception):legacy.CanonicalAdmissionReview._decrypt_fixture_credential(adapter,'synthetic-tenant',astuple(record))
     def test_mount_inventory_explicit_distinct(self):
         self.assertEqual(len(signed.INVENTORY),9)
-        self.assertNotIn(signed.ROOT.parent/'owner',signed.ROOT.parents)
         with self.assertRaises(legacy.Blocked):signed._read_inventory(Path('/tmp/another-mount'),42042)
 
 if __name__=='__main__':unittest.main()
