@@ -75,7 +75,8 @@ def worker_entry(endpoint,mode):
             elif mode=='forbidden_operation':packet['operation']='presend'
             else:packet['sequence']=2
             _send(conn,packet)
-            result['wire_denied']=conn.recv(1024)==b''
+            try:result['wire_denied']=conn.recv(1024)==b''
+            except ConnectionResetError:result['wire_denied']=True
         else:
             try:
                 client=AttemptWorkerClient(conn,3)
