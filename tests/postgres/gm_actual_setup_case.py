@@ -70,6 +70,10 @@ def run(factory,admin,t,s,root,check):
     check('actual_GM_four_protected_inputs_before_bundle',out is not None,True)
     rows,store,raw=out
     assert set(PROFILES)=={'brand','goal'}
+    # Prepare only empty independent catalog roles/seams before any GM
+    # projected lease. No source or approval enrollment here.
+    from gm_actual_setup_approvals_case import prepare_catalog
+    prepare_catalog(admin,check)
     # Exact existing fixture actor enrollment from full_chain_055_harness;
     # no attempt, transport, or model grant is inserted.
     with factory('snapshot_seed')() as c:

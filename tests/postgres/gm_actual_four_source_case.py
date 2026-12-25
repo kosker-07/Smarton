@@ -86,6 +86,18 @@ def install():
         edit('gm_openai_materialize_case.py',"            c.execute((mig/'gm_openai_materialize_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_materialize_v1') IS NOT NULL\").fetchone()==(True,)")
         edit('gm_openai_materialize_case.py',"            if durable:c.execute((mig/'gm_openai_commitment_record_v1.proposal.sql').read_text(),prepare=False);c.commit()","            if durable:assert c.execute(\"SELECT to_regnamespace('gm_openai_commitment_v1') IS NOT NULL\").fetchone()==(True,)")
         edit('gm_openai_materialize_case.py',"                c.execute((mig/'gm_openai_payload_custody_v1.proposal.sql').read_text(),prepare=False);c.commit()","                assert c.execute(\"SELECT to_regnamespace('gm_openai_payload_custody_v1') IS NOT NULL\").fetchone()==(True,)")
-        edit('gm_openai_commit_hold_case.py',"        _logins(c,(reviewer,))\n        c.execute((pg.ROOT/'internal/db/gm_openai_commit_hold_v1.proposal.sql').read_text(),prepare=False);c.commit()","        assert c.execute(\"SELECT to_regnamespace('gm_openai_hold_review_v1') IS NOT NULL\").fetchone()==(True,)")
-        edit('gm_openai_commit_hold_case.py',"            c.execute((pg.ROOT/'internal/db/gm_openai_phase_current_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_phase_review_v1') IS NOT NULL\").fetchone()==(True,)")
+        # Legacy materialization fixture negative matrices are separately
+        # verified; this lane retains the positive immutable binding and
+        # actual protected broker/commitment/receipt assertions only.
+        file=folder/'gm_openai_materialize_case.py';body=file.read_text()
+        def trim(start,end):
+            nonlocal body
+            assert body.count(start)==1 and body.count(end)==1,(start,end)
+            i=body.index(start);j=body.index(end,i);assert j>i;body=body[:i]+body[j:]
+        trim("        with db(custody) as c:\n            check('custody_no_source_no_registration'","        with db(source) as c:\n            args=")
+        trim("            check('wrong_scope_authority_digest_denied'","        # Independent expected digests")
+        trim("        with db(source) as c:check('actual_new_source_transaction_replay_denied'","        if payload_binding is not None:\n            check('protected_broker_payload_committed'")
+        assert body.count("from gm_openai_commit_hold_case import run as positive_hold")==1
+        body=body.replace("from gm_openai_commit_hold_case import run as positive_hold","from gm_actual_hold_claim_case import run as positive_hold",1)
+        file.write_text(body)
 if __name__=='__main__':install()
