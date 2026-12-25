@@ -101,7 +101,16 @@ def main():
                 code,b=request(auth+"?"+q)
                 check("actual_native_login_"+realm,code==200 and b"login" in b.lower() and b"password" in b.lower())
                 assets=re.findall(rb'(?:href|src)="(/resources/[^"]+)"',b)
-                check("actual_builtin_resources_"+realm,bool(assets) and request(assets[0].decode())[0]==200)
+                if assets:
+                    asset=assets[0].decode();edge_status=request(asset)[0]
+                    private=[]
+                    for n,up in enumerate((cn,gn)):
+                        info=json.loads(cmd("docker","inspect",up))[0];addr=info["NetworkSettings"]["Networks"][nets[n]]["IPAddress"]
+                        p=subprocess.run(["curl","--noproxy","*","--silent","--show-error","--max-time","8","--cacert",str(root/("issuer"+str(n))/"ca.pem"),"--resolve",HOST+":8443:"+addr,"-H","Host: "+HOST,"-o","/dev/null","-w","%{http_code}","https://"+HOST+":8443"+asset],capture_output=True,timeout=12)
+                        private.append(int(p.stdout) if p.returncode==0 and p.stdout.isdigit() else 0)
+                    safe_path=urllib.parse.urlsplit(asset).path
+                    print(json.dumps({"asset_realm":realm,"asset_path":safe_path if re.fullmatch(r"/resources/[A-Za-z0-9_./-]+",safe_path) else "other","has_query":bool(urllib.parse.urlsplit(asset).query),"edge":edge_status,"native_customer":private[0],"native_consent":private[1]}),flush=True)
+                check("actual_builtin_resources_"+realm,bool(assets) and edge_status==200)
                 check("wrong_token_media_"+realm,request("/realms/"+realm+"/protocol/openid-connect/token","POST",extra=("-H","Content-Type: application/json","-d","{}"))[0]==415)
             for p in ("/admin/","/realms/master/.well-known/openid-configuration","/realms/other/protocol/openid-connect/certs","/realms/smarton-customers/account","/realms/smarton-customers/%2e%2e/master/protocol/openid-connect/certs","/resources/../admin"):
                 check("blocked_"+p,request(p)[0]==404)
