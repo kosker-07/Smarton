@@ -1,0 +1,203 @@
+-- Review-only plan/metadata bridge. Install after GM baseline and late source ledger.
+-- To include raw/hold/phase/claim, install those baseline SQL files FIRST, then
+-- use gm_managed_openai_late_full_bridge_v1.proposal.sql instead of this file.
+BEGIN;
+SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+DO $p$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('gm_managed_openai_v1.current_plan()') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='10a4e1c26c887f3a2bcae56a75010cb2e45188a96f3ee7f417ea0fddead05efa' AND pg_get_userbyid(p.proowner)='snapshot_owner') THEN RAISE EXCEPTION 'GM late exact prior body differs';END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.attest_managed_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='d64f648695af5fd9745a268e0926e45bb9279a9d68031548eb11ab731ec19a6f' AND pg_get_userbyid(p.proowner)='snapshot_owner') THEN RAISE EXCEPTION 'GM late exact prior body differs';END IF;
+END $p$;
+CREATE OR REPLACE FUNCTION gm_managed_openai_v1.current_plan() RETURNS TABLE(
+ plan_sha256 text,enrollment_sha256 text,source_tuple_sha256 text,configuration_sha256 text,
+ input_ceiling bigint,output_ceiling bigint,cost_ceiling_microusd bigint,expires_at bigint,
+ canonical_sources_current boolean,source_access_authorized boolean,storage_read_authorized boolean,execution_authorized boolean)
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
+DECLARE e gm_commitment_v1.enrollment%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;
+ b snapshot_v1.managed_openai_review_binding%ROWTYPE;c snapshot_v1.managed_openai_review_configuration%ROWTYPE;u snapshot_v1.customer_strategy_run%ROWTYPE;
+ l snapshot_v1.customer_strategy_limit%ROWTYPE;pol snapshot_v1.customer_strategy_run_policy%ROWTYPE;v record;
+ g record;f record;w jsonb;raw jsonb;cfg jsonb;x jsonb;quoted numeric;expiry bigint;plan_hash text;
+BEGIN
+ IF session_user<>'gm_plan_projector' OR gm_witness_v1.role_ok(session_user) IS DISTINCT FROM true OR gm_managed_openai_v1.pins() IS DISTINCT FROM true
+ OR snapshot_v1.recovery_is_open() IS DISTINCT FROM true OR NOT has_schema_privilege(session_user,'gm_managed_openai_v1','USAGE') OR has_schema_privilege(session_user,'gm_managed_openai_v1','CREATE')
+ OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='gm_managed_openai_v1' AND p.oid<>to_regprocedure('gm_managed_openai_v1.current_plan()') AND has_function_privilege(session_user,p.oid,'EXECUTE'))
+ OR EXISTS(SELECT 1 FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_managed_openai_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,p.oid,'DELETE,TRUNCATE,TRIGGER'))) THEN RETURN;END IF;
+ SELECT * INTO e FROM gm_commitment_v1.enrollment WHERE singleton FOR SHARE NOWAIT;
+ IF NOT FOUND OR e.provider IS DISTINCT FROM 'openai' OR e.expiry<=extract(epoch FROM clock_timestamp()) THEN RETURN;END IF;
+ PERFORM set_config('smarton.run_tenant',e.tenant,true);PERFORM set_config('smarton.request_subject',e.subject,true);
+ SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest a WHERE (a.tenant_id,a.subject,a.request_key)=(e.tenant,e.subject,e.job);
+ IF NOT FOUND OR gm_commitment_v1.approved(e) IS DISTINCT FROM true OR snapshot_v1.customer_strategy_manifest_valid(m.envelope,m.total_cap_micro) IS DISTINCT FROM true THEN RETURN;END IF;
+ -- Owner/operator principal and membership before shared limit lock: same
+ -- lock order as manifest owner revocation. NOWAIT fails closed on contention.
+ PERFORM 1 FROM snapshot_v1.customer_strategy_principal p WHERE p.tenant_id=e.tenant AND p.active AND ((p.duty='POLICY' AND p.actor=m.owner_actor) OR (p.duty='START' AND p.actor=m.operator_actor)) ORDER BY p.duty FOR SHARE NOWAIT;
+ IF (SELECT count(*) FROM snapshot_v1.customer_strategy_principal p WHERE p.tenant_id=e.tenant AND p.active AND ((p.duty='POLICY' AND p.actor=m.owner_actor) OR (p.duty='START' AND p.actor=m.operator_actor)))<>2 THEN RETURN;END IF;
+ PERFORM 1 FROM snapshot_v1.membership z WHERE z.tenant_id=e.tenant AND z.active AND ((z.subject=m.owner_actor AND z.member_role='customer_strategy_owner') OR (z.subject=m.operator_actor AND z.member_role='customer_strategy_operator') OR (z.subject=e.subject AND z.member_role='viewer') OR (z.subject=e.worker AND z.member_role='artifact_producer_GM')) ORDER BY z.subject FOR SHARE NOWAIT;
+ IF (SELECT count(*) FROM snapshot_v1.membership z WHERE z.tenant_id=e.tenant AND z.active AND ((z.subject=m.owner_actor AND z.member_role='customer_strategy_owner') OR (z.subject=m.operator_actor AND z.member_role='customer_strategy_operator') OR (z.subject=e.subject AND z.member_role='viewer') OR (z.subject=e.worker AND z.member_role='artifact_producer_GM')))<>4 THEN RETURN;END IF;
+ IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||e.tenant,0)) THEN RETURN;END IF;
+ SELECT * INTO l FROM snapshot_v1.customer_strategy_limit z WHERE z.tenant_id=e.tenant ORDER BY z.version DESC LIMIT 1;
+ IF NOT FOUND OR l.version<>m.limit_version OR l.max_open<=0 OR l.max_day<=0 OR l.valid_until<to_timestamp(e.expiry) OR m.expires_at<to_timestamp(e.expiry)
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked z WHERE (z.tenant_id,z.subject,z.request_key)=(e.tenant,e.subject,e.job))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end z WHERE (z.tenant_id,z.subject,z.request_key)=(e.tenant,e.subject,e.job))
+ OR snapshot_v1.customer_strategy_run_open(e.tenant,e.subject,e.job) IS DISTINCT FROM true OR snapshot_v1.customer_strategy_manifest_map_exact(e.tenant,e.subject,e.job) IS DISTINCT FROM true THEN RETURN;END IF;
+ SELECT * INTO u FROM snapshot_v1.customer_strategy_run z WHERE (z.tenant_id,z.subject,z.request_key)=(e.tenant,e.subject,e.job);
+ IF NOT FOUND OR (u.operator,u.policy_version) IS DISTINCT FROM (m.operator_actor,m.run_policy_version) OR u.deadline<to_timestamp(e.expiry) THEN RETURN;END IF;
+ SELECT * INTO pol FROM snapshot_v1.customer_strategy_run_policy z WHERE z.tenant_id=e.tenant ORDER BY z.version DESC LIMIT 1;
+ IF NOT FOUND OR pol.version IS DISTINCT FROM u.policy_version OR pol.max_minutes<u.minutes OR pol.valid_until<to_timestamp(e.expiry) THEN RETURN;END IF;
+ FOR x IN SELECT z FROM jsonb_array_elements(e.sources) z WHERE z->>0 LIKE 'A%' LOOP
+ IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job j WHERE (j.tenant_id,j.subject,j.request_key,j.stage,j.job_key)=(e.tenant,e.subject,e.job,left(x->>0,3),x->>3)) THEN RETURN;END IF;
+ END LOOP;
+ SELECT * INTO g FROM gm_projection_v1.source_parity();
+ IF NOT FOUND OR (g.enrollment_sha256,g.seal_sha256,g.source_tuple_sha256,g.expires_at,g.canonical_sources_current,g.source_access_authorized,g.storage_read_authorized)
+ IS DISTINCT FROM (gm_commitment_v1.enrollment_sha(e),e.seal,e.source_tuple,e.expiry,true,false,false) THEN RETURN;END IF;
+ SELECT * INTO f FROM gm_form2_v1.current();
+ IF NOT FOUND OR (f.enrollment_sha256,f.expires_at,f.form2_current,f.source_access_authorized,f.storage_read_authorized) IS DISTINCT FROM (g.enrollment_sha256,e.expiry,true,false,false) THEN RETURN;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.manifest_gm_late_descriptor(text,text,text,jsonb)') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='455eb89dd9c6a2eeda95027e49a21b6e9c12246b41e08edd6d82c17dc6eae96b' AND NOT p.prosecdef AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'] AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.manifest_gm_late_marker(text,text,text)') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='50c24342cd154cc533b2fe45bc91df2a20ffcb379a53fa83c5c33e3ca8b01a83' AND NOT p.prosecdef AND p.provolatile='i' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'] AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) THEN RETURN;END IF;
+ w:=snapshot_v1.manifest_gm_late_descriptor(e.tenant,e.subject,e.job,m.envelope->'GM');
+ IF w IS NULL THEN RETURN;END IF;
+ SELECT * INTO b FROM snapshot_v1.managed_openai_review_binding z WHERE z.reader_login='customer_strategy_openai_metadata_reader' AND (z.tenant_id,z.subject,z.request_key,z.job_id,z.stage)=(e.tenant,e.subject,e.job,e.job,'GM');
+ IF NOT FOUND OR b.reviewer_actor IN (m.owner_actor,m.operator_actor,e.subject,e.worker) OR (w->>'provider',w->>'model',w->>'config_sha',w->>'source_version_sha',w->>'purpose') IS DISTINCT FROM ('openai',e.model,b.configuration_sha,e.source_tuple,'strategy-draft:GM')
+ OR b.source_sha<>e.source_tuple OR b.cap_micro>(w->>'cap_micro')::bigint OR b.cap_micro>m.total_cap_micro THEN RETURN;END IF;
+ PERFORM 1 FROM snapshot_v1.membership z WHERE z.tenant_id=e.tenant AND z.subject=b.reviewer_actor AND z.member_role='artifact_reviewer_A15' AND z.active FOR SHARE NOWAIT;
+ IF NOT FOUND OR EXISTS(SELECT 1 FROM snapshot_v1.managed_openai_review_config_revoked z WHERE (z.tenant_id,z.configuration_sha)=(e.tenant,b.configuration_sha)) THEN RETURN;END IF;
+ SELECT * INTO c FROM snapshot_v1.managed_openai_review_configuration z WHERE (z.tenant_id,z.configuration_sha,z.reviewed_by)=(e.tenant,b.configuration_sha,b.reviewer_actor) FOR UPDATE NOWAIT;
+ IF NOT FOUND OR EXISTS(SELECT 1 FROM snapshot_v1.managed_openai_review_config_revoked z WHERE (z.tenant_id,z.configuration_sha)=(e.tenant,b.configuration_sha)) OR c.configuration_sha<>encode(sha256(convert_to(c.config_body,'UTF8')),'hex') THEN RETURN;END IF;
+ raw:=c.config_body::jsonb;cfg:=raw->'configuration';
+ IF jsonb_typeof(raw) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(raw))<>2 OR raw->>'domain' IS DISTINCT FROM 'smarton-managed-openai-config-v1-review'
+ OR jsonb_typeof(cfg) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(cfg))<>10
+ OR NOT(cfg ?& ARRAY['tenant','provider','model','tokenizer_sha256','pricing_sha256','context_tokens','max_output_tokens','input_rate_microusd_per_million','output_rate_microusd_per_million','expires_at'])
+ OR (cfg->>'tenant',cfg->>'provider',cfg->>'model') IS DISTINCT FROM (e.tenant,'openai',e.model)
+ OR coalesce(cfg->>'tokenizer_sha256','')!~'^[a-f0-9]{64}$' OR coalesce(cfg->>'pricing_sha256','')!~'^[a-f0-9]{64}$'
+ OR EXISTS(SELECT 1 FROM unnest(ARRAY['context_tokens','max_output_tokens','input_rate_microusd_per_million','output_rate_microusd_per_million','expires_at']) k WHERE jsonb_typeof(cfg->k) IS DISTINCT FROM 'number' OR coalesce(cfg->>k,'')!~'^[1-9][0-9]{0,12}$') THEN RETURN;END IF;
+ IF (cfg->>'context_tokens')::bigint NOT BETWEEN 1 AND 2147483647 OR b.max_input_tokens+b.max_output_tokens>(cfg->>'context_tokens')::bigint
+ OR (cfg->>'max_output_tokens')::bigint NOT BETWEEN 1 AND 100000 OR b.max_output_tokens>(cfg->>'max_output_tokens')::bigint
+ OR (cfg->>'input_rate_microusd_per_million')::bigint NOT BETWEEN 1 AND 1000000000000 OR (cfg->>'output_rate_microusd_per_million')::bigint NOT BETWEEN 1 AND 1000000000000
+ OR (cfg->>'expires_at')::bigint NOT BETWEEN 1 AND 253402300799 THEN RETURN;END IF;
+ quoted:=ceil((b.max_input_tokens::numeric*(cfg->>'input_rate_microusd_per_million')::numeric+b.max_output_tokens::numeric*(cfg->>'output_rate_microusd_per_million')::numeric)/1000000);
+ IF quoted>b.cap_micro THEN RETURN;END IF;
+ SELECT z.key_ref,z.generation,z.monthly_cap_minor INTO v FROM snapshot_v1.customer_api_vault z WHERE z.tenant_id=e.tenant AND z.active AND (z.key_ref,z.generation)=(w->>'credential_ref',(w->>'credential_generation')::bigint) FOR SHARE NOWAIT;
+ IF NOT FOUND OR v.monthly_cap_minor IS NULL OR v.monthly_cap_minor::numeric*10000<b.cap_micro THEN RETURN;END IF;
+ expiry:=least(e.expiry,(cfg->>'expires_at')::bigint);
+ IF expiry<=extract(epoch FROM clock_timestamp()) OR gm_commitment_v1.approved(e) IS DISTINCT FROM true THEN RETURN;END IF;
+ plan_hash:=encode(sha256(convert_to(jsonb_build_array('gm-managed-openai-plan-v1',g.enrollment_sha256,e.seal,e.source_tuple,g.brand_sha256,g.goals_caps_sha256,encode(sha256(convert_to(to_jsonb(m)::text,'UTF8')),'hex'),b.configuration_sha,b.reviewer_actor,e.model,w->>'credential_ref',v.generation,b.max_input_tokens,b.max_output_tokens,b.cap_micro,quoted,expiry)::text,'UTF8')),'hex');
+ RETURN QUERY SELECT plan_hash,g.enrollment_sha256,e.source_tuple,b.configuration_sha,b.max_input_tokens,b.max_output_tokens,quoted::bigint,expiry,true,false,false,false;
+EXCEPTION WHEN data_exception OR lock_not_available OR deadlock_detected THEN RETURN;
+END;$f$;
+
+CREATE OR REPLACE FUNCTION snapshot_v1.attest_managed_openai_review_metadata(
+ expected_config text,expected_source text,expected_model text,
+ expected_generation bigint,expected_input bigint,expected_output bigint,expected_cap bigint
+) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE b snapshot_v1.managed_openai_review_binding%ROWTYPE;
+ d jsonb;cfg jsonb;w jsonb;m snapshot_v1.customer_strategy_manifest%ROWTYPE;
+ registry snapshot_v1.managed_openai_review_configuration%ROWTYPE;
+ v_cap bigint;now_at timestamptz;
+BEGIN
+ IF session_user<>'customer_strategy_openai_metadata_reader'
+ OR expected_config IS NULL OR expected_source IS NULL OR expected_model IS NULL
+ OR expected_generation IS NULL OR expected_input IS NULL OR expected_output IS NULL OR expected_cap IS NULL
+ OR NOT snapshot_v1.recovery_is_open() THEN RETURN false; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=session_user AND r.rolcanlogin
+ AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication)
+ AND NOT EXISTS(SELECT 1 FROM pg_auth_members a WHERE a.member=r.oid OR a.roleid=r.oid))
+ OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
+ AND p.oid<>to_regprocedure('snapshot_v1.attest_managed_openai_review_metadata(text,text,text,bigint,bigint,bigint,bigint)')
+ AND has_function_privilege(session_user,p.oid,'EXECUTE'))
+ OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
+ AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))
+ THEN RETURN false; END IF;
+ SELECT * INTO b FROM snapshot_v1.managed_openai_review_binding x WHERE x.reader_login=session_user;
+ IF NOT FOUND OR (b.configuration_sha,b.source_sha,b.max_input_tokens,b.max_output_tokens,b.cap_micro) IS DISTINCT FROM
+ (expected_config,expected_source,expected_input,expected_output,expected_cap)
+ THEN RETURN false; END IF;
+ -- Scope from the pinned offline binding, never from caller session variables.
+ PERFORM set_config('smarton.openai_meta_tenant',b.tenant_id,true);
+ PERFORM set_config('smarton.openai_meta_subject',b.subject,true);
+ PERFORM set_config('smarton.openai_meta_request',b.request_key,true);
+ PERFORM set_config('smarton.run_tenant',b.tenant_id,true);
+ PERFORM set_config('smarton.request_subject',b.subject,true);
+ SELECT * INTO registry FROM snapshot_v1.managed_openai_review_configuration c
+ WHERE (c.tenant_id,c.configuration_sha,c.reviewed_by)=(b.tenant_id,b.configuration_sha,b.reviewer_actor);
+ IF NOT FOUND OR b.configuration_sha<>encode(sha256(convert_to(registry.config_body,'UTF8')),'hex')
+ THEN RETURN false; END IF;
+ d:=registry.config_body::jsonb; cfg:=d->'configuration';
+ IF jsonb_typeof(d) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(d))<>2
+ OR d->>'domain' IS DISTINCT FROM 'smarton-managed-openai-config-v1-review'
+ OR jsonb_typeof(cfg) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(cfg))<>10
+ OR NOT(cfg ?& ARRAY['tenant','provider','model','tokenizer_sha256','pricing_sha256','context_tokens','max_output_tokens','input_rate_microusd_per_million','output_rate_microusd_per_million','expires_at'])
+ OR (cfg->>'tenant',cfg->>'provider',cfg->>'model') IS DISTINCT FROM (b.tenant_id::text,'openai'::text,expected_model)
+ OR coalesce(cfg->>'model','')!~'^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' OR cfg->>'model' LIKE 'gpt-fixture%'
+ OR coalesce(cfg->>'tokenizer_sha256','')!~'^[a-f0-9]{64}$' OR coalesce(cfg->>'pricing_sha256','')!~'^[a-f0-9]{64}$'
+ OR EXISTS(SELECT 1 FROM unnest(ARRAY['context_tokens','max_output_tokens','input_rate_microusd_per_million','output_rate_microusd_per_million','expires_at']) k
+ WHERE jsonb_typeof(cfg->k) IS DISTINCT FROM 'number' OR coalesce(cfg->>k,'')!~'^[1-9][0-9]{0,12}$')
+ THEN RETURN false; END IF;
+ IF (cfg->>'context_tokens')::bigint NOT BETWEEN 1 AND 2147483647
+ OR expected_input+expected_output>(cfg->>'context_tokens')::bigint
+ OR (cfg->>'max_output_tokens')::bigint NOT BETWEEN 1 AND 100000 OR expected_output>(cfg->>'max_output_tokens')::bigint
+ OR (cfg->>'input_rate_microusd_per_million')::bigint NOT BETWEEN 1 AND 1000000000000
+ OR (cfg->>'output_rate_microusd_per_million')::bigint NOT BETWEEN 1 AND 1000000000000
+ OR ceil((expected_input::numeric*(cfg->>'input_rate_microusd_per_million')::numeric
+ +expected_output::numeric*(cfg->>'output_rate_microusd_per_million')::numeric)/1000000)>expected_cap
+ OR (cfg->>'expires_at')::bigint NOT BETWEEN 1 AND 253402300799
+ THEN RETURN false; END IF;
+ -- Single current snapshot for bound owner manifest, membership, vault identity
+ -- and budget cap. No HELD reservation or active dispatch is created or claimed.
+ SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x
+ WHERE (x.tenant_id,x.subject,x.request_key)=(b.tenant_id,b.subject,b.request_key);
+ IF NOT FOUND OR b.reviewer_actor IN (m.owner_actor,m.operator_actor,m.subject)
+ OR NOT snapshot_v1.customer_strategy_manifest_valid(m.envelope,m.total_cap_micro)
+ THEN RETURN false; END IF;
+ w:=m.envelope->b.stage;
+ IF b.stage='GM' THEN
+ IF NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.manifest_gm_late_descriptor(text,text,text,jsonb)') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='455eb89dd9c6a2eeda95027e49a21b6e9c12246b41e08edd6d82c17dc6eae96b' AND NOT p.prosecdef AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'] AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) OR NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.manifest_gm_late_marker(text,text,text)') AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='50c24342cd154cc533b2fe45bc91df2a20ffcb379a53fa83c5c33e3ca8b01a83' AND NOT p.prosecdef AND p.provolatile='i' AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'] AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) THEN RETURN false;END IF;
+ w:=snapshot_v1.manifest_gm_late_descriptor(b.tenant_id,b.subject,b.request_key,w);
+ IF w IS NULL THEN RETURN false;END IF;END IF;
+ IF (w->>'provider',w->>'model',w->>'config_sha',w->>'source_version_sha',
+  (w->>'credential_generation')::bigint,w->>'purpose') IS DISTINCT FROM
+ ('openai'::text,expected_model,expected_config,expected_source,expected_generation,'strategy-draft:'||b.stage)
+ OR (w->>'cap_micro')::bigint<expected_cap OR m.total_cap_micro<expected_cap
+ OR coalesce(w->>'credential_ref','')!~'^ref-[A-Za-z0-9_-]{1,90}$'
+ THEN RETURN false; END IF;
+ now_at:=clock_timestamp();
+ RETURN EXISTS(
+  SELECT 1 FROM snapshot_v1.customer_strategy_manifest mm
+  JOIN snapshot_v1.customer_strategy_run r USING(tenant_id,subject,request_key)
+  JOIN snapshot_v1.customer_strategy_run_job x USING(tenant_id,subject,request_key)
+  JOIN snapshot_v1.queue_job j ON (j.tenant_id,j.subject,j.request_key)=(x.tenant_id,x.subject,x.job_key)
+  JOIN snapshot_v1.queue_grant q ON (q.tenant_id,q.subject)=(mm.tenant_id,mm.subject)
+  JOIN snapshot_v1.customer_api_vault v ON v.tenant_id=mm.tenant_id
+  JOIN snapshot_v1.managed_openai_review_configuration conf ON (conf.tenant_id,conf.configuration_sha)=(mm.tenant_id,b.configuration_sha)
+  JOIN LATERAL (SELECT * FROM snapshot_v1.customer_strategy_limit z WHERE z.tenant_id=mm.tenant_id ORDER BY version DESC LIMIT 1) lim ON true
+  JOIN LATERAL (SELECT * FROM snapshot_v1.customer_strategy_run_policy z WHERE z.tenant_id=mm.tenant_id ORDER BY version DESC LIMIT 1) pol ON true
+  WHERE (mm.tenant_id,mm.subject,mm.request_key,x.job_key,x.stage)=(b.tenant_id,b.subject,b.request_key,b.job_id,b.stage)
+  AND mm.envelope=m.envelope AND mm.owner_actor=m.owner_actor AND mm.operator_actor=m.operator_actor
+  AND r.operator=mm.operator_actor AND r.policy_version=mm.run_policy_version
+  AND pol.version=r.policy_version AND pol.max_minutes>=r.minutes
+  AND lim.version=mm.limit_version AND lim.max_open>0 AND lim.max_day>0
+  AND least(mm.expires_at,r.deadline,pol.valid_until,lim.valid_until,q.expires_at,j.deadline,to_timestamp((cfg->>'expires_at')::bigint))>now_at
+  AND q.active AND j.state='PLANNED' AND j.generation=0
+  AND snapshot_v1.customer_strategy_manifest_map_exact(b.tenant_id,b.subject,b.request_key)
+  AND NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked z WHERE (z.tenant_id,z.subject,z.request_key)=(b.tenant_id,b.subject,b.request_key))
+  AND NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end z WHERE (z.tenant_id,z.subject,z.request_key)=(b.tenant_id,b.subject,b.request_key))
+  AND NOT EXISTS(SELECT 1 FROM snapshot_v1.managed_openai_review_config_revoked z WHERE (z.tenant_id,z.configuration_sha)=(b.tenant_id,b.configuration_sha))
+  AND conf.config_body=registry.config_body AND conf.reviewed_by=b.reviewer_actor
+  AND v.active AND v.generation=expected_generation AND v.key_ref=w->>'credential_ref'
+  AND v.monthly_cap_minor IS NOT NULL AND v.monthly_cap_minor::numeric*10000>=expected_cap
+  AND (SELECT count(*) FROM snapshot_v1.customer_strategy_principal p WHERE p.tenant_id=b.tenant_id AND p.active
+   AND ((p.duty='POLICY' AND p.actor=mm.owner_actor) OR (p.duty='START' AND p.actor=mm.operator_actor)))=2
+  AND (SELECT count(*) FROM snapshot_v1.membership mem WHERE mem.tenant_id=b.tenant_id AND mem.active
+   AND ((mem.subject=mm.owner_actor AND mem.member_role='customer_strategy_owner')
+   OR (mem.subject=mm.operator_actor AND mem.member_role='customer_strategy_operator')
+   OR (mem.subject=mm.subject AND mem.member_role='viewer')
+   OR (mem.subject=b.reviewer_actor AND mem.member_role='artifact_reviewer_A15')))=4
+  AND NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job zz ON (z.tenant_id,z.subject,z.job_key)=(zz.tenant_id,zz.subject,zz.request_key)
+   WHERE (z.tenant_id,z.subject,z.request_key)=(b.tenant_id,b.subject,b.request_key)
+   AND zz.state IN ('UNKNOWN_EXTERNAL','FAILED','RETRY_WAIT'))
+  AND (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job zz ON (z.tenant_id,z.subject,z.job_key)=(zz.tenant_id,zz.subject,zz.request_key)
+   WHERE (z.tenant_id,z.subject,z.request_key)=(b.tenant_id,b.subject,b.request_key)
+   AND (((b.stage='A02' AND z.stage='A01') OR (b.stage='A14' AND z.stage='A13') OR (b.stage='GM' AND z.stage<>'GM')) AND zz.state='ACCEPTED'))
+   = CASE b.stage WHEN 'A02' THEN 1 WHEN 'A14' THEN 1 WHEN 'GM' THEN 4 ELSE 0 END
+ );
+EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range OR data_exception THEN RETURN false;
+END;$f$;
+COMMIT;

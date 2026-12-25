@@ -10,6 +10,47 @@ from internal.skills.role_execution import _json
 import w07_service_harness as pg
 from customer_run_case import _logins
 
+def _late_source_fixture(admin, db, authority, stage_env, source, base, expiry, read, check):
+    """Historical synthetic accepted-source fixture only: no actual full chain assertion."""
+    k=authority.key
+    with admin() as c:
+        e=c.execute('SELECT tenant,subject,job,worker,generation,scope,expiry,sources FROM gm_commitment_v1.enrollment').fetchone()
+    w=dict(stage_env);w['source_version_sha']=source
+    def owner(w,cs):
+        with db('customer_strategy_limit_admin') as c:
+            r=c.execute("SELECT snapshot_v1.approve_manifest_gm_late_source(%s,%s,%s,%s,%s)",(k.subject,k.job_id,Jsonb(w),base,cs)).fetchone()
+            c.commit();return r
+    check('late_marker_before_refinement_no_plan',read(),[])
+    check('late_marker_without_custody_denied',owner(w,'0'*64),(False,))
+    private=sorted([x for x in e[7] if x[0].startswith('A')])
+    with db('snapshot_owner') as c:
+        c.execute("""INSERT INTO gm_custody_v1.enrollment(gm_enrollment_sha,tenant,subject,job,worker,generation,scope,planner_login,storage_approver_login,storage_reader_login,expiry,private_sources)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,'gm_plan_projector','customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader',%s,%s)""",(base,*e[:7],Jsonb(private)));c.commit()
+    with admin() as c:cs=c.execute('SELECT gm_custody_v1.record_sha(e) FROM gm_custody_v1.enrollment e').fetchone()[0]
+    check('late_marker_unapproved_custody_denied',owner(w,cs),(False,))
+    with db('customer_strategy_gm_custody_approver') as c:
+        check('late_fixture_independent_custody_metadata_decision',c.execute("SELECT gm_custody_v1.decide(%s,%s,'approve')",(base,cs)).fetchone(),(True,));c.commit()
+    bad=dict(w);bad['cap_micro']+=1
+    check('late_owner_cannot_change_cap',owner(bad,cs),(False,))
+    bad=dict(w);bad['credential_generation']+=1
+    check('late_owner_cannot_rotate_key',owner(bad,cs),(False,))
+    bad=dict(w);bad['source_version_sha']='0'*64
+    check('late_owner_cannot_replace_source_tuple',owner(bad,cs),(False,))
+    check('late_owner_wrong_custody_denied',owner(w,'0'*64),(False,))
+    a14=next(x for x in private if x[0].startswith('A14'))
+    with admin() as c:
+        c.execute('SET LOCAL session_replication_role=replica')
+        assert c.execute("UPDATE snapshot_v1.queue_job SET draft_sha256=%s WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",('0'*64,k.tenant,k.subject,a14[3])).rowcount==1
+    check('late_owner_missing_exact_fourth_accepted_digest_denied',owner(w,cs),(False,))
+    check('late_missing_fourth_plan_denied',read(),[])
+    with admin() as c:
+        c.execute('SET LOCAL session_replication_role=replica')
+        assert c.execute("UPDATE snapshot_v1.queue_job SET draft_sha256=%s WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(a14[2],k.tenant,k.subject,a14[3])).rowcount==1
+    check('late_fixture_owner_refinement_after_four_accepted',owner(w,cs),(True,))
+    check('late_owner_refinement_no_replay',owner(w,cs),(False,))
+    with db('customer_strategy_limit_admin') as c:
+        check('late_owner_approval_not_direct_descriptor_read',c.execute("SELECT NOT has_function_privilege(current_user,'snapshot_v1.manifest_gm_late_descriptor(text,text,text,jsonb)','EXECUTE')").fetchone(),(True,))
+
 def run(admin,db,authority,sha,source_expected):
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_OPENAI_PLAN_ONLY')=='yes'
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
@@ -46,6 +87,12 @@ def run(admin,db,authority,sha,source_expected):
     assert h(body)==cfg_sha
     cap=10000
     env={stage:dict(provider='openai',model=authority.model,config_sha=cfg_sha,credential_ref=ref,credential_generation=gen,source_version_sha=source if stage=='GM' else h('historical independently accepted '+stage),purpose='strategy-draft:'+stage,cap_micro=cap) for stage in ('A01','A02','A13','A14','GM')}
+    late=os.getenv('SMARTON_GM_OPENAI_LATE_SOURCE_ONLY')=='yes'
+    if late:
+        with admin() as c:
+            c.execute((migration/'gm_managed_openai_late_source_v1.proposal.sql').read_text(),prepare=False);c.commit()
+            c.execute((migration/'gm_managed_openai_late_plan_bridge_v1.proposal.sql').read_text(),prepare=False);c.commit()
+            env['GM']['source_version_sha']=c.execute("SELECT snapshot_v1.manifest_gm_late_marker(%s,%s,%s)",(k.tenant,k.subject,k.job_id)).fetchone()[0]
     with db('customer_strategy_limit_admin') as c:
         check('actual_owner_manifest',c.execute("SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,to_timestamp(%s),%s,%s)",(k.subject,k.job_id,expiry,cap*5,Jsonb(env))).fetchone(),(True,));c.commit()
     check('missing_independent_registry_default_off',read(),[])
@@ -56,6 +103,8 @@ def run(admin,db,authority,sha,source_expected):
     with db('snapshot_owner') as c:
         c.execute("SELECT set_config('smarton.openai_meta_tenant',%s,true),set_config('smarton.openai_meta_subject',%s,true),set_config('smarton.openai_meta_request',%s,true)",(k.tenant,k.subject,k.job_id))
         c.execute("INSERT INTO snapshot_v1.managed_openai_review_binding VALUES('customer_strategy_openai_metadata_reader',%s,%s,%s,%s,'GM',%s,%s,%s,10000,1000,%s)",(k.tenant,k.subject,k.job_id,k.job_id,reviewer,cfg_sha,source,cap));c.commit()
+    if late:
+        _late_source_fixture(admin,db,authority,env['GM'],source,sha,expiry,read,check)
     with db('customer_strategy_openai_metadata_reader') as c:
         check('independent_openai_model_metadata',c.execute("SELECT snapshot_v1.attest_managed_openai_review_metadata(%s,%s,%s,%s,10000,1000,%s)",(cfg_sha,source,authority.model,gen,cap)).fetchone(),(True,))
     with db('gm_plan_projector') as c:
@@ -86,6 +135,13 @@ def run(admin,db,authority,sha,source_expected):
     mutate('wrong_exact_source_commitment','managed_openai_review_binding','source_sha',"reader_login='customer_strategy_openai_metadata_reader'",(),'0'*64)
     mutate('reviewer_revocation','membership','active','tenant_id=%s AND subject=%s',(k.tenant,reviewer),False)
     mutate('key_generation_rotation','customer_api_vault','generation','tenant_id=%s',(k.tenant,),gen+1)
+    if late:
+        with db('customer_strategy_limit_admin') as c:
+            check('late_owner_revocation',c.execute('SELECT snapshot_v1.revoke_manifest_gm_late_source(%s,%s)',(k.subject,k.job_id)).fetchone(),(True,));c.commit()
+        check('late_revoked_plan_denied',read(),[])
+        check('late_no_hold_grant_attempt_dispatch_usage',count(),(0,0,0,0,0))
+        print(json.dumps(dict(gm_late_source_pg16=True,checks=checks,passed=len(checks),historical_synthetic_sources=4,actual_complete_managed_chain=False,external_provider_calls=0,gm_dispatch_rows=0,gm_hold_rows=0,execution_authorized=False)),flush=True)
+        return
     if os.getenv('SMARTON_GM_OPENAI_RAW_ONLY')=='yes':
         from gm_raw_openai_purpose_case import run as raw_purpose
         raw_purpose(admin,db,authority,got[0],reviewer,checks)
@@ -105,7 +161,7 @@ def install():
     replace('full_chain_055_a14.py','76859de719587fa6fd0679d0bc14e18931343f3891ada164948f54d4f5c7e55d',
       "assert rp.FRESH and run.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'",
       "assert (rp.FRESH or (os.getenv('SMARTON_GM_OPENAI_PLAN_ONLY')=='yes' and rp.PROVIDER=='openai')) and run.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'")
-    if os.getenv('SMARTON_GM_OPENAI_RAW_ONLY')=='yes':
+    if os.getenv('SMARTON_GM_OPENAI_RAW_ONLY')=='yes' or os.getenv('SMARTON_GM_OPENAI_LATE_SOURCE_ONLY')=='yes':
         # New disposable projected GM authority, BEFORE independent enrollment;
         # no existing lease is extended. Actual evidence/run deadlines still cap it.
         replace('full_chain_055_harness.py','b465de5205ab8863185b2f3931f31a837777cd4d38f08fea384c995f4e7949e9',
