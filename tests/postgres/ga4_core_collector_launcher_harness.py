@@ -288,6 +288,12 @@ def main():
             return r
         def docker(*args,**kw):return cmd('docker',*args,**kw)
         def status(name):return json.loads(docker('inspect',name).stdout)[0]
+        # Exact image's system OpenSSL CA file, not an env override or a
+        # production trust change. The earlier fixture mounted a guessed
+        # Alpine path; the fixed product client correctly uses default trust.
+        cafile=docker('run','--rm','--network','none','--entrypoint','/usr/local/bin/python3',image,
+            '-I','-c','import ssl;print(ssl.get_default_verify_paths().openssl_cafile)').stdout.decode().strip()
+        expect('image_default_cafile_is_system_path',cafile in ('/etc/ssl/cert.pem','/etc/ssl/certs/ca-certificates.crt','/usr/lib/ssl/cert.pem','/usr/lib/ssl/certs/ca-certificates.crt','/usr/local/ssl/cert.pem','/usr/local/ssl/certs/ca-certificates.crt'),True)
         def make_file(path,raw,uid):
             src=path.parent.parent/(path.parent.name+'-'+path.name+'-'+secrets.token_hex(4))
             src.write_bytes(raw);src.chmod(0o600)
@@ -338,7 +344,7 @@ def main():
                           '--mount',f'type=bind,src={ipc},dst=/run/smarton-ga4-ipc'+(',readonly' if kind=='source' else '')]
                     if kind=='source':
                         for h in (OAUTH,ADMIN,DATA):args.extend(('--add-host',h+':127.0.0.1'))
-                        args.extend(('--mount',f'type=bind,src={trust},dst=/etc/ssl/certs/ca-certificates.crt,readonly'))
+                        args.extend(('--mount',f'type=bind,src={trust},dst={cafile},readonly'))
                     return args
                 def create(kind,uid=None):
                     name='ga4-collector-'+kind+'-'+secrets.token_hex(5)
@@ -346,7 +352,7 @@ def main():
                     box=status(name)
                     expected_uid=UIDS[kind] if uid is None else uid
                     destinations={m['Destination'] for m in box['Mounts']}
-                    expected={'/run/smarton-ga4-role','/run/smarton-ga4-ipc'}|({'/etc/ssl/certs/ca-certificates.crt'} if kind=='source' else set())
+                    expected={'/run/smarton-ga4-role','/run/smarton-ga4-ipc'}|({cafile} if kind=='source' else set())
                     if box['Config']['User']!=f'{expected_uid}:{expected_uid}' or destinations!=expected:
                         raise AssertionError('actual container identity or mount inventory')
                     if not box['HostConfig']['ReadonlyRootfs'] or box['HostConfig']['CapDrop']!=['ALL']:
@@ -399,6 +405,21 @@ def main():
         disabled=docker('run','--rm','--network','none','--read-only','--cap-drop','ALL',image)
         expect('packaged_default_off_no_mount',disabled.stdout.strip(),b'DISABLED')
         with mock_google():
+            with tempfile.TemporaryDirectory(prefix='ga4-launcher-trust-') as temp:
+                trust=Path(temp)/'fixture-ca.pem';trust.write_bytes((PEM/'ca.pem').read_bytes());trust.chmod(0o444)
+                probe="""import socket,ssl
+ctx=ssl.create_default_context()
+for h in ('oauth2.googleapis.com','analyticsadmin.googleapis.com','analyticsdata.googleapis.com'):
+    assert {a[4][0] for a in socket.getaddrinfo(h,443,type=socket.SOCK_STREAM)}=={'127.0.0.1'}
+    with ctx.wrap_socket(socket.create_connection((h,443),timeout=3),server_hostname=h) as c:
+        assert c.version() in ('TLSv1.2','TLSv1.3')
+print('TLS_ONLY')"""
+                args=['run','--rm','--network','host','--read-only','--cap-drop','ALL','--user','1185:1185','--group-add',str(IPC_GID),
+                      '--mount',f'type=bind,src={trust},dst={cafile},readonly']
+                for h in (OAUTH,ADMIN,DATA):args.extend(('--add-host',h+':127.0.0.1'))
+                args.extend(('--entrypoint','/usr/local/bin/python3',image,'-I','-c',probe))
+                expect('packaged_fixed_local_tls_no_http',docker(*args).stdout.strip(),b'TLS_ONLY')
+                expect('tls_probe_no_provider_bytes',len(google.calls),0)
             for variant in ('expired','writable-key','symlink-plan','wrong-source-cert'):
                 with mounts(proof,variant) as (source,worker,finish,wrong_peer):
                     source('HOLD')
