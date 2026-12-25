@@ -1,0 +1,8 @@
+**
+!internal/
+!internal/**
+!deploy/
+!deploy/smarton/
+!deploy/smarton/requirements.worker.txt
+!deploy/smarton/openai_broker_host_review.py
+!deploy/smarton/openai-broker-host.review.json

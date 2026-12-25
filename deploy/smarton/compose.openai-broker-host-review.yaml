@@ -1,0 +1,55 @@
+# Review only: no default active service, no public port, no external network.
+name: smarton-openai-broker-host-review
+x-isolated: &isolated
+  profiles: [host-peer-review]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  network_mode: none
+  restart: "no"
+  pids_limit: 32
+services:
+  broker:
+    <<: *isolated
+    image: smarton-openai-host-broker:review
+    build:
+      context: ../..
+      dockerfile: Dockerfile.openai-broker-host-review
+      target: broker
+    user: "42042:42042"
+    volumes:
+      - type: bind
+        source: ${SMARTON_BROKER_SUPERVISOR_ROOT:?protected root required}/broker-secrets
+        target: /run/secrets
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_BROKER_SUPERVISOR_ROOT:?protected root required}/broker-launch
+        target: /run/smarton-broker-launch
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_BROKER_SUPERVISOR_ROOT:?protected root required}/peer
+        target: /run/smarton-broker-peer
+        bind: {create_host_path: false}
+  worker:
+    <<: *isolated
+    image: smarton-openai-host-worker:review
+    build:
+      context: ../..
+      dockerfile: Dockerfile.openai-broker-host-review
+      target: worker
+    user: "42041:42041"
+    # Exact SO_PEERCRED PID/start-ticks visibility; never host PID namespace.
+    pid: "service:broker"
+    volumes:
+      - type: bind
+        source: ${SMARTON_BROKER_SUPERVISOR_ROOT:?protected root required}/worker-launch
+        target: /run/smarton-broker-launch
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_BROKER_SUPERVISOR_ROOT:?protected root required}/peer
+        target: /run/smarton-broker-peer
+        read_only: true
+        bind: {create_host_path: false}
