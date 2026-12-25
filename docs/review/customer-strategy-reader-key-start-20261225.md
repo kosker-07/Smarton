@@ -1,0 +1,3 @@
+# Review-only same catalog actual strategy reader/key/START
+
+Extends 46/46 same-catalog reader and split key-service pairing. Actual signed synthetic customer queues a request, independently approved window and exact process UID/root-held role-specific mTLS descriptors activate one reviewed START and dispatch round. Wrong UID, no window and START replay deny. Five mapped PLANNED jobs and actual customer WORKING, no accepted draft/provider approval, role-attempt grant or dispatch. Transient operator CONNECT/passwords revoked. Disposable scratch DB and synthetic issuer, not native full managed profile or provider execution. The independent window role is fixture-only local approval; no real customer authorization. Exact hosted proof pending.
