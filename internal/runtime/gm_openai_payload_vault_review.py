@@ -44,6 +44,11 @@ class ProtectedPayloadVault:
     @contextmanager
     def locked_receipt(self,digest):
         # Keep exact descriptor open across SQL claim; no bytes returned.
+        with self.locked_payload(digest) as (receipt,_):yield receipt
+    @contextmanager
+    def locked_payload(self,digest):
+        # Protected source UID only. No bytes leave this broker vault except
+        # through an independently authorized one-shot protected transport.
         # Revalidate inode/digest/path before transaction success.
         if not _HEX.fullmatch(digest):raise ValueError('payload custody digest')
         fd=os.open(self.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
@@ -53,10 +58,10 @@ class ProtectedPayloadVault:
             b=os.pread(fd,_MAX+1,0);z=os.fstat(fd);path=os.stat(self.name,dir_fd=self.fd,follow_symlinks=False)
             identity=lambda q:(q.st_dev,q.st_ino,q.st_size,q.st_mtime_ns,q.st_ctime_ns)
             if identity(a)!=identity(z) or identity(a)!=identity(path) or len(b)!=a.st_size or sha256(b).hexdigest()!=digest:raise ValueError('payload custody changed')
-            return (a.st_dev,a.st_ino,a.st_size,a.st_uid),identity(a)
+            return (a.st_dev,a.st_ino,a.st_size,a.st_uid),identity(a),b
         try:
-            fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB);before,identity=measure();yield before
-            if measure()!=(before,identity):raise ValueError('payload custody changed during claim')
+            fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB);before,identity,body=measure();yield before,body
+            if measure()!=(before,identity,body):raise ValueError('payload custody changed during claim')
         finally:os.close(fd)
     def discard(self):
         if self.created:

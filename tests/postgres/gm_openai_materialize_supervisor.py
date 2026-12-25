@@ -4,7 +4,7 @@ the independent owner directory; final result only canonical digests/counts.
 """
 from pathlib import Path
 from hashlib import sha256
-import json,os,shutil,socket,stat,subprocess,sys,tempfile,time
+import json,os,shutil,socket,stat,subprocess,sys,tempfile,time,re
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from internal.runtime.gm_metadata_peer_proposal import _start_ticks
 from internal.runtime.gm_openai_claim_broker_review import claim_only
@@ -126,7 +126,7 @@ def payload_verify(x):
         os.close(w);out=os.read(r,1024);os.close(r);_,status=os.waitpid(pid,0);assert status==0
         return json.loads(out)
     print(json.dumps(dict(receipt=probe(SRC_UID),custody=probe(CUST_UID),worker=probe(42003))))
-def claim_child(config_fd,pw_fd,ca_path):
+def claim_child(config_fd,pw_fd,ca_path,response_fd=None,wire_ca_path=None):
     import psycopg
     assert os.geteuid()==SRC_UID
     try:
@@ -138,13 +138,69 @@ def claim_child(config_fd,pw_fd,ca_path):
             if x['claim'].get('operation')=='attempt':
                 from internal.runtime.gm_openai_actual_attempt_broker_review import claim_attempt
                 opts=dict(x['claim']);opts.pop('operation');out=claim_attempt(db,**opts)
+            elif x['claim'].get('operation')=='launch':
+                from internal.runtime.gm_openai_actual_launch_broker_review import launch_local
+                opts=dict(x['claim']);opts.pop('operation')
+                out=launch_local(db,wire_ca=wire_ca_path,wire_ca_sha=x['wire_ca_sha'],response_fd=response_fd,**opts)
             else:out=claim_only(db,**x['claim'])
         print(json.dumps(dict(ok=True,**out)),flush=True)
     except Exception as ex:
         # Fixed internal diagnostics only; no arbitrary exception text.
-        allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim','attempt connection','attempt authentication key','attempt login','attempt TLS','attempt not current','attempt custody mismatch','attempt not approved'}
+        allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim','attempt connection','attempt authentication key','attempt login','attempt TLS','attempt not current','attempt custody mismatch','attempt not approved','launch connection','launch authentication key','launch local CA','launch login','launch TLS','launch not current','launch custody mismatch','launch not approved','launch expired','wire not current'}
         phase=str(ex) if type(ex) is ValueError and str(ex) in allowed else None
-        print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase)),flush=True)
+        safe={}
+        if getattr(ex,'sqlstate',None)=='42501':
+            diag=ex.diag;msg=diag.message_primary or '';context=diag.context or ''
+            allowed_sql={'managed OpenAI GM attempt separately disabled','managed OpenAI GM attempt/transport separately disabled','managed OpenAI GM audit separately disabled','dispatch provider unconfirmed'}
+            reason=msg if msg in allowed_sql else None
+            m=re.fullmatch(r'(new row violates row-level security policy for table|permission denied for table|permission denied for schema|permission denied for function) "?([A-Za-z0-9_]+)"?',msg)
+            if m:reason=m.group(1)+':'+m.group(2)
+            safe={'reason':reason or 'other privilege fence','functions':re.findall(r'PL/pgSQL function ([A-Za-z0-9_.]+)\([^)]*\) line ([0-9]+) at ([A-Z ]+)',context),
+                  'statements':re.findall(r'SQL statement "(?:INSERT INTO|UPDATE|SELECT) ([A-Za-z0-9_.]+)',context)}
+        print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase,diagnostic=safe)),flush=True)
+def review_response_child(config_fd,raw_fd,normalized_fd):
+    assert os.geteuid()==42004
+    try:
+        x=json.loads(read_root(config_fd,150000))
+        st=os.fstat(raw_fd);assert stat.S_ISREG(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1 and 0<st.st_size<=262144
+        raw=os.pread(raw_fd,262145,0);assert len(raw)==st.st_size and sha256(raw).hexdigest()==x['response_sha256']
+        from internal.runtime.worker_authority import _reviewed
+        from internal.skills.role_execution import ApprovedEvidence,RoleExecutionCoordinator,REVIEWED_MANIFEST
+        from internal.skills.openai_transport import DispatchPermit,_payload
+        from internal.runtime.provider_openai_managed_gm_response_review import review_managed_gm_response
+        authority=authority_from_wire(x['authority']);k=authority.key
+        manifest,content=_reviewed();refs=authority.role_job.inputs
+        assert len(refs)==len(x['sources'])==6 and time.time()<authority.lease_until
+        def evidence(key,i):
+            r=next(z for z in refs if z.id==i);data=bytes.fromhex(x['sources'][r.kind])
+            assert sha256(data).hexdigest()==r.digest
+            return ApprovedEvidence(k.tenant,r.id,r.digest,data,True,'openai',authority.scope_grant_id)
+        def never(*a,**kw):raise ValueError('independent reviewer has no execution authority')
+        co=RoleExecutionCoordinator(manifest,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({authority.model})},current=never,evidence=evidence,claim=never,finish=never,transport=never,audit=lambda _:True,enable_gm_strategy_v2=True,provider='openai')
+        policy,req=co._prepare(k,authority)
+        permit=DispatchPermit(**x['permit'])
+        assert sha256(_payload(req)).hexdigest()==permit.payload_sha256
+        out=review_managed_gm_response(authority,req,policy,permit,raw,expected_configuration_sha256=permit.configuration_sha256,expected_payload_sha256=permit.payload_sha256)
+        doc=json.loads(out.normalized)
+        assert time.time()<authority.lease_until and doc['status']=='DRAFT' and doc['strategy_state']=='DRAFT_REVIEW_REQUIRED' and doc['execution_authorized'] is False
+        assert os.write(normalized_fd,out.normalized)==len(out.normalized);os.fsync(normalized_fd)
+        print(json.dumps({'ok':True,'reviewer_uid':os.geteuid(),'normalized_sha256':sha256(out.normalized).hexdigest(),'status':doc['status'],'strategy_state':doc['strategy_state'],'evidence_count':len(doc['evidence_ids']),'execution_authorized':False,'canonical_receipt':False}),flush=True)
+    except Exception as e:print(json.dumps({'ok':False,'error':type(e).__name__}),flush=True)
+def review_response(x):
+    assert os.geteuid()==0
+    r=Path(x.pop('response_path'));st=r.stat(follow_symlinks=False)
+    assert r.parent==Path('/tmp') and r.name.startswith('smarton-gm-response-') and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700 and not r.is_symlink()
+    static=x.pop('static_dir',None)
+    with tempfile.TemporaryDirectory(prefix='gm-response-review-') as td:
+        t=Path(td);os.chmod(t,0o755);app,runtime=use_gm_static(Path(static)) if static else prepare_gm_static(t)
+        f=root_file(t/'config',json.dumps(x,separators=(',',':')).encode('ascii'))
+        raw=os.open(r/'raw',os.O_RDONLY|os.O_NOFOLLOW);norm=os.open(r/'normalized',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        def drop():os.setgroups([]);os.setgid(42004);os.setuid(42004)
+        try:
+            c=subprocess.run([str(runtime/'bin/python'),'-B',str(app/'launch.py'),'--review-child',*map(str,(f,raw,norm))],cwd=app,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,pass_fds=(f,raw,norm),preexec_fn=drop,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},timeout=15)
+            assert c.returncode==0 and not c.stderr and len(c.stdout)<4096
+            print(c.stdout.decode('ascii').strip())
+        finally:os.close(f);os.close(raw);os.close(norm)
 def prepare_gm_static(t):
     app=t/'app';app.mkdir(mode=0o755)
     shutil.copytree(Path(__file__).resolve().parents[2]/'internal',app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
@@ -166,7 +222,7 @@ def use_gm_static(t):
         st=d.stat(follow_symlinks=False);assert st.st_uid==0 and (stat.S_IMODE(st.st_mode)&0o022)==0 and not d.is_symlink()
     assert (app/'launch.py').read_bytes()==Path(__file__).read_bytes()
     src=Path(__file__).resolve().parents[2]/'internal'
-    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py','runtime/gm_openai_actual_attempt_broker_review.py'):
+    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py','runtime/gm_openai_actual_attempt_broker_review.py','runtime/gm_openai_actual_launch_broker_review.py','runtime/gm_openai_payload_vault_review.py','runtime/provider_openai_managed_gm_response_review.py'):
         assert (app/'internal'/entry).read_bytes()==(src/entry).read_bytes()
     return app,runtime
 
@@ -178,18 +234,30 @@ def claim_payload(x):
         t=Path(td);os.chmod(t,0o755)
         static=x.get('static_dir');app,runtime=use_gm_static(Path(static)) if static else prepare_gm_static(t)
         ca_path=t/'ca.pem';ca_path.write_bytes(ca);os.chmod(ca_path,0o444)
-        cf=root_file(t/'config',json.dumps(dict(claim=x['claim'],ca_sha256=sha256(ca).hexdigest()),separators=(',',':')).encode('ascii'))
+        config=dict(claim=x['claim'],ca_sha256=sha256(ca).hexdigest())
+        resp_fd=None;wire_ca_path=None
+        if x['claim'].get('operation')=='launch':
+            r=Path(x['response_path']);st=r.stat(follow_symlinks=False)
+            assert r.parent==Path('/tmp') and r.name.startswith('smarton-gm-response-') and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700 and not r.is_symlink()
+            resp_fd=os.open(r/'raw',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            wire_ca=x['wire_ca'].encode('ascii');config['wire_ca_sha']=sha256(wire_ca).hexdigest()
+            wire_ca_path=t/'wire-ca.pem';wire_ca_path.write_bytes(wire_ca);os.chmod(wire_ca_path,0o444)
+        cf=root_file(t/'config',json.dumps(config,separators=(',',':')).encode('ascii'))
         pw=root_file(t/'pw',x['password'].encode('ascii'))
         def drop():os.setgroups([]);os.setgid(SRC_UID);os.setuid(SRC_UID)
         target=Path(path)/(x['claim']['scope']+'.payload');tamper=x.get('fixture_bad_mode') is True
         try:
             if tamper:os.chmod(target,0o600)
-            c=subprocess.run([str(runtime/'bin/python'),'-B',str(app/'launch.py'),'--claim-child',str(cf),str(pw),str(ca_path)],cwd=app,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,pass_fds=(cf,pw),preexec_fn=drop,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},timeout=40)
+            cmd=[str(runtime/'bin/python'),'-B',str(app/'launch.py'),'--claim-child',str(cf),str(pw),str(ca_path)]
+            fds=(cf,pw)
+            if resp_fd is not None:cmd.extend([str(resp_fd),str(wire_ca_path)]);fds+=(resp_fd,)
+            c=subprocess.run(cmd,cwd=app,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,pass_fds=fds,preexec_fn=drop,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},timeout=40)
             assert c.returncode==0 and not c.stderr and len(c.stdout)<4096
             print(c.stdout.decode('ascii').strip())
         finally:
             if tamper:os.chmod(target,0o400)
             os.close(cf);os.close(pw)
+            if resp_fd is not None:os.close(resp_fd)
 def run(x):
     assert os.geteuid()==0 and x['scope']['database']==DB and x['scope']['host']=='127.0.0.1' and x['scope']['port']==55432
     scope=x['scope'];v=valid_store(scope['store_path']);assert (v.st_dev,v.st_ino,v.st_uid)==(scope['custody']['store_device'],scope['custody']['store_inode'],scope['custody']['store_uid'])
@@ -236,10 +304,24 @@ if __name__=='__main__':
         except BaseException:shutil.rmtree(t,ignore_errors=True);raise
     elif sys.argv[1]=='--child':
         child(sys.argv[2],*map(int,sys.argv[3:7]),*sys.argv[7:])
-    elif sys.argv[1]=='--claim-child':claim_child(int(sys.argv[2]),int(sys.argv[3]),sys.argv[4])
+    elif sys.argv[1]=='--claim-child':claim_child(int(sys.argv[2]),int(sys.argv[3]),sys.argv[4],int(sys.argv[5]) if len(sys.argv)>5 else None,sys.argv[6] if len(sys.argv)>6 else None)
     elif sys.argv[1]=='--claim-payload':claim_payload(bounded_stdin())
     elif sys.argv[1]=='--prepare':prepare(bounded_stdin())
     elif sys.argv[1]=='--prepare-payload':payload_prepare()
+    elif sys.argv[1]=='--review-child':review_response_child(*map(int,sys.argv[2:]))
+    elif sys.argv[1]=='--review-response':
+        b=sys.stdin.buffer.read(150001);assert 0<len(b)<=150000
+        review_response(json.loads(b))
+    elif sys.argv[1]=='--prepare-response':
+        assert os.geteuid()==0;print(json.dumps({'path':tempfile.mkdtemp(prefix='smarton-gm-response-',dir='/tmp')}))
+    elif sys.argv[1] in ('--verify-response','--cleanup-response'):
+        r=Path(bounded_stdin()['path']);st=r.stat(follow_symlinks=False)
+        assert r.parent==Path('/tmp') and r.name.startswith('smarton-gm-response-') and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700 and not r.is_symlink()
+        if sys.argv[1]=='--cleanup-response':shutil.rmtree(r)
+        else:
+            fd=os.open(r/'raw',os.O_RDONLY|os.O_NOFOLLOW);st=os.fstat(fd)
+            try:assert st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1;print(json.dumps({'sha256':sha256(os.read(fd,262145)).hexdigest(),'size':st.st_size}))
+            finally:os.close(fd)
     elif sys.argv[1]=='--verify-payload':payload_verify(bounded_stdin())
     elif sys.argv[1]=='--cleanup-payload':
         x=bounded_stdin();shutil.rmtree(payload_validate(x))
