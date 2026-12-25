@@ -100,9 +100,9 @@ def run(admin,db,repo,planned,authority,accepted,producers,session_digest=None):
     if profile_only:
         with db(roles[0]) as c:
             acl=c.execute("""SELECT NOT has_schema_privilege(current_user,'profile_v1','USAGE'),
-             NOT has_function_privilege(current_user,'profile_v1.gm_plan_locked_profile_payloads()','EXECUTE'),
+             NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='profile_v1' AND p.proname='gm_plan_locked_profile_payloads' AND has_function_privilege(current_user,p.oid,'EXECUTE')),
              NOT has_function_privilege(current_user,'gm_commitment_v1.profile_scope()','EXECUTE'),
-             NOT has_function_privilege('snapshot_owner','profile_v1.gm_plan_locked_profile_payloads()','EXECUTE')""").fetchone()
+             NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='profile_v1' AND p.proname='gm_plan_locked_profile_payloads' AND has_function_privilege('snapshot_owner',p.oid,'EXECUTE'))""").fetchone()
             check("profile_raw_owner_only_no_projector_or_snapshot_owner",acl==(True,True,True,True))
         known={x[0]:x[2] for x in sources}
         check("profile_exact_canonical_brand_goals_cap_digest_parity",parity()==[(sha,known["versioned_brand_facts"],known["approved_goals_caps"],expiry,False)])
