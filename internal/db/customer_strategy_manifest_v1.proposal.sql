@@ -14,6 +14,18 @@ CREATE TABLE snapshot_v1.customer_strategy_manifest(
  PRIMARY KEY(tenant_id,subject,request_key), FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_run(tenant_id,subject,request_key),
  CHECK(owner_actor<>operator_actor AND owner_actor<>subject AND operator_actor<>subject),
  CHECK(expires_at>approved_at));
+-- One dedicated login, independently bound offline, to one exact run for its lifetime. No runtime rebind.
+CREATE TABLE snapshot_v1.customer_strategy_manifest_gate_binding(
+ gate_login name PRIMARY KEY CHECK(gate_login='customer_strategy_manifest_gate'),
+ tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,
+ FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_manifest(tenant_id,subject,request_key));
+ALTER TABLE snapshot_v1.customer_strategy_manifest_gate_binding ENABLE ROW LEVEL SECURITY;
+ALTER TABLE snapshot_v1.customer_strategy_manifest_gate_binding FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON snapshot_v1.customer_strategy_manifest_gate_binding FROM PUBLIC;
+CREATE POLICY manifest_gate_bound_login ON snapshot_v1.customer_strategy_manifest_gate_binding FOR SELECT TO snapshot_owner
+ USING(session_user=gate_login OR session_user='snapshot_owner');
+CREATE POLICY manifest_gate_offline_bind ON snapshot_v1.customer_strategy_manifest_gate_binding FOR INSERT TO snapshot_owner
+ WITH CHECK(session_user='snapshot_owner' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),''));
 CREATE TABLE snapshot_v1.customer_strategy_manifest_used(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,
  stage text NOT NULL CHECK(stage IN ('A01','A02','A13','A14','GM')),
@@ -95,10 +107,13 @@ END;$f$;
 -- A future derivation transaction must independently resolve all actual existing consent, hold, provider and rotation authorities; no grant is created here.
 CREATE FUNCTION snapshot_v1.admit_customer_strategy_manifest_stage(t text,s text,k text,j text,stage_value text,witness jsonb,cap bigint) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE m snapshot_v1.customer_strategy_manifest%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;stage_cap bigint;
+DECLARE bound snapshot_v1.customer_strategy_manifest_gate_binding%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;l snapshot_v1.customer_strategy_limit%ROWTYPE;q snapshot_v1.queue_grant%ROWTYPE;stage_cap bigint;
 BEGIN
  IF session_user<>'customer_strategy_manifest_gate' OR t IS NULL OR s IS NULL OR k IS NULL OR j IS NULL OR stage_value IS NULL OR witness IS NULL OR cap IS NULL OR cap<=0 OR NOT snapshot_v1.recovery_is_open() THEN RETURN false;END IF;
- PERFORM set_config('smarton.run_tenant',t,true);PERFORM set_config('smarton.request_subject',s,true);
+ -- Bind before any lookup based on caller-supplied tenant/run. Rebinding requires a different reviewed design.
+ SELECT * INTO bound FROM snapshot_v1.customer_strategy_manifest_gate_binding b WHERE b.gate_login=session_user;
+ IF NOT FOUND OR (bound.tenant_id,bound.subject,bound.request_key) IS DISTINCT FROM (t,s,k) THEN RETURN false; END IF;
+ PERFORM set_config('smarton.run_tenant',bound.tenant_id,true);PERFORM set_config('smarton.request_subject',bound.subject,true);
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,k);
  IF NOT FOUND OR m.envelope->stage_value IS DISTINCT FROM witness THEN RETURN false;END IF;
  -- Lock current independent principals and memberships before common tenant lock.

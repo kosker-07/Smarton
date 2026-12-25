@@ -1,7 +1,7 @@
 name: SMARTon GM actual process (disposable PostgreSQL and HTTPS)
 on:
   push:
-    branches: ['review/manifest-envelope-pg16-1020']
+    branches: ['review/manifest-bound-gate-rollback-1040']
     paths: ['tests/unit/test_railway_customer_package.py','internal/runtime/gm_*','internal/db/*','internal/recovery/*','internal/skills/*','internal/runtime/a13_*','tools/build_gm_deepseek_union.py','tests/postgres/role_provider_055.py','tests/postgres/gm_*','tests/postgres/full_chain_055*','tests/postgres/signed_in_customer_flow.py','internal/runtime/*','internal/auth/*','web/customer/*','Dockerfile.railway-customer-mtls*','Dockerfile.hold-desk*','deploy/smarton/railway-customer-mtls-entry.py','deploy/smarton/requirements.*','deploy/smarton/compose.hold-desk.yaml','.github/workflows/smarton-gm-process.yml']
 permissions: {}
 jobs:
@@ -84,7 +84,7 @@ jobs:
           python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
           import json,sys
           result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-          assert result['manifest_metadata_pg16'] is True and result['passed']==29 and len(set(result['checks']))==29 and result['execution_authorized'] is False and result['external_provider_calls']==0,result
+          assert result['manifest_metadata_pg16'] is True and result['passed']==40 and len(set(result['checks']))==40 and result['execution_authorized'] is False and result['external_provider_calls']==0,result
           PY
       - name: Save the signed-in customer screens (fictional data)
         if: always() && matrix.case == 'normal'
