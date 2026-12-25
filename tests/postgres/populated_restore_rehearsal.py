@@ -68,24 +68,27 @@ def run_restore(label,source_admin,verify_target):
         # No owner or ACL OIDs cross clusters: normalize by role name, and order ACL entries.
         acl=lambda n:"coalesce((SELECT array_agg(a::text ORDER BY a::text) FROM unnest("+n+") a),ARRAY[]::text[])"
         q={
-        'schema':"SELECT nspname,pg_get_userbyid(nspowner),"+acl('nspacl')+" FROM pg_namespace WHERE nspname=ANY(%s) ORDER BY 1",
-        'relations':"SELECT n.nspname,c.relname,c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,"+acl('c.relacl')+" FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2",
+        'schema':"SELECT nspname,pg_get_userbyid(nspowner),"+acl("coalesce(nspacl,acldefault('n',nspowner))")+" FROM pg_namespace WHERE nspname=ANY(%s) ORDER BY 1",
+        'relations':"SELECT n.nspname,c.relname,c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,"+acl("coalesce(c.relacl,CASE WHEN c.relkind='S' THEN acldefault('s',c.relowner) WHEN c.relkind IN ('r','p','v','m','f') THEN acldefault('r',c.relowner) ELSE ARRAY[]::aclitem[] END)")+" FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2",
         'columns':"SELECT n.nspname,c.relname,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated,pg_get_expr(d.adbin,d.adrelid),coalesce(co.collname,''),"+acl('a.attacl')+" FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_attrdef d ON (d.adrelid,d.adnum)=(a.attrelid,a.attnum) LEFT JOIN pg_collation co ON co.oid=a.attcollation WHERE n.nspname=ANY(%s) AND a.attnum>0 AND NOT a.attisdropped ORDER BY 1,2,3",
-        'functions':"SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),pg_get_userbyid(p.proowner),p.prokind,p.prosecdef,p.provolatile,p.proconfig,encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex'),"+acl('p.proacl')+" FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY(%s) AND p.prokind IN ('f','p') ORDER BY 1,2,3",
-        'constraints':"SELECT n.nspname,coalesce(c.relname,''),p.conname,pg_get_constraintdef(p.oid),p.convalidated,p.condeferrable,p.condeferred FROM pg_constraint p LEFT JOIN pg_class c ON c.oid=p.conrelid JOIN pg_namespace n ON n.oid=p.connamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2,3,4",
+        'functions':"SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),pg_get_userbyid(p.proowner),p.prokind,p.prosecdef,p.provolatile,p.proconfig,encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex'),"+acl("coalesce(p.proacl,acldefault('f',p.proowner))")+" FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY(%s) AND p.prokind IN ('f','p') ORDER BY 1,2,3",
+        'constraints':"SELECT n.nspname,coalesce(c.relname,''),p.conname,p.contype,CASE WHEN p.contype='c' THEN '' ELSE pg_get_constraintdef(p.oid) END,p.convalidated,p.condeferrable,p.condeferred,p.connoinherit FROM pg_constraint p LEFT JOIN pg_class c ON c.oid=p.conrelid JOIN pg_namespace n ON n.oid=p.connamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2,3,4",
         'indexes':"SELECT n.nspname,c.relname,i.relname,pg_get_indexdef(x.indexrelid),x.indisunique,x.indisvalid,x.indisready FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) ORDER BY 1,2,3",
         'triggers':"SELECT n.nspname,c.relname,t.tgname,pg_get_triggerdef(t.oid),t.tgenabled FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) AND NOT t.tgisinternal ORDER BY 1,2,3",
         'policies':"SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check FROM pg_policies WHERE schemaname=ANY(%s) ORDER BY 1,2,3",
         'sequences':"SELECT schemaname,sequencename,sequenceowner,data_type::text,start_value,min_value,max_value,increment_by,cycle,cache_size,last_value FROM pg_sequences WHERE schemaname=ANY(%s) ORDER BY 1,2",
         }
         got={name:c.execute(st,(list(schemas),)).fetchall() for name,st in q.items()}
-        got['db']=c.execute("SELECT datname,pg_get_userbyid(datdba),encoding,datlocprovider,datcollate,datctype,daticulocale,datconnlimit,"+acl('datacl')+" FROM pg_database WHERE datname=current_database()").fetchall()
+        got['db']=c.execute("SELECT datname,pg_get_userbyid(datdba),encoding,datlocprovider,datcollate,datctype,daticulocale,datconnlimit,"+acl("coalesce(datacl,acldefault('d',datdba))")+" FROM pg_database WHERE datname=current_database()").fetchall()
         got['extensions']=c.execute("SELECT extname,extversion FROM pg_extension ORDER BY 1").fetchall()
         tables=c.execute("SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY(%s) AND c.relkind IN ('r','p') ORDER BY 1,2",(list(schemas),)).fetchall()
         got['rows']={}
         for ns,table in tables:
             got['rows'][ns+'.'+table]=c.execute(sql.SQL("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(x)::text,'' ORDER BY to_jsonb(x)::text),''),'UTF8')),'hex') FROM {}.{} x").format(sql.Identifier(ns),sql.Identifier(table))).fetchone()
         got['ledger']=c.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
+        got['checks']=c.execute("""SELECT CASE WHEN x.conrelid<>0 THEN x.conrelid::regclass::text ELSE x.contypid::regtype::text END,
+          x.conname,pg_get_constraintdef(x.oid),x.contypid<>0 FROM pg_constraint x JOIN pg_namespace n ON n.oid=x.connamespace
+          WHERE n.nspname=ANY(%s) AND x.contype='c' ORDER BY 1,2,4""",(list(schemas),)).fetchall()
         return got
     with source() as c:
         check('source_db_verified_tls',tls(c)[0])
@@ -120,6 +123,22 @@ def run_restore(label,source_admin,verify_target):
         for part in source_before:
             if part=='rows':
                 check('exact_all_populated_and_empty_table_rows',after[part],source_before[part])
+            elif part=='checks':
+                # The same exact recovery-inventory rule: pg_restore can regroup
+                # CHECK syntax on parse. Reparse the source definition on target
+                # inside a rolled-back transaction and compare resulting constraint.
+                before_checks={(name,n,domain):text for name,n,text,domain in source_before[part]}
+                after_checks={(name,n,domain):text for name,n,text,domain in after[part]}
+                check('exact_check_constraint_identities',set(before_checks),set(after_checks))
+                with c.transaction(force_rollback=True):
+                    for (name,n,domain),text in before_checks.items():
+                        if text==after_checks[(name,n,domain)]:continue
+                        prefix=('ALTER DOMAIN ' if domain else 'ALTER TABLE ')+name
+                        c.execute(prefix+' ADD CONSTRAINT zz_restore_probe '+text+('' if text.endswith('NOT VALID') else ' NOT VALID'))
+                        got=c.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='zz_restore_probe' AND "+('contypid=%s::regtype' if domain else 'conrelid=%s::regclass'),(name,)).fetchone()[0]
+                        assert got.removesuffix(' NOT VALID')==after_checks[(name,n,domain)].removesuffix(' NOT VALID'),('constraint semantic mismatch',name,n)
+                        c.execute(prefix+' DROP CONSTRAINT zz_restore_probe')
+                check('exact_check_constraint_parser_semantics',True)
             else:
                 if after[part]!=source_before[part]:
                     a,b={repr(x) for x in source_before[part]},{repr(x) for x in after[part]}
