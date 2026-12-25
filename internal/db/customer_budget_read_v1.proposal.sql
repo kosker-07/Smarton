@@ -5,6 +5,7 @@ DO $pre$ BEGIN
  OR to_regclass('snapshot_v1.owner_monthly_spend_policy') IS NULL
  OR to_regprocedure('snapshot_v1.recovery_is_open()') IS NULL
  OR (SELECT count(*) FROM pg_roles r WHERE rolname='customer_budget_reader'
+ AND NOT has_schema_privilege(r.rolname,'snapshot_v1','USAGE') AND NOT has_schema_privilege(r.rolname,'snapshot_v1','CREATE')
  AND rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication)
  AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))<>1
  THEN RAISE EXCEPTION 'customer budget reader prerequisites'; END IF;
@@ -55,7 +56,7 @@ CREATE FUNCTION snapshot_v1.read_customer_budget(bytea) RETURNS TABLE(status int
  DECLARE d ALIAS FOR $1; ss snapshot_v1.customer_session%ROWTYPE;m snapshot_v1.membership%ROWTYPE;
  g snapshot_v1.customer_budget_read_approval%ROWTYPE;p snapshot_v1.owner_monthly_spend_policy%ROWTYPE;b snapshot_v1.budget%ROWTYPE;
  month_value date:=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date; total numeric; allocation bigint;
- held_sum numeric;unknown_sum numeric;unknown_count bigint;instant timestamptz;
+ held_sum numeric;unknown_sum numeric;unknown_count bigint;settled_sum numeric;settled_count bigint;receipt_count bigint;bad_receipts bigint;instant timestamptz;
  BEGIN
  IF session_user<>'customer_budget_reader' OR octet_length(d) IS DISTINCT FROM 32 OR NOT snapshot_v1.recovery_is_open() THEN RETURN QUERY SELECT 401,'{}'::jsonb;RETURN;END IF;
  PERFORM set_config('smarton.budget_view_digest',encode(d,'hex'),true);
@@ -83,9 +84,18 @@ CREATE FUNCTION snapshot_v1.read_customer_budget(bytea) RETURNS TABLE(status int
  coalesce(sum(r.amount::numeric) FILTER (WHERE o.state='UNKNOWN_EXTERNAL'),0),count(*) FILTER (WHERE o.state='UNKNOWN_EXTERNAL')
  INTO held_sum,unknown_sum,unknown_count FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key)
  WHERE r.tenant_id=ss.tenant_id AND r.kind='operating' AND r.period_start=month_value AND r.currency='USD';
+ -- Unknown and outstanding holds were reconciled above. Verify settled value
+ -- against independently recorded canonical receipts, including zero receipts.
+ SELECT coalesce(sum(br.actual::numeric) FILTER (WHERE o.state='SETTLED'),0),
+ count(*) FILTER (WHERE o.state='SETTLED'),count(br.receipt_digest) FILTER (WHERE o.state='SETTLED'),
+ count(*) FILTER (WHERE o.state='SETTLED' AND (br.actual IS NULL OR br.actual>r.amount OR octet_length(br.receipt_digest)<>32))
+ INTO settled_sum,settled_count,receipt_count,bad_receipts
+ FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key)
+ LEFT JOIN snapshot_v1.budget_receipt br USING(tenant_id,request_key)
+ WHERE r.tenant_id=ss.tenant_id AND r.kind='operating' AND r.period_start=month_value AND r.currency='USD';
  instant:=clock_timestamp();
  IF ss.expires_at<=instant THEN RETURN QUERY SELECT 401,'{}'::jsonb;RETURN;END IF;
- IF held_sum<>b.held OR unknown_sum<0 OR unknown_sum>b.held OR unknown_count>9007199254740991 OR g.expires_at<=instant
+ IF settled_sum<>b.settled OR settled_count<>receipt_count OR bad_receipts<>0 OR held_sum<>b.held OR unknown_sum<0 OR unknown_sum>b.held OR unknown_count>9007199254740991 OR g.expires_at<=instant
  OR month_value<>date_trunc('month',instant AT TIME ZONE 'UTC')::date THEN RETURN QUERY SELECT 404,'{}'::jsonb;RETURN;END IF;
  RETURN QUERY SELECT 200,jsonb_build_object('schemaVersion',1,'unit','minor_currency_unit','kind','operating','periodStart',month_value::text,'currency','USD',
  'capMinor',b.cap,'heldMinor',b.held,'settledMinor',b.settled,'unknownHeldMinor',unknown_sum,'unknownHoldCount',unknown_count,'availableMinor',b.cap-b.settled-b.held);
