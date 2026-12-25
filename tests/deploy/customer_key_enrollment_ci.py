@@ -77,6 +77,12 @@ def main():
     global STAGE
     if os.environ.get("SMARTON_KEY_ENROLLMENT_DISPOSABLE_ONLY")!="1" or os.environ.get("GITHUB_ACTIONS")!="true":raise RuntimeError("disposable CI only")
     pg.DB="smarton";pg.HOST="172.31.119.2";pg.PORT="5432"
+    # The existing harness connect() default was bound at definition time to
+    # smarton_w07_service. Keep its helpers, but explicitly use this new fixture DB.
+    old_connect=pg.connect
+    def fixture_connect(user,password,db=None,autocommit=False):
+        return old_connect(user,password,db=pg.DB if db is None else db,autocommit=autocommit)
+    pg.connect=fixture_connect
     fixture_roles="queue_runtime queue_reviewer session_issuer session_resolver session_revoker connector_reader connector_seed connector_revoker connector_audit connector_audit_review budget_runtime budget_receipt_issuer budget_reconciler budget_audit_review oidc_challenge_runtime artifact_writer artifact_evidence_writer artifact_reviewer artifact_reader artifact_audit_review recovery_operator recovery_auditor role_attempt_runtime role_attempt_fixture_seed role_attempt_revoker role_attempt_audit_review budget_report_reader budget_read_fixture_seed budget_read_revoker production_grant_issuer production_provider_approver production_provider_revoker production_usage_reviewer ga4_binding_approver ga4_observation_writer ga4_strategy_reader browser_session_runtime vault_writer vault_admin_issuer vault_admin_revoker vault_audit_reviewer owner_spend_approver tenant_onboarding_issuer tenant_onboarding_revoker tenant_onboarding_runtime tenant_onboarding_auditor"
     pg.ROLES.update({r:"fixture_"+secrets.token_urlsafe(36) for r in fixture_roles.split()})
     # Keep all fixture passwords in memory/files and never log command diagnostics.
