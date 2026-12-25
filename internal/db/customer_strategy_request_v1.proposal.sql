@@ -105,6 +105,11 @@ CREATE POLICY customer_request_session_read ON snapshot_v1.customer_session FOR 
  USING(session_user='customer_strategy_requester' AND encode(token_digest,'hex')=current_setting('smarton.request_session',true));
 CREATE POLICY customer_request_session_lock ON snapshot_v1.customer_session FOR UPDATE TO snapshot_owner
  USING(session_user='customer_strategy_requester' AND encode(token_digest,'hex')=current_setting('smarton.request_session',true)) WITH CHECK(false);
+CREATE OR REPLACE FUNCTION snapshot_v1.customer_strategy_unresolved(t text,s text,k text) RETURNS boolean
+ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT EXISTS(SELECT 1 FROM snapshot_v1.queue_job j WHERE j.tenant_id=t AND j.subject=s AND j.request_key=k AND j.state='UNKNOWN_EXTERNAL')
+$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.customer_strategy_unresolved(text,text,text) FROM PUBLIC;
 -- 202 recorded, 401 no current session, 403 no current right to ask or no limit set, 409 this key was used, 429 an own request is open or the customer's limit is reached.
 CREATE FUNCTION snapshot_v1.request_customer_strategy(digest_value bytea,key_value text) RETURNS integer
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
@@ -133,11 +138,13 @@ BEGIN
  IF NOT FOUND OR l.valid_until<=clock_timestamp() OR l.max_open=0 OR l.max_day=0 THEN RETURN 403;END IF;
  -- Open is a wish nobody has started or ended, work that still may run, and an unknown end for as long as nobody has settled it.
  IF EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_request r LEFT JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key)
-   WHERE r.tenant_id=ss.tenant_id AND r.subject=ss.subject AND NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))
-    AND ((j.request_key IS NULL AND r.valid_until>clock_timestamp()) OR j.state='UNKNOWN_EXTERNAL' OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))
+   WHERE r.tenant_id=ss.tenant_id AND r.subject=ss.subject AND (snapshot_v1.customer_strategy_unresolved(r.tenant_id,r.subject,r.request_key) OR
+    (NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))
+    AND ((j.request_key IS NULL AND r.valid_until>clock_timestamp()) OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))))
   OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r LEFT JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key)
-   WHERE r.tenant_id=ss.tenant_id AND NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))
-    AND ((j.request_key IS NULL AND r.valid_until>clock_timestamp()) OR j.state='UNKNOWN_EXTERNAL' OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))>=l.max_open
+   WHERE r.tenant_id=ss.tenant_id AND (snapshot_v1.customer_strategy_unresolved(r.tenant_id,r.subject,r.request_key) OR
+    (NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))
+    AND ((j.request_key IS NULL AND r.valid_until>clock_timestamp()) OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))))>=l.max_open
   OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r WHERE r.tenant_id=ss.tenant_id AND r.requested_at>clock_timestamp()-interval '24 hours')>=l.max_day THEN RETURN 429;END IF;
  instant:=clock_timestamp();
  INSERT INTO snapshot_v1.customer_strategy_request(tenant_id,subject,request_key,requested_at,valid_until) VALUES(ss.tenant_id,ss.subject,key_value,instant,instant+interval '24 hours');
@@ -161,12 +168,12 @@ BEGIN
  IF NOT FOUND OR ss.revoked_at IS NOT NULL OR ss.issued_at>clock_timestamp() OR ss.expires_at<=clock_timestamp() OR NOT ss.mfa THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
  SELECT * INTO m FROM snapshot_v1.membership x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject FOR SHARE;
  IF NOT FOUND OR NOT m.active OR m.member_role<>'viewer' THEN RETURN QUERY SELECT 401,NULL::text;RETURN;END IF;
- SELECT * INTO r FROM snapshot_v1.customer_strategy_request x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject ORDER BY x.requested_at DESC,x.request_key DESC LIMIT 1;
+ SELECT * INTO r FROM snapshot_v1.customer_strategy_request x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject ORDER BY snapshot_v1.customer_strategy_unresolved(x.tenant_id,x.subject,x.request_key) DESC,x.requested_at DESC,x.request_key DESC LIMIT 1;
  IF FOUND THEN
   SELECT e.reason INTO why FROM snapshot_v1.customer_strategy_end e WHERE e.tenant_id=ss.tenant_id AND e.subject=ss.subject AND e.request_key=r.request_key;
   SELECT * INTO j FROM snapshot_v1.queue_job x WHERE x.tenant_id=ss.tenant_id AND x.subject=ss.subject AND x.request_key=r.request_key;
   -- Work whose time ran out while it ran has an unknown end; only a wish, untouched work or unreviewed work has simply expired.
-  said:=CASE WHEN j.request_key IS NULL THEN coalesce(why,CASE WHEN r.valid_until>clock_timestamp() THEN 'QUEUED' ELSE 'EXPIRED' END)
+  said:=CASE WHEN snapshot_v1.customer_strategy_unresolved(r.tenant_id,r.subject,r.request_key) THEN 'UNKNOWN' WHEN j.request_key IS NULL THEN coalesce(why,CASE WHEN r.valid_until>clock_timestamp() THEN 'QUEUED' ELSE 'EXPIRED' END)
    WHEN j.state='ACCEPTED' THEN 'READY' WHEN j.state='FAILED' THEN CASE WHEN why='STAGE_FAILED' THEN 'FAILED' ELSE coalesce(why,'FAILED') END
    WHEN j.state='RUNNING' AND j.deadline>clock_timestamp() THEN 'WORKING' WHEN j.state='RETRY_WAIT' AND j.deadline>clock_timestamp() THEN 'WORKING'
    WHEN j.state='PLANNED' THEN CASE WHEN j.deadline>clock_timestamp() THEN 'WORKING' ELSE 'EXPIRED' END

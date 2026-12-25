@@ -70,6 +70,23 @@ DO $pol$ DECLARE tab text;place constant text:='tenant_id=nullif(current_setting
   EXECUTE format('CREATE POLICY customer_start_insert ON snapshot_v1.%I FOR INSERT TO snapshot_owner WITH CHECK(%s)',tab,starter);
  END LOOP;
 END $pol$;
+-- A closed GM does not reconcile external uncertainty from its constituent jobs.
+-- Allow only the internal request/dispatch functions to inspect their mapped stages, never a direct customer login.
+CREATE POLICY customer_unresolved_map ON snapshot_v1.customer_strategy_run_job FOR SELECT TO snapshot_owner
+ USING(session_user IN ('customer_strategy_requester','customer_strategy_starter','customer_strategy_dispatcher') AND tenant_id=nullif(current_setting('smarton.tenant',true),''));
+CREATE POLICY customer_unresolved_stage ON snapshot_v1.queue_job FOR SELECT TO snapshot_owner
+ USING(session_user IN ('customer_strategy_requester','customer_strategy_starter','customer_strategy_dispatcher') AND tenant_id=nullif(current_setting('smarton.tenant',true),'')
+ AND EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x WHERE (x.tenant_id,x.subject,x.job_key)=(queue_job.tenant_id,queue_job.subject,queue_job.request_key)));
+CREATE OR REPLACE FUNCTION snapshot_v1.customer_strategy_unresolved(t text,s text,k text) RETURNS boolean
+ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT EXISTS(SELECT 1 FROM snapshot_v1.queue_job j WHERE j.tenant_id=t AND j.subject=s AND j.request_key=k AND j.state='UNKNOWN_EXTERNAL')
+ OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job j
+   ON (j.tenant_id,j.subject,j.request_key)=(x.tenant_id,x.subject,x.job_key)
+   JOIN snapshot_v1.queue_job g ON (g.tenant_id,g.subject,g.request_key)=(x.tenant_id,x.subject,x.request_key)
+   WHERE x.tenant_id=t AND x.subject=s AND x.request_key=k AND x.stage<>'GM'
+   AND (j.state='UNKNOWN_EXTERNAL' OR (g.state='FAILED' AND j.state IN ('RUNNING','RETRY_WAIT'))))
+$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.customer_strategy_unresolved(text,text,text) FROM PUBLIC;
 -- The owner's named person sets how long one started run may take at most. It answers the new version, or nothing at all.
 CREATE FUNCTION snapshot_v1.set_customer_strategy_run_window(minutes_value integer,until_value timestamptz) RETURNS integer
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
@@ -128,6 +145,11 @@ BEGIN
  allowed:=FOUND;
  SELECT * INTO q FROM snapshot_v1.queue_grant x WHERE x.tenant_id=t AND x.subject=s FOR UPDATE;
  allowed:=FOUND AND allowed AND q.active AND q.expires_at>clock_timestamp();
+ -- A prior closed run with unresolved work takes precedence over any new work. No retry here.
+ SELECT r.* INTO w FROM snapshot_v1.customer_strategy_request r JOIN snapshot_v1.queue_job g USING(tenant_id,subject,request_key)
+  WHERE r.tenant_id=t AND r.subject=s AND g.state='FAILED' AND snapshot_v1.customer_strategy_unresolved(t,s,r.request_key)
+  ORDER BY r.requested_at,r.request_key LIMIT 1;
+ IF FOUND THEN RETURN QUERY SELECT 'UNKNOWN'::text,w.request_key::text;RETURN;END IF;
  SELECT x.* INTO j FROM snapshot_v1.queue_job x JOIN snapshot_v1.customer_strategy_request r ON (r.tenant_id,r.subject,r.request_key)=(x.tenant_id,x.subject,x.request_key)
   WHERE x.tenant_id=t AND x.subject=s AND x.state='PLANNED' AND x.generation=0 ORDER BY x.created_at,x.request_key LIMIT 1 FOR UPDATE OF x;
  IF FOUND THEN
@@ -149,7 +171,7 @@ BEGIN
     RETURNING y.request_key,y.revision)
    INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) SELECT t,s,c.request_key,c.revision,'FAILED' FROM closed c;
   INSERT INTO snapshot_v1.customer_strategy_end(tenant_id,subject,request_key,reason) VALUES(t,s,j.request_key,why);
-  RETURN QUERY SELECT why,j.request_key::text;RETURN;
+  RETURN QUERY SELECT CASE WHEN snapshot_v1.customer_strategy_unresolved(t,s,j.request_key) THEN 'UNKNOWN' ELSE why END,j.request_key::text;RETURN;
  END IF;
  SELECT x.* INTO w FROM snapshot_v1.customer_strategy_request x WHERE x.tenant_id=t AND x.subject=s
   AND NOT EXISTS(SELECT 1 FROM snapshot_v1.queue_job y WHERE (y.tenant_id,y.subject,y.request_key)=(x.tenant_id,x.subject,x.request_key))
@@ -194,9 +216,12 @@ BEGIN
  -- The owner's newest limit decides again now: a wish that waited does not carry an older, wider one.
  SELECT * INTO l FROM snapshot_v1.customer_strategy_limit x WHERE x.tenant_id=t ORDER BY x.version DESC LIMIT 1;
  IF NOT FOUND OR l.valid_until<=clock_timestamp() OR l.max_open=0 OR l.max_day=0
+  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_request r WHERE r.tenant_id=t AND r.subject=s AND r.request_key<>key_value
+    AND snapshot_v1.customer_strategy_unresolved(r.tenant_id,r.subject,r.request_key))
   OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r JOIN snapshot_v1.queue_job j USING(tenant_id,subject,request_key) WHERE r.tenant_id=t
-   AND NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))
-   AND (j.state='UNKNOWN_EXTERNAL' OR (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp())))>=l.max_open
+   AND (snapshot_v1.customer_strategy_unresolved(r.tenant_id,r.subject,r.request_key) OR
+   (NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))
+   AND (j.state IN ('PLANNED','RUNNING','RETRY_WAIT','REVIEW_PENDING') AND j.deadline>clock_timestamp()))))>=l.max_open
   OR (SELECT count(*) FROM snapshot_v1.customer_strategy_request r WHERE r.tenant_id=t AND r.requested_at>clock_timestamp()-interval '24 hours'
    AND (r.requested_at,r.subject::text,r.request_key::text)<(w.requested_at,w.subject::text,w.request_key::text))>=l.max_day THEN RETURN 'REFUSED';END IF;
  instant:=clock_timestamp();

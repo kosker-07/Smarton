@@ -387,8 +387,13 @@ def window(shared,expect,click,begin,mine,told,refused):
         except psycopg.errors.RaiseException as exc:expect('window_unsent_request_refused',exc.diag.message_primary,'customer strategy run window is closed');c.rollback()
         try:c.execute("INSERT INTO snapshot_v1.production_dispatch(tenant_id,subject,job_id) VALUES(%s,%s,'operator-work')",(ASKER,subject));raise AssertionError('sent')
         except psycopg.Error as exc:expect('window_other_work_reaches_the_existing_rules','provider_dispatch_guard' in (exc.diag.context or '') and 'run window' not in exc.diag.message_primary,True);c.rollback()
-    expect('window_step_ends_it',(mine.round(),told(),[(x[0],x[3]) for x in jobs(k)],mine.round()),(('RIGHT_ENDED',k),(200,'RIGHT_ENDED'),[('A01','RUNNING'),('A02','FAILED'),('A13','FAILED'),('A14','FAILED'),('GM','FAILED')],('NONE',None)))
-    alter("UPDATE snapshot_v1.queue_job SET lease_until=clock_timestamp()-interval '1 second' WHERE request_key=%s",(name('A01'),));queue.sweep(ASKER,subject);expect('window_running_stage_ends_unknown',jobs(k)[0][3],'UNKNOWN_EXTERNAL');gone()
+    expect('window_step_ends_it',(mine.round(),told(),[(x[0],x[3]) for x in jobs(k)],mine.round()),(('UNKNOWN',k),(200,'UNKNOWN'),[('A01','RUNNING'),('A02','FAILED'),('A13','FAILED'),('A14','FAILED'),('GM','FAILED')],('UNKNOWN',k)))
+    expect('window_closed_run_running_blocks_new_wish',click()[0],429)
+    alter("UPDATE snapshot_v1.queue_job SET lease_until=clock_timestamp()-interval '1 second' WHERE request_key=%s",(name('A01'),));queue.sweep(ASKER,subject);expect('window_running_stage_ends_unknown',jobs(k)[0][3],'UNKNOWN_EXTERNAL')
+    expect('window_closed_run_unknown_still_blocks_new_wish',(told(),mine.round(),click()[0]),((200,'UNKNOWN'),('UNKNOWN',k),429))
+    # A new run is possible only after the unresolved stage is independently reconciled.
+    alter("UPDATE snapshot_v1.queue_job SET state='FAILED' WHERE request_key=%s",(name('A01'),))
+    expect('window_reconciled_stage_releases_request',(told(),mine.round()),((200,'RIGHT_ENDED'),('NONE',None)));gone()
     # A claim that already waits when the owner takes the window back, and the other way round.
     k=wish();expect('window_second_run',begin(k,m=240),'STARTED')
     with factory(LIMITS)() as c:

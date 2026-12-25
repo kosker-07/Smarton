@@ -19,6 +19,7 @@ DROP FUNCTION snapshot_v1.request_customer_strategy(bytea,text);
 DROP FUNCTION snapshot_v1.read_customer_strategy_request(bytea);
 DROP FUNCTION snapshot_v1.set_customer_strategy_limit(integer,integer,timestamptz);
 DROP FUNCTION snapshot_v1.customer_strategy_actor(text);
+DROP FUNCTION snapshot_v1.customer_strategy_unresolved(text,text,text);
 DROP POLICY strategy_principal_enroll ON snapshot_v1.customer_strategy_principal;
 DROP POLICY strategy_principal_member ON snapshot_v1.membership;DROP POLICY strategy_principal_member_lock ON snapshot_v1.membership;
 DROP TABLE snapshot_v1.customer_strategy_principal;
