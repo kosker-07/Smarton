@@ -43,11 +43,11 @@ def run_case(stage,factory,admin,t,s,key,a,req,owner,root_key,check):
         c.commit()
     def attempt_row():
         with admin() as c:return c.execute("SELECT state,request_sha256,output_sha256,raw_reply_sha256,input_tokens,output_tokens,cost_microusd,presend_at FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(t,s,key.job_id)).fetchall()
-    def strict_probe():
+    def strict_probe(request_hash=None):
         # Read-only exact canonical query under the runtime session, before
         # the test worker process. No ACL/grant or provider path added.
         with factory(role)() as c:
-            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true),set_config('smarton.managed_rpc_stage',%s,true)",(t,key.worker_actor,stage))
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true),set_config('smarton.managed_rpc_stage',%s,true),set_config('smarton.managed_rpc_request',%s,true)",(t,key.worker_actor,stage,request_hash or req.request_sha256))
             row=c.execute("SELECT count(*) FROM snapshot_v1.role_attempt_current(%s,%s,%s,%s,%s)",(t,s,key.job_id,key.worker_actor,key.lease_generation)).fetchone()
             c.rollback()
         return row[0]
@@ -78,6 +78,8 @@ def run_case(stage,factory,admin,t,s,key,a,req,owner,root_key,check):
         with admin() as c:
             c.execute("SET session_replication_role=replica")
             c.execute("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,root_key));c.commit()
+        check('managed_rpc_exact_running_DB_current',strict_probe(),1)
+        check('managed_rpc_wrong_independent_request_DB_denied',strict_probe('0'*64),0)
         rows=invoke(['wrong_stage','forbidden_operation','valid','replay'])
         check('managed_rpc_wrong_stage_denied',(rows['wrong_stage']['current'],rows['wrong_stage']['claim'],rows['wrong_stage']['terminal']),(False,False,False))
         check('managed_rpc_raw_presend_rpc_forbidden',rows['forbidden_operation']['wire_denied'],True)

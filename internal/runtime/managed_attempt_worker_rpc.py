@@ -50,7 +50,7 @@ _COMMON_PINS = (
     ('snapshot_v1.role_attempt_current(text,text,text,text,bigint)','fec8107d8f6126218e15a7680400b78cc6f149025f74c4b87f7b7e60b921f3b2',True,'v',True),
     ('snapshot_v1.claim_role_attempt(text,text,text,text,bigint,text,text,text)',None,True,'v',True),
     ('snapshot_v1.finish_role_attempt(text,text,text,text,bigint,text,text,text,text,text,text,text,bigint,bigint,bigint)',None,True,'v',True),
-    ('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','969dae5d2a2965dab2903039edc8c65034d18af3fa534929fe1b513a8bb37fb9',False,'v',False),
+    ('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','b3924176b2aa8741c8b08c1bb60a1c3f89d0770b848fb1cab744ff1b2ea2e369',False,'v',False),
 )
 _STAGE_PINS = {
     'A01':(('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','7d318ab7772efac05c114519ecba311cf7e0ff6fd8a013f7cfd47c993eac51f2',False,'v',False),),
@@ -269,6 +269,7 @@ class PinnedAttemptRepository(RoleAttemptRepository):
                     # independently authenticated immutable plan. SQL never
                     # treats this caller GUC as permission to relax a gate.
                     need(db.execute("SELECT set_config('smarton.managed_rpc_stage',%s,true)",(p.stage,)).fetchone()==(p.stage,))
+                    need(db.execute("SELECT set_config('smarton.managed_rpc_request',%s,true)",(p.request_sha256,)).fetchone()==(p.request_sha256,))
                     need(self._peer() and valid_plan(p,self._clock))
                     rows=db.execute(sql,args).fetchall()
             return rows

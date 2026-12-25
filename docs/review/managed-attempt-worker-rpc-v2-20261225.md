@@ -7,7 +7,8 @@ plan and private TLS DB connection. Worker receives no DB credential, SQL
 adapter, provider permit, key resolver or unrestricted audit/output RPC.
 The shared public current seam is tightened by private exact-stage runtime
 validators with deterministic manifest and mapping lookup, a stricter stage
-selector, no new ACL grants, and automatic refusal of an unprepared managed
+selector, exact running request derived from immutable approved DB plan (and
+compared to the broker root request pin), no new ACL grants, and automatic refusal of an unprepared managed
 stage. Previous A14-only current RPC pin deliberately changes; the old and
 unified variants must not be started together. Scope is literal disposable
 localhost:55432/smarton_w07_service. No original provider dispatch/PRESEND
