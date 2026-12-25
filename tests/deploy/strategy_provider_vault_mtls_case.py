@@ -131,6 +131,13 @@ def main():
         with admin() as db:db.execute("GRANT EXECUTE ON FUNCTION snapshot_v1.deepseek_admin_generation(text,text) TO vault_writer")
         with closing(tlsconn("vault_writer")) as db:denied("actual_extra_rpc_pin_rejected",lambda:verify_openai_writer(db,openai_cert.serial_number))
         with admin() as db:db.execute("REVOKE EXECUTE ON FUNCTION snapshot_v1.deepseek_admin_generation(text,text) FROM vault_writer")
+        # Guard all raw user schemas and all relation kinds without evaluating
+        # sequence/table privilege functions on incompatible catalog objects.
+        with admin() as db:
+            db.execute("CREATE SEQUENCE snapshot_v1.split_fixture_only_sequence")
+            db.execute("GRANT USAGE ON SEQUENCE snapshot_v1.split_fixture_only_sequence TO vault_writer")
+        with closing(tlsconn("vault_writer")) as db:denied("actual_sequence_grant_pin_rejected",lambda:verify_openai_writer(db,openai_cert.serial_number))
+        with admin() as db:db.execute("DROP SEQUENCE snapshot_v1.split_fixture_only_sequence")
         with admin() as db:db.execute("ALTER POLICY provider_split_openai_update ON snapshot_v1.customer_api_vault USING(true) WITH CHECK(true)")
         with closing(tlsconn("deepseek_vault_writer")) as db:denied("actual_cross_provider_rls_drift_rejected",lambda:verify_deepseek_writer(db,deepseek_cert.serial_number))
         with admin() as db:db.execute("ALTER POLICY provider_split_openai_update ON snapshot_v1.customer_api_vault USING(true) WITH CHECK(session_user<>'deepseek_vault_writer')")

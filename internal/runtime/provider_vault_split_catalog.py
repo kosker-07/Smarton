@@ -72,10 +72,11 @@ def _role_inventory(db,role,expected):
         _need(row==(digest,public,"v","snapshot_owner",True,public,True))
     row=db.execute("""SELECT
      NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE """+_SCOPE+"""
-       AND c.relkind IN ('r','p','v','m','f')
-       AND (has_any_column_privilege(%s,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,c.oid,'DELETE,TRUNCATE,TRIGGER'))),
+       AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN
+         (has_any_column_privilege(%s,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,c.oid,'DELETE,TRUNCATE,TRIGGER'))
+         ELSE false END),
      NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE """+_SCOPE+"""
-       AND c.relkind='S' AND has_sequence_privilege(%s,c.oid,'USAGE,SELECT,UPDATE')),
+       AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(%s,c.oid,'USAGE,SELECT,UPDATE') ELSE false END),
      NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE """+_SCOPE+""" AND has_schema_privilege(%s,n.oid,'CREATE'))""",(role,role,role,role)).fetchone()
     _need(row==(True,True,True))
 def _policies(db):
