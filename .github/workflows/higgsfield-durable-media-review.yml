@@ -1,0 +1,40 @@
+name: Higgsfield durable media PG16 review
+on:
+  push:
+    branches: ['review/higgsfield-durable-media-gateway-strict-20261225']
+    paths: ['.github/workflows/higgsfield-durable-media-review.yml']
+permissions: {}
+jobs:
+  actual-pg16:
+    if: github.repository == 'kosker-07/Smarton' && github.ref == 'refs/heads/review/higgsfield-durable-media-gateway-strict-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+        env:
+          POSTGRES_USER: smarton_ci
+          POSTGRES_PASSWORD: smarton_disposable_test_only
+          POSTGRES_DB: postgres
+        ports: [5432/tcp]
+        options: --health-cmd=pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Exact immutable candidate
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git d61264d9ee2ead2a168504e72f720b6473137c89
+          test "$(git rev-parse FETCH_HEAD)" = "d61264d9ee2ead2a168504e72f720b6473137c89"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^{tree})" = "23b7884d3b2c7eee72426690b4e335cb9ee82ccd"
+      - name: Local test driver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-cryptography
+      - name: Actual PG16 disposable gate and synthetic transport
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGPASSWORD: smarton_disposable_test_only
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -IB tests/postgres/higgsfield_media_gateway_case.py
