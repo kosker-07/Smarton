@@ -104,16 +104,23 @@ def run(factory,admin,tenant,subject,root,key,request,execution,commit,policy,sc
             p=typed(issue(True,rh=req.request_sha256,ph=digest))
             check('actual_db_fixture_presend_expected',p is not None,scenario=='positive')
             return p
+        usage_error=[]
         def usage(e):
-            ok=call(transport_role,'SELECT snapshot_v1.record_fixture_a01_result(%s,%s,%s,%s,%s)',(tenant,subject,root,key.job_id,Jsonb(asdict(e))))
-            check('actual_db_fixture_result_receipt',ok,True)
-            return Usage(e.input_tokens,e.output_tokens,e.upper_bound_microusd)
+            try:
+                ok=call(transport_role,'SELECT snapshot_v1.record_fixture_a01_result(%s,%s,%s,%s,%s)',(tenant,subject,root,key.job_id,Jsonb(asdict(e))))
+                check('actual_db_fixture_result_receipt',ok,True)
+                return Usage(e.input_tokens,e.output_tokens,e.upper_bound_microusd)
+            except Exception as exc:
+                usage_error.append((type(exc).__name__,getattr(exc,'sqlstate',None),getattr(getattr(exc,'diag',None),'message_primary',None)))
+                raise
         def count(body,model,config):return TokenCountEvidence(_sha(body),config,next(iter(tokenizers)),100)
         with admin() as c:tokenizers={c.execute('SELECT tokenizer_sha256 FROM snapshot_v1.deepseek_execution_configuration WHERE tenant_id=%s',(tenant,)).fetchone()[0]}
         try:
             result=ManifestA01FixtureTransport(scope,pem,consume,presend,usage,count,enabled=True)(request)
         finally:server.shutdown();thread.join(5);server.server_close()
         if scenario=='positive':
+            if result.outcome!='COMPLETE':
+                with admin() as c:print(json.dumps({'fixture_diagnostic':True,'checks':checks,'received_count':len(received),'event_kinds':[x[0] for x in c.execute('SELECT kind FROM snapshot_v1.customer_strategy_a01_fixture_event ORDER BY kind')],'usage_error':usage_error}),flush=True)
             check('actual_fixture_tls_completed',result.outcome,'COMPLETE')
             check('actual_fixture_tls_exact_one_http_request',len(received),1)
             check('actual_fixture_tls_path_synthetic_bearer_exact_payload',received[0][:3],('/chat/completions','Bearer '+FIXTURE_BEARER,_payload(request)))
