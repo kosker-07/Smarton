@@ -136,7 +136,8 @@ def run():
       'customer_strategy_manifest_transport_deny','gm_commitment_enrollment_v1','gm_custody_enrollment_v1')
     gm_roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver')
     custody_roles=('customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader')
-    authority_roles=gm_roles+custody_roles
+    display_role='gm_display_approver'
+    authority_roles=gm_roles+custody_roles+(display_role,)
     with admin() as c:_logins(c,authority_roles)
     # Effective privileges for *every* existing ordinary fixture login, at individual
     # schema/function/table/column/sequence granularity, including PUBLIC inheritance.
@@ -169,6 +170,29 @@ def run():
               WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
               AND p.relkind='S' AND has_sequence_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
             return schemas,funcs,relations,columns,sequences
+    # Display has exactly one intentional existing-reader EXECUTE swap. Preserve
+    # every other role/table/column privilege and the original 009/current 067 bodies.
+    from internal.runtime.gm_customer_draft_repository import GMCustomerDraftRepository
+    def original_display_functions():
+        with admin() as c:return c.execute("""SELECT p.oid::regprocedure::text,
+          encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex'),
+          p.proowner,p.prosecdef,p.provolatile,p.proconfig,
+          CASE WHEN p.proname='artifact_admitted' THEN p.proacl::text ELSE NULL END
+          FROM pg_proc p WHERE p.oid IN ('snapshot_v1.artifact_admitted(text,text,text,bigint)'::regprocedure,
+            'snapshot_v1.read_gm_customer_draft(bytea)'::regprocedure) ORDER BY 1""").fetchall()
+    before_display_functions=original_display_functions()
+    before_display_acl=all_existing_acl()
+    install('gm_accepted_display_v1.proposal.sql')
+    def display_acl_exact(label):
+        got=all_existing_acl()
+        old=next((row for row in before_display_acl[1] if row[:3]==('gm_customer_draft_reader','snapshot_v1','read_gm_customer_draft')),None)
+        new=next((row for row in got[1] if row[:3]==('gm_customer_draft_reader','snapshot_v1','read_gm_accepted_draft_v1')),None)
+        expect(label+'_display_only_exact_reader_function_swap',
+          old is not None and new is not None and
+          set(got[1])==(set(before_display_acl[1])-{old})|{new} and
+          (got[0],got[2],got[3],got[4])==(before_display_acl[0],before_display_acl[2],before_display_acl[3],before_display_acl[4]),True)
+        expect(label+'_display_original_009_067_exact',original_display_functions(),before_display_functions)
+    display_acl_exact('display_install')
     before_new_acl=all_existing_acl()
     for name in new_order:install(name+'.proposal.sql')
     def scope_checks(label):
@@ -224,6 +248,25 @@ def run():
             expect(label+'_new_runtime_no_provider_presend_or_gm_authority',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.deepseek_presend),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='GM'),(SELECT count(*) FROM snapshot_v1.gm_hold_binding)").fetchone(),(0,0,0))
             expect(label+'_a14_no_hold_or_grants',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.a14_hold_approval),(SELECT count(*) FROM snapshot_v1.a14_hold_binding),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='A14')").fetchone(),(0,0,0))
             expect(label+'_stage_no_provider_outputs',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
+        with admin() as c:
+            expect(label+'_display_original_pins_current',c.execute("SELECT snapshot_v1.gm_shown_rules_unchanged()").fetchone()[0],True)
+            expect(label+'_display_no_principal_or_decision',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.gm_display_principal),(SELECT count(*) FROM snapshot_v1.gm_accepted_display)").fetchone(),(0,0))
+            expect(label+'_display_approver_exact_acl',c.execute("""SELECT array_agg((n.nspname||'.'||p.proname)::text ORDER BY n.nspname,p.proname),count(*)
+              FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              AND has_function_privilege(%s,p.oid,'EXECUTE')""",(display_role,)).fetchone(),(['snapshot_v1.approve_gm_display','snapshot_v1.revoke_gm_display'],2))
+            expect(label+'_display_approver_no_raw_or_cross_schema',c.execute("""SELECT
+              NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND p.relkind IN ('r','p','v','m','f')
+                AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER'))),
+              NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('profile_v1','gm_commitment_v1','gm_custody_v1') AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
+              has_schema_privilege(%s,'snapshot_v1','USAGE') AND NOT has_schema_privilege(%s,'snapshot_v1','CREATE')""",(display_role,)*6).fetchone(),(True,True,True))
+        accept_reader=GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB,accepted_display=True)
+        old_reader=GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB)
+        expect(label+'_display_reader_swap_ready',(accept_reader.ready(),old_reader.ready()),(True,False))
+        expect(label+'_display_no_session_no_content',accept_reader.latest(b'0'*32),Response(401))
+        with db(display_role) as c:
+            expect(label+'_display_unbound_approve_revoke_denied',(
+              c.execute("SELECT snapshot_v1.approve_gm_display('Lale','Okur','unbound',1,%s,%s,'unbound',clock_timestamp()+interval '1 minute')",('0'*64,'1'*64)).fetchone()[0],
+              c.execute("SELECT snapshot_v1.revoke_gm_display('Lale','Okur','unbound',1,'unbound')").fetchone()[0]),(False,False))
         # No direct privilege changes to pre-existing logins after all new overlays are installed.
         expect(label+'_all_existing_login_acl_exact',all_existing_acl(),before_new_acl)
         with db(gm_roles[0]) as c:
@@ -262,12 +305,20 @@ def run():
           snapshot_v1.manifest_a14_derivation_seams()""",([f'manifest_{stage}_runtime_current' for stage in runtime_stages],)).fetchone(),(True,True,True,True,True))
         expect('new_runtime_rollback_preserves_old_stage_fences',c.execute("""SELECT count(*) FROM pg_trigger
           WHERE tgname ~ '^manifest_a(01|02|13|14)_(dispatch_stopped|hold_binding_fence)$' AND tgenabled='O'""").fetchone()[0],8)
+    install('gm_accepted_display_v1_down.proposal.sql')
+    expect('display_empty_rollback_acl_exact',all_existing_acl(),before_display_acl)
+    expect('display_empty_rollback_old_009_067_exact',original_display_functions(),before_display_functions)
+    with admin() as c:
+        expect('display_empty_rollback_objects_removed',c.execute("SELECT to_regprocedure('snapshot_v1.read_gm_accepted_draft_v1(bytea)') IS NULL,to_regclass('snapshot_v1.gm_display_principal') IS NULL,to_regclass('snapshot_v1.gm_accepted_display') IS NULL,NOT has_schema_privilege(%s,'snapshot_v1','USAGE')",(display_role,)).fetchone(),(True,True,True,True))
+    expect('display_empty_rollback_reader_restored',(GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB).ready(),GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB,accepted_display=True).ready()),(True,False))
     for name in ('customer_budget_read_v1','customer_strategy_manifest_a14_derivation','customer_strategy_manifest_a14_form2','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a02_derivation','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
         install(name+'_down.proposal.sql')
     for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_strategy_manifest_a02_derivation','customer_strategy_manifest_a13_derivation','customer_strategy_manifest_a14_hold_bridge','customer_strategy_manifest_a14_form2','customer_strategy_manifest_a14_derivation','customer_budget_read_v1'):
         install(name+'.proposal.sql')
+    install('gm_accepted_display_v1.proposal.sql')
+    display_acl_exact('display_reapply')
     for name in new_order:install(name+'.proposal.sql')
     scope_checks('reapplied')
-    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'accepted_display_overlay':True,'display_approver_unbound':True,'display_old009_067_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
