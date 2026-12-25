@@ -296,6 +296,14 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period):
         with admin() as c:
             check('runtime_negatives_unclaimed',c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)).fetchone(),('PLANNED',0))
         check('runtime_negatives_financial_unchanged',financial_evidence(),before_runtime_money)
+    if runtime_enabled:
+        with factory('role_attempt_runtime')() as c:
+            c.add_notice_handler(lambda d:print('DIAG',d.message_primary,flush=True))
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+            try:
+                print('DIAG claim return',c.execute("SELECT snapshot_v1.claim_preapproved_a02(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,key.worker_actor,a.scope_grant_id,vref,config)).fetchone(),flush=True);c.rollback()
+            except psycopg.Error as exc:
+                print('DIAG error',exc.diag.message_primary,exc.diag.context,flush=True);c.rollback()
     check('canonical_claim',claim.claim() is not None,True)
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
     check('canonical_current',repo.current(key)==a,True)
