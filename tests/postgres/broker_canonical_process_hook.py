@@ -1,0 +1,93 @@
+"""Strict disposable additive hook for existing exact A14 current lineage.
+
+It supplies only fictional credentials through a root supervisor pipe. No
+deployed runtime grant, credential, provider send, or public authorization.
+"""
+import json,os,subprocess,sys,time
+from hashlib import sha256
+from pathlib import Path
+from psycopg import sql
+import w07_service_harness as pg
+from internal.runtime.provider_transport_broker_proposal import exact_request_shape_sha256
+
+def safety():
+    assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_BROKER_CANONICAL_DISPOSABLE_ONLY')=='yes'
+    assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
+
+def exercise(admin,t,s,j,key,a,req,p,plan_sha,brole,epoch,check):
+    safety()
+    canonical_role='role_attempt_runtime'
+    settings=('log_parameter_max_length','log_parameter_max_length_on_error')
+    sig='snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)'
+    def counts(c):
+        return c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_request WHERE job_id=%s),
+          (SELECT count(*) FROM snapshot_v1.manifest_broker_consumed WHERE job_id=%s),
+          (SELECT count(*) FROM snapshot_v1.manifest_broker_unknown WHERE job_id=%s),
+          (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),
+          (SELECT count(*) FROM snapshot_v1.deepseek_presend WHERE job_id=%s)""",(j,)*5).fetchone()
+    def run_process(expected):
+        expires=min(int(time.time())+90,a.lease_until)
+        assert expires>time.time()+8
+        fixture={'fixture':'disposable-pg16-broker-canonical-review','host':pg.HOST,'port':int(pg.PORT),
+          'database':pg.DB,'password':pg.ROLES[brole],'canonical_password':pg.ROLES[canonical_role],
+          'ca':Path(os.environ['ROLE052_TEST_CA']).read_text(),
+          'tenant':t,'subject':s,'job':j,'worker_actor':key.worker_actor,'generation':key.lease_generation,
+          'launch_sha':launch_sha,'epoch':epoch,'request_sha':req.request_sha256,
+          'payload_sha':p['provider']['payload_sha256'],'shape_sha':exact_request_shape_sha256(req),
+          'plan_sha':plan_sha,'expires':expires}
+        result=subprocess.run(['sudo','-n',sys.executable,str(Path(__file__).with_name('broker_canonical_process_case.py'))],
+            input=json.dumps(fixture),text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=40)
+        try:value=json.loads(result.stdout)
+        except json.JSONDecodeError:value={'invalid_process_output':True}
+        check('broker_canonical_OS_peer_process_'+('consumed' if expected else 'denied')+'_'+str(len(seen)),
+          (result.returncode,value),(0,{'canonical_metadata_consumed':expected,'broker_exit':78,'private_dsns_denied':True,'ip_denied':True,'no_ipc_payload':True}))
+        seen.append(expected)
+    with admin() as c:
+        launch_sha=c.execute("SELECT encode(sha256(convert_to(to_jsonb(x)::text,'UTF8')),'hex') FROM snapshot_v1.manifest_launch_approval x WHERE job_id=%s",(j,)).fetchone()[0]
+        before={role:dict(v.split('=',1) for v in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or [])) for role in (brole,canonical_role)}
+        check('broker_canonical_initial_private_callback',c.execute("SELECT NOT has_function_privilege(%s,%s,'EXECUTE'), NOT has_function_privilege(%s,%s,'EXECUTE')",(canonical_role,sig,brole,sig)).fetchone(),(True,True))
+        check('broker_canonical_no_initial_metadata_send',counts(c),(0,0,0,0,0))
+        for role in before:
+            for setting in settings:c.execute(sql.SQL('ALTER ROLE {} SET {}=0').format(sql.Identifier(role),sql.Identifier(setting)))
+        c.commit()
+    seen=[]
+    try:
+        run_process(False)
+        with admin() as c:
+            check('broker_canonical_ungranted_no_burn',counts(c),(0,0,0,0,0))
+            c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+sig+' TO {}').format(sql.Identifier(canonical_role)));c.commit()
+        run_process(True)
+        with admin() as c:
+            check('broker_canonical_real_one_shot_unknown_no_send',counts(c),(1,1,1,0,0))
+            receipt=c.execute("""SELECT r.challenge_sha,x.challenge_sha,u.challenge_sha,r.attempt_id,x.attempt_id
+              FROM snapshot_v1.manifest_broker_request r JOIN snapshot_v1.manifest_broker_consumed x USING(tenant_id,subject,job_id)
+              JOIN snapshot_v1.manifest_broker_unknown u USING(tenant_id,subject,job_id) WHERE r.job_id=%s""",(j,)).fetchone()
+            check('broker_canonical_exact_durable_lineage',receipt[0]==receipt[1]==receipt[2] and receipt[3]==receipt[4],True)
+        run_process(False)
+        with admin() as c:check('broker_canonical_clean_process_restart_no_replay',counts(c),(1,1,1,0,0))
+    finally:
+        with admin() as c:
+            c.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION '+sig+' FROM {}').format(sql.Identifier(canonical_role)))
+            for role,config in before.items():
+                for setting in settings:
+                    if setting in config:c.execute(sql.SQL('ALTER ROLE {} SET {} TO {}').format(sql.Identifier(role),sql.Identifier(setting),sql.Literal(config[setting])))
+                    else:c.execute(sql.SQL('ALTER ROLE {} RESET {}').format(sql.Identifier(role),sql.Identifier(setting)))
+            c.commit()
+            check('broker_canonical_callback_remains_private',c.execute("SELECT NOT has_function_privilege(%s,%s,'EXECUTE'),NOT has_function_privilege(%s,%s,'EXECUTE')",(canonical_role,sig,brole,sig)).fetchone(),(True,True))
+            check('broker_canonical_config_restored',{role:dict(v.split('=',1) for v in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or [])) for role in before},before)
+
+def install():
+    assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_BROKER_CANONICAL_DISPOSABLE_ONLY')=='yes'
+    path=Path(__file__).with_name('customer_strategy_manifest_a14_hold_case.py')
+    raw=path.read_bytes()
+    assert sha256(raw).hexdigest()=='a758f322eeefc8886cad849f6416beec66950b79a4987c6cc354a4b43d0eea8c'
+    mark="                if os.getenv('MANIFEST_BROKER_STARTUP_ONLY')=='yes':\n"
+    code="""                from broker_canonical_process_hook import exercise as exercise_canonical_broker
+                exercise_canonical_broker(admin,t,s,j,key,a,req,p,plan_sha,brole,epoch,check)
+                print(json.dumps(dict(manifest_a14_broker_canonical_process_pg16=True,passed=len(tests),checks=tests,external_provider_calls=0,dispatch_rows=0,provider_presend_rows=0,execution_authorized=False,fixture_metadata_request_rows=1,fixture_metadata_consumed_rows=1,fixture_metadata_unknown_rows=1)),flush=True)
+                return
+"""
+    text=raw.decode();assert text.count(mark)==1
+    path.write_text(text.replace(mark,code+mark,1))
+
+if __name__=='__main__':install()
