@@ -1,0 +1,51 @@
+name: Isolated combined PostgreSQL migration rehearsal
+on:
+  push:
+    branches: ['ci/gm-raw-live-recovery-1605']
+    paths: ['tests/postgres/combined_adoption_harness.py','tests/postgres/gm_metadata_recovery_gate_case.py','.github/workflows/smarton-combined-adoption-review.yml']
+permissions: {}
+jobs:
+  combined-adoption:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/combined"
+          "$RUNNER_TEMP/combined/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Combined isolated PG16 adoption-order evidence, no providers
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t smarton-combined-pg16 deploy/smarton
+          docker run -d --name smarton-combined-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres smarton-combined-pg16
+          for i in $(seq 1 30); do docker exec smarton-combined-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec smarton-combined-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com oauth2.googleapis.com analyticsadmin.googleapis.com analyticsdata.googleapis.com' | sudo tee -a /etc/hosts >/dev/null
+          export SMARTON_COMBINED_DISPOSABLE_ONLY=1 SMARTON_GM_RECOVERY_GATE_ONLY=1 SMARTON_COMBINED_A02_RUNTIME=yes SMARTON_COMBINED_BROKER_METADATA=yes SMARTON_COMBINED_RAW_PURPOSE=yes SMARTON_COMBINED_RAW_LIVE=yes GM_CASE=deepseek-fresh PYTHONDONTWRITEBYTECODE=1 PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only PYTHONPATH=.
+          "$RUNNER_TEMP/combined/bin/python" -B tests/postgres/combined_adoption_harness.py | tee "$RUNNER_TEMP/combined.jsonl"
+          python - "$RUNNER_TEMP/combined.jsonl" <<'PY'
+          import sys,json
+          d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert d['combined_disposable_pg16'] and d['passed']==592 and d['passed']==len(set(d['checks'])) and d['runtime_stages']==['A01','A02','A13','A14'] and d['fixture_roles']==127 and d['stage_fences']==['A01','A02','A13','A14'] and d['a14_derivation_fenced'] and d['a14_no_direct_derive'] and d['a14_form2_fence'] and d['ordered_proposals'] and d['canonical_unchanged'] and d['existing_seed_rows_retained'] and d['provider_calls']==0 and not d['canonical_adopted'] and not d['production_ready'],d
+          assert all(k in d['checks'] for k in ['gm_recovery_exact_missing_eight','gm_recovery_full_inventory_gated','gm_recovery_open_full_witness_metadata_provisioned','gm_recovery_full_witness_no_actual_canonical_sources','gm_recovery_actual_independent_revoke_denied','gm_recovery_full_catalog_post_quarantine','gm_recovery_quarantine_rollback_denied']) and sum(k.endswith('_statement_denied') and k.startswith('gm_recovery_') for k in d['checks'])==32 and sum(k.startswith('gm_recovery_') for k in d['checks'])==52 and not d['gm_source_access_authorized'] and not d['gm_storage_read_authorized'],d
+          assert sum(k.startswith('launch_recovery_') for k in d['checks'])==20 and sum(k.startswith('launch_recovery_') and k.endswith('_statement_denied') for k in d['checks'])==16 and all(k in d['checks'] for k in ['launch_recovery_existing_exact_four_gates','launch_recovery_acl_exact_preserved','launch_recovery_no_observation_or_approval','launch_recovery_managed_dispatch_still_denied']),d
+          assert d['broker_metadata_only'] and sum(k.startswith('broker_recovery_') for k in d['checks'])==23 and sum(k.startswith('broker_recovery_') and k.endswith('_statement_denied') for k in d['checks'])==20 and all(k in d['checks'] for k in ['broker_recovery_existing_exact_five_gates','broker_recovery_acl_exact_preserved','broker_recovery_no_metadata_or_dispatch','broker_empty_rollback_removed','joined_broker_no_raw_or_cross_schema_or_consumer','reapplied_broker_no_raw_or_cross_schema_or_consumer']),d
+          assert d['raw_purpose_metadata_only'] and sum(k.startswith('raw_recovery_') for k in d['checks'])==19 and sum(k.startswith('raw_recovery_') and k.endswith('_statement_denied') for k in d['checks'])==8 and all(k in d['checks'] for k in ['raw_recovery_only_two_exact_missing','raw_recovery_full_inventory_gated','raw_recovery_empty_rollback_only_two','raw_recovery_expired_scope_approve_denied','raw_recovery_open_independent_revoke_only','raw_recovery_populated_rollback_denied','raw_recovery_quarantined_independent_revoke_denied','raw_recovery_quarantine_rollback_denied','raw_purpose_empty_rollback_schema_removed','raw_recovery_no_approval_or_dispatch']),d
+          assert len([k for k in d['checks'] if k.startswith('installed_') and 'gm_raw_live_witness_v1' in k])==3,d
+          assert d['raw_live_metadata_only'] and sum(k.startswith('live_recovery_') for k in d['checks'])==23 and sum(k.startswith('live_recovery_') and k.endswith('_statement_denied') for k in d['checks'])==8 and all(k in d['checks'] for k in ['live_recovery_only_two_exact_missing','live_recovery_full_inventory_gated','live_recovery_empty_rollback_only_two','live_recovery_expired_marker_provisioned','live_recovery_expired_source_publish_denied','live_recovery_expired_registration_denied','live_recovery_populated_rollback_denied','live_recovery_acl_preserved','live_recovery_quarantined_publish_denied','live_recovery_quarantined_register_denied','live_recovery_expired_marker_no_registration_or_dispatch','live_recovery_quarantine_rollback_denied','raw_live_empty_rollback_schema_removed','joined_gm_raw_storage_witness_exact_metadata_only_acl','reapplied_gm_raw_storage_witness_exact_metadata_only_acl']),d
+          PY
+      - name: Cleanup disposable cluster
+        if: always()
+        run: docker rm -f smarton-combined-pg16 || true
