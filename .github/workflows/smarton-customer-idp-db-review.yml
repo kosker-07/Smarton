@@ -1,0 +1,34 @@
+name: SMARTon actual separate identity database and Keycloak pairing
+on:
+  push:
+    branches: ['review/roky-customer-idp-db-ci-1615']
+permissions: {}
+jobs:
+  identity-product-pair:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Exact source checkout without credentials
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Actual disposable private identity database and Keycloak
+        env:
+          SMARTON_IDENTITY_DB_CI_DISPOSABLE: 'yes'
+        run: |
+          set -euo pipefail
+          bash -n deploy/smarton/railway-pg-customer-idp-entry.sh tests/customer-idp/identity-db-product.sh
+          bash tests/customer-idp/identity-db-product.sh | tee "$RUNNER_TEMP/identity-db-product.log"
+          python3 - "$RUNNER_TEMP/identity-db-product.log" <<'PY'
+          import json,sys
+          lines=open(sys.argv[1]).read().splitlines()
+          checks=[line.split(' ',1)[1] for line in lines if line.startswith('IDP_DB_CHECK ')]
+          result=json.loads(lines[-1])
+          assert len(checks)==26 and len(set(checks))==26,checks
+          assert result=={'actual_identity_db_product':True,'actual_keycloak_product':True,'verified_tls':True,'real_customer_login':False,'production':False,'external_calls':0},result
+          print(json.dumps(dict(result,passed=len(checks),failed=0,checks=checks)))
+          PY
