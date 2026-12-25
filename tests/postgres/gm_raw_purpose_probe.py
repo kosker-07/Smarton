@@ -79,9 +79,13 @@ def run(admin,db,authority,base_sha,custody_sha,expiry):
         c.execute("UPDATE gm_raw_purpose_v1.enrollment SET files=%s",(Jsonb(files),));c.commit()
     def count():
         with admin() as c:return c.execute("SELECT count(*) FROM gm_raw_purpose_v1.decision WHERE action='approve'").fetchone()[0]
+    def complete():
+        with admin() as c:return c.execute("SELECT gm_raw_purpose_v1.record_approved(e) FROM gm_raw_purpose_v1.enrollment e").fetchone()[0]
+    check("private_quorum_default_deny",complete() is False)
     for i,role in enumerate(ROLES,1):
         check(role+"_explicit_independent_exact_approval",execute(role,decide,(digest,"approve"))==[(True,)])
         check(role+"_distinct_append_only_decision",count()==i)
+        check(role+"_quorum_exact",complete() is (i==3))
         check(role+"_replay_denied",execute(role,decide,(digest,"approve"))==[(False,)])
     # Existing canonical proof remains false/false even all THREE new approvals.
     with db(PLAN) as c:
@@ -94,6 +98,7 @@ def run(admin,db,authority,base_sha,custody_sha,expiry):
             else:blocked=False
             check("raw_purpose_revoke_waits_on_actual_source_tx",blocked)
     check("actual_independent_source_revoke",execute(ROLES[1],decide,(digest,"revoke"))==[(True,)])
+    check("revoked_quorum_default_deny",complete() is False)
     check("revocation_cannot_reapprove",execute(ROLES[1],decide,(digest,"approve"))==[(False,)])
     with admin() as c:
         try:c.execute((mig/down).read_text(),prepare=False)
