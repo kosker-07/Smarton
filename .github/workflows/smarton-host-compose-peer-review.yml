@@ -1,0 +1,37 @@
+name: SMARTon host Compose topology and local peer assembly review
+on:
+  push:
+    branches: ['ci/roky-host-compose-peer-1806']
+permissions: {}
+jobs:
+  host-compose-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "df0b92d14f4f997146d6ed8b11dba92e6c8de481"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "39ac8a89c67af217cfef873fa0f0bb16b48a8406"
+          python3 -m py_compile tests/deploy/customer_host_compose_review_ci.py
+      - name: Unchanged exact actual images for scratch local peer fixture
+        run: |
+          set -euo pipefail
+          docker build -q -f deploy/smarton/Dockerfile.railway-postgres-customer-offboard -t smarton-host-customer-db-offboard:review .
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-host-customer-reader:review .
+      - name: Actual host Compose config and isolated peer socket
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin GITHUB_ACTIONS=true SMARTON_HOST_COMPOSE_DISPOSABLE=1 python3 -B tests/deploy/customer_host_compose_review_ci.py | tee "$RUNNER_TEMP/host-compose-result.json"
+          python3 - "$RUNNER_TEMP/host-compose-result.json" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x["passed"]==len(x["checks"])==len(set(x["checks"])) and x["passed"]>=25
+          assert x["failed"]==0 and x["actualCompose"] and x["actualScratchPeerDatabase"] and not x["actualProductStartup"] and not x["activationAuthorized"] and not x["production"]
+          print("ACTUAL_HOST_COMPOSE_SOCKET_PEER_REVIEW; PRODUCT_STARTUP_HOLD",x["passed"])
+          PY
