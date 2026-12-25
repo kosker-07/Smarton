@@ -37,6 +37,11 @@ FILES={ROLE:legacy.DSN,CANONICAL_ROLE:legacy.CANONICAL_DSN}
 CERTS={r:r+'.crt' for r in ROLES}
 KEYS={r:r+'.key' for r in ROLES}
 INVENTORY=frozenset((CA,legacy.WIRE_FILE,BUNDLE_FILE,*FILES.values(),*CERTS.values(),*KEYS.values()))
+# Exact NEW_PINS from the authoritative 95-phase dormant schema installer:
+# deploy/smarton/customer_strategy_openai_a02_dormant_install_review.py
+# Verified against actual signed scratch PG16; legacy profile stays unchanged.
+RESPONSE_PREREQ_PIN='0c07cf9aa5e217253769a8948ea3995f6d681cb798bf163b06b17720c559d70c'
+METADATA_PREREQ_PIN='f5c5681a7471c265a708e8905b45ff3ca5b859c21366a39288386a2bf4f880c7'
 
 def mtls_dsn(raw,role):
     NEED(role in ROLES and type(raw) is bytes and 0<len(raw)<=4096)
@@ -112,6 +117,11 @@ class SignedCatalogAdmission(legacy.CanonicalAdmissionReview):
         NEED(type(enrollment) is bytes and len(enrollment)==32)
         self._enrollment=enrollment
         super().__init__(meta,canonical,DB,binding,plan_sha,current,wire,body,policy,req)
+    def _response_prerequisite_pin(self):
+        return RESPONSE_PREREQ_PIN
+    def _metadata_pinset(self):
+        return tuple((sig,METADATA_PREREQ_PIN if sig=='snapshot_v1.broker_metadata_prerequisites()' else digest,definer,volatility,grant)
+                     for sig,digest,definer,volatility,grant in legacy._PINS)
     def _decrypt_fixture_credential(self,tenant,record):
         # Exact ephemeral enrollment from the same signed scratch vault;
         # the base flow still requires its synthetic-only credential marker.
