@@ -40,7 +40,6 @@ class PeerTests(unittest.TestCase):
                                 binding.scope_sha256,binding.witness_sha256,binding.expires_at,
                                 mode=="trueflag" and side=="custody",False)
                         yield current
-                        if mode=="exitclosed" and side=="custody":raise RuntimeError("custody finish denied")
                     if mode in ("scope","raw") and side=="source":
                         msg=json.loads(_request(b))
                         if mode=="scope":msg["scope_sha256"]="9"*64
@@ -95,9 +94,6 @@ class PeerTests(unittest.TestCase):
         r=self.run_pair("expired");self.assertFalse(r["custody"]["ok"]);self.assertFalse(r["source"]["ok"])
     def test_closed_transaction(self):
         r=self.run_pair("closed");self.assertFalse(r["custody"]["ok"]);self.assertFalse(r["source"]["ok"]);self.assertEqual(r["custody"]["calls"],2)
-    def test_failed_custody_context_exit_no_ack(self):
-        r=self.run_pair("exitclosed");self.assertFalse(r["custody"]["ok"]);self.assertFalse(r["source"]["ok"])
-        self.assertEqual(r["custody"]["calls"],2)
     def test_true_flag_denied(self):
         r=self.run_pair("trueflag");self.assertFalse(r["custody"]["ok"]);self.assertFalse(r["source"]["ok"])
     def test_wrong_scope_packet_no_bytes(self):

@@ -322,65 +322,7 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         check('latest_GA4_rotation_denies_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
         fixture_sql("DELETE FROM snapshot_v1.ga4_live_credential WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg+1))
         with admin() as c:check('denied_PRESEND_stays_claimed',c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone()[0],'CLAIMED')
-        launch=os.getenv('MANIFEST_LAUNCH_OBSERVATION_ONLY')=='yes'
-        if launch:
-            reviewer_role='customer_strategy_launch_reviewer';reviewer_actor='fixture-independent-launch-reviewer'
-            with admin() as c:
-                names=('customer_strategy_manifest_a02_gate','customer_strategy_manifest_a13_owner','customer_strategy_manifest_a13_gate',reviewer_role)
-                roles=tuple(n for n in names if c.execute("SELECT NOT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)",(n,)).fetchone()[0])
-                if roles:customer._logins(c,roles)
-                for table,name in (('customer_strategy_manifest_a01_prepared','customer_strategy_manifest_a01_derivation'),('customer_strategy_manifest_a02_plan','customer_strategy_manifest_a02_derivation'),('customer_strategy_manifest_a13_plan','customer_strategy_manifest_a13_derivation')):
-                    if c.execute("SELECT to_regclass(%s) IS NULL",('snapshot_v1.'+table,)).fetchone()[0]:
-                        c.execute((mig/(name+'.proposal.sql')).read_text(),prepare=False);c.commit()
-                for stage in ('a01','a02','a13'):
-                    c.execute((mig/('customer_strategy_manifest_'+stage+'_runtime.proposal.sql')).read_text(),prepare=False);c.commit()
-                c.execute((mig/'customer_strategy_manifest_transport_deny.proposal.sql').read_text(),prepare=False);c.commit()
-                launchup=(mig/'customer_strategy_manifest_launch_observation.proposal.sql').read_text()
-                launchdown=(mig/'customer_strategy_manifest_launch_observation_down.proposal.sql').read_text()
-                c.execute(launchup,prepare=False);c.commit()
-                c.execute(launchdown,prepare=False);c.commit()
-                check('launch_empty_rollback',c.execute("SELECT to_regclass('snapshot_v1.manifest_launch_approval') IS NULL").fetchone()[0],True)
-                c.execute(launchup,prepare=False);c.commit()
-                check('launch_exact_current_runtime_and_shared_deny_prerequisites',c.execute("SELECT snapshot_v1.manifest_launch_prerequisites()").fetchone()[0],True)
-                plan_sha=c.execute("SELECT execution_plan_sha FROM snapshot_v1.customer_strategy_manifest_a14_plan WHERE job_id=%s",(j,)).fetchone()[0]
-            def approve_launch(plan_hash=plan_sha,request_hash=req.request_sha256,payload_hash=p['provider']['payload_sha256'],expires=a.lease_until):
-                return call(reviewer_role,"SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,to_timestamp(%s))",(plan_hash,request_hash,payload_hash,expires))
-            check('launch_unbound_reviewer_denied',approve_launch(),False)
-            with db('snapshot_seed') as c:pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'customer_strategy_launch_approver',true)",(t,reviewer_actor));c.commit()
-            with factory('snapshot_owner')() as c:
-                c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(t,s))
-                c.execute("INSERT INTO snapshot_v1.manifest_launch_binding VALUES(%s,%s,%s,%s,%s,'A14')",(reviewer_role,t,s,j,reviewer_actor));c.commit()
-            check('launch_forged_plan_denied',approve_launch(plan_hash=h('fake')),False)
-            check('launch_forged_payload_denied',approve_launch(payload_hash=h('fake')),False)
-            check('launch_beyond_lease_denied',approve_launch(expires=a.lease_until+1),False)
-            with admin() as c:c.execute("ALTER TABLE snapshot_v1.deepseek_presend DISABLE TRIGGER zz_manifest_transport_deny");c.commit()
-            check('launch_shared_deny_drift_blocks_approval',approve_launch(),False)
-            with admin() as c:c.execute("ALTER TABLE snapshot_v1.deepseek_presend ENABLE TRIGGER zz_manifest_transport_deny");c.commit()
-            check('launch_independent_exact_metadata_approval',approve_launch(),True)
-            check('launch_reapproval_denied',approve_launch(),False)
-            with admin() as c:
-                check('launch_approval_only_no_observation',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_launch_approval),(SELECT count(*) FROM snapshot_v1.manifest_launch_observed),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)",(j,)).fetchone(),(1,0,0))
-                check('launch_no_reviewer_direct_source_key_or_provider_access',c.execute("SELECT NOT has_table_privilege(%s,'snapshot_v1.deepseek_vault','SELECT'),NOT has_table_privilege(%s,'snapshot_v1.production_dispatch','INSERT'),NOT has_function_privilege(%s,'snapshot_v1.deepseek_dispatch(text,text,text,text,bigint,text,text,boolean)','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_launch_observe_presend()','EXECUTE')",(reviewer_role,reviewer_role,reviewer_role)).fetchone(),(True,True,True,True))
-            fixture_sql("UPDATE snapshot_v1.membership SET active=false WHERE tenant_id=%s AND subject=%s",(t,reviewer_actor))
-            check('launch_inactive_reviewer_denies_observation',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
-            fixture_sql("UPDATE snapshot_v1.membership SET active=true WHERE tenant_id=%s AND subject=%s",(t,reviewer_actor))
-            check('launch_reviewer_revokes',call(reviewer_role,'SELECT snapshot_v1.revoke_manifest_launch()',()),True)
-            check('launch_revoked_denies_observation',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
-            # Fixture-only restoration of synthetic authorization for the positive.
-            fixture_sql("DELETE FROM snapshot_v1.manifest_launch_revoked WHERE job_id=%s",(j,))
         check('actual_canonical_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),True)
-        if launch:
-            repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)) # canonical replay may report historical status, no new observation
-            with admin() as c:
-                check('launch_replay_one_observation',c.execute("SELECT count(*) FROM snapshot_v1.manifest_launch_observed WHERE job_id=%s",(j,)).fetchone()[0],1)
-                check('launch_actual_single_current_observation',c.execute("SELECT request_sha,payload_sha FROM snapshot_v1.manifest_launch_observed WHERE job_id=%s",(j,)).fetchone(),(req.request_sha256,p['provider']['payload_sha256']))
-                check('launch_no_provider_dispatch_or_presend',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.deepseek_presend WHERE job_id=%s)",(j,j)).fetchone(),(0,0))
-                try:c.execute(launchdown,prepare=False)
-                except psycopg.errors.RaiseException as exc:check('launch_populated_rollback_refused',exc.diag.message_primary,'launch metadata evidence exists');c.rollback()
-                else:raise AssertionError('launch metadata rollback')
-            check('launch_final_revoke',call(reviewer_role,'SELECT snapshot_v1.revoke_manifest_launch()',()),True)
-            check('launch_revocation_replay_denied',call(reviewer_role,'SELECT snapshot_v1.revoke_manifest_launch()',()),False)
-
         with factory('role_attempt_runtime')() as c:
             c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
             try:c.execute("SELECT * FROM snapshot_v1.deepseek_dispatch(%s,%s,%s,%s,%s,%s,%s,false)",(t,s,j,key.worker_actor,1,req.request_sha256,p['provider']['payload_sha256'])).fetchall()

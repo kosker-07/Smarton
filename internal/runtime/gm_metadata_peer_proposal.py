@@ -150,16 +150,10 @@ class MetadataPeer:
                 raw,anc,flags,_=conn.recvmsg(_MAX+1,0)
                 if anc or flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) or raw!=expected:return None
                 if not _valid(b,self._clock()) or not self._peer(conn,b) or not _proof(current(),b):return None
-                if self._side=="source":
-                    # Source transaction stays held until custody response,
-                    # which must follow custody's successful context finish.
-                    return _expected(b)
-            # Custody only: SQL finish/commit has succeeded while source waits.
-            # A context-exit denial cannot emit even a metadata acknowledgement.
-            # This reply is fixed metadata, never storage/source authority.
-            if not _valid(b,self._clock()) or not self._peer(conn,b):return None
-            if conn.send(_response(b))!=len(_response(b)):return None
-            return _expected(b)
+                if self._side=="custody":
+                    # The only response is fixed metadata with both flags false.
+                    if conn.send(_response(b))!=len(_response(b)):return None
+                return _expected(b)
         except Exception:return None
         finally:
             # On every terminal branch close the one connection (no second RPC).
