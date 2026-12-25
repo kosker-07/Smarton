@@ -1,5 +1,7 @@
 -- Takes ga4_answer_stream_v1 back. Refused as soon as one receipt of form 2 or one credential approval exists: evidence is never deleted.
 BEGIN;
+-- Everything here belongs to the schema owner, whoever installs it.
+SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
 LOCK TABLE snapshot_v1.ga4_live_request_form,snapshot_v1.ga4_live_credential IN ACCESS EXCLUSIVE MODE;
 -- Forced row security would hide the rows from the owner and make this check pass.
