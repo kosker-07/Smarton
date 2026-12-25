@@ -120,7 +120,11 @@ def run_restore(label,source_admin,verify_target):
         for part in source_before:
             if part=='rows':
                 check('exact_all_populated_and_empty_table_rows',after[part],source_before[part])
-            else:check('exact_'+part,after[part],source_before[part])
+            else:
+                if after[part]!=source_before[part]:
+                    a,b={repr(x) for x in source_before[part]},{repr(x) for x in after[part]}
+                    print('RESTORE_CATALOG_DIFF',part,'source_only',sorted(a-b)[:6],'target_only',sorted(b-a)[:6],flush=True)
+                check('exact_'+part,after[part],source_before[part])
         check('restored_original_role_definitions',roles(c),(before_roles,members))
     def factory(role):
         assert role in target_passwords
@@ -160,6 +164,8 @@ def combined(factory,admin,expect):
     browser_gen=BrowserGenerations(factory('browser_session_runtime'),expected_database=pg.DB)
     browser=browser_gen.bootstrap();ptr=browser_gen.begin(browser,0)
     assert browser_gen.commit(browser,ptr.generation,digest)==BrowserPointer(ptr.generation,digest)
+    with factory('vault_admin_issuer')() as c:
+        pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.vault_admin_grant VALUES(%s,%s,clock_timestamp()+interval '1 hour',true)",(t,subject));c.commit()
     rp.store_key(lambda role:factory(role)(),factory,pg.bind,pg.DB,Context(t,subject,True),VaultSessionBinding(_digest(browser),ptr.generation,digest),expect)
     with admin() as c:ref,generation=c.execute("SELECT key_ref,generation FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s",(t,)).fetchone()
     with factory('snapshot_owner')() as c:

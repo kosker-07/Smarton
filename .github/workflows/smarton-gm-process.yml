@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [COMBINED]
+        case: [COMBINED,DISPLAY]
     steps:
       - name: Exact candidate checkout
         run: |
