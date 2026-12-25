@@ -68,7 +68,14 @@ def produce_a13_a14(shared):
     for t in (tenant,'Çam'):
         with db('snapshot_seed') as c:
             pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,%s,'artifact_producer_A13',true)",(t,worker))
-    # Actual 015 GA4 source approval and immutable receipt, from a disposable
+    form2=os.getenv('MANIFEST_A14_FORM2_ONLY')=='yes'
+    if form2:
+        assert rp.FRESH and run.ON and pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
+        mig=Path(__file__).resolve().parents[2]/'internal/db'
+        with admin() as c:
+            for name in ('ga4_answer_stream_v1.proposal.sql','ga4_setup_proof_v1.proposal.sql'):
+                c.execute((mig/name).read_text(),prepare=False);c.commit()
+    # Actual GA4 source approval and immutable receipt, from a disposable
     # synthetic observation. The evidence consumed by A13 is these exact bytes.
     def bind_ga4(c):
         pg.bind(c,tenant);c.execute("SELECT set_config('smarton.connector_subject',%s,true)",(subject,))
@@ -89,8 +96,19 @@ def produce_a13_a14(shared):
     ga4_writer=PostgresObservationWriter(factory('ga4_observation_writer'),expected_database=pg.DB)
     ga4_now=int(time.time());ga4_day=(datetime.fromtimestamp(ga4_now,timezone.utc).date()-timedelta(days=1)).isoformat()
     obs=Observation(ga4_binding.inventory.fingerprint,1,sha256(_request(ga4_binding,ga4_day)).digest(),sha256(b'fixture-a13-observation').digest(),ga4_day,ga4_now,7)
-    expect('actual_ga4_approved_source',ga4_writer.authorize(ctx,ga4_binding,ga4_grant),True)
-    ga4_receipt=ga4_writer(ctx,ga4_binding,ga4_grant,obs)
+    if form2:
+        cred=sha256(b'fixture A14 lineage GA4 credential').digest()
+        with db('ga4_binding_approver') as c:
+            bind_ga4(c)
+            c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,%s,1,1,'222','333',1,%s,true,clock_timestamp()+interval '1 hour')",(tenant,subject,account,cred));c.commit()
+        report=dict(dateRanges=[dict(endDate=ga4_day,startDate=ga4_day)],dimensionFilter=dict(andGroup=dict(expressions=[dict(filter=dict(fieldName='streamId',stringFilter=dict(caseSensitive=True,matchType='EXACT',value='333'))),dict(filter=dict(fieldName='platform',stringFilter=dict(caseSensitive=True,matchType='EXACT',value='Android')))])),dimensions=[dict(name='streamId')],keepEmptyRows=False,limit='1',metrics=[dict(name='sessions')],offset='0')
+        with db('ga4_observation_writer') as c:
+            bind_ga4(c)
+            expect('actual_ga4_approved_source',c.execute("SELECT snapshot_v1.ga4_credential_allowed(%s,%s,%s,1,1,%s,%s,1)",(tenant,subject,account,ga4_binding.inventory.fingerprint,cred)).fetchone()[0],True)
+            ga4_receipt=bytes(c.execute("SELECT snapshot_v1.ga4_append_proven(%s,%s,%s,1,1,%s,'222','333','Android',%s,%s,%s,%s,7,%s,1,%s,%s,%s)",(tenant,subject,account,ga4_binding.inventory.fingerprint,sha256(json.dumps(report,sort_keys=True,separators=(',',':')).encode()).digest(),sha256(b'fixture-a13-observation-current-form2').digest(),ga4_day,ga4_now,cred,sha256(b'GET https://analyticsadmin.googleapis.com/v1beta/properties/222/dataStreams/333').digest(),sha256(b'fixture current stream setup response').digest(),ga4_now-1)).fetchone()[0]);c.commit()
+    else:
+        expect('actual_ga4_approved_source',ga4_writer.authorize(ctx,ga4_binding,ga4_grant),True)
+        ga4_receipt=ga4_writer(ctx,ga4_binding,ga4_grant,obs)
     expect('actual_ga4_receipt_committed',type(ga4_receipt) is bytes and len(ga4_receipt)==32,True)
     ga4_sha=ga4_receipt.hex()
     ga4_expected={'day':ga4_day,'asOf':datetime.fromtimestamp(ga4_now,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
