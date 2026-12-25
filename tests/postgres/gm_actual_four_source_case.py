@@ -81,6 +81,7 @@ def install():
         edit('customer_strategy_manifest_a01_openai_case.py',"    env['A01']['execution_plan_sha']=commit","    from gm_actual_setup_case import config as actual_gm_config\n    actual_gm_config(factory,admin,tenant,subject,root,reviewed_cfg,env,check)\n    env['A01']['execution_plan_sha']=commit")
         # These schemas must be installed empty before the actual late
         # refinement/current plan. Reuse them instead of reinstalling later.
+        edit('gm_openai_materialize_case.py',"    script=Path(__file__).with_name('gm_openai_materialize_supervisor.py')","    script=Path(__file__).with_name('gm_openai_materialize_supervisor.py')\n    if mode in ('--run','--claim-payload') and os.getenv('SMARTON_GM_STATIC'):data=dict(data,static_dir=os.environ['SMARTON_GM_STATIC'])")
         edit('gm_openai_materialize_case.py',"authority.max_input_tokens==10000","authority.max_input_tokens==9000")
         edit('gm_openai_materialize_case.py',"            _logins(c,(custody,))","            assert 'gm_openai_storage_reader' in pg.ROLES")
         edit('gm_openai_materialize_case.py',"            c.execute((mig/'gm_openai_materialize_v1.proposal.sql').read_text(),prepare=False);c.commit()","            assert c.execute(\"SELECT to_regnamespace('gm_openai_materialize_v1') IS NOT NULL\").fetchone()==(True,)")
