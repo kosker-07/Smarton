@@ -185,9 +185,17 @@ def execute(inp):
                     assert len(data)<16384
                 os.close(fd);return data
             message=read(out_r)
-            worker_result=json.loads(read(work_r))
+            worker_raw=read(work_r)
             broker_code=os.waitstatus_to_exitcode(os.waitpid(bp,0)[1])
             worker_code=os.waitstatus_to_exitcode(os.waitpid(wp,0)[1])
+            try:worker_result=json.loads(worker_raw)
+            except (json.JSONDecodeError,UnicodeDecodeError):
+                import re
+                diag=re.search(rb"REVIEW_BLOCKED ([a-z_]+) ([A-Za-z0-9_]+)",message)
+                # No raw process output, response, credentials or plan fields.
+                return {"fixture_setup_failure":"worker_status_unparseable","broker_exit":broker_code,"worker_exit":worker_code,
+                        "worker_timeout_hint":b"TimeoutError" in worker_raw,"worker_empty":not worker_raw,
+                        "redacted_diagnostic":" ".join(x.decode() for x in diag.groups()) if diag else None}
             if worker_code!=0 or broker_code!=78:
                 try:broker_failure=json.loads(message)
                 except (json.JSONDecodeError,UnicodeDecodeError):broker_failure={'broker_output':'unexpected'}
