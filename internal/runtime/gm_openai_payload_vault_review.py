@@ -1,0 +1,46 @@
+"""Review-only protected broker payload custody. No transport, worker read, or key.
+
+An offline launcher must bind the broker-owned private directory identity.
+The durable DB receipt is separate; a file alone confers no execution.
+"""
+from hashlib import sha256
+import os,re,stat
+
+_MAX=1024*1024
+_HEX=re.compile(r'^[0-9a-f]{64}$')
+class ProtectedPayloadVault:
+    def __init__(self, path, device, inode, owner, scope):
+        if not (_HEX.fullmatch(scope) and type(device) is int and type(inode) is int and type(owner) is int and owner>0 and owner==os.geteuid()):
+            raise ValueError('payload custody binding')
+        self.fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        self.name=scope+'.payload';self.owner=owner;self.created=False;self.device=device;self.inode=inode
+        s=os.fstat(self.fd)
+        if not stat.S_ISDIR(s.st_mode) or (s.st_dev,s.st_ino,s.st_uid,stat.S_IMODE(s.st_mode))!=(device,inode,owner,0o700):
+            self.close();raise ValueError('payload custody directory')
+    def stage(self,payload,digest):
+        if self.created or type(payload) is not bytes or not 0<len(payload)<=_MAX or not _HEX.fullmatch(digest) or sha256(payload).hexdigest()!=digest:
+            raise ValueError('payload custody digest')
+        fd=os.open(self.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=self.fd)
+        self.created=True
+        try:
+            with os.fdopen(fd,'wb') as f:
+                f.write(payload);f.flush();os.fchmod(f.fileno(),0o400);os.fsync(f.fileno())
+            os.fsync(self.fd)
+            return self.verify(digest)
+        except Exception:
+            self.discard();raise
+    def verify(self,digest):
+        if not _HEX.fullmatch(digest):raise ValueError('payload custody digest')
+        fd=os.open(self.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
+        try:
+            a=os.fstat(fd)
+            if not stat.S_ISREG(a.st_mode) or a.st_uid!=self.owner or stat.S_IMODE(a.st_mode)!=0o400 or a.st_nlink!=1 or not 0<a.st_size<=_MAX:raise ValueError('payload custody file')
+            with os.fdopen(fd,'rb',closefd=False) as f:actual=f.read(_MAX+1)
+            b=os.fstat(fd)
+            if (a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns,a.st_ctime_ns)!=(b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns,b.st_ctime_ns) or len(actual)!=a.st_size or sha256(actual).hexdigest()!=digest:raise ValueError('payload custody changed')
+            return (a.st_dev,a.st_ino,a.st_size,a.st_uid)
+        finally:os.close(fd)
+    def discard(self):
+        if self.created:
+            os.unlink(self.name,dir_fd=self.fd);os.fsync(self.fd);self.created=False
+    def close(self):os.close(self.fd)

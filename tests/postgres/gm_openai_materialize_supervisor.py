@@ -85,7 +85,7 @@ def child(side,config_fd,password_fd,binding_fd,start_fd,endpoint,ca_path):
             assert conn is not None
         conn.settimeout(120)
         if side=='source':
-            out=run_source(e,authority,scope['scope_sha'],scope['expiry'],conn,binding,factory,scope['store_path'],scope['metadata'],scope.get('record_commitment') is True)
+            out=run_source(e,authority,scope['scope_sha'],scope['expiry'],conn,binding,factory,scope['store_path'],scope['metadata'],scope.get('record_commitment') is True,scope.get('payload_binding'))
         else:
             c=dict(scope['custody']);c['broker']=e;record=CustodyEnrollment(**c)
             out=run_custody(e,record,scope['scope_sha'],scope['expiry'],conn,binding,factory,scope['store_path'],scope['metadata'])
@@ -97,6 +97,34 @@ def child(side,config_fd,password_fd,binding_fd,start_fd,endpoint,ca_path):
     finally:
         if conn is not None:conn.close()
 
+def payload_prepare():
+    assert os.geteuid()==0
+    path=tempfile.mkdtemp(prefix='smarton-gm-payload-',dir='/tmp');os.chown(path,SRC_UID,SRC_UID)
+    s=os.stat(path,follow_symlinks=False);print(json.dumps(dict(path=path,device=s.st_dev,inode=s.st_ino,uid=SRC_UID)))
+def payload_validate(x):
+    p=x['binding']['path'];assert p.startswith('/tmp/smarton-gm-payload-') and str(Path(p).parent)=='/tmp'
+    s=os.stat(p,follow_symlinks=False);assert (s.st_dev,s.st_ino,s.st_uid,stat.S_IMODE(s.st_mode))==(x['binding']['device'],x['binding']['inode'],SRC_UID,0o700)
+    return p
+def payload_verify(x):
+    assert os.geteuid()==0
+    path=payload_validate(x)
+    def probe(uid):
+        r,w=os.pipe();pid=os.fork()
+        if pid==0:
+            os.close(r);os.setgroups([]);os.setgid(uid);os.setuid(uid)
+            try:
+                from internal.runtime.gm_openai_payload_vault_review import ProtectedPayloadVault
+                if uid==SRC_UID:
+                    b=x['binding'];v=ProtectedPayloadVault(path,b['device'],b['inode'],uid,x['scope']);result=v.verify(x['digest']);v.close()
+                else:
+                    try:fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+                    except PermissionError:result='denied'
+                    else:os.close(fd);result='unexpected'
+                os.write(w,json.dumps(result).encode('ascii'));os._exit(0)
+            except Exception:os._exit(1)
+        os.close(w);out=os.read(r,1024);os.close(r);_,status=os.waitpid(pid,0);assert status==0
+        return json.loads(out)
+    print(json.dumps(dict(receipt=probe(SRC_UID),custody=probe(CUST_UID),worker=probe(42003))))
 def run(x):
     assert os.geteuid()==0 and x['scope']['database']==DB and x['scope']['host']=='127.0.0.1' and x['scope']['port']==55432
     scope=x['scope'];v=valid_store(scope['store_path']);assert (v.st_dev,v.st_ino,v.st_uid)==(scope['custody']['store_device'],scope['custody']['store_inode'],scope['custody']['store_uid'])
@@ -149,8 +177,13 @@ if __name__=='__main__':
     if sys.argv[1]=='--child':
         child(sys.argv[2],*map(int,sys.argv[3:7]),*sys.argv[7:])
     elif sys.argv[1]=='--prepare':prepare(bounded_stdin())
+    elif sys.argv[1]=='--prepare-payload':payload_prepare()
+    elif sys.argv[1]=='--verify-payload':payload_verify(bounded_stdin())
+    elif sys.argv[1]=='--cleanup-payload':
+        x=bounded_stdin();shutil.rmtree(payload_validate(x))
     elif sys.argv[1]=='--run':run(bounded_stdin())
     elif sys.argv[1]=='--cleanup':
         x=bounded_stdin()
         if os.path.exists(x['path']):valid_store(x['path']);shutil.rmtree(x['path'])
     else:raise SystemExit(2)
+
