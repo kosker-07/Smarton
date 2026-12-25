@@ -102,4 +102,7 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     from gm_actual_launch_wire_case import issue as issue_launch
     try:issue_launch(admin,db,authority,scope_h,check,broker_key,payload_binding,ca,wire)
     finally:wire.close()
+    if os.getenv('SMARTON_SPECIALIST_GM_HANDOFF_ONLY')=='yes':
+        from specialist_actual_gm_handoff_case import run as specialist_handoff
+        specialist_handoff(admin,db,authority)
     print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1,external_provider_calls=0,gm_dispatch_rows=1,wire_started_rows=1,usage_receipt_rows=1,terminal_attempt_rows=1,canonical_accepted_rows=1,customer_projection_rows=1,role_grant_rows=1,provider_approval_rows=1,attempt_rows=1,execution_authorized=False,provider_authorized=False)),flush=True)
