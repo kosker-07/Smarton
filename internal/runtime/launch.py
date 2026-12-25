@@ -19,7 +19,6 @@ from .gm_readiness_repository import GMReadinessRepository
 from .gm_final_status_repository import GMFinalStatusRepository
 from .gm_customer_draft_repository import GMCustomerDraftRepository
 from .customer_strategy_request import CustomerStrategyRequest
-from .customer_budget_reader import CustomerBudgetReader
 from .play_country_status_repository import PlayCountryStatusRepository
 from .apple_customer_repository import CustomerAppleRepository
 from .public_oidc import GenerationOIDC,load_provider_files
@@ -260,7 +259,10 @@ def compose_application(config, factory, ga4_factory=None):
     gm_readiness_repository=GMReadinessRepository(factory("gm_readiness_reader"),expected_database=config.database) if config.gm_readiness_enabled else None
     a13_customer_repository=CustomerA13ProjectionReader(factory("a13_customer_reader"),expected_database=config.database) if config.a13_customer_enabled else None
     profile_repository=ProfileRepository(factory("profile_reader"),expected_database=config.database) if config.profile_enabled else None
-    budget_reader=CustomerBudgetReader(factory('customer_budget_reader'),expected_database=config.database,enabled=True) if config.customer_budget_enabled else None
+    budget_reader=None
+    if config.customer_budget_enabled:
+        from .customer_budget_reader import CustomerBudgetReader
+        budget_reader=CustomerBudgetReader(factory('customer_budget_reader'),expected_database=config.database,enabled=True)
     runtime=CustomerRuntime(factories,expected_database=config.database,allowed_origin=config.origin,
               identity_provider_ready=lambda:challenges.ready() and generations.ready(),oidc_verifier=verifier,ga4_broker_factory=ga4_factory,vault_admin=vault_admin,profile_repository=profile_repository,ga4_customer_repository=ga4_customer_repository,a13_customer_repository=a13_customer_repository,gm_readiness_repository=gm_readiness_repository,ga4_extended_repository=ga4_extended_repository,gm_final_status_repository=gm_final_status_repository,play_country_status_repository=play_country_status_repository,apple_customer_repository=apple_customer_repository,gm_customer_draft_repository=gm_customer_draft_repository,strategy_request=strategy_request,budget_reader=budget_reader)
     return GenerationOIDC(runtime,policy=policy,challenges=challenges,generations=generations,

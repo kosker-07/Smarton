@@ -76,6 +76,7 @@ def visit(chrome,lang,on):
         enter('customer');open_budget()
         if not on:
             ok('closed_route',fetch()[0],404);ok('closed_panel',button(say('budget.read')).count(),0);return
+        ok('fixed_scope_copy',page.get_by_text(say('budget.current_scope'),exact=True).count(),1)
         ok('current_scope_locked',page.locator('select[name=kind]').is_disabled() and page.locator('input[name=period]').is_disabled() and page.locator('select[name=currency]').is_disabled(),True)
         ok('scope_value',(page.locator('select[name=kind]').input_value(),page.locator('input[name=period]').input_value(),page.locator('select[name=currency]').input_value()),('operating',str(month)[:7],'USD'))
         with page.expect_response(lambda r:urlsplit(r.url).path==path) as event:button(say('budget.read')).click()

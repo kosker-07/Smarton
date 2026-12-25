@@ -216,4 +216,18 @@ class FinalStatusSaysWhatIsShown(unittest.TestCase):
         for code in (401,403,503):self.assertEqual(with_display(Response(code,{}),drafts(200),b"d"),Response(code,{}))
         self.assertEqual(asked,[]);self.assertIsNone(project_gm_final_status(body("ACCEPTED_SHOWN"))) # the database itself never says it
 
+
+class CustomerBudgetReadSwitch(unittest.TestCase):
+    def test_exact_enable_authority_reader(self):
+        enabled={"SMARTON_CUSTOMER_BUDGET_READ_ENABLE":"1","SMARTON_CUSTOMER_BUDGET_READ_AUTHORIZED":"1","SMARTON_DB_CUSTOMER_BUDGET_READER":"customer_budget_reader"}
+        read=lambda e:validate_environment(e,load_configuration,parse)
+        off=read(env());self.assertFalse(off.customer_budget_enabled);self.assertNotIn("customer_budget_reader",off.connections)
+        for key in enabled:
+            with self.subTest(missing=key),self.assertRaises((ValueError,RuntimeError)):
+                read(env()|{k:v for k,v in enabled.items() if k!=key})
+        cfg=read(env()|enabled);self.assertTrue(cfg.customer_budget_enabled)
+        self.assertIn("customer_budget_reader",cfg.connections);self.assertNotIn("vault_writer",cfg.connections)
+        for extra in ({"SMARTON_DELIVERY_AUTHORIZED":"1"},{"SMARTON_GA4_ENABLE":"1"},{"SMARTON_DB_BUDGET_RUNTIME":"bad"}):
+            with self.assertRaises((ValueError,RuntimeError)):read(env()|enabled|extra)
+
 if __name__=="__main__":unittest.main()
