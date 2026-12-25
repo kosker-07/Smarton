@@ -72,12 +72,12 @@ def run(factory,db,admin,tenant,subject,key,job,plan,a,vals,vref,period):
     check('actual_vault_rotated_denied',phase('prepare'),False)
     with admin() as c:
         c.execute('SET session_replication_role=replica')
-        c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=%s,active=false WHERE tenant_id=%s',(gen,tenant));c.commit()
-    check('actual_vault_revoked_denied',phase('prepare'),False)
-    with admin() as c:c.execute("UPDATE snapshot_v1.deepseek_vault SET active=true WHERE tenant_id=%s",(tenant,));c.commit()
+        c.execute('CREATE TEMP TABLE kept_vault AS SELECT * FROM snapshot_v1.deepseek_vault WHERE tenant_id=%s',(tenant,))
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET active=false,key_ref=NULL,encryption_key_version=NULL,nonce=NULL,ciphertext=NULL,monthly_cap_minor=NULL WHERE tenant_id=%s",(tenant,));c.commit()
+        check('actual_vault_revoked_denied',phase('prepare'),False)
+        c.execute("UPDATE snapshot_v1.deepseek_vault v SET generation=%s,active=k.active,key_ref=k.key_ref,encryption_key_version=k.encryption_key_version,nonce=k.nonce,ciphertext=k.ciphertext,monthly_cap_minor=k.monthly_cap_minor FROM kept_vault k WHERE v.tenant_id=k.tenant_id",(gen,));c.commit()
     with admin() as c:
         c.execute('SET session_replication_role=replica')
-        c.execute('UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s',(gen,tenant));c.commit()
         c.execute("INSERT INTO snapshot_v1.customer_strategy_run_policy SELECT tenant_id,version+1,max_minutes,set_by,set_at,valid_until FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s",(tenant,));c.commit()
     check('actual_window_changed_denied',phase('prepare'),False)
     with admin() as c:c.execute('DELETE FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id=%s AND version=2',(tenant,));c.commit()
