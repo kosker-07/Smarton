@@ -10,6 +10,7 @@ from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 ROOT=Path("/run/secrets");CA=ROOT/"smarton-db-ca.pem";ROLE_DIR=ROOT/"roles"
 PREFIX="SMARTON_RAILWAY_DB_CLIENT_";EDGE="SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE"
 CA_KEY="SMARTON_RAILWAY_DB_CA_B64"
+KEY_GATE="SMARTON_CUSTOMER_KEY_GATEWAY_ENABLE"
 IDENTITY={"SMARTON_CUSTOMER_OIDC_POLICY_B64":"smarton-oidc-policy.json",
           "SMARTON_CUSTOMER_OIDC_CLIENT_SECRET_B64":"smarton-oidc-client-secret",
           "SMARTON_CUSTOMER_OIDC_COOKIE_KEY_B64":"smarton-oidc-cookie-key",
@@ -59,7 +60,8 @@ def inventory(env,load_configuration,parse_conninfo):
     from internal.runtime.railway_mtls_customer import validate_environment
     if env.get(EDGE)!="1" or env.get("PORT","8080")!="8080" or any(k in env for k in ("LD_PRELOAD","LD_LIBRARY_PATH","PYTHONPATH","PYTHONHOME","PYTHONSTARTUP","SSL_CERT_FILE","SSL_CERT_DIR")):raise ValueError("edge gate")
     bootstrap={EDGE,CA_KEY,*IDENTITY}|{k for k in env if k.startswith(PREFIX)}
-    config=validate_environment({k:v for k,v in env.items() if k not in bootstrap},load_configuration,parse_conninfo)
+    if env.get(KEY_GATE) not in (None,"0","1"):raise ValueError("customer key route gate")
+    config=validate_environment({k:v for k,v in env.items() if k not in bootstrap and k!=KEY_GATE},load_configuration,parse_conninfo)
     roles=tuple(sorted(config.connections))
     expected={PREFIX+r.upper()+"_"+kind for r in roles for kind in ("CERT_B64","KEY_B64")}
     if bootstrap!={EDGE,CA_KEY,*IDENTITY}|expected or not ({EDGE,CA_KEY,*IDENTITY}|expected).issubset(env):
