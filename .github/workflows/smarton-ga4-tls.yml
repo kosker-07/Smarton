@@ -1,7 +1,7 @@
 name: SMARTon GA4 real program start and TLS against local Google stand-ins
 on:
   push:
-    branches: ['ops/ga4-setup-proof','ops/technical-complete-1800']
+    branches: ['review/roky-ga4-operator-ci-1000']
 permissions: {}
 jobs:
   ga4-tls:
