@@ -238,6 +238,51 @@ def run(factory,db,admin,tenant,subject,vref,period):
     check('actual_canonical_claim',adapter.claim() is not None)
     repo=RoleAttemptRepository(factory('role_attempt_runtime'),key,lambda _:job,expected_database=pg.DB,production_mode=True,provider_mode='deepseek')
     check('actual_current_authority',repo.current(key)==authority)
+    if os.getenv('RESTRICTED_GPT_STARTUP_ONLY')=='yes':
+        import subprocess,sys
+        from internal.runtime.restricted_gpt_draft_startup import FIELDS,SIG
+        assert runtime_guard and pg.HOST=='127.0.0.1' and int(pg.PORT)==55432
+        with admin() as c:
+            c.execute((migration/'restricted_gpt_a13_startup.proposal.sql').read_text(),prepare=False);c.commit()
+            plan_sha=c.execute("SELECT execution_plan_sha FROM snapshot_v1.customer_strategy_manifest_a13_plan WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(tenant,subject,root)).fetchone()[0]
+            check('restricted_gpt_no_new_direct_grants',c.execute("SELECT NOT has_table_privilege('role_attempt_runtime','snapshot_v1.customer_strategy_manifest_a13_plan','SELECT'),NOT has_function_privilege('customer_strategy_requester',%s,'EXECUTE'),NOT has_function_privilege('customer_strategy_manifest_a13_gate',%s,'EXECUTE')",(SIG,SIG)).fetchone(),(True,True,True))
+        ca=Path(os.environ['ROLE052_TEST_CA']).read_text()
+        p=dict(purpose='restricted-gpt-mvp-a13-diagnosis-v1',database=pg.DB,host='127.0.0.1',port=55432,broker_uid=42161,broker_gid=42161,
+           expires_at=min(lease,int(time.time())+40),ca_sha256=h(ca),tenant=tenant,subject=subject,request_key=root,job=jobid,actor=worker,generation=1,
+           plan_sha256=plan_sha,request_sha256=request.request_sha256,payload_sha256=execution['provider']['payload_sha256'],source_receipt_sha256=receipt.hex(),
+           scope_id=scope,scope_generation=1,job_sha256=_digest(job),configuration_sha256=config,credential_ref=vref,cap_microusd=10000,wanted_model='gpt-review')
+        pre_ledger=ledger();pre_rows=counts()
+        # Prove the exact metadata RPC itself before launching the isolated process.
+        # In the hosted fixture only, classify SQL failure without exposing any data.
+        with factory('role_attempt_runtime')() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,worker))
+            try:direct=c.execute("SELECT "+SIG.split('(')[0]+"("+','.join(['%s']*len(FIELDS))+")",tuple(p[x] for x in FIELDS)).fetchone()
+            except Exception as exc:raise AssertionError(('restricted_gpt_direct_sql',type(exc).__name__,getattr(exc,'sqlstate',None))) from None
+            check('restricted_gpt_direct_current',direct,('HOLD_GPT_PROVIDER_REQUIRED',))
+        result=subprocess.run(['sudo','-n',sys.executable,str(Path(__file__).resolve().with_name('restricted_gpt_startup_process_case.py'))],
+           input=json.dumps(dict(fixture='disposable-pg16-restricted-gpt-startup',host=pg.HOST,port=int(pg.PORT),database=pg.DB,password=pg.ROLES['role_attempt_runtime'],ca=ca,plan=p)).encode(),
+           capture_output=True,timeout=35)
+        # Fixture emits fixed enums or safe failure class/line, never credentials.
+        tested=json.loads(result.stdout)
+        check('restricted_gpt_actual_broker_process',result.returncode,0)
+        for name,want in dict(exact_current='HOLD_GPT_PROVIDER_REQUIRED',wrong_payload='HOLD_SCOPE',wrong_receipt='HOLD_CURRENT_AUTHORITY',
+           wrong_request='HOLD_UNBOUND_CUSTOMER_REQUEST',over_cap='HOLD_STARTUP_PLAN',wrong_process='HOLD_STARTUP_IDENTITY',ambient_credential='HOLD_STARTUP',root_denied='HOLD_STARTUP').items():
+            check('restricted_gpt_'+name,tested.get(name),want)
+        def inspect():
+            return repo._run("SELECT "+SIG.split('(')[0]+"("+','.join(['%s']*len(FIELDS))+")",tuple(p[x] for x in FIELDS))
+        check('restricted_gpt_owner_revoke',manifest_revoke())
+        check('restricted_gpt_revoked_current_denied',inspect(),[('HOLD_CURRENT_AUTHORITY',)])
+        update("DELETE FROM snapshot_v1.customer_strategy_manifest_revoked WHERE request_key=%s",root)
+        check('restricted_gpt_current_again',inspect(),[('HOLD_GPT_PROVIDER_REQUIRED',)])
+        with admin() as c:old_cap=c.execute("SELECT cap_minor FROM snapshot_v1.owner_monthly_spend_policy WHERE period_start=%s",(period,)).fetchone()[0]
+        with db('owner_spend_approver') as c:c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=10001 WHERE period_start=%s",(period,))
+        check('restricted_gpt_hard_usd100_policy',inspect(),[('HOLD_BUDGET',)])
+        with db('owner_spend_approver') as c:c.execute("UPDATE snapshot_v1.owner_monthly_spend_policy SET cap_minor=%s WHERE period_start=%s",(old_cap,period))
+        check('restricted_gpt_no_new_authority',counts(),pre_rows)
+        check('restricted_gpt_no_budget_mutation',ledger(),pre_ledger)
+        with admin() as c:
+            c.execute((migration/'restricted_gpt_a13_startup_down.proposal.sql').read_text(),prepare=False);c.commit()
+            check('restricted_gpt_exact_rollback',c.execute("SELECT to_regprocedure(%s) IS NULL",(SIG,)).fetchone()[0])
     _,actual=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({authority.model})},current=repo.current,evidence=evidence,claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,provider='deepseek')._prepare(key,authority)
     check('exact_real_request',actual.request_sha256,request.request_sha256)
     check('preclaim_audit',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',actual.request_sha256)))
