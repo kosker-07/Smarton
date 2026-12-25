@@ -362,6 +362,9 @@ def run():
     display_acl_exact('display_reapply')
     for name in new_order:install(name+'.proposal.sql')
     scope_checks('reapplied')
+    if os.getenv('SMARTON_GM_RECOVERY_GATE_ONLY')=='1':
+        import gm_metadata_recovery_gate_case
+        gm_metadata_recovery_gate_case.run(admin,db,expect,pg)
     print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_profile_parity_digest_only':True,'gm_transaction_witness_metadata_only':True,'gm_internal_owner_acl_exact':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'accepted_display_overlay':True,'display_approver_unbound':True,'display_old009_067_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
