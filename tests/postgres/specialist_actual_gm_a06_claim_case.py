@@ -173,3 +173,17 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
             accepted=c.execute("""SELECT x.role,q.state FROM snapshot_v1.customer_strategy_specialist_job x JOIN snapshot_v1.queue_job q ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key) WHERE (x.tenant_id,x.subject,x.request_key)=(%s,%s,%s) ORDER BY x.role""",(t,s,parent)).fetchall()
             assert accepted==[(r,"ACCEPTED" if r not in ("A03","A11") else "PLANNED") for r in ("A03","A06","A07","A08","A09","A10","A11","A12")]
         print(json.dumps(dict(actual_guarded_GM_six_specialists=True,accepted=6,remaining_dependency_bound=2,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+    if not prepared and role=="A06" and os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes":
+        assert wire_enabled and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes" and os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes"
+        with a() as con:
+            prior=pins(con)
+            con.execute((ROOT/"internal/db/specialist_parent_source_fd_current_v1.proposal.sql").read_text(),prepare=False);con.commit()
+            after=pins(con)
+            assert all(after.get(k)==v for k,v in prior.items())
+        from specialist_actual_gm_dependent_sources_case import build
+        for next_role in ("A03","A11"):
+            run(ctx,role=next_role,prepared=True,source_builder=build)
+        with a() as con:
+            accepted=con.execute("""SELECT x.role,q.state FROM snapshot_v1.customer_strategy_specialist_job x JOIN snapshot_v1.queue_job q ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key) WHERE (x.tenant_id,x.subject,x.request_key)=(%s,%s,%s) ORDER BY x.role""",(t,s,parent)).fetchall()
+            assert accepted==[(r,"ACCEPTED") for r in ("A03","A06","A07","A08","A09","A10","A11","A12")]
+        print(json.dumps(dict(actual_guarded_GM_eight_specialists=True,accepted=8,remaining_dependency_bound=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
