@@ -1,0 +1,7 @@
+# GM actual attempt candidate (review only)
+
+After the four protected real fixture receipt chains, the original GM independent source, custody, plan, current hold and claim remain mandatory. The existing separately proposed `gm_actual_execution_lineage` must be independently installed and its original claimed lease valid; this proposal derives a **candidate digest only** from its exact source/request/payload lineage, immutable authority, held budget, config and independent role-job approval. It leaves all three explicit grant / dispatch / DeepSeek stops untouched. No candidate is a role grant, provider approval, runtime attempt, launch or credential release. No existing launch or broker is repurposed.
+
+The actual negative test invokes the migration entry after four independent actual ACCEPTED predecessor stages and verifies an incomplete GM authority catalog refuses install, leaves the GM job PLANNED and no authority/dispatch/usage rows. The candidate's positive function body still requires independent actual GM claim and lineage integration and a separate review of all current catalogs; do not claim positive execution from this test.
+
+Next: exact independent grant reviewer and persisted one-shot grant binding, canonical provider approval and role attempt only with explicit reviewed allow route. Independently bind launch to current reviewer/attempt/request/payload, then broker-exclusive protected TLS and separately verified GM strategy schema receipt/output. External provider, actual customer, spending and canonical adoption remain prohibited.
