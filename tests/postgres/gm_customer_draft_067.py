@@ -1,5 +1,5 @@
 """Actual TLS Chromium final-status checks against accepted/revoked real 051 PG fixture."""
-import os,secrets,ssl
+import os,secrets,ssl,json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -81,6 +81,14 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
     with admin() as c:
         expect('067_projection_no_raw_artifact_column',c.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='snapshot_v1' AND table_name='gm_customer_draft_projection' AND column_name IN ('raw','raw_bytes','private_content','provider_reply')").fetchone(),(0,))
 
+    display_only=os.getenv('SMARTON_COMBINED_DISPLAY_BROWSER_ONLY')=='yes'
+    if display_only:
+        # Dedicated acceptance run on already produced/reviewed fictional results.
+        # Keep the normal full-chain test path completely unchanged.
+        assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('GM_CASE')=='normal' and os.getenv('SMARTON_055_DISPOSABLE_ONLY')=='yes'
+        assert (pg.HOST,pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1','smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
+        with admin() as c:
+            before_display_provider_rows=c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt),(SELECT count(*) FROM snapshot_v1.role_attempt),(SELECT count(*) FROM snapshot_v1.schema_migrations)").fetchone()
     import gm_accepted_display_flow
     display=gm_accepted_display_flow.run(shared,key=key,parent=parent,reviewer=reviewer,digest=digest,foreign=fd,other=od,old_reader=content_repo,projector=projector,draft=draft_body)
     if os.getenv('GM_CASE') in ('normal','deepseek'):
@@ -88,6 +96,20 @@ def run_draft_browser(shared,*,key,parent,reviewer,private_read,revoke):
         display.renew();display.approve();signed_in_customer_flow.run(shared,draft=draft_body,display=display)
         expect('signed_in_customer_flow_tr_and_en',True,True)
     display.close()
+    if display_only:
+        # The legacy 067 browser matrix is separate. This target verifies the
+        # independently approved lazy display AND the real TR/EN request WISH
+        # button on the branded, network-isolated customer image.
+        signed_in_customer_flow.run_asking(shared)
+        with admin() as c:
+            after_display_provider_rows=c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt),(SELECT count(*) FROM snapshot_v1.role_attempt),(SELECT count(*) FROM snapshot_v1.schema_migrations)").fetchone()
+            expect('display_and_request_provider_and_attempt_rows_unchanged',after_display_provider_rows,before_display_provider_rows)
+            expect('display_and_request_canonical_ledger_unchanged',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
+        display_checks=[name for name in shared['checks'] if name.startswith('display_')]
+        print(json.dumps({'accepted_display_targeted_pg16':True,'passed':len(display_checks),'checks':display_checks,
+            'fixture_approved_result':True,'real_customer_identity':False,'real_provider_calls':0,
+            'display_or_request_new_provider_rows':0,'canonical_adopted':False,'live_ready':False}),flush=True)
+        raise SystemExit(0)
     with TemporaryDirectory() as directory:
         cert,tls_key=pem_files(directory);tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,tls_key)
         apps=[]

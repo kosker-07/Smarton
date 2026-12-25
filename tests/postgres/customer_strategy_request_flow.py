@@ -427,9 +427,9 @@ def database(shared,expect):
     issue=lambda t,s:_digest(authority.issue(VerifiedIdentity(t,s,True)))
     api=CustomerStrategyRequest(factory(ROLE),expected_database=pg.DB);ask=lambda d,k:api.ask(d,k).status
     expect('request_login_has_its_two_functions_only',api.ready(),True)
-    for grant,back in (('GRANT SELECT ON snapshot_v1.queue_job TO '+ROLE,'REVOKE SELECT ON snapshot_v1.queue_job FROM '+ROLE),('GRANT queue_runtime TO '+ROLE,'REVOKE queue_runtime FROM '+ROLE),('GRANT EXECUTE ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) FROM queue_runtime'),('GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) FROM queue_runtime')):
+    for label,grant,back in (('SELECT','GRANT SELECT ON snapshot_v1.queue_job TO '+ROLE,'REVOKE SELECT ON snapshot_v1.queue_job FROM '+ROLE),('queue_', 'GRANT queue_runtime TO '+ROLE,'REVOKE queue_runtime FROM '+ROLE),('read_endpoint_execute','GRANT EXECUTE ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.read_customer_strategy_request(bytea) FROM queue_runtime'),('write_endpoint_execute','GRANT EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) TO queue_runtime','REVOKE EXECUTE ON FUNCTION snapshot_v1.request_customer_strategy(bytea,text) FROM queue_runtime')):
         with admin() as c:c.execute(grant);c.commit()
-        expect('request_not_ready_after_'+grant[6:12].strip(),(api.ready(),ask(issue(ASKER,subject),fresh())),(False,503))
+        expect('request_not_ready_after_'+label,(api.ready(),ask(issue(ASKER,subject),fresh())),(False,503))
         with admin() as c:c.execute(back);c.commit()
     with admin() as c:
         text=c.execute("SELECT pg_get_functiondef('snapshot_v1.request_customer_strategy(bytea,text)'::regprocedure)").fetchone()[0];assert text.count('>=l.max_day THEN')==1
