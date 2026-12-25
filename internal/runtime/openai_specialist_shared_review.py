@@ -125,7 +125,11 @@ class SpecialistReviewGateway(ABC):
     @abstractmethod
     def verify_usage(self, launch, evidence): ...
     @abstractmethod
-    def record_terminal(self, launch, outcome, response_sha256, normalized_sha256): ...
+    def record_terminal(self, launch, outcome, response_sha256, normalized_sha256):
+        """Commit terminal read-review digest; output-bearing outcomes must
+        atomically recheck exact current authority and deny stale output.
+        Unknown/failed obligations must never reopen consumed authority."""
+        ...
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SpecialistReviewResult:
@@ -229,8 +233,7 @@ class OpenAISpecialistSharedReview:
             _need(_sha(body)==plan.payload_sha256
                   and _permit_exact(permit,launch,plan,self.clock()))
             count=g.count_exact(launch,permit,body)
-            _need(_integer(count,1,permit.approved_input_tokens)
-                  and count+req.max_output_tokens<=req.max_input_tokens+req.max_output_tokens)
+            _need(_integer(count,1,permit.approved_input_tokens))
             ceiling=_cost(permit.approved_input_tokens,req.max_output_tokens,permit)
             _need(0<ceiling<=min(permit.owner_cap_microusd,req.max_cost_microusd)
                   and g.current(launch.key)==plan.authority)
@@ -247,7 +250,7 @@ class OpenAISpecialistSharedReview:
                 except Exception:
                     uncertain=True
                     raise
-                _need(current==permit and self.clock()<permit.deadline)
+                _need(type(current) is DispatchPermit and current==permit and self.clock()<permit.deadline)
                 sent=True
             timeout=min(30,permit.deadline-self.clock(),launch.expires_at-self.clock())
             _need(timeout>0)
