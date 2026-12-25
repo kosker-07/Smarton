@@ -239,6 +239,10 @@ def combined(factory,admin,expect):
     with admin() as c:
         expect('backup_no_execution_or_provider_rows',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_provider_approval),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone(),(0,0,0))
     original=api.status(digest);other_status=api.status(other)
+    display_other_before=GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB,accepted_display=True).latest(other)
+    budget_other_before=CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).latest(other)
+    expect('backup_source_display_cross_tenant_no_content',display_other_before.status in (401,403,404) and not display_other_before.body,True)
+    expect('backup_source_budget_cross_tenant_no_content',budget_other_before.status in (401,403,404) and not budget_other_before.body,True)
     expect('backup_actual_customer_working',(original.status,original.body['state']),(200,'WORKING'))
     expect('backup_actual_other_customer_isolated',(other_status.status,other_status.body['state']),(200,'NONE'))
     def verify(target_factory,target_admin,source,check):
@@ -257,10 +261,10 @@ def combined(factory,admin,expect):
         old=GMCustomerDraftRepository(target_factory('gm_customer_draft_reader'),expected_database=pg.DB)
         check('restored_accepted_display_grant_swap',(reader.ready(),old.ready()),(True,False))
         check('restored_no_accepted_content_no_display',reader.latest(digest),Response(404))
-        check('restored_no_accepted_display_cross_tenant',reader.latest(other),Response(404))
+        check('restored_no_accepted_display_cross_tenant',reader.latest(other),display_other_before)
         budget=CustomerBudgetReader(target_factory('customer_budget_reader'),expected_database=pg.DB,enabled=True)
         check('restored_exact_approved_customer_budget',budget.latest(digest),budget_before)
-        check('restored_budget_foreign_unapproved',budget.latest(other),Response(404))
+        check('restored_budget_foreign_unapproved',budget.latest(other),budget_other_before)
         with target_admin() as c:
             check('restored_all_runtime_and_transport_pins',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a01_runtime_seams(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a02_runtime_seams(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.manifest_a13_runtime_seams(),snapshot_v1.manifest_a14_derivation_pins(),snapshot_v1.manifest_a14_derivation_seams(),snapshot_v1.manifest_transport_catalog(),snapshot_v1.gm_shown_rules_unchanged()").fetchone(),(True,)*10)
             check('restored_stage_metadata_only',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_manifest),(SELECT count(*) FROM snapshot_v1.customer_strategy_manifest_used),(SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone(),(1,1,0,0))
