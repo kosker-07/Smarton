@@ -224,6 +224,7 @@ def main():
         deny("operator_no_canonical_append",lambda:raw(ROLE,"SELECT snapshot_v1.ga4_append_proven(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)"))
         deny("reviewer_cannot_mint_consent",lambda:raw(REVIEWER,"SELECT snapshot_v1.ga4_core_consent_transition(NULL,NULL,NULL,NULL,NULL,NULL)"))
         deny("populated_rollback_refused",lambda:role_file(down),code="P0001")
+        expect("populated_evidence_preserved",admin("SELECT count(*) FROM snapshot_v1.ga4_core_consent_challenge"),[(8,)])
         expect("provider_and_customer_session_rows_unchanged",admin("SELECT (SELECT count(*) FROM snapshot_v1.ga4_live_observation),(SELECT count(*) FROM snapshot_v1.customer_session)"),before)
         expect("no_google_key_mounted",(MOUNT/"smarton-ga4-service-account.json").exists(),False)
         print(json.dumps({"checks":CHECKS,"passed":len(CHECKS),"failed":0,"actual_pg16":True,"actual_local_oidc_tls":True,"actual_signed_fixture_consent":True,
