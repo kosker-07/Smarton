@@ -25,8 +25,10 @@ def complete(factory,admin,t,s,key,a,req,repo,attempt,independent,check):
     aggregate_ref=refs['authorized_aggregate_marketing_results']
     expected=json.loads(evidence[aggregate_ref.id]);assert h(evidence[aggregate_ref.id])==aggregate_ref.digest
     with admin() as c:
-        account,receipt=c.execute("""SELECT x.account,l.ga4_receipt_sha FROM snapshot_v1.manifest_a13_late_source l
-          JOIN snapshot_v1.a13_provider_consent x USING(tenant_id,subject,job_id) WHERE l.job_id=%s""",(j,)).fetchone()
+        account,receipt=c.execute("""SELECT o.account,l.ga4_receipt_sha FROM snapshot_v1.manifest_a13_late_source l
+          JOIN snapshot_v1.a13_provider_consent x USING(tenant_id,subject,job_id)
+          JOIN snapshot_v1.ga4_live_observation o ON (o.tenant_id,o.subject,o.receipt_sha256)=(x.tenant_id,x.subject,x.ga4_receipt_sha256)
+          WHERE l.job_id=%s AND encode(o.receipt_sha256,'hex')=l.ga4_receipt_sha""",(j,)).fetchone()
         actual=c.execute("""SELECT f.form,o.total,f.credential_generation,v.active FROM snapshot_v1.ga4_live_request_form f
           JOIN snapshot_v1.ga4_live_observation o USING(tenant_id,subject,receipt_sha256)
           JOIN snapshot_v1.ga4_live_credential v ON (v.tenant_id,v.subject,v.account,v.grant_generation,v.binding_generation,v.credential_generation)=(o.tenant_id,o.subject,o.account,o.grant_generation,o.binding_generation,f.credential_generation)
