@@ -30,7 +30,8 @@ def run(admin,db,authority,sha,cs,privsha,expiry,seal,source_tuple,refs):
         c.commit();c.execute(up,prepare=False);c.commit()
     with db(PLAN) as s:check("source_current_no_full_lock_default_denies",s.execute(SOURCE_CUR).fetchall()==[])
     with db(READ) as r:check("custody_current_no_observation_default_denies",r.execute(CUSTODY_CUR).fetchall()==[])
-    scope=ScopeMetadata(sha,cs,privsha,seal,source_tuple,refs["versioned_brand_facts"],refs["approved_goals_caps"],expiry,False)
+    require_form2=os.getenv("GM_SQL_PEER_FORM2_ONLY")=="yes"
+    scope=ScopeMetadata(sha,cs,privsha,seal,source_tuple,refs["versioned_brand_facts"],refs["approved_goals_caps"],expiry,require_form2)
     def binding(s=scope):
         fields=static_peer_fields(s,min(int(time.time())+60,expiry))
         return PeerBinding(101,102,103,201,202,203,**fields)
@@ -46,10 +47,34 @@ def run(admin,db,authority,sha,cs,privsha,expiry,seal,source_tuple,refs):
     check("disabled_adapter_denies",reject(adapter("source",enabled=False),b))
     check("wrong_static_scope_denies",reject(adapter("source"),replace(b,scope_sha256="0"*64)))
     check("wrong_database_principal_denies",reject(adapter("source",role=READ),b))
-    managed=replace(scope,require_form2=True)
-    check("legacy_fixture_cannot_claim_required_current_form2",reject(adapter("source",s=managed),binding(managed)))
+    if not require_form2:
+        managed=replace(scope,require_form2=True)
+        check("legacy_fixture_cannot_claim_required_current_form2",reject(adapter("source",s=managed),binding(managed)))
+    else:
+        with admin() as c:
+            account,gr,bg,receipt=c.execute("""SELECT l.account,l.grant_generation,l.binding_generation,l.source_receipt_sha256
+              FROM snapshot_v1.a13_ga4_lineage l JOIN gm_commitment_v1.enrollment e ON e.tenant=l.tenant_id AND e.subject=l.subject
+              WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(e.sources) x WHERE x->>0='A13_attribution_evidence' AND x->>3=l.job_id AND x->>4=l.lease_generation::text)""").fetchone()
+            gen=c.execute("""SELECT max(credential_generation) FROM snapshot_v1.ga4_live_credential WHERE tenant_id=%s AND subject=%s AND account=%s AND grant_generation=%s AND binding_generation=%s""",(k.tenant,k.subject,account,gr,bg)).fetchone()[0]
+            original=c.execute("SELECT request_sha256,response_sha256,observed_at,recorded_at FROM snapshot_v1.ga4_live_setup_proof WHERE tenant_id=%s AND subject=%s AND receipt_sha256=%s",(k.tenant,k.subject,receipt)).fetchone()
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute("DELETE FROM snapshot_v1.ga4_live_setup_proof WHERE tenant_id=%s AND subject=%s AND receipt_sha256=%s",(k.tenant,k.subject,receipt))
+        check("required_current_form2_adapter_denies_missing_setup",reject(adapter("source"),b))
+        with admin() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute("INSERT INTO snapshot_v1.ga4_live_setup_proof(tenant_id,subject,receipt_sha256,request_sha256,response_sha256,observed_at,recorded_at) VALUES(%s,%s,%s,%s,%s,%s,%s)",(k.tenant,k.subject,receipt,*original))
+        with db(PLAN) as c:
+            check("actual_current_form2_fixture_restored",c.execute("SELECT * FROM gm_form2_v1.current()").fetchall()==[(sha,expiry,True,False,False)])
     with adapter("source")(b) as source_current:
         check("actual_fixed_source_sql_callback",source_current()==expected)
+        if require_form2:
+            blocked=False
+            try:
+                with admin() as c:
+                    c.execute("SET LOCAL lock_timeout='250ms'")
+                    c.execute("SELECT 1 FROM snapshot_v1.ga4_live_credential WHERE tenant_id=%s AND subject=%s AND account=%s AND grant_generation=%s AND binding_generation=%s AND credential_generation=%s FOR UPDATE",(k.tenant,k.subject,account,gr,bg,gen)).fetchall()
+            except psycopg.errors.LockNotAvailable:blocked=True
+            check("actual_form2_credential_lock_waits_during_source_callback",blocked)
         with adapter("custody")(b) as custody_current:
             check("actual_fixed_independent_custody_sql_callback",custody_current()==expected)
             check("repeat_nonconsuming_custody_current",custody_current()==expected)
@@ -101,4 +126,4 @@ def run(admin,db,authority,sha,cs,privsha,expiry,seal,source_tuple,refs):
     with admin() as c:
         check("no_gm_hold_attempt_dispatch",c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.gm_hold_approval WHERE job_id=%s),
             (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(authority.key.job_id,)*3).fetchone()==(0,0,0))
-    print(json.dumps({"gm_sql_metadata_peer_pg16":True,"checks":checks,"passed":len(checks),"actual_separate_uid_peer":True,"legacy_canonical_metadata_only":True,"source_access_authorized":False,"storage_read_authorized":False,"external_provider_calls":0}))
+    print(json.dumps({"gm_sql_metadata_peer_pg16":True,"checks":checks,"passed":len(checks),"actual_separate_uid_peer":True,"legacy_canonical_metadata_only":not require_form2,"current_form2_metadata_only":require_form2,"managed_manifest_authorized":False,"source_access_authorized":False,"storage_read_authorized":False,"external_provider_calls":0}))
