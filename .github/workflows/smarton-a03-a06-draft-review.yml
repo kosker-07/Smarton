@@ -1,0 +1,22 @@
+name: SMARTon isolated A03 A06 draft contract
+on:
+  push:
+    branches:
+      - 'review/roky-a03-a06-specialist-draft-251232-fix'
+permissions:
+  contents: read
+jobs:
+  specialist-draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact source files and no-network synthetic contract tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = "3a693f1697e7c3a397bbc1c2e01bf35f4a0c45dd"
+          sudo unshare --net "$(command -v python3)" -m unittest discover -s tests/skills -p 'test_social_copy_draft.py' -v
+          echo "A03_A06_DRAFT_RESULT seven named tests PASS; provider=0 paid=0 actual_customer=false"
