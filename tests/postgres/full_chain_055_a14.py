@@ -337,7 +337,7 @@ def exercise_a14(flow,tenant,subject,jobid,aggregate_actor,aggregate_digest,aggr
             assert c.info.dbname==pg.DB and pg.DB=='smarton_w07_service'
             manifest_fixture._logins(c,(probe,))
             c.execute("SET LOCAL ROLE snapshot_owner")
-            c.execute("CREATE FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) RETURNS TABLE(actor name, expiry bigint) LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $ SELECT session_user,snapshot_v1.a14_sources_current($1,$2,$3,$4,$5,$6,$7,$8) $")
+            c.execute("CREATE FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) RETURNS TABLE(actor name, expiry bigint) LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $probe$ SELECT session_user,snapshot_v1.a14_sources_current($1,$2,$3,$4,$5,$6,$7,$8) $probe$")
             c.execute("REVOKE ALL ON FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) FROM PUBLIC")
             c.execute("GRANT USAGE ON SCHEMA snapshot_v1 TO manifest_a14_probe_gate")
             c.execute("GRANT EXECUTE ON FUNCTION snapshot_v1.manifest_a14_probe(text,text,text,text,bigint,text,bigint,text) TO manifest_a14_probe_gate")
