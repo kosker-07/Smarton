@@ -44,7 +44,7 @@ CREATE TABLE gm_raw_purpose_v1.enrollment(
  manifest_sha text NOT NULL CHECK(manifest_sha~'^[a-f0-9]{64}$'),
  policy_version int NOT NULL,limit_version int NOT NULL,
  gm_descriptor jsonb NOT NULL CHECK(jsonb_typeof(gm_descriptor)='object'),
- provider text NOT NULL,model text NOT NULL,
+ provider text NOT NULL CHECK(provider='deepseek'),model text NOT NULL CHECK(model='deepseek-flash'),
  seal text NOT NULL CHECK(seal~'^[a-f0-9]{64}$'),
  source_tuple text NOT NULL CHECK(source_tuple~'^[a-f0-9]{64}$'),
  authority_sha text NOT NULL CHECK(authority_sha~'^[a-f0-9]{64}$'),
@@ -102,8 +102,8 @@ DO $pol$ DECLARE tab text; pred text; BEGIN
  ('customer_strategy_run_policy','e.tenant=customer_strategy_run_policy.tenant_id'),
  ('customer_strategy_run','(e.tenant,e.subject,e.run_key)=(customer_strategy_run.tenant_id,customer_strategy_run.subject,customer_strategy_run.request_key)'),
  ('customer_strategy_run_job','(e.tenant,e.subject,e.run_key)=(customer_strategy_run_job.tenant_id,customer_strategy_run_job.subject,customer_strategy_run_job.request_key)'),
- ('deepseek_vault','e.tenant=deepseek_vault.tenant_id'),
- ('customer_api_vault','e.tenant=customer_api_vault.tenant_id')) v(t,p) LOOP
+ ('deepseek_vault','e.tenant=deepseek_vault.tenant_id AND deepseek_vault.key_ref=e.gm_descriptor->>''credential_ref'' AND deepseek_vault.generation=(e.gm_descriptor->>''credential_generation'')::bigint'),
+ ('deepseek_execution_configuration','e.tenant=deepseek_execution_configuration.tenant_id AND deepseek_execution_configuration.configuration_sha256=e.gm_descriptor->>''config_sha''')) v(t,p) LOOP
  EXECUTE format('CREATE POLICY gm_raw_current_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user IN (''gm_raw_owner_approver'',''gm_raw_source_approver'',''gm_raw_storage_approver'') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE %s))',tab,pred);
  END LOOP;
 END;$pol$;
@@ -172,10 +172,9 @@ CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) 
  OR (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job j ON (j.tenant_id,j.subject,j.request_key)=(z.tenant_id,z.subject,z.job_key)
  JOIN LATERAL jsonb_array_elements(a.sources) x ON (z.stage,z.job_key,j.generation,j.draft_sha256,j.producer)=(split_part(x->>0,'_',1),x->>3,(x->>4)::bigint,x->>2,x->>5)
  WHERE (z.tenant_id,z.subject,z.request_key)=(a.tenant,a.subject,a.run_key) AND j.state='ACCEPTED' AND j.producer<>j.reviewer)<>4 THEN RETURN false;END IF;
- IF a.provider='deepseek' THEN
+ IF a.provider='deepseek' AND a.model='deepseek-flash' THEN
  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault z WHERE z.tenant_id=a.tenant AND z.active AND z.key_ref=a.gm_descriptor->>'credential_ref' AND z.generation=(a.gm_descriptor->>'credential_generation')::bigint) THEN RETURN false;END IF;
- ELSIF a.provider='openai' THEN
- IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_api_vault z WHERE z.tenant_id=a.tenant AND z.active AND z.key_ref=a.gm_descriptor->>'credential_ref' AND z.generation=(a.gm_descriptor->>'credential_generation')::bigint) THEN RETURN false;END IF;
+  IF NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_execution_configuration z WHERE z.tenant_id=a.tenant AND z.active AND z.configuration_sha256=a.gm_descriptor->>'config_sha' AND z.expires_at>=to_timestamp(a.expiry)) THEN RETURN false;END IF;
  ELSE RETURN false;END IF;
  RETURN true;
  END;$f$;
@@ -193,7 +192,7 @@ CREATE FUNCTION gm_raw_purpose_v1.decide(expected_sha text,action_value text) RE
  IF NOT FOUND OR gm_raw_purpose_v1.record_sha(a)<>expected_sha THEN RETURN false;END IF;
  IF action_value='approve' THEN
  PERFORM pg_advisory_xact_lock(hashtextextended('customer_strategy_limit:'||a.tenant,0));
- IF NOT gm_raw_purpose_v1.scope_matches(a)
+ IF NOT snapshot_v1.recovery_is_open() OR NOT gm_raw_purpose_v1.scope_matches(a)
  OR EXISTS(SELECT 1 FROM gm_raw_purpose_v1.decision d WHERE d.scope_sha=expected_sha AND d.action='revoke') THEN RETURN false;END IF;
  END IF;
  INSERT INTO gm_raw_purpose_v1.decision(scope_sha,principal,action) VALUES(expected_sha,session_user,action_value) ON CONFLICT DO NOTHING;
