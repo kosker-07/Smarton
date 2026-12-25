@@ -176,7 +176,7 @@ class GMCommitmentBrokerProposal:
 
     def __init__(self, *, enrollment=None, projected_authority=None,
                  source_gateway=None, storage_gateway=None, manifest=None,
-                 content=None, clock=time.time, enabled=False):
+                 content=None, clock=time.time, enabled=False, commitment_observer=None):
         self._enrollment=enrollment
         self._authority=projected_authority
         self._source=source_gateway
@@ -185,10 +185,11 @@ class GMCommitmentBrokerProposal:
         self._content=content
         self._clock=clock
         self._enabled=enabled is True
+        self._commitment_observer=commitment_observer
 
     def commitment(self) -> Commitment | None:
         # No caller-selectable tenant, source, model, or arbitrary file path.
-        if not self._enabled:return None
+        if not self._enabled or (self._commitment_observer is not None and not callable(self._commitment_observer)):return None
         try:
             e,a,clock=self._enrollment,self._authority,self._clock
             if (not isinstance(self._source, SourceAuthorityGateway)
@@ -254,6 +255,9 @@ class GMCommitmentBrokerProposal:
                 result=Commitment(request.request_sha256,sha256(payload).hexdigest(),
                    e.projected_authority_sha,e.source_tuple,e.seal,e.expires_at)
                 if locked.proof()!=first or not valid_proof(first):return None
+                # Optional private metadata-only review recorder. No raw bytes,
+                # provider, or hold authority; default behavior unchanged.
+                if self._commitment_observer is not None and (e.provider!='openai' or self._commitment_observer(result,sha256(request.schema_json).hexdigest(),locked) is not True):return None
             # Return only after successful transaction/context exit. No source bytes,
             # no executed grant, no credential, no transport or provider action.
             return result if _valid_clock(clock()) and clock()<e.expires_at else None

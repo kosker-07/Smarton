@@ -85,7 +85,7 @@ def child(side,config_fd,password_fd,binding_fd,start_fd,endpoint,ca_path):
             assert conn is not None
         conn.settimeout(120)
         if side=='source':
-            out=run_source(e,authority,scope['scope_sha'],scope['expiry'],conn,binding,factory,scope['store_path'],scope['metadata'])
+            out=run_source(e,authority,scope['scope_sha'],scope['expiry'],conn,binding,factory,scope['store_path'],scope['metadata'],scope.get('record_commitment') is True)
         else:
             c=dict(scope['custody']);c['broker']=e;record=CustodyEnrollment(**c)
             out=run_custody(e,record,scope['scope_sha'],scope['expiry'],conn,binding,factory,scope['store_path'],scope['metadata'])
