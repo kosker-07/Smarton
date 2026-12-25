@@ -7,6 +7,7 @@ DROP FUNCTION snapshot_v1.broker_disable_lock();
 DROP FUNCTION snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz);
 DROP FUNCTION snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea);
 DROP FUNCTION snapshot_v1.broker_mark_unknown(bigint,text);
+DROP FUNCTION snapshot_v1.attest_broker_launch(text,text,text,bigint,text,text,text,text,timestamptz);
 DROP FUNCTION snapshot_v1.broker_metadata_acl();
 DROP FUNCTION snapshot_v1.broker_metadata_prerequisites();
 DROP POLICY broker_actor_read ON snapshot_v1.membership;
