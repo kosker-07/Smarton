@@ -28,8 +28,10 @@ class MixedFixtureSpecialistRepo(RoleAttemptRepository):
         if stmt not in _MAP:raise AssertionError("mixed isolated RPC only")
         return super()._run(_MAP[stmt],args)
 
-def run(ctx,role="A06",prepared=False):
-    assert role in ("A06","A07","A08","A09","A10","A12") and (role=="A06" or (prepared is True and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes"))
+def run(ctx,role="A06",prepared=False,source_builder=None):
+    independent=role in ("A07","A08","A09","A10","A12")
+    dependent=role in ("A03","A11")
+    assert (role=="A06" and source_builder is None or independent and prepared is True and source_builder is None and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes" or dependent and prepared is True and callable(source_builder) and os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes")
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes" and os.getenv("SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY")=="yes"
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==("127.0.0.1",55432,"smarton_ci","smarton_w07_service")
     a,db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
@@ -65,15 +67,20 @@ def run(ctx,role="A06",prepared=False):
     manifest,content=reviewed_bytes();loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     entry=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role]);contract=loader.load(role,entry["skill"],entry["version"],entry["digest"])
     policy=fixture_policy(contract);inputs=[];rows=[];contents={}
-    with a() as c:
-        for item in policy.job.inputs:
-            assert item.producer_role is None and item.provenance in ("VERSIONED_FACTS","OWNER_POLICY","VERIFIED_JOB_INPUT","PUBLIC_EVIDENCE","AUTHORIZED_AGGREGATE")
-            item=replace(item,tenant=t);v=item.kind.encode();source_ref="fixture-actual-"+role+"-"+item.kind
-            c.execute("INSERT INTO snapshot_v1.source VALUES(%s,%s,'verified')",(t,source_ref))
-            c.execute("INSERT INTO snapshot_v1.read_grant VALUES(%s,%s,%s,ARRAY['snapshot:read'],true,floor(extract(epoch FROM clock_timestamp()+interval '10 minutes'))::bigint)",(t,s,source_ref))
-            inputs.append(item);contents[item.id]=v
-            rows.append(dict(kind=item.kind,id=item.id,digest=item.digest,provenance=item.provenance,producer_role=None,producer_actor=None,
-                reviewer_actor=None,target_sha=None,verdict=None,source_ref=source_ref,receipt_id=None))
+    hydrate=None
+    if dependent:
+        inputs,rows,hydrate=source_builder(ctx,role,worker,contract,policy)
+        assert type(inputs) is tuple and type(rows) is list and callable(hydrate)
+    else:
+        with a() as c:
+            for item in policy.job.inputs:
+                assert item.producer_role is None and item.provenance in ("VERSIONED_FACTS","OWNER_POLICY","VERIFIED_JOB_INPUT","PUBLIC_EVIDENCE","AUTHORIZED_AGGREGATE")
+                item=replace(item,tenant=t);v=item.kind.encode();source_ref="fixture-actual-"+role+"-"+item.kind
+                c.execute("INSERT INTO snapshot_v1.source VALUES(%s,%s,'verified')",(t,source_ref))
+                c.execute("INSERT INTO snapshot_v1.read_grant VALUES(%s,%s,%s,ARRAY['snapshot:read'],true,floor(extract(epoch FROM clock_timestamp()+interval '10 minutes'))::bigint)",(t,s,source_ref))
+                inputs.append(item);contents[item.id]=v
+                rows.append(dict(kind=item.kind,id=item.id,digest=item.digest,provenance=item.provenance,producer_role=None,producer_actor=None,
+                    reviewer_actor=None,target_sha=None,verdict=None,source_ref=source_ref,receipt_id=None))
     from internal.runtime.openai_specialist_canonical_current import specialist_tuple_sha
     job=RoleJob(t,tuple(inputs),(),worker);source_sha=specialist_tuple_sha(job)
     queue=PostgresQueue(fac("queue_runtime"),fac("queue_reviewer"))
@@ -105,6 +112,9 @@ def run(ctx,role="A06",prepared=False):
                invoke=lambda:budget.reserve(Context(t,s,True,True),Request(reserve,"operating",period,"USD",4),enabled=True))
         lease=queue.claim(t,s,j,worker,seconds=60);check("actual_A06_queue_claim",lease is not None and lease.generation==1,True)
         k=ExecutionKey(t,s,j,worker,1)
+        if dependent:
+            contents=hydrate(k)
+            assert type(contents) is dict and set(contents)=={i.id for i in job.inputs} and all(type(contents[i.id]) is bytes and pin(contents[i.id])==i.digest for i in job.inputs)
         with a() as c:
             deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)).fetchone()
         now=int(time.time());expires=min(lease_until,now+50)
