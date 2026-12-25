@@ -1,0 +1,22 @@
+name: SMARTon corrected 115 specialist isolated RPC adapter
+on:
+  push:
+    branches: ['review/roky-specialist-115-rpc-adapter-20261225']
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '872aaf95a98b5b2c0f21441ae048e7e253b4488e'
+          persist-credentials: false
+      - name: Exact source and network-isolated routing tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '872aaf95a98b5b2c0f21441ae048e7e253b4488e'
+          sudo unshare -n -- env PYTHONPATH="$PWD" python3 -m unittest discover -s tests/skills -p test_specialist_115_rpc.py -v
+          echo 'SPECIALIST_115_ADAPTER_RESULT external=0 paid=0 production=false'
