@@ -173,7 +173,7 @@ CREATE FUNCTION gm_witness_v1.live_source(base_sha text,expiry bigint) RETURNS T
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
  DECLARE tid_value tid; r record; actual_pid integer; actual_xid xid;
  BEGIN
- IF session_user<>'customer_strategy_gm_custody_reader' OR base_sha IS NULL OR expiry<=extract(epoch FROM clock_timestamp()) THEN RETURN; END IF;
+ IF session_user<>'customer_strategy_gm_custody_reader' OR NOT gm_witness_v1.role_ok('gm_plan_projector'::name) OR base_sha IS NULL OR expiry<=extract(epoch FROM clock_timestamp()) THEN RETURN; END IF;
  SELECT x.ctid INTO tid_value FROM gm_witness_v1.source_row x WHERE x.enrollment_sha=base_sha AND x.expires_at=expiry;
  IF NOT FOUND THEN RETURN; END IF;
  SELECT * INTO r FROM gm_witness_ext.pgrowlocks('gm_witness_v1.source_row') x WHERE x.locked_row=tid_value;
