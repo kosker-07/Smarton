@@ -12,7 +12,7 @@ from internal.skills.role_attempts import _digest,_COLUMNS
 from internal.skills.role_execution import _json
 from internal.runtime.gm_atomic_hold import GMHoldIntent
 
-def run(admin,db,authority,scope_h,prior_checks):
+def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY')=='yes'
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
     assert authority.provider=='openai'
@@ -89,7 +89,40 @@ def run(admin,db,authority,scope_h,prior_checks):
         check('fixture_RUNNING_wrong_lease_denied',inspect_running(k.worker_actor,authority.lease_until+1,'RUNNING'),[(False,)])
         check('fixture_RUNNING_not_PLANNED_denied',inspect_running(k.worker_actor,authority.lease_until,'PLANNED'),[(False,)])
         with admin() as c:check('phase_fixture_rolled_back_no_canonical_claim',c.execute("SELECT state,generation FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(k.tenant,k.subject,k.job_id)).fetchone(),('PLANNED',0))
-    # Exact canonical role grant is deliberately still prohibited, despite hold.
+    claim_enabled=os.getenv('SMARTON_GM_OPENAI_CLAIM_ONLY')=='yes'
+    if claim_enabled:
+        from gm_openai_materialize_case import supervisor
+        assert payload_binding is not None and ca is not None
+        cr='gm_openai_claim_reviewer';cp='fixture-independent-claim'
+        with admin() as c:
+            _logins(c,(cr,))
+            c.execute((pg.ROOT/'internal/db/gm_openai_claim_only_v1.proposal.sql').read_text(),prepare=False);c.commit()
+            c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_reviewer_A15',true)",(k.tenant,cp));c.commit()
+            claim_sha=c.execute("SELECT gm_openai_claim_only_v1.claim_sha(c,d) FROM gm_openai_commitment_v1.commitment c JOIN gm_openai_payload_custody_v1.receipt d USING(scope_sha) WHERE scope_sha=%s",(scope_h,)).fetchone()[0]
+        osql='SELECT * FROM gm_openai_claim_only_v1.open_claim(%s,%s,%s,%s,%s)'
+        oargs=(k.tenant,k.subject,k.job_id,k.lease_generation,scope_h)
+        check('actual_claim_default_off_no_independent_binding',call('gm_hold_writer',osql,oargs),[])
+        check('unbound_claim_reviewer_denied',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,claim_sha,'approve')),[(False,)])
+        with db('snapshot_owner') as c:
+            c.execute('INSERT INTO gm_openai_claim_only_v1.binding VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(scope_h,cr,cp,k.tenant,k.subject,k.job_id,k.lease_generation,claim_sha,expiry));c.commit()
+        check('wrong_claim_commitment_denied',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,'0'*64,'approve')),[(False,)])
+        check('claim_binding_without_review_denied',call('gm_hold_writer',osql,oargs),[])
+        check('actual_independent_claim_only_approval',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,claim_sha,'approve')),[(True,)])
+        check('claim_approval_replay_denied',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,claim_sha,'approve')),[(False,)])
+        with admin() as c:
+            check('claim_ordinary_worker_no_schema_or_raw_and_hold_writer_no_direct_queue_update',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_claim_only_v1','USAGE'),NOT has_schema_privilege('role_attempt_runtime','gm_openai_payload_custody_v1','USAGE'),NOT has_table_privilege('gm_hold_writer','snapshot_v1.queue_job','UPDATE')").fetchone(),(True,True,True))
+        attempt=dict(claim=dict(binding=payload_binding,scope=scope_h,tenant=k.tenant,subject=k.subject,job=k.job_id,generation=k.lease_generation),password=pg.ROLES['gm_hold_writer'],ca=ca)
+        bad=supervisor('--claim-payload',dict(attempt,fixture_bad_mode=True),timeout=50)
+        check('actual_broker_bad_file_mode_denies_and_rolls_back',bad['ok'],False)
+        with admin() as c:
+            check('bad_file_no_queue_claim_or_marker',c.execute("SELECT (SELECT state FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)),(SELECT count(*) FROM gm_openai_claim_only_v1.opened)",(k.tenant,k.subject,k.job_id)).fetchone(),('PLANNED',0))
+        result=supervisor('--claim-payload',attempt,timeout=50)
+        check('actual_isolated_broker_canonical_claim_generation',result,dict(ok=True,canonical_generation=k.lease_generation,lease_until=authority.lease_until,raw_to_worker=False,provider_authorized=False))
+        with admin() as c:
+            check('actual_canonical_RUNNING_event_and_claim_marker',c.execute("""SELECT q.state,q.generation,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint,e.state,o.claimed FROM snapshot_v1.queue_job q JOIN snapshot_v1.queue_event e ON (q.tenant_id,q.subject,q.request_key,q.revision,q.state)=(e.tenant_id,e.subject,e.request_key,e.revision,e.state) JOIN gm_openai_claim_only_v1.opened o ON (o.tenant,o.subject,o.job,o.generation)=(q.tenant_id,q.subject,q.request_key,q.generation) WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)""",(k.tenant,k.subject,k.job_id)).fetchone(),('RUNNING',k.lease_generation,k.worker_actor,authority.lease_until,'RUNNING',True))
+        check('canonical_claim_replay_denied',call('gm_hold_writer',osql,oargs),[])
+        check('actual_claim_reviewer_revoked',call(cr,'SELECT gm_openai_claim_only_v1.decide(%s,%s,%s)',(scope_h,claim_sha,'revoke')),[(True,)])
+    # Exact canonical role grant is deliberately still prohibited, despite hold or claim.
     a=authority
     row=(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,'GM',a.skill,a.version,a.skill_sha256,a.envelope_sha256,a.manifest_sha256,_digest(a.role_job),_digest(a),a.policy_version,a.scope_grant_id,a.scope_generation,a.reservation_id,a.reservation_generation,a.reserved_microusd,a.model,a.route,a.idempotency_key,a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at,a.max_input_tokens,a.max_output_tokens,False,True,True,True)
     assert len(row)==len(_COLUMNS)
@@ -101,7 +134,9 @@ def run(admin,db,authority,scope_h,prior_checks):
     check('actual_independent_final_approval_revoked',call(reviewer,'SELECT gm_openai_hold_review_v1.revoke()'),[(True,)])
     check('revoked_final_reviewer_stops_canonical_hold_replay',call('gm_hold_writer',sql,intent._args()),[('stopped',None)])
     if os.getenv('SMARTON_GM_OPENAI_PHASE_CURRENT_ONLY')=='yes':check('revocation_denies_held_phase_current',call('gm_hold_writer',phase_stmt,phase_args+('PLANNED',)),[(False,)])
+    if claim_enabled:check('revoked_final_reviewer_denies_RUNNING_source_current',call('gm_hold_writer',phase_stmt,phase_args+('RUNNING',)),[(False,)])
     with admin() as c:
         check('held_but_no_execution_authority',c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_provider_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(k.job_id,)*4).fetchone(),(0,0,0,0))
-    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=0,execution_authorized=False,provider_authorized=False)),flush=True)
+    print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1 if claim_enabled else 0,external_provider_calls=0,gm_dispatch_rows=0,role_grant_rows=0,execution_authorized=False,provider_authorized=False)),flush=True)
+
 

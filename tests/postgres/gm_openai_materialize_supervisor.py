@@ -7,6 +7,7 @@ from hashlib import sha256
 import json,os,shutil,socket,stat,subprocess,sys,tempfile,time
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from internal.runtime.gm_metadata_peer_proposal import _start_ticks
+from internal.runtime.gm_openai_claim_broker_review import claim_only
 from internal.runtime.gm_openai_materialize_review import (
     authority_from_wire,enrollment_from_wire,run_source,run_custody,SOURCE,CUSTODY,DB,
 )
@@ -125,6 +126,47 @@ def payload_verify(x):
         os.close(w);out=os.read(r,1024);os.close(r);_,status=os.waitpid(pid,0);assert status==0
         return json.loads(out)
     print(json.dumps(dict(receipt=probe(SRC_UID),custody=probe(CUST_UID),worker=probe(42003))))
+def claim_child(config_fd,pw_fd,ca_path):
+    import psycopg
+    assert os.geteuid()==SRC_UID
+    try:
+        x=json.loads(read_root(config_fd));password=read_root(pw_fd,4096).decode('ascii')
+    finally:os.close(config_fd);os.close(pw_fd)
+    assert sha256(Path(ca_path).read_bytes()).hexdigest()==x['ca_sha256']
+    try:
+        with psycopg.connect(host='127.0.0.1',port=55432,dbname=DB,user='gm_hold_writer',password=password,sslmode='verify-full',sslrootcert=ca_path,connect_timeout=5) as db:
+            out=claim_only(db,**x['claim'])
+        print(json.dumps(dict(ok=True,**out)),flush=True)
+    except Exception as ex:
+        print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None))),flush=True)
+def claim_payload(x):
+    assert os.geteuid()==0
+    path=payload_validate(dict(binding=x['claim']['binding']))
+    ca=x['ca'].encode('ascii')
+    with tempfile.TemporaryDirectory(prefix='gm-claim-peer-') as td:
+        t=Path(td);os.chmod(t,0o755);app=t/'app';app.mkdir(mode=0o755)
+        shutil.copytree(Path(__file__).resolve().parents[2]/'internal',app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copyfile(__file__,app/'launch.py')
+        runtime=t/'runtime';assert sys.prefix!=sys.base_prefix;shutil.copytree(sys.prefix,runtime,symlinks=True)
+        for tree in (app,runtime):
+            for d,ds,fs in os.walk(tree,followlinks=False):
+                os.chmod(d,0o755)
+                for name in fs:
+                    p=Path(d)/name
+                    if not p.is_symlink():os.chmod(p,0o755 if p.stat().st_mode&0o111 else 0o644)
+        ca_path=t/'ca.pem';ca_path.write_bytes(ca);os.chmod(ca_path,0o444)
+        cf=root_file(t/'config',json.dumps(dict(claim=x['claim'],ca_sha256=sha256(ca).hexdigest()),separators=(',',':')).encode('ascii'))
+        pw=root_file(t/'pw',x['password'].encode('ascii'))
+        def drop():os.setgroups([]);os.setgid(SRC_UID);os.setuid(SRC_UID)
+        target=Path(path)/(x['claim']['scope']+'.payload');tamper=x.get('fixture_bad_mode') is True
+        try:
+            if tamper:os.chmod(target,0o600)
+            c=subprocess.run([str(runtime/'bin/python'),'-B',str(app/'launch.py'),'--claim-child',str(cf),str(pw),str(ca_path)],cwd=app,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,pass_fds=(cf,pw),preexec_fn=drop,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},timeout=40)
+            assert c.returncode==0 and not c.stderr and len(c.stdout)<4096
+            print(c.stdout.decode('ascii').strip())
+        finally:
+            if tamper:os.chmod(target,0o400)
+            os.close(cf);os.close(pw)
 def run(x):
     assert os.geteuid()==0 and x['scope']['database']==DB and x['scope']['host']=='127.0.0.1' and x['scope']['port']==55432
     scope=x['scope'];v=valid_store(scope['store_path']);assert (v.st_dev,v.st_ino,v.st_uid)==(scope['custody']['store_device'],scope['custody']['store_inode'],scope['custody']['store_uid'])
@@ -176,6 +218,8 @@ def run(x):
 if __name__=='__main__':
     if sys.argv[1]=='--child':
         child(sys.argv[2],*map(int,sys.argv[3:7]),*sys.argv[7:])
+    elif sys.argv[1]=='--claim-child':claim_child(int(sys.argv[2]),int(sys.argv[3]),sys.argv[4])
+    elif sys.argv[1]=='--claim-payload':claim_payload(bounded_stdin())
     elif sys.argv[1]=='--prepare':prepare(bounded_stdin())
     elif sys.argv[1]=='--prepare-payload':payload_prepare()
     elif sys.argv[1]=='--verify-payload':payload_verify(bounded_stdin())
@@ -186,4 +230,5 @@ if __name__=='__main__':
         x=bounded_stdin()
         if os.path.exists(x['path']):valid_store(x['path']);shutil.rmtree(x['path'])
     else:raise SystemExit(2)
+
 
