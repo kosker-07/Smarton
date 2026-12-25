@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "reviewSourceCommit": "12c8e0f5ce5380da1c0bd534ebe4d03988ba76e0",
+  "reviewOnly": true,
+  "activationAuthorized": false,
+  "productionReady": false,
+  "scope": "OpenAI managed broker/worker host peer readiness only; no database connection, schema installation or provider bytes",
+  "profile": "alternate-openai-A01-A02-A13-review",
+  "defaultExternalEgress": "none",
+  "brokerUid": 42042,
+  "workerUid": 42041,
+  "sharedPrivatePidNamespace": true,
+  "protectedMounts": {
+    "brokerSecrets": [
+      "smarton-db-ca.pem",
+      "smarton-customer-strategy-transport-broker-dsn",
+      "smarton-role-attempt-dsn"
+    ],
+    "brokerLaunch": [
+      "binding.json",
+      "plan.json"
+    ],
+    "workerLaunch": [
+      "binding.json"
+    ],
+    "peerDirectory": "broker-owned, worker read-only"
+  },
+  "schemaPins": {
+    "internal/db/gm_deepseek_union_v1.proposal.sql": "e7c8037e042d55c66ac9885a4e914fab6e912bff",
+    "internal/db/role_deepseek_v1.proposal.sql": "7b32ef7e91f8dea50d3c2ebefeb9ba25fe12a104",
+    "internal/db/a13_consent_hold_v1.proposal.sql": "352ece40253fc1562eed26a35c17d90514a73c9c",
+    "internal/db/role_deepseek_final_v1.proposal.sql": "b4b0588e60c11dafb1c47bb69416fa3405383d1e",
+    "internal/db/customer_strategy_manifest_openai_metadata_v1.proposal.sql": "b26a76c519d4e92000a3c8ad5f55ee62f4ceb7dd",
+    "internal/db/customer_strategy_manifest_a13_openai_derivation.proposal.sql": "6fa81ec5af3c2f45580017009e21929aa67ef016",
+    "internal/db/customer_strategy_manifest_a13_openai_runtime.proposal.sql": "7dca38b8fa8bf0c04c88f62fe0a5101bb324af74",
+    "internal/db/customer_strategy_manifest_a01_openai_derivation.proposal.sql": "12694b1963f5f4877ef27075b60994f685a07789",
+    "internal/db/customer_strategy_manifest_a01_openai_runtime.proposal.sql": "0984564d9f869abf3be99b28437ce89723d65948",
+    "internal/db/customer_strategy_manifest_a02_openai_derivation.proposal.sql": "0cdbcc554c97a2a51d7a7a5c7d99cf0a78b90a1b",
+    "internal/db/customer_strategy_manifest_a02_openai_runtime.proposal.sql": "57e1805a931cfca9bcc82ac578c41bc0053276bd",
+    "internal/db/customer_strategy_manifest_openai_transport_deny.proposal.sql": "4bb1fd65cc6555a5aa22837d7411c7d976c91b0c",
+    "internal/db/customer_strategy_manifest_openai_launch_observation.proposal.sql": "e23ff68eb37f366e4496aa8b3c0df5f9bae669af",
+    "internal/db/customer_strategy_manifest_openai_broker_capability.proposal.sql": "71a54e4dc39f7fe54e5c66f42f8d95488b176897",
+    "internal/db/customer_strategy_manifest_openai_broker_consumed_current.proposal.sql": "39da2c3db798f3de71a7bede8c6235799c5df289",
+    "internal/db/customer_strategy_manifest_openai_broker_dispatch_scope.proposal.sql": "b3e840e1b8c7089f6afa7f76e941e4c24c445e65",
+    "internal/db/customer_strategy_manifest_openai_broker_wire_admission.proposal.sql": "6a319bee9ede52b60de8107782a37008f519b6e4",
+    "internal/db/customer_strategy_manifest_openai_a01_response_review.proposal.sql": "5eb7dde78ee36ed25e2123e8f6d49d5e21cb9dc7"
+  },
+  "runtimePins": {
+    "internal/runtime/provider_broker_process_proposal.py": "662328eadf58eea3edf8a92a36bdeb97c4174b29",
+    "internal/runtime/provider_broker_startup.py": "d92319b28399d0fa610013b3d595722448001954",
+    "internal/runtime/provider_openai_broker_wire_admission_review.py": "eedbae599c833197654a790552b319ec8697a483",
+    "internal/runtime/provider_openai_loopback_review_wire.py": "d17ed23be6ad64578330df817b40b5990545faec",
+    "internal/runtime/attempt_worker_rpc.py": "628872df82daf71ff7ad3eacc4e7e3754b48854c",
+    "internal/runtime/role_process_preflight.py": "13dfd766a05467ed6a3b55a39655091348e7b511",
+    "internal/runtime/gm_metadata_peer_proposal.py": "d0159c01a807209d7331943f482deaaf56553539",
+    "deploy/smarton/requirements.worker.txt": "4b83958f0d0ae2cc95be7d55d3382caf2cb738cc"
+  },
+  "phasePrerequisites": [
+    "Fresh distinct prospective customer strategy DB, never existing v4/v5 or owner volume.",
+    "Exact reviewed canonical 021–024 sequence before any business overlays; no blind coinstall of mutually exclusive default DeepSeek and alternate OpenAI runtime/transport profiles.",
+    "Independent fresh approved schema plan must pin actual catalog/role ACL, owner enable, launch reviewer, broker metadata and receipt authority; no password, CONNECT or execute activation by this inventory.",
+    "All19 customer reader, provider-separated key writer, native issuer, strategy jobs, GA4 and managed role/GM acceptance on actual same topology.",
+    "Independently provision root-owned scoped binding and plan, exact nonroot images and mount inventory; no raw key to worker, no shared PID namespace with unrelated services.",
+    "Actual named customer authorization and funding/cap acceptance, genuine Google access, verified public DNS/HTTPS, explicit separate release approval; no external egress enabled here."
+  ],
+  "startupBootstrap": {
+    "initialUid": 0,
+    "capabilities": [
+      "SETUID",
+      "SETGID"
+    ],
+    "trustedFixedDropOnly": true,
+    "runtimeCapabilities": [],
+    "runtimeSupplementaryGroups": [],
+    "noNewPrivileges": true,
+    "coreDumps": false
+  }
+}
