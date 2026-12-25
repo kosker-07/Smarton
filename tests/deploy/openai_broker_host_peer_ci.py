@@ -71,10 +71,10 @@ def scenario(root,mode,build):
     if build:compose('build','broker','worker',timeout=300)
     try:
         compose('up','-d','--no-build','broker')
-        bid=compose('ps','-q','broker');assert bid
+        bid=compose('ps','-a','-q','broker');assert bid
         await_socket(root/'peer'/'peer.sock',bid)
         compose('up','-d','--no-build','--no-deps','worker')
-        wid=compose('ps','-q','worker');assert wid
+        wid=compose('ps','-a','-q','worker');assert wid
         bi,wi=inspect(bid),inspect(wid)
         for name,info,uid,targets in (('broker',bi,B,{'/run/secrets','/run/smarton-broker-launch','/run/smarton-broker-peer'}),('worker',wi,W,{'/run/smarton-broker-launch','/run/smarton-broker-peer'})):
             h=info['HostConfig']

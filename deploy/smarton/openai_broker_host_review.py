@@ -22,8 +22,8 @@ HOLD=78
 
 class Blocked(RuntimeError):pass
 
-def need(ok):
-    if not ok:raise Blocked('host-peer-review-unavailable')
+def need(ok,code='host-peer-review-unavailable'):
+    if not ok:raise Blocked(code)
 
 def git_blob(raw):
     return hashlib.sha1(b'blob '+str(len(raw)).encode('ascii')+b'\x00'+raw).hexdigest()
@@ -32,13 +32,13 @@ def verify_artifacts():
     doc=json.loads(MANIFEST.read_text())
     need(doc['reviewOnly'] is True and doc['activationAuthorized'] is False and doc['productionReady'] is False
          and doc['defaultExternalEgress']=='none' and doc['brokerUid']==BROKER and doc['workerUid']==WORKER
-         and doc['sharedPrivatePidNamespace'] is True and len(doc['schemaPins'])==18 and len(doc['runtimePins'])==8)
+         and doc['sharedPrivatePidNamespace'] is True and len(doc['schemaPins'])==18 and len(doc['runtimePins'])==8,'manifest_shape')
     pins={**doc['schemaPins'],**doc['runtimePins']}
-    need(len(pins)==26 and len(doc['phasePrerequisites'])>=6)
+    need(len(pins)==26 and len(doc['phasePrerequisites'])>=6,'manifest_count')
     for name,pin in pins.items():
         path=ROOT/name
         need(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(ROOT)
-             and git_blob(path.read_bytes())==pin)
+             and git_blob(path.read_bytes())==pin,'manifest_blob')
     return True
 
 def network_none():
@@ -51,14 +51,14 @@ def read_only(path):
 def private_dir(path,uid):
     fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     a=os.fstat(fd)
-    need(a.st_uid==0 and a.st_gid==uid and stat.S_IMODE(a.st_mode)==0o750 and read_only(path))
+    need(a.st_uid==0 and a.st_gid==uid and stat.S_IMODE(a.st_mode)==0o750 and read_only(path),'private_directory')
     return fd
 
 def file_fd(directory,name,uid,mode,limit):
     fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
     a=os.fstat(fd)
     need(stat.S_ISREG(a.st_mode) and a.st_uid==0 and a.st_gid==uid and a.st_nlink==1
-         and stat.S_IMODE(a.st_mode)==mode and 0<a.st_size<=limit)
+         and stat.S_IMODE(a.st_mode)==mode and 0<a.st_size<=limit,'private_file')
     return fd
 
 def read_file(directory,name,uid,mode,limit):
@@ -110,11 +110,13 @@ def no_ip_sockets():
     return True
 
 def common(uid):
-    need(os.getuid()==os.geteuid()==os.getgid()==os.getegid()==uid and os.getgroups()==[])
-    need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_','SSL_','LD_')) or k.lower().endswith('_proxy') or k in ('SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ))
-    need(network_none() and read_only(ROOT))
+    need(os.getuid()==os.geteuid()==os.getgid()==os.getegid()==uid,'process_id')
+    need(os.getgroups()==[],'supplementary_groups')
+    need(not any(k.startswith(('PG','OPENAI_','DEEPSEEK_','NVIDIA_','SSL_','LD_')) or k.lower().endswith('_proxy') or k in ('SMARTON_PROVIDER_AUTHORIZATION','SMARTON_VAULT_KEY') for k in os.environ),'ambient_environment')
+    need(network_none(),'network_namespace')
+    need(read_only(ROOT),'rootfs_not_readonly')
     # Clean container entrypoint: no inherited authority/socket descriptor.
-    need(not any(int(n)>2 and os.path.exists('/proc/self/fd/'+n) for n in os.listdir('/proc/self/fd')))
+    need(not any(int(n)>2 and os.path.exists('/proc/self/fd/'+n) for n in os.listdir('/proc/self/fd')),'inherited_fd')
 
 def broker():
     common(BROKER)
@@ -122,28 +124,28 @@ def broker():
     from internal.runtime.provider_broker_startup import _root_descriptor
     from internal.runtime.provider_openai_broker_wire_admission_review import plan,validate_review_dsns
     from internal.runtime.role_process_preflight import parse_dsn
-    need(_isolated_process_identity(os.getpid(),BROKER))
+    need(_isolated_process_identity(os.getpid(),BROKER),'broker_proc_identity')
     verify_artifacts()
     secrets=private_dir(SECRETS,BROKER)
     launch=private_dir(LAUNCH,BROKER)
     try:
-        need(set(os.listdir(secrets))=={CA,META,CANONICAL})
+        need(set(os.listdir(secrets))=={CA,META,CANONICAL},'secret_inventory')
         read_file(secrets,CA,0,0o444,65536)
         a=parse_dsn(read_file(secrets,META,BROKER,0o440,4096),'customer_strategy_transport_broker','smarton_w07_service')
         b=parse_dsn(read_file(secrets,CANONICAL,BROKER,0o440,4096),'role_attempt_runtime','smarton_w07_service')
         validate_review_dsns(a,b);a=b=None
-        st=PEER.stat();need(st.st_uid==BROKER and st.st_gid==BROKER and stat.S_IMODE(st.st_mode)==0o755 and not SOCKET.exists())
+        st=PEER.stat();need(st.st_uid==BROKER and st.st_gid==BROKER and stat.S_IMODE(st.st_mode)==0o755 and not SOCKET.exists(),'peer_directory')
         with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as listener:
             listener.bind(str(SOCKET));os.chmod(SOCKET,0o666);listener.listen(1);listener.settimeout(35)
             wait_inventory(launch,('binding.json','plan.json'))
             fd=file_fd(launch,'binding.json',BROKER,0o440,4096)
             try:binding=_load_binding(fd,time.time)
             finally:os.close(fd)
-            need(binding is not None)
+            need(binding is not None,'binding')
             fd=file_fd(launch,'plan.json',BROKER,0o440,4096)
             try:database,_=plan(_root_descriptor(fd),binding)
             finally:os.close(fd)
-            need(database=='smarton_w07_service')
+            need(database=='smarton_w07_service','plan_database')
             peer,_=listener.accept()
             with peer:
                 verified=_peer(peer,binding,'broker',time.time)
@@ -160,14 +162,14 @@ def worker():
     common(WORKER)
     ip_denied=no_ip_sockets();verify_artifacts()
     from internal.runtime.provider_broker_process_proposal import _load_binding,_peer,_isolated_process_identity
-    need(_isolated_process_identity(os.getpid(),WORKER))
-    need(read_only(PEER))
+    need(_isolated_process_identity(os.getpid(),WORKER),'worker_proc_identity')
+    need(read_only(PEER),'worker_peer_mount')
     denied=[]
     for name in (CA,META,CANONICAL,'smarton-disposable-openai-loopback-wire'):
         try:fd=os.open(SECRETS/name,os.O_RDONLY|os.O_NOFOLLOW);os.close(fd)
         except (PermissionError,FileNotFoundError):denied.append(True)
         else:denied.append(False)
-    need(all(denied))
+    need(all(denied),'worker_secret_open')
     launch=private_dir(LAUNCH,WORKER)
     try:
         wait_inventory(launch,('binding.json',))
@@ -178,7 +180,7 @@ def worker():
         with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as peer:
             peer.settimeout(35);peer.connect(str(SOCKET))
             verified=_peer(peer,binding,'worker',time.time)
-            need(verified and peer.recv(1)==b'')
+            need(verified and peer.recv(1)==b'','worker_peer_identity')
         print(json.dumps({'role':'worker','hold':True,'sourcePins':26,'peerVerified':verified,'ipDenied':ip_denied,
            'privateSecretsDenied':True,'noIpcPayload':True,'databaseConnected':False,'providerCalls':0},sort_keys=True),flush=True)
     finally:os.close(launch)
@@ -189,7 +191,8 @@ def main():
         sys.path.insert(0,str(ROOT))
         (broker if sys.argv[1]=='broker' else worker)()
     except Exception as exc:
-        print(json.dumps({'hold':True,'blocked':type(exc).__name__},sort_keys=True),flush=True)
+        code=str(exc) if type(exc) is Blocked else None
+        print(json.dumps({'hold':True,'blocked':type(exc).__name__,'code':code},sort_keys=True),flush=True)
     return HOLD
 
 if __name__=='__main__':sys.exit(main())
