@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from datetime import datetime,timedelta,timezone
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
@@ -97,6 +98,7 @@ class IdPFixture:
 def main():
     if (pg.HOST,pg.PORT,pg.ADMIN_USER,pg.ADMIN_PASSWORD)!=("127.0.0.1","5432","smarton_ci","core_preflight_disposable_test_only"):
         raise AssertionError("isolated fixture only")
+    google_cert=os.environ.pop("GOOGLE_CERT");google_key=os.environ.pop("GOOGLE_KEY")
     sys.path.insert(0,str(ROOT/"deploy"/"smarton"))
     from roles import CANONICAL
     pg.ROLES.update({r:"fixture_"+secrets.token_hex(24) for r in (*CANONICAL,READER,REVIEWER,ROLE,SOURCE,AUDIT)})
@@ -250,7 +252,16 @@ def main():
         def restart_idp():
             sv=http.server.ThreadingHTTPServer(("127.0.0.1",443),fixture.handler());sv.socket=tls.wrap_socket(sv.socket,server_side=True)
             th=threading.Thread(target=sv.serve_forever,daemon=True);th.start();return sv,th
-        with served(google):
+        @contextmanager
+        def mock_google():
+            os.environ.update(GOOGLE_CERT=google_cert,GOOGLE_KEY=google_key)
+            try:
+                with served(google):
+                    os.environ.pop("GOOGLE_CERT",None);os.environ.pop("GOOGLE_KEY",None)
+                    yield
+            finally:
+                os.environ.pop("GOOGLE_CERT",None);os.environ.pop("GOOGLE_KEY",None)
+        with mock_google():
             expect("default_off_asks_nobody",GA4CoreExecution(*roles,tokens).collect(proof,binding),None)
             receipt=collector.collect(proof,binding)
             expect("actual_consent_scoped_google_local_tls_receipt",type(receipt),bytes)
@@ -269,7 +280,7 @@ def main():
         def revoke_after_tls(conn):
             original(conn)
             if conn.host==DATA:expect("actual_independent_revocation_after_report_tls",raw(REVIEWER,"SELECT snapshot_v1.ga4_core_revoke_review(%s,3)",(scope,)),(True,))
-        with served(google):
+        with mock_google():
             google.calls.clear();http.client.HTTPSConnection.connect=revoke_after_tls
             try:expect("revocation_after_actual_tls_denies",collector.collect(second,binding),None)
             finally:http.client.HTTPSConnection.connect=original
