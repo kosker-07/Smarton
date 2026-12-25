@@ -1,0 +1,139 @@
+"""Combined isolated installation rehearsal only. No canonical adoption or provider execution."""
+import os,sys,secrets,json
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import w07_service_harness as pg
+from internal.db.migration_authority import migrate
+from internal.db.profile_migration import migrate_profile
+from internal.db.ga4_customer_migration import migrate_ga4_customer
+
+def run():
+    if (pg.HOST,pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)!=('127.0.0.1','smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service') or os.getenv('SMARTON_COMBINED_DISPOSABLE_ONLY')!='1' or os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('GM_CASE')!='deepseek-fresh':raise AssertionError('disposable only')
+    sys.path.insert(0,str(pg.ROOT/'deploy'/'smarton'))
+    from roles import CANONICAL
+    pg.ROLES.update({r:'fixture_a13_'+r for r in CANONICAL})
+    pg.ensure_roles_and_database()
+    def db(role):return pg.connect(role,pg.ROLES[role],db=pg.DB)
+    def factory(role):return lambda:db(role)
+    def admin():return pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD,db=pg.DB)
+    checks=[]
+    def expect(name,actual,expected):
+        if actual!=expected:print('STAT failed check',name,repr(actual)[:300],'wanted',repr(expected)[:300],flush=True);raise AssertionError(name) # a worker may swallow it
+        checks.append(name)
+    with admin() as c:expect('actual_pg16',c.execute("SELECT current_setting('server_version_num')::int/10000").fetchone(),(16,))
+    with db('snapshot_owner') as c:expect('canonical018',migrate(c,expected_database=pg.DB)['applied'][-1],'018_tenant_onboarding')
+    pg.seed()
+    secrets019={r:'fixture_'+secrets.token_hex(24) for r in ('profile_reader','profile_writer','profile_approver')}
+    with admin() as c:expect('canonical019',migrate_profile(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=secrets019)['current'],'019_profile')
+    pg.ROLES.update(secrets019)
+    secret020='fixture_'+secrets.token_hex(24)
+    with admin() as c:expect('canonical020',migrate_ga4_customer(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,password=secret020)['current'],'020_ga4_customer')
+    pg.ROLES['ga4_customer_reader']=secret020
+    from psycopg import sql
+    from internal.db.a13_migration import migrate_a13,ROLES as A13_ROLES,VERSION
+    from internal.db.a13_source_migration import migrate_a13_source,verify_a13_source
+    with admin() as c:
+        c.execute(sql.SQL('REVOKE CREATE,TEMPORARY ON DATABASE {} FROM PUBLIC').format(sql.Identifier(pg.DB)))
+    passwords={r:'fixture_'+secrets.token_hex(24) for r in A13_ROLES}
+    with admin() as c:expect('canonical023',migrate_a13(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER,passwords=passwords)['current'],VERSION)
+    pg.ROLES.update(passwords)
+    with admin() as c:expect('canonical024',migrate_a13_source(c,expected_database=pg.DB,expected_admin=pg.ADMIN_USER)['current'],'024_a13_ga4_source_lineage')
+    with db('snapshot_owner') as c:expect('exact024',verify_a13_source(c,expected_database=pg.DB)['current'],'024_a13_ga4_source_lineage')
+    # Preserve existing fixture data before any proposal-layer changes.
+    def digest_rows():
+        tables=('tenant','membership','source','read_grant','snapshot','budget','reservation','outbox','schema_migrations')
+        with admin() as c:
+            return {table:c.execute(sql.SQL("SELECT count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(x)::text,'' ORDER BY to_jsonb(x)::text),''),'UTF8')),'hex') FROM snapshot_v1.{} x").format(sql.Identifier(table))).fetchone() for table in tables}
+    before=digest_rows()
+    roles=('a01_derived_approver', 'a01_derived_projector', 'a01_derived_reader', 'a01_hold_writer', 'a01_plan_reader', 'a01_promotion_writer', 'a01_review_source_reader', 'a01_source_approver', 'a01_source_importer', 'a01_source_reader', 'a02_aggregate_approver', 'a02_aggregate_importer', 'a02_hold_writer', 'a02_market_approver', 'a02_market_importer', 'a02_plan_reader', 'a02_promotion_writer', 'a02_source_reader', 'a14_aggregate_approver', 'a14_aggregate_reader', 'a14_history_approver', 'a14_history_importer', 'a14_history_reader', 'a14_hold_writer', 'a14_plan_approver', 'a14_plan_reader', 'a14_promotion_writer', 'a14_worker_reader', 'gm_evidence_approver', 'gm_hold_writer', 'gm_input_reader', 'gm_readiness_reader','a02a14_review_reader','gm_promotion_writer')
+    pg.ROLES.update({r:'fixture_'+secrets.token_hex(24) for r in roles})
+    with admin() as c:
+        ledger=c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall()
+        for role in roles:
+            c.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}').format(sql.Identifier(role),sql.Literal(pg.ROLES[role])))
+            c.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(pg.DB),sql.Identifier(role)))
+        c.execute('ALTER ROLE a01_source_importer SET log_parameter_max_length=0')
+        c.execute('ALTER ROLE a01_source_importer SET log_parameter_max_length_on_error=0')
+        for role in ('a01_derived_projector','a02_aggregate_importer','a02_market_importer','a14_history_importer','gm_promotion_writer'):
+            c.execute(sql.SQL('ALTER ROLE {} SET log_parameter_max_length=0').format(sql.Identifier(role)))
+            c.execute(sql.SQL('ALTER ROLE {} SET log_parameter_max_length_on_error=0').format(sql.Identifier(role)))
+        for name in ('025_gm_evidence_readiness','026_a13_validated_aggregates','027_a01_public_evidence_intake',
+          '028_gm_input_binding','029_gm_evidence_hardening','030_a01_source_fenced_worker',
+          '031_a01_public_derived_projection','032_gm_scoped_preclaim_proof','033_a02_typed_source_intake','034_a14_historical_evidence',
+          '035_a01_atomic_hold','037_a02_source_fenced_worker','038_a14_exact_source_worker','039_gm_atomic_hold','041_a02_atomic_hold'):
+            c.execute((pg.ROOT/('internal/db/'+name+'.proposal.sql')).read_text(),prepare=False)
+        pins=json.loads((pg.ROOT/'tests/postgres/role_union_043_pins.json').read_text())
+        def check_pins(label,values):
+            for sig,digest in values.items():
+                expect(label+sig,c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone(),(digest,))
+        check_pins('pre_union_',pins['before'])
+        c.execute((pg.ROOT/'internal/db/043_shared_role_authority_union.proposal.sql').read_text(),prepare=False)
+        check_pins('post_union_',pins['after'])
+        expect('canonical_helper_independent_pin',pins['after']['snapshot_v1.a13_source_lineage_current(text,text,text,text,bigint,text)'],'8a6e57c0f75d3b0b56769271ba8e330dae8344ea7490ca22efe5e1663bb91531')
+        # Restricted holders can execute only their exact entrypoints, not shared budget_apply nor raw tables.
+        holders={'a01_hold_writer':'reserve_a01_operating(text,text,text,text,bigint,text,bigint,text)',
+          'a02_hold_writer':'reserve_a02_operating(text,text,text,text,bigint,text,bigint,text)',
+          'a14_hold_writer':'reserve_a14_operating(text,text,text,text,bigint,text,bigint,text)',
+          'gm_hold_writer':'reserve_gm_operating(text,text,text,text,bigint,text,bigint,text,text,text,text)'}
+        for role,sig in holders.items():
+            expect('restricted_holder_'+role,c.execute("""SELECT has_function_privilege(%s,to_regprocedure(%s),'EXECUTE'),
+                 NOT has_function_privilege(%s,'snapshot_v1.budget_apply(text,text,text,text,date,text,bigint,text,boolean,bytea,bigint)','EXECUTE'),
+                 NOT EXISTS(SELECT 1 FROM pg_class x JOIN pg_namespace n ON n.oid=x.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.relkind IN ('r','p','v','m','f')
+                   AND (has_any_column_privilege(%s,x.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,x.oid,'DELETE,TRUNCATE,TRIGGER'))),
+                 NOT EXISTS(SELECT 1 FROM pg_proc x JOIN pg_namespace n ON n.oid=x.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND x.oid<>to_regprocedure(%s) AND has_function_privilege(%s,x.oid,'EXECUTE'))""",
+                 (role,'snapshot_v1.'+sig,role,role,role,'snapshot_v1.'+sig,role)).fetchone(),(True,True,True,True))
+        expect('owner_only_union_internal',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.attempt_current_row(text,text,text,text,bigint)','EXECUTE')").fetchone(),(True,))
+        expect('all_role_bound_hold_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.role_attempt_grant'::regclass AND tgname IN ('a01_require_bound_hold','a02_require_bound_hold','a14_require_bound_hold','gm_require_bound_hold') AND tgenabled='O'").fetchone(),(4,))
+        expect('all_role_bound_provider_triggers',c.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='snapshot_v1.production_provider_approval'::regclass AND tgname IN ('a01_require_bound_provider','a02_require_bound_provider','a14_require_bound_provider','gm_require_bound_provider') AND tgenabled='O'").fetchone(),(4,))
+        for proposal in ('042_a02_review_sources','042_a14_review_sources','042_a02_a14_review_lineage'):
+            c.execute((pg.ROOT/('internal/db/'+proposal+'.proposal.sql')).read_text(),prepare=False)
+        # Recheck unchanged shared authority after loading independent source review.
+        check_pins('after_review_',pins['after'])
+        expect('review_only_027_030_035_no_canonical_adoption',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),ledger)
+    # Exact existing fixture order, no role-worker or provider startup.
+    from gm_union_overlay import apply_gm_union
+    from customer_run_case import _logins
+    from internal.runtime.customer_budget_reader import CustomerBudgetReader
+    from internal.runtime.customer_strategy_request import CustomerStrategyRequest
+    from internal.runtime.customer_strategy_dispatch import CustomerStrategyDispatch,CustomerStrategyStart
+    from internal.contracts.service import Response
+    migration=pg.ROOT/'internal/db'
+    with admin() as c:apply_gm_union(c,db,expect)
+    expect('union_no_seeded_data_changed',digest_rows(),before)
+    def install(name):
+        print('COMBINED_INSTALL '+name,flush=True)
+        with admin() as c:c.execute((migration/name).read_text(),prepare=False);c.commit()
+        checks.append('installed_'+str(len(checks))+'_'+name)
+    with admin() as c:
+        _logins(c,('gm_final_review_writer','gm_final_status_reader','gm_final_source_reader','gm_customer_draft_writer','gm_customer_draft_reader'))
+        c.execute(sql.SQL('REVOKE CREATE,TEMPORARY ON DATABASE {} FROM PUBLIC').format(sql.Identifier(pg.DB)))
+        for name in ('log_parameter_max_length','log_parameter_max_length_on_error'):c.execute('ALTER ROLE gm_customer_draft_writer SET '+name+'=0')
+        c.commit()
+    for name in ('051_gm_final_review','054_gm_final_customer_status','059_gm_review_source_role','067_gm_customer_draft','gm_deepseek_final_review_v1','role_deepseek_final_v1'):install(name+'.proposal.sql')
+    with admin() as c:_logins(c,('customer_strategy_requester','customer_strategy_limit_admin','customer_strategy_dispatcher','customer_strategy_starter','customer_strategy_manifest_gate'))
+    for name in ('customer_strategy_request_v1','customer_strategy_dispatch_v1','customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation'):install(name+'.proposal.sql')
+    with admin() as c:_logins(c,('ga4_report_approver','ga4_report_writer','ga4_report_reader'))
+    for name in ('046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1'):install(name+'.proposal.sql')
+    with admin() as c:_logins(c,('customer_budget_reader',))
+    install('customer_budget_read_v1.proposal.sql')
+    def scope_checks(label):
+        expect(label+'_budget_acl_ready',CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).ready(),True)
+        expect(label+'_budget_not_enrolled',CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).latest(b'0'*32),Response(401))
+        expect(label+'_request_acl_ready',CustomerStrategyRequest(factory('customer_strategy_requester'),expected_database=pg.DB).ready(),True)
+        expect(label+'_dispatch_acl_ready',CustomerStrategyDispatch(factory('customer_strategy_dispatcher'),expected_database=pg.DB,tenant='Lale',subject='Okur').ready(),True)
+        expect(label+'_start_acl_ready',CustomerStrategyStart(factory('customer_strategy_starter'),expected_database=pg.DB,subject='Okur').ready(),True)
+        with admin() as c:
+            expect(label+'_role_flags',c.execute("""SELECT count(*),bool_and(rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)) FROM pg_roles r WHERE rolname=ANY(%s)""",(list(pg.ROLES),)).fetchone(),(len(pg.ROLES),True))
+            expect(label+'_fences',c.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('manifest_a01_dispatch_stopped','manifest_a01_hold_binding_fence','customer_strategy_run_guard') AND tgenabled='O'").fetchone()[0],4)
+            expect(label+'_no_provider_or_diagnostic',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),to_regclass('snapshot_v1.customer_strategy_a01_fixture_event') IS NULL").fetchone(),(0,True))
+        expect(label+'_canonical_and_seeded_rows',digest_rows(),before)
+    scope_checks('joined')
+    # Existing fixture-proven empty rollback pairs only, in reverse order. Seed rows remain populated throughout.
+    for name in ('customer_budget_read_v1','ga4_report_proof_v1','ga4_setup_proof_v1','ga4_answer_stream_v1','046_ga4_extended_reports','customer_strategy_manifest_a01_derivation','customer_strategy_manifest_v1'):
+        install(name+'_down.proposal.sql')
+    for name in ('customer_strategy_manifest_v1','customer_strategy_manifest_a01_derivation','046_ga4_extended_reports','ga4_answer_stream_v1','ga4_setup_proof_v1','ga4_report_proof_v1','customer_budget_read_v1'):
+        install(name+'.proposal.sql')
+    scope_checks('reapplied')
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+
+if __name__=='__main__':run()
