@@ -1,0 +1,178 @@
+"""Disposable hosted PG16 only: supervised product broker CLI, real distinct UIDs.
+Receives fictional DB login via stdin, never a command-line value or log.
+No provider, consume, or raw access. Process exit 78 is required even on attestation.
+"""
+from dataclasses import asdict
+from hashlib import sha256
+import fcntl
+import json
+import os
+from pathlib import Path
+import socket
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from internal.runtime.provider_broker_process_proposal import ProviderPeerBinding,_wire
+from internal.runtime.gm_metadata_peer_proposal import _start_ticks
+from internal.runtime.provider_broker_startup import ROOT,DSN,CA
+
+WORKER=42041
+BROKER=42042
+
+def drop(uid):
+    os.setgroups([])
+    os.setgid(uid)
+    os.setuid(uid)
+
+def close_fds_except(keep):
+    for name in os.listdir('/proc/self/fd'):
+        fd=int(name)
+        if fd not in keep:
+            try: os.close(fd)
+            except OSError: pass
+
+def root_file(path,raw,mode,group=0):
+    fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    try:
+        assert os.write(fd,raw)==len(raw)
+        os.fchown(fd,0,group)
+        os.fchmod(fd,mode)
+    finally:os.close(fd)
+
+def execute(inp):
+    assert os.getuid()==0 and inp['fixture']=='disposable-pg16-broker-startup'
+    assert inp['host']=='127.0.0.1' and inp['database']=='smarton_w07_service'
+    assert inp['port']==55432 and not ROOT.exists()
+    assert inp['password'].startswith('fixture_') and len(inp['password'])==56
+    os.mkdir(ROOT,0o755)
+    try:
+        root_file(ROOT/CA,inp['ca'].encode(),0o444)
+        dsn=(f"host=127.0.0.1 port=55432 dbname={inp['database']} "
+             f"user=customer_strategy_transport_broker password={inp['password']} "
+             f"sslmode=verify-full sslrootcert=/run/secrets/{CA} connect_timeout=3")
+        root_file(ROOT/DSN,dsn.encode(),0o440,BROKER)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);os.chmod(root,0o755)
+            # Hosted runner's private home/venv parent is not traversable by
+            # the independently provisioned UID. Stage only the exact checked
+            # public application code and disposable pinned dependency venv;
+            # do not widen permissions on runner home, checkout, or credentials.
+            app=root/'app';app.mkdir(mode=0o755)
+            original=Path(__file__).resolve().parents[2]/'internal'
+            shutil.copytree(original,app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+            assert sys.prefix!=sys.base_prefix
+            runtime=root/'runtime';shutil.copytree(sys.prefix,runtime,symlinks=True)
+            for tree in (app,runtime):
+                for directory,dirs,files in os.walk(tree,followlinks=False):
+                    os.chmod(directory,0o755)
+                    for name in files:
+                        file=Path(directory)/name
+                        if not file.is_symlink():
+                            mode=file.stat().st_mode
+                            os.chmod(file,0o755 if mode&0o111 else 0o644)
+            entry=Path('runtime/provider_broker_startup.py')
+            assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes()
+            python=runtime/'bin'/'python'
+            assert python.exists()
+            endpoint=root/'endpoint';endpoint.mkdir(mode=0o711);os.chown(endpoint,BROKER,BROKER)
+            bpath=root/'binding';ppath=root/'plan'
+            bw=os.open(bpath,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);br=os.open(bpath,os.O_RDONLY)
+            pw=os.open(ppath,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);pr=os.open(ppath,os.O_RDONLY)
+            start_r,start_w=os.pipe();ready_r,ready_w=os.pipe();out_r,out_w=os.pipe();work_r,work_w=os.pipe()
+            def broker():
+                redirected=False
+                try:
+                    for x in (bw,pw,start_w,ready_r,out_r,work_r,work_w):os.close(x)
+                    drop(BROKER);assert os.read(start_r,1)==b'x';os.close(start_r)
+                    listen=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+                    listen.bind(str(endpoint/'sock'));os.chmod(endpoint/'sock',0o666);listen.listen(1);listen.settimeout(10)
+                    os.write(ready_w,b'x');os.close(ready_w)
+                    peer,_=listen.accept();listen.close()
+                    # Re-map exact inherited descriptor numbers and run actual
+                    # executable module, preserving actual kernel PID/start time.
+                    targets=[fcntl.fcntl(x,fcntl.F_DUPFD_CLOEXEC,20) for x in (br,peer.fileno(),pr,out_w)]
+                    os.dup2(targets[3],1);os.dup2(targets[3],2);redirected=True
+                    # Close original socket before remapping to avoid destructor
+                    # closing a descriptor subsequently assigned to another file.
+                    peer.close()
+                    for new,old in zip((3,4,5),targets[:3]):os.dup2(old,new,inheritable=True)
+                    close_fds_except({0,1,2,3,4,5})
+                    os.chdir(app)
+                    os.execve(str(python),[str(python),'-B','-m','internal.runtime.provider_broker_startup'],
+                        {'SMARTON_PROVIDER_BROKER_ENABLE':'authorized_metadata_preflight','PATH':'/usr/bin:/bin'})
+                except BaseException as exc:
+                    try:os.write(1 if redirected else out_w,json.dumps({'broker_setup_failure':type(exc).__name__,'line':traceback.extract_tb(exc.__traceback__)[-1].lineno}).encode())
+                    except OSError:pass
+                    os._exit(1)
+            def worker():
+                try:
+                    for x in (bw,pw,br,pr,start_w,ready_w,out_r,out_w,work_r):os.close(x)
+                    drop(WORKER);assert os.read(start_r,1)==b'x';os.close(start_r)
+                    assert os.read(ready_r,1)==b'x';os.close(ready_r)
+                    # Actual worker cannot read broker credential mount.
+                    try:(ROOT/DSN).read_bytes()
+                    except PermissionError:blocked=True
+                    else:blocked=False
+                    peer=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+                    peer.settimeout(15);peer.connect(str(endpoint/'sock'))
+                    # Broker startup returns no request/permit/provider bytes.
+                    no_reply=peer.recv(1)==b'';peer.close()
+                    os.write(work_w,json.dumps({'private_dsn_denied':blocked,'no_ipc_payload':no_reply}).encode())
+                    os._exit(0)
+                except BaseException as exc:
+                    try:os.write(work_w,json.dumps({'worker_setup_failure':type(exc).__name__,'line':traceback.extract_tb(exc.__traceback__)[-1].lineno}).encode())
+                    except OSError:pass
+                    os._exit(1)
+            bp=os.fork()
+            if bp==0:broker()
+            wp=os.fork()
+            if wp==0:worker()
+            for x in (br,pr,start_r,ready_r,ready_w,out_w,work_w):os.close(x)
+            b=ProviderPeerBinding(WORKER,wp,_start_ticks(wp),BROKER,bp,_start_ticks(bp),inp['tenant'],inp['subject'],
+                inp['worker_actor'],inp['job'],inp['generation'],inp['launch_sha'],inp['epoch'],
+                inp['request_sha'],inp['payload_sha'],inp['shape_sha'],inp['expires'])
+            raw=_wire(asdict(b))
+            assert os.write(bw,raw)==len(raw);os.fchmod(bw,0o400);os.close(bw)
+            plan=_wire({'purpose':'managed-broker-metadata-startup-v1','database':inp['database'],
+                       'binding_sha256':sha256(raw).hexdigest(),'plan_sha256':inp['plan_sha']})
+            assert os.write(pw,plan)==len(plan);os.fchmod(pw,0o400);os.close(pw)
+            os.write(start_w,b'xx');os.close(start_w)
+            def read(fd):
+                data=b''
+                while True:
+                    buf=os.read(fd,4096)
+                    if not buf:break
+                    data+=buf
+                    assert len(data)<16384
+                os.close(fd);return data
+            message=read(out_r)
+            worker_result=json.loads(read(work_r))
+            broker_code=os.waitstatus_to_exitcode(os.waitpid(bp,0)[1])
+            worker_code=os.waitstatus_to_exitcode(os.waitpid(wp,0)[1])
+            if worker_code!=0 or broker_code!=78:
+                try:broker_failure=json.loads(message)
+                except (json.JSONDecodeError,UnicodeDecodeError):broker_failure={'broker_output':'unexpected'}
+                return dict(metadata_verified=False,broker_exit=broker_code,worker_exit=worker_code,
+                    worker_result=worker_result,broker_failure=broker_failure)
+            return dict(metadata_verified=message==b'provider broker: HOLD (metadata verified; canonical transport unavailable)\n',
+                        broker_exit=broker_code,**worker_result)
+    finally:
+        # Strictly the two locally created disposable fixture files.
+        for name in (DSN,CA):
+            try:(ROOT/name).unlink()
+            except FileNotFoundError:pass
+        ROOT.rmdir()
+
+if __name__=='__main__':
+    try:
+        # synthetic fixture only: caller supplies a bounded JSON object via pipe
+        raw=sys.stdin.buffer.read(16385)
+        assert 0<len(raw)<=16384
+        print(json.dumps(execute(json.loads(raw))),flush=True)
+    except BaseException as exc:
+        print(json.dumps({'fixture_setup_failure':type(exc).__name__,'line':traceback.extract_tb(exc.__traceback__)[-1].lineno}),flush=True)
+        sys.exit(1)

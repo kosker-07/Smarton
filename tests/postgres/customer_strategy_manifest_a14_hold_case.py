@@ -398,12 +398,69 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
                 with factory('snapshot_owner')() as c:
                     c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true)",(t,s))
                     c.execute("INSERT INTO snapshot_v1.manifest_broker_binding VALUES(%s,%s,%s,%s,'A14',%s,%s)",(brole,t,s,j,bactor,epoch));c.commit()
+                if os.getenv('MANIFEST_BROKER_STARTUP_ONLY')=='yes':
+                    from internal.runtime.provider_transport_broker_proposal import exact_request_shape_sha256
+                    import subprocess,sys,time
+                    with admin() as c:
+                        for setting in ('log_parameter_max_length','log_parameter_max_length_on_error'):
+                            c.execute('ALTER ROLE customer_strategy_transport_broker SET '+setting+'=0')
+                        c.commit()
+                        # Same canonical approval serialization as the broker
+                        # request overlay. Metadata digest only; no source rows.
+                        launch_sha=c.execute("SELECT encode(sha256(convert_to(to_jsonb(x)::text,'UTF8')),'hex') FROM snapshot_v1.manifest_launch_approval x WHERE job_id=%s",(j,)).fetchone()[0]
+                    expires=min(int(time.time())+90,a.lease_until)
+                    def attest(tenant=t,subject=s,job=j,ep=epoch,ld=launch_sha,plan=plan_sha,rq=req.request_sha256,py=p['provider']['payload_sha256'],end=expires):
+                        return call(brole,"SELECT snapshot_v1.attest_broker_launch(%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s))",(tenant,subject,job,ep,ld,plan,rq,py,end))
+                    check('broker_startup_exact_approved_digest_metadata',attest(),True)
+                    check('broker_startup_wrong_tenant',attest(tenant='incorrect'),False)
+                    check('broker_startup_wrong_job',attest(job='incorrect'),False)
+                    check('broker_startup_wrong_epoch',attest(ep=epoch+1),False)
+                    check('broker_startup_wrong_launch_digest',attest(ld=h('incorrect')),False)
+                    check('broker_startup_wrong_plan',attest(plan=h('incorrect')),False)
+                    check('broker_startup_wrong_payload',attest(py=h('incorrect')),False)
+                    check('broker_startup_expired',attest(end=int(time.time())-1),False)
+                    with admin() as c:
+                        check('broker_startup_no_new_metadata_request',c.execute("SELECT count(*) FROM snapshot_v1.manifest_broker_request").fetchone()[0],0)
+                    fixture={'fixture':'disposable-pg16-broker-startup','host':pg.HOST,'port':int(pg.PORT),
+                      'database':pg.DB,'password':pg.ROLES[brole],'ca':Path(os.environ['ROLE052_TEST_CA']).read_text(),
+                      'tenant':t,'subject':s,'job':j,'worker_actor':key.worker_actor,'generation':key.lease_generation,
+                      'launch_sha':launch_sha,'epoch':epoch,'request_sha':req.request_sha256,
+                      'payload_sha':p['provider']['payload_sha256'],'shape_sha':exact_request_shape_sha256(req),
+                      'plan_sha':plan_sha,'expires':expires}
+                    # Actual repository and TLS catalog pin check separate
+                    # from the supervised process, to isolate DB vs IPC failures.
+                    from internal.runtime.provider_broker_startup import BrokerMetadataRepository,_EXPECTED_FUNCTIONS,_PINS,_PIN_SQL,ROLE
+                    from internal.runtime.provider_broker_process_proposal import ProviderPeerBinding
+                    from internal.runtime.role_process_preflight import verify_connection
+                    connect_broker=lambda:psycopg.connect(host=pg.HOST,port=pg.PORT,dbname=pg.DB,user=brole,
+                        password=pg.ROLES[brole],sslmode='verify-full',sslrootcert=os.environ['ROLE052_TEST_CA'])
+                    test_binding=ProviderPeerBinding(42041,11,1,42042,12,1,t,s,key.worker_actor,j,key.lease_generation,
+                       launch_sha,epoch,req.request_sha256,p['provider']['payload_sha256'],exact_request_shape_sha256(req),expires)
+                    with connect_broker() as c:
+                        verify_connection(c,ROLE,pg.DB,{ROLE:{'tablePrivilegeException':False,'functions':_EXPECTED_FUNCTIONS,'zeroParameterLogging':True}})
+                        with c.transaction():
+                            for sig,digest,definer,volatility,granted in _PINS:
+                                assert c.execute(_PIN_SQL,(granted,sig)).fetchone()==(digest,definer,volatility,'snapshot_owner',True,granted,True),('broker pin mismatch',sig)
+                    check('broker_startup_actual_TLS_repository',BrokerMetadataRepository(connect_broker,pg.DB,test_binding,plan_sha,lambda:True).attest_once(),True)
+                    # stdin is disposable synthetic credential, no args or
+                    # logged process output containing secrets. Entry point
+                    # executes with same independently bound PID, UID and socket.
+                    assert os.environ.get('GITHUB_ACTIONS')=='true'
+                    result=subprocess.run(['sudo','-n',sys.executable,str(Path(__file__).with_name('broker_startup_process_case.py'))],
+                      input=json.dumps(fixture),text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+                    try: process_result=json.loads(result.stdout)
+                    except json.JSONDecodeError:
+                        import re
+                        process_result={'safe_stderr_classes':re.findall(r'(?m)^([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)):',result.stderr)}
+                    check('broker_startup_actual_cli_separate_OS_peer_TLS_HOLD', (result.returncode,process_result),(0,{'metadata_verified':True,'broker_exit':78,'private_dsn_denied':True,'no_ipc_payload':True}))
+                    with admin() as c:check('broker_startup_actual_cli_no_broker_request_or_dispatch',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_request),(SELECT count(*) FROM snapshot_v1.manifest_broker_consumed),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)",(j,)).fetchone(),(0,0,0))
                 check('broker_wrong_epoch_rejected',request_broker(e=2),False)
                 check('broker_wrong_plan_rejected',request_broker(pl=h('other')),False)
                 check('broker_wrong_payload_rejected',request_broker(py=h('other')),False)
                 check('broker_beyond_launch_expiry_rejected',request_broker(until=a.lease_until+1),False)
                 check('broker_independent_authenticated_exact_request',request_broker(),True)
                 check('broker_request_replay_denied',request_broker(),False)
+                if os.getenv('MANIFEST_BROKER_STARTUP_ONLY')=='yes':check('broker_startup_existing_request_denied',attest(),False)
                 check('broker_unknown_before_consume_denied',call(brole,'SELECT snapshot_v1.broker_mark_unknown(%s,%s)',(epoch,challenge_hash)),False)
                 # Test-only temporary callback allowance: the isolated fixture
                 # represents the future broker-exclusive original runtime connection.
