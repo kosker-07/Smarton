@@ -1,0 +1,40 @@
+name: SMARTon distinct prospective OpenAI managed alternate fresh PG16 schema
+on:
+  push:
+    branches: ['ci/smarton-v8-composed-dormant-2120']
+permissions: {}
+jobs:
+  actual-alternate:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "b3174da3dc3c1ed10460f1d5207ad50fb2488f49"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "6077bc5a833a7bdc4c8ca06cdb79bc9255e732c0"
+          python3 -m py_compile deploy/smarton/customer_strategy_openai_v8_composed_dormant_install_review.py tests/deploy/customer_strategy_openai_v8_composed_dormant_install_peer_ci.py
+      - name: Exact pinned dependencies and isolated images
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/openaipeer"
+          "$RUNNER_TEMP/openaipeer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-prospective-openai-peer-review:exact .
+      - name: Actual distinct OpenAI schema and all dormant boundaries
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/openaipeer/bin/python" -B tests/deploy/customer_strategy_openai_v8_composed_dormant_install_peer_ci.py smarton-prospective-openai-peer-review:exact | tee "$RUNNER_TEMP/openaipeer.jsonl"
+          python3 - "$RUNNER_TEMP/openaipeer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['actualPG16'] and x['actualKernelPeer'] and x['freshVolume'] and x['distinctOpenAIProfile'] and x['distinctA02DormantProfile'] and x['A02V4ExactCurrent'] and x['distinctA13DormantProfile'] and x['A13WorkerHold'] and x['A13WireGrants']==0 and x['A02WireGrants']==0 and x['GMCommitmentDormant'] and x['A02BrokerMetadataDormant'] and x['phases']==108
+          assert x['passed']==len(set(x['checks'])) and x['failed']==0 and x['readerRoles']==19 and x['GA4NetworkRolesActivated']==0
+          assert x['providerCalls']==0 and not x['production'] and not x['activationAuthorized']
+          assert all(k in x['checks'] for k in ('actual_A13_worker_V8_catalog_pin','actual_exact_V8_helper','actual_current_108_profile_exact_new_response','actual_worker_peer_denied_default','actual_worker_no_password_or_connect','actual_review_worker_default_off','actual_no_gm_claim_callback_grants','actual_A14_late_not_selected','all_phases_exact_journal','actual_terminal_catalog_drift_denied','terminal_restart_idempotent'))
+          PY
