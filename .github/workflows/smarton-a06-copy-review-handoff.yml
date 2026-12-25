@@ -1,0 +1,39 @@
+name: SMARTon existing A06 copy receipt and A15 review boundary
+on:
+  push:
+    branches: ['ci/roky-a06-copy-review-1739']
+permissions: {}
+jobs:
+  copy-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "4a2042f2a12136f18cc8a5d8160db429749d3dcb"
+          python3 -m py_compile tests/postgres/a06_copy_review_handoff_case.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: PG16 binaries and pinned fixture driver
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/lib/postgresql/16/bin/postgres ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-16
+          fi
+          /usr/lib/postgresql/16/bin/postgres --version
+          python -m venv "$RUNNER_TEMP/a06-copy"
+          "$RUNNER_TEMP/a06-copy/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual disposable PG16 copy receipt and separate review identities
+        env:
+          SMARTON_A06_COPY_DISPOSABLE_ONLY: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/a06-copy/bin/python" -B tests/postgres/a06_copy_review_handoff_case.py --pg-bin /usr/lib/postgresql/16/bin
