@@ -1,0 +1,109 @@
+name: SMARTon broker-exclusive canonical metadata process (disposable only)
+on:
+  push:
+    branches: ['ci/roky-broker-canonical-admission-review-1740']
+
+permissions: {}
+jobs:
+  gm-process:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [BROKER]
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "04c5d876bdd4703614d97ccddc69ccd0dff8722f"
+          test "$(git hash-object tests/postgres/customer_strategy_manifest_a14_hold_case.py)" = "b31970880a2661b633fcd4977110c56eb2f5756d"
+          test "$(git hash-object internal/db/customer_strategy_manifest_broker_capability.proposal.sql)" = "d78600b240ef1001b00546264ac033d1ae10bdfe"
+          test "$(git hash-object internal/db/customer_strategy_manifest_transport_deny.proposal.sql)" = "049d6868c733e7ea3b3ae3e883648b8e46451148"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and strict queue config tests
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/role052"
+          "$RUNNER_TEMP/role052/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          python -I tools/build_gm_deepseek_union.py --check
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest discover -s tests/deploy -p 'test_role_queue_055.py'
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/skills/test_openai_transport.py tests/session_http/test_provider_framing.py
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest tests/unit/test_a13_hold_desk.py
+      - name: Pinned Chromium for the final review screens
+        if: matrix.case == 'DISPLAY'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/role052/bin/python" -m playwright install --with-deps chromium
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Image of the hold desk
+        if: matrix.case == 'first'
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.hold-desk -t smarton-hold-desk:local .
+          docker run --rm --network none --entrypoint /bin/sh smarton-hold-desk:local -ec 'test -z "$(find /app -name "*transport*" -o -name "*customer_keys*")"; ! command -v pip; find /app -type f | sort'
+          docker compose version
+      - name: Image of the customer program
+        if: matrix.case == 'DISPLAY'
+        run: docker build -q -f Dockerfile.railway-customer-mtls -t smarton-customer-mtls:local .
+      - name: Disposable real TLS PostgreSQL16
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role052.key" -out "$RUNNER_TEMP/role052.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1,DNS:smarton-db,DNS:smarton-db.railway.internal >/dev/null 2>&1
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t role055-pg16 deploy/smarton
+          docker run -d --name role055-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c pg_stat_statements.track_planning=on >/dev/null
+          for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/role052.key" role055-pg16:/tmp/role052.key
+          docker cp "$RUNNER_TEMP/role052.pem" role055-pg16:/tmp/role052.pem
+          docker exec -u root role055-pg16 sh -ec 'chown postgres:postgres /tmp/role052.key /tmp/role052.pem; chmod 600 /tmp/role052.key; chmod 644 /tmp/role052.pem'
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role052.pem'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role052.key'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart role055-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          # The provider name resolves only to this runner; no request can leave it.
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' '127.41.7.2 fixture-idp.example.invalid' '127.41.7.3 smarton.4you-tech.com' | sudo tee -a /etc/hosts >/dev/null
+          export SMARTON_SIGNED_IN_SCREENSHOTS="$RUNNER_TEMP/signed-in"
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          echo 'STAT port 443 before the tests:'; sudo ss -tanp | grep -E ':443[[:space:]]' || true
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com,DNS:api.deepseek.com,DNS:fixture-idp.example.invalid,DNS:smarton.4you-tech.com >/dev/null 2>&1
+          sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
+          sudo install -d -m 0755 /var/lib/smarton
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /var/lib/smarton/private-drafts /var/lib/smarton/restore-record
+          export GM_ACTUAL_PROCESS=yes GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
+          export SMARTON_BROKER_CANONICAL_DISPOSABLE_ONLY=yes MANIFEST_A14_HOLD_ONLY=yes MANIFEST_A14_FORM2_ONLY=yes MANIFEST_A14_DERIVE_ONLY=yes MANIFEST_LAUNCH_OBSERVATION_ONLY=yes MANIFEST_BROKER_CAPABILITY_ONLY=yes GM_CASE=deepseek-fresh CUSTOMER_RUN=yes
+          "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/broker_canonical_process_hook.py
+          "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
+          python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
+          import json,sys
+          rows=[json.loads(x) for x in open(sys.argv[1]).read().splitlines() if x.startswith('{')]
+          c=next(x for x in rows if x.get('manifest_a14_broker_canonical_process_pg16'))
+          assert c['passed']==len(set(c['checks'])) and c['passed']>80 and c['dispatch_rows']==0 and c['provider_presend_rows']==0 and c['external_provider_calls']==0 and c['execution_authorized'] is False,c
+          expected={'broker_canonical_OS_peer_process_denied_0','broker_canonical_OS_peer_process_consumed_1','broker_canonical_OS_peer_process_denied_2','broker_canonical_real_one_shot_unknown_no_send','broker_canonical_clean_process_restart_no_replay','broker_canonical_callback_remains_private','broker_canonical_config_restored'}
+          assert expected<=set(c['checks']) and c['fixture_metadata_request_rows']==c['fixture_metadata_consumed_rows']==c['fixture_metadata_unknown_rows']==1,c
+          PY
+
+
+      - name: Save the signed-in customer screens (fictional data)
+        if: always() && matrix.case == 'normal'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smarton-signed-in-customer
+          path: ${{ runner.temp }}/signed-in/signed-in-*.png
+          if-no-files-found: warn
+      - name: Cleanup only disposable fixture
+        if: always()
+        run: |
+          docker exec role055-pg16 psql -U smarton_ci -d postgres -At -F ' | ' -c "SELECT 'STAT',calls,round(total_plan_time) plan_ms,round(total_exec_time) exec_ms,rolname,left(regexp_replace(query,'\\s+',' ','g'),150) FROM pg_stat_statements s JOIN pg_roles r ON r.oid=s.userid ORDER BY total_plan_time+total_exec_time DESC LIMIT 45" || true
+          docker rm -f role055-pg16 || true
+          rm -f "$RUNNER_TEMP/role052.key" "$RUNNER_TEMP/role052.pem" "$RUNNER_TEMP/restore-target.key" "$RUNNER_TEMP/restore-target.pem"
