@@ -16,11 +16,57 @@ RUNTIME=ROOT/"deploy/smarton/compose.customer-prospective115-runtime-review.yaml
 STACK=ROOT/"deploy/smarton/compose.customer-current115-native-stack-review.yaml"
 HTTPS=ROOT/"deploy/smarton/customer-stack-https"
 EDGE=ROOT/"deploy/smarton/customer-two-realm-edge"
-def before(sql,m,check):
-    # Only fictional membership rows, no approved content, job, provider,
-    # vault or role grants. All later strategy state comes from signed browser.
-    sql(m.ADMIN,"INSERT INTO snapshot_v1.tenant VALUES('fixture-tenant-a'),('fixture-tenant-b'); INSERT INTO snapshot_v1.membership VALUES('fixture-tenant-a','fixture-person','viewer',true),('fixture-tenant-b','fixture-person','viewer',true),('fixture-tenant-a','fixture-other-person','viewer',true)")
-    check("stack_fixture_exact_three_memberships",sql(m.ADMIN,"SELECT count(*) FROM snapshot_v1.membership")=="3")
+def before(sql,profile,check,root,db):
+    m=profile.core;seed="snapshot_seed";limit="customer_strategy_limit_admin"
+    assert os.geteuid()==0 and os.getenv("SMARTON_CURRENT115_NATIVE_STACK_FIXTURE_ONLY")=="yes"
+    sql(m.ADMIN,"INSERT INTO snapshot_v1.tenant VALUES('fixture-tenant-a'),('fixture-tenant-b'); INSERT INTO snapshot_v1.membership VALUES('fixture-tenant-a','fixture-person','viewer',true),('fixture-tenant-b','fixture-person','viewer',true),('fixture-tenant-a','fixture-other-person','viewer',true),('fixture-tenant-a','fixture-policy-owner','customer_strategy_owner',true)")
+    check("stack_fixture_exact_three_customer_memberships_and_policy_owner",sql(m.ADMIN,"SELECT count(*) FROM snapshot_v1.membership")=="4")
+    check("stack_initial_no_queue_grant_or_limit",sql(m.ADMIN,"SELECT (SELECT count(*) FROM snapshot_v1.queue_grant)||'|'||(SELECT count(*) FROM snapshot_v1.customer_strategy_limit)")=="0|0")
+    check("stack_approval_actors_initial_passwordless_dormant",sql(m.ADMIN,"SELECT count(*) FROM pg_authid WHERE rolname IN ('snapshot_seed','customer_strategy_limit_admin') AND rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT')")=="2")
+    plan={"purpose":"disposable-current115-local-customer-request-only","tenant":"fixture-tenant-a","subject":"fixture-person","policy_actor":"fixture-policy-owner","queue_grant_until":int(time.time())+3600,"limit_until":int(time.time())+3600,"max_open":1,"max_day":1,"expires":int(time.time())+600}
+    approval=root/"synthetic-queue-policy-approval.json";raw=json.dumps(plan,separators=(",",":"),sort_keys=True).encode();write(approval,raw)
+    expected=hashlib.sha256(raw).hexdigest()
+    def approved():
+        st=approval.lstat()
+        return st.st_uid==0 and st.st_gid==0 and st.st_nlink==1 and st.st_mode&0o777==0o400 and hashlib.sha256(approval.read_bytes()).hexdigest()==expected and json.loads(approval.read_bytes())==plan and int(time.time())<plan["expires"]
+    check("stack_exact_root_protected_synthetic_queue_policy_approval",approved())
+    def peer(actor):
+        # Same isolated stopped-listener actor switch as exact installer.
+        assert actor in (m.ADMIN,m.OWNER,seed,limit)
+        for name,raw in (("pg_hba.conf",f"local smarton {actor} peer map=prospective_schema\nlocal all all reject\nhost all all 0.0.0.0/0 reject\nhost all all ::0/0 reject\n"),("pg_ident.conf",f"prospective_schema postgres {actor}\n")):
+            cmd("docker","exec","-i","-u","postgres",db,"sh","-ec",'cat > "$PGDATA/'+name+'"',data=raw.encode())
+        cmd("docker","exec","-u","postgres",db,"pg_ctl","reload","-D","/var/lib/postgresql/data/pgdata")
+        for _ in range(80):
+            r=subprocess.run(["docker","exec","-u","postgres",db,"psql","-XAtw","-h","/var/run/postgresql","-d","smarton","-U",actor,"-c","SELECT current_user||'|'||session_user||'|'||(inet_client_addr() IS NULL)::text||'|'||current_setting('listen_addresses')"],capture_output=True,timeout=5)
+            if r.returncode==0 and r.stdout.decode().strip()==actor+"|"+actor+"|true|":break
+            time.sleep(.1)
+        else:raise AssertionError("independent local peer scope")
+        sql(m.OWNER if actor==m.ADMIN else m.ADMIN,"SELECT 1",ok=False)
+    # Canonical 004 snapshot_seed INSERT is local-only, exact tenant RLS.
+    # 018 onboarding deliberately cannot create queue grants.
+    try:
+        sql(m.ADMIN,"GRANT CONNECT ON DATABASE smarton TO snapshot_seed")
+        peer(seed);check("stack_queue_grant_local_actor_only",approved())
+        sql(seed,"BEGIN; SELECT set_config('smarton.tenant','fixture-tenant-a',true); INSERT INTO snapshot_v1.queue_grant(tenant_id,subject,active,expires_at) VALUES('fixture-tenant-a','fixture-person',true,to_timestamp("+str(plan["queue_grant_until"])+")); COMMIT")
+    finally:
+        peer(m.ADMIN);sql(m.ADMIN,"REVOKE CONNECT ON DATABASE smarton FROM snapshot_seed")
+    check("stack_one_canonical_queue_grant_no_direct_admin_seed",sql(m.ADMIN,"SELECT count(*) FROM snapshot_v1.queue_grant WHERE tenant_id='fixture-tenant-a' AND subject='fixture-person' AND active")=="1")
+    try:
+        peer(m.OWNER)
+        check("stack_local_policy_principal_approval",approved())
+        sql(m.OWNER,"BEGIN; SELECT set_config('smarton.tenant','fixture-tenant-a',true); INSERT INTO snapshot_v1.customer_strategy_principal(duty,tenant_id,actor) VALUES('POLICY','fixture-tenant-a','fixture-policy-owner'); COMMIT")
+    finally:peer(m.ADMIN)
+    try:
+        sql(m.ADMIN,"GRANT CONNECT ON DATABASE smarton TO customer_strategy_limit_admin")
+        peer(limit);check("stack_limit_local_independent_actor_only",approved())
+        check("stack_exact_canonical_limit_function",sql(limit,"SELECT snapshot_v1.set_customer_strategy_limit(1,1,to_timestamp("+str(plan["limit_until"])+"))")=="1")
+    finally:
+        peer(m.ADMIN);sql(m.ADMIN,"REVOKE CONNECT ON DATABASE smarton FROM customer_strategy_limit_admin")
+    check("stack_local_approval_actors_immediately_retired",sql(m.ADMIN,"SELECT count(*) FROM pg_authid WHERE rolname IN ('snapshot_seed','customer_strategy_limit_admin') AND rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT')")=="2")
+    check("stack_exact_one_policy_no_START",sql(m.ADMIN,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE duty='POLICY' AND actor='fixture-policy-owner'")=="1" and sql(m.ADMIN,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE duty='START'")=="0")
+    check("stack_exact_scoped_limit",sql(m.ADMIN,"SELECT count(*) FROM snapshot_v1.customer_strategy_limit WHERE tenant_id='fixture-tenant-a' AND max_open=1 AND max_day=1 AND set_by='fixture-policy-owner'")=="1")
+    check("stack_approval_no_worker_connect",sql(m.ADMIN,"SELECT count(*) FROM pg_roles WHERE rolname IN ('customer_strategy_starter','customer_strategy_dispatcher','role_attempt_runtime','vault_writer') AND has_database_privilege(oid,'smarton','CONNECT')")=="0")
+    check("stack_after_approval_same_catalog_guards",sql(m.ADMIN,"SELECT "+" AND ".join(profile.GUARDS))=="t" and sql(m.ADMIN,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
 def cert(root,name,host):
     d=root/name;d.mkdir(mode=0o700)
     ca=d/"ca.pem";cakey=d/"ca.key";csr=d/"csr.pem";crt=d/"server.pem";key=d/"server.key"
@@ -174,7 +220,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         # No runtime admin connection was created. Socketless readonly audit
         # of exact same stopped scratch volume after browser, no role grants.
         keysha=b["request_key_sha256"];assert re.fullmatch(r"[0-9a-f]{64}",keysha)
-        query="SELECT CASE WHEN (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request WHERE tenant_id='fixture-tenant-a' AND subject='fixture-person' AND encode(sha256(convert_to(request_key,'UTF8')),'hex')='"+keysha+"') AND (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request) AND (SELECT count(*)=0 FROM snapshot_v1.queue_job) AND (SELECT count(*)=0 FROM snapshot_v1.customer_api_vault) AND (SELECT count(*)=0 FROM snapshot_v1.role_attempt_grant) AND (SELECT count(*)=0 FROM snapshot_v1.production_dispatch) AND (SELECT count(*)=0 FROM snapshot_v1.production_usage_receipt) AND (SELECT count(*)=19 FROM pg_authid WHERE rolpassword IS NOT NULL) THEN 'STACK_AUDIT_OK' ELSE 'STACK_AUDIT_DENY' END AS stack_result;"
+        query="SELECT CASE WHEN (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request WHERE tenant_id='fixture-tenant-a' AND subject='fixture-person' AND encode(sha256(convert_to(request_key,'UTF8')),'hex')='"+keysha+"') AND (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request) AND (SELECT count(*)=0 FROM snapshot_v1.queue_job) AND (SELECT count(*)=0 FROM snapshot_v1.customer_api_vault) AND (SELECT count(*)=0 FROM snapshot_v1.role_attempt_grant) AND (SELECT count(*)=0 FROM snapshot_v1.production_dispatch) AND (SELECT count(*)=0 FROM snapshot_v1.production_usage_receipt) AND (SELECT count(*)=19 FROM pg_authid WHERE rolpassword IS NOT NULL) AND (SELECT count(*)=0 FROM pg_roles WHERE rolname IN ('snapshot_seed','customer_strategy_limit_admin','customer_strategy_starter','customer_strategy_dispatcher','role_attempt_runtime','vault_writer') AND has_database_privilege(oid,'smarton','CONNECT')) THEN 'STACK_AUDIT_OK' ELSE 'STACK_AUDIT_DENY' END AS stack_result;"
         out=cmd("docker","run","--rm","-i","--network","none","-v",volume+":/var/lib/postgresql/data","--entrypoint","/bin/sh","smarton-prospective115-runtime:review","-ec","su-exec postgres postgres --single -D /var/lib/postgresql/data/pgdata -c log_statement=none -c log_min_error_statement=panic smarton",data=(query+"\n").encode())
         check("stack_exact_same_catalog_one_customer_request_no_authority",b'stack_result = "STACK_AUDIT_OK"' in out)
         print(json.dumps({"actual_native_customer_stack":True,"actual_private_business_listener":True,"actual_separate_identity_db_clusters":2,"external_provider_calls":0,"production":False}),flush=True)
