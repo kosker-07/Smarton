@@ -4,7 +4,7 @@ No specialist history is seeded. Existing accepted GM/A15, owner window and
 five parent jobs must already exist in the same catalog. This is NOT the
 fresh corrected 115 kernel-peer production candidate.
 """
-import json,os
+import json,os,time
 from pathlib import Path
 from customer_run_case import _logins
 import w07_service_harness as pg
@@ -20,10 +20,14 @@ def run(admin,db,authority):
     def check(n,a,b):
         assert n not in checks and a==b,(n,a,b)
         checks.append(n);print("SPECIALIST_GM_HANDOFF_PASS "+n,flush=True)
-    def call(role,stmt,args=()):
+    def call(role,stmt,args=(),*,jit_off=True):
         with db(role) as c:
             check("actor_"+role+"_"+str(len(checks)),c.execute("SELECT session_user,current_database()").fetchone(),(role,pg.DB))
-            return c.execute(stmt,args).fetchone()[0]
+            c.execute("SET LOCAL lock_timeout='3s'");c.execute("SET LOCAL statement_timeout='5s'")
+            if jit_off:c.execute("SET LOCAL jit=off")
+            start=time.monotonic()
+            try:return c.execute(stmt,args).fetchone()[0]
+            finally:print(json.dumps(dict(specialist_map_role=role,jit_off=jit_off,elapsed=round(time.monotonic()-start,3))),flush=True)
     def prior(c):
         return c.execute("""SELECT r.stage,q.request_key,to_jsonb(q) FROM snapshot_v1.customer_strategy_run_job r
         JOIN snapshot_v1.queue_job q ON (r.tenant_id,r.subject,r.job_key)=(q.tenant_id,q.subject,q.request_key)
@@ -54,6 +58,11 @@ def run(admin,db,authority):
         after=all_functions(c)
         check("actual_DAG_old_functions_unchanged",all(after.get(k)==v for k,v in old.items()),True)
         deadline=c.execute("SELECT least(deadline,clock_timestamp()+interval '15 minutes') FROM snapshot_v1.customer_strategy_run WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,parent)).fetchone()[0]
+    # Same negative no-opt-in role RPC measured under unchanged timeouts.
+    import psycopg
+    try:baseline=call(PLANNER,"SELECT snapshot_v1.plan_customer_strategy_specialists(%s,%s)",(s,parent),jit_off=False)
+    except psycopg.errors.QueryCanceled:baseline="TIMEOUT"
+    check("actual_original_negative_result_or_timeout",baseline in ("REFUSED","TIMEOUT"),True)
     check("actual_no_independent_optin_no_plan",call(PLANNER,"SELECT snapshot_v1.plan_customer_strategy_specialists(%s,%s)",(s,parent)),"REFUSED")
     check("actual_current_owner_exact_optin",call(OWNER,"SELECT snapshot_v1.approve_customer_strategy_specialists(%s,%s,%s)",(s,parent,deadline)),True)
     check("actual_planner_eight_jobs",call(PLANNER,"SELECT snapshot_v1.plan_customer_strategy_specialists(%s,%s)",(s,parent)),"PLANNED")
@@ -68,3 +77,4 @@ def run(admin,db,authority):
         check("actual_no_specialist_grants_attempt_dispatch_usage",c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id LIKE 'sp1-%'),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id LIKE 'sp1-%'),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id LIKE 'sp1-%'),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id LIKE 'sp1-%')""").fetchone(),(0,0,0,0))
         check("actual_old_manifest_guards_preserved",c.execute("SELECT snapshot_v1.manifest_transport_catalog(),snapshot_v1.manifest_launch_prerequisites(),snapshot_v1.broker_metadata_prerequisites()").fetchone(),(True,True,True))
     print(json.dumps(dict(actual_guarded_GM_to_specialist_map=True,checks=checks,passed=len(checks),actual_five_accepted=5,eight_planned=8,specialist_claimed=0,specialist_provider_calls=0,external_provider_calls=0,actual_customer=False,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+    return dict(tenant=t,subject=s,parent=parent,jobs={r:"sp1-"+parent+"-"+r for r in ROLES},deadline=deadline,admin=admin,db=db)
