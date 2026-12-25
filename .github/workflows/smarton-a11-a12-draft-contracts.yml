@@ -1,0 +1,19 @@
+name: SMARTon A11 A12 isolated draft contracts
+on:
+  push:
+    branches: [review/roky-a11-a12-specialist-draft]
+permissions:
+  contents: read
+jobs:
+  draft-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact tested source and run no-network fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 4add067e7e652bfcb93d83352f4e8824efa82589
+          sudo unshare --net -- python3 -m unittest discover -s tests/skills -p test_paid_partnership_draft.py -v
+          echo 'A11_A12_DRAFT_CONTRACTS_PASS external=0 paid=0 actual_customer=false'
