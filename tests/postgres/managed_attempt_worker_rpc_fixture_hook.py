@@ -43,9 +43,18 @@ def run_case(stage,factory,admin,t,s,key,a,req,owner,root_key,check):
         c.commit()
     def attempt_row():
         with admin() as c:return c.execute("SELECT state,request_sha256,output_sha256,raw_reply_sha256,input_tokens,output_tokens,cost_microusd,presend_at FROM snapshot_v1.role_attempt WHERE tenant_id=%s AND subject=%s AND job_id=%s",(t,s,key.job_id)).fetchall()
+    def strict_probe():
+        # Read-only exact canonical query under the runtime session, before
+        # the test worker process. No ACL/grant or provider path added.
+        with factory(role)() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true),set_config('smarton.managed_rpc_stage',%s,true)",(t,key.worker_actor,stage))
+            row=c.execute("SELECT count(*) FROM snapshot_v1.role_attempt_current(%s,%s,%s,%s,%s)",(t,s,key.job_id,key.worker_actor,key.lease_generation)).fetchone()
+            c.rollback()
+        return row[0]
     def invoke(modes):
         end=min(a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at)
         assert end>time.time()+5, 'fixture lease expired before isolated subprocess'
+        print(json.dumps({'managed_rpc_fixture_stage':stage,'remaining_seconds':round(end-time.time(),2),'strict_current_rows':strict_probe(),'modes':modes}),flush=True)
         inp={'fixture':'disposable-pg16-managed-attempt-worker-rpc','stage':stage,'host':pg.HOST,
              'port':int(pg.PORT),'database':pg.DB,'password':pg.ROLES[role],
              'ca':Path(os.environ['ROLE052_TEST_CA']).read_text(),'key':asdict(key),'role_job':asdict(a.role_job),
@@ -72,6 +81,7 @@ def run_case(stage,factory,admin,t,s,key,a,req,owner,root_key,check):
         rows=invoke(['wrong_stage','forbidden_operation','valid','replay'])
         check('managed_rpc_wrong_stage_denied',(rows['wrong_stage']['current'],rows['wrong_stage']['claim'],rows['wrong_stage']['terminal']),(False,False,False))
         check('managed_rpc_raw_presend_rpc_forbidden',rows['forbidden_operation']['wire_denied'],True)
+        print(json.dumps({'managed_rpc_fixture_stage':stage,'valid_diagnostics':rows['valid'],'remaining_seconds':round(min(a.deadline,a.lease_until,a.grant_expires_at,a.reservation_expires_at)-time.time(),2)}),flush=True)
         check('managed_rpc_exact_current_claim_terminal',(rows['valid']['current'],rows['valid']['claim'],rows['valid']['terminal']),(True,True,True))
         check('managed_rpc_terminal_replay_denied',(rows['replay']['claim'],rows['replay']['terminal']),(False,False))
         check('managed_rpc_terminal_no_presend_output_usage',attempt_row(),[('UNKNOWN_EXTERNAL',req.request_sha256,None,None,None,None,None,None)])
