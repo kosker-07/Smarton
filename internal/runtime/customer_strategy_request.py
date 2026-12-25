@@ -9,8 +9,8 @@ import re
 PATH="/v1/customer/strategy/request"
 _ROLE="customer_strategy_requester"
 # The reviewed text of both functions; another body, or a right for anybody else, closes this door.
-_BODIES={"snapshot_v1.request_customer_strategy(bytea,text)":"5d43286004e576454005cac0a21b410b4b704bf8fa136ca21451a485843c59e6",
-    "snapshot_v1.read_customer_strategy_request(bytea)":"2fe11a8905c8caf9cb864e46dbf7a4a81596c24255b5e1404673a5281e224fe2"}
+_BODIES={"snapshot_v1.request_customer_strategy(bytea,text)":"298ec92730d19926679740bbbabac50bd67b15dbf08003e142ba77351650d789",
+    "snapshot_v1.read_customer_strategy_request(bytea)":"fb61e517686240653bd773be57bc73c16038a57af9dbb4e8130e645fffc4c76b"}
 _STATES=frozenset(("NONE","QUEUED","WORKING","REVIEW","READY","EXPIRED","RIGHT_ENDED","FAILED","UNKNOWN"))
 _KEY=re.compile(r"[a-f0-9]{48}")
 class CustomerStrategyRequest:
@@ -31,6 +31,14 @@ class CustomerStrategyRequest:
                     NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND p.oid<>ALL(SELECT to_regprocedure(x)::oid FROM unnest(%s::text[]) x) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
                     NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(list(_BODIES),list(_BODIES.values()),list(_BODIES))).fetchone()
                 if acl!=(True,True,True):raise ValueError()
+                unresolved=db.execute("""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.customer_strategy_unresolved(text,text,text)')
+                    AND NOT p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v'
+                    AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+                    AND NOT has_function_privilege(current_user,p.oid,'EXECUTE')
+                    AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)
+                    AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=CASE WHEN to_regclass('snapshot_v1.customer_strategy_run_job') IS NULL THEN %s ELSE %s END)""",
+                    ("e9a8fa0b5ada4f5f01f7c53ed2cce9933f2157f5f3e5193c2d1094f1b0e96b16","f40c49cc72a92bc53bb7510a7b39f7320964cb213b6e234ff1c4468e1813a631")).fetchone()
+                if unresolved!=(True,):raise ValueError()
                 if digest is None:return True
                 if key is None:return db.execute("SELECT * FROM snapshot_v1.read_customer_strategy_request(%s)",(digest,)).fetchall()
                 return db.execute("SELECT snapshot_v1.request_customer_strategy(%s,%s)",(digest,key)).fetchone()

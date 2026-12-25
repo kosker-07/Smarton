@@ -9,7 +9,7 @@ import re
 _SIG="snapshot_v1.step_customer_strategy(text,text)"
 _ROLE="customer_strategy_dispatcher"
 # The reviewed text of that function; another body, or a right for anybody else, closes this door.
-_BODY="d3adb7e937a36d740fcf6b535e5972a82f186d1835893d02b513425cd745a719"
+_BODY="1debc7856b7f367a846bdad77457ac50c83a98aa03c1526aec95cdeb48949a7b"
 _KEY=re.compile(r"[a-f0-9]{48}")
 _NAMED={"NONE":False,"CLOSED":False,"EXPIRED":True,"RIGHT_ENDED":True,"STAGE_FAILED":True,"WAITING":True,"STARTED":True,"READY":True,"WORKING":True,"UNKNOWN":True}
 class CustomerStrategyDispatch:
@@ -34,6 +34,14 @@ class CustomerStrategyDispatch:
                     NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND p.oid<>to_regprocedure(%s) AND has_function_privilege(current_user,p.oid,'EXECUTE')),
                     NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND(has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))""",(sig,body,sig)).fetchone()
                 if acl!=(True,True,True):raise ValueError()
+                unresolved=db.execute("""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.customer_strategy_unresolved(text,text,text)')
+                    AND NOT p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v'
+                    AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+                    AND NOT has_function_privilege(current_user,p.oid,'EXECUTE')
+                    AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)
+                    AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=CASE WHEN to_regclass('snapshot_v1.customer_strategy_run_job') IS NULL THEN %s ELSE %s END)""",
+                    ("e9a8fa0b5ada4f5f01f7c53ed2cce9933f2157f5f3e5193c2d1094f1b0e96b16","f40c49cc72a92bc53bb7510a7b39f7320964cb213b6e234ff1c4468e1813a631")).fetchone()
+                if unresolved!=(True,):raise ValueError()
                 if not args:return True
                 return db.execute(call,args).fetchall()
     def ready(self):
@@ -52,7 +60,7 @@ class CustomerStrategyStart(CustomerStrategyDispatch):
     """For the operator's private login only; the customer program and the round never hold it.
     Customer and operator come from the enrollment in the database, never from here."""
     _login=("customer_strategy_starter","snapshot_v1.start_customer_strategy(text,text,integer)",
-        "a9cf056561473e1da10b1df743a3f8acfd80adcf2759f72d2ad56475de2a6e70","SELECT snapshot_v1.start_customer_strategy(%s,%s,%s)")
+        "3da3d6408950450bf3f70385b399f4f567d90b66d496f2a22d9fc512fe59a178","SELECT snapshot_v1.start_customer_strategy(%s,%s,%s)")
     def __init__(self,factory,*,expected_database,subject):
         super().__init__(factory,expected_database=expected_database,tenant="enrolled",subject=subject)
     def round(self):raise TypeError("start has no rounds")
