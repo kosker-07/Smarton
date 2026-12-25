@@ -1,0 +1,76 @@
+"""Unprivileged real Chromium, native password+TOTP, actual branded panel."""
+import json,os,re,time,hmac,struct
+from hashlib import sha1
+from pathlib import Path
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+HOST="smarton.4you-tech.com";ORIGIN="https://"+HOST
+IDP="identity.smarton.4you-tech.com";ISSUER="https://"+IDP+"/realms/smarton-customers"
+TEXT={"tr":("Türkçe","Giriş yap","Çıkış yap","Strateji","Bağlantılar"),"en":("English","Sign in","Sign out","Strategy","Connections")}
+CHECKS=[]
+def check(n,v):
+    if not v or n in CHECKS:raise AssertionError(n)
+    CHECKS.append(n)
+def otp(secret,counter):
+    digest=hmac.new(secret.encode(),struct.pack(">Q",counter),sha1).digest();i=digest[-1]&15
+    return f"{(int.from_bytes(digest[i:i+4],'big')&0x7fffffff)%1000000:06d}"
+def main():
+    assert os.geteuid()!=0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_STACK_BROWSER_FIXTURE_ONLY")=="yes"
+    args=json.loads(Path(os.environ["SMARTON_CURRENT115_BROWSER_PLAN"]).read_text())
+    assert set(args)=={"customer_ip","identity_ip","pins","identities"}
+    used={};last_key=None
+    with sync_playwright() as pw:
+        chrome=pw.chromium.launch(headless=True,chromium_sandbox=True,args=["--ignore-certificate-errors-spki-list="+",".join(args["pins"]),"--host-resolver-rules=MAP "+HOST+" "+args["customer_ip"]+",MAP "+IDP+" "+args["identity_ip"]+",MAP * ~NOTFOUND"])
+        try:
+            for lang,who,state,label in (("tr","customer","NONE","own_tr"),("en","customer","QUEUED","own_en"),("en","other-tenant","NONE","other_tenant"),("tr","other-person","NONE","other_person")):
+                text=TEXT[lang];creds=args["identities"][who]
+                ctx=chrome.new_context(service_workers="block",locale="tr-TR" if lang=="tr" else "en-GB",reduced_motion="reduce",viewport={"width":390 if lang=="tr" else 1440,"height":900})
+                page=ctx.new_page();page.set_default_timeout(25000)
+                try:
+                    button=lambda x:page.get_by_role("button",name=x,exact=True)
+                    page.goto(ORIGIN+"/customer/",wait_until="domcontentloaded")
+                    button(text[0]).click();button(text[1]).click()
+                    page.wait_for_url(ISSUER+"/protocol/openid-connect/auth?**")
+                    q=urlsplit(page.url);check(label+"_actual_native_auth",q.scheme=="https" and q.netloc==IDP)
+                    page.locator("input[name=username]").fill(creds["username"])
+                    page.locator("input[name=password]").fill(creds["password"])
+                    page.locator("input[type=submit],button[type=submit]").first.click()
+                    page.locator("input[name=otp]").wait_for()
+                    check(label+"_actual_password_requires_mfa",urlsplit(page.url).netloc==IDP)
+                    while int(time.time())//30==used.get(who) or time.time()%30>26:time.sleep(.3)
+                    counter=int(time.time())//30;used[who]=counter
+                    page.locator("input[name=otp]").fill(otp(creds["otp"],counter))
+                    page.locator("input[type=submit],button[type=submit]").first.click()
+                    button(text[2]).wait_for(timeout=35000)
+                    check(label+"_actual_signed_native_session",urlsplit(page.url).netloc==HOST and page.evaluate("async()=>await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json())").get("authenticated") is True)
+                    say=lambda k:page.evaluate("async ([l,k])=>(await import('/customer/locale.mjs')).text(l,k)",[lang,k])
+                    def query(p):
+                        return page.evaluate("""async p=>{const s=await fetch('/v1/session/status',{cache:'no-store'}).then(r=>r.json());const r=await fetch(p,{cache:'no-store',credentials:'same-origin',headers:{'x-smarton-session-view':s.viewTag}});return [r.status,await r.json()]}""",p)
+                    page.get_by_role("navigation").get_by_role("button",name=text[3],exact=True).click()
+                    path="/v1/customer/strategy/request-status"
+                    row=page.locator("[data-strategy-request-state]")
+                    def shown(wanted,tag):
+                        page.wait_for_function("s=>document.querySelector('[data-strategy-request-state]')?.dataset.strategyRequestState===s",arg=wanted)
+                        check(tag+"_scope_exact_status",query(path)==[200,{"state":wanted}])
+                        check(tag+"_translated_display",row.inner_text()==say("strategy.request_state."+wanted))
+                    shown(state,label)
+                    if label=="own_tr":
+                        with page.expect_response(lambda r:urlsplit(r.url).path=="/v1/customer/strategy/request" and r.request.method=="POST") as event:button(say("strategy.request")).click()
+                        response=event.value;last_key=response.request.headers.get("x-smarton-request-key")
+                        check("native_tr_bodyless_customer_request",response.status==202 and response.request.post_data is None and type(last_key) is str and bool(re.fullmatch(r"[0-9a-f]{48}",last_key)))
+                        with page.expect_response(lambda r:urlsplit(r.url).path==path):button(say("strategy.request_state.read")).click()
+                        shown("QUEUED","own_tr_after_request")
+                    draft=query("/v1/customer/strategy/approved-draft")
+                    check(label+"_no_fake_or_cross_scope_draft",draft in ([404,{}],[403,{}]))
+                    final=query("/v1/customer/strategy/final-status")
+                    check(label+"_no_generation_or_execution_authorization",(final[0]==200 and final[1].get("generationAuthorized") is False and final[1].get("executionAuthorized") is False and final[1].get("state")!="ACCEPTED_SHOWN") or final in ([403,{}],[404,{}]))
+                    page.get_by_role("navigation").get_by_role("button",name=text[4],exact=True).click()
+                    source=query("/v1/customer/connections/status")
+                    check(label+"_no_provider_request",source[0]==200 and source[1]["providerRequestMade"] is False and source[1]["readOnly"] is True)
+                    check(label+"_responsive",page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                    button(text[2]).click();button(text[1]).wait_for()
+                    check(label+"_signed_logout_closed",page.evaluate("async()=>{const r=await fetch('/v1/session/status',{cache:'no-store'});return r.status}")==401)
+                finally:ctx.close()
+        finally:chrome.close()
+    print(json.dumps({"actual_native_customer_chromium":True,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"request_key_sha256":__import__("hashlib").sha256(last_key.encode()).hexdigest(),"production":False},sort_keys=True),flush=True)
+if __name__=="__main__":main()
