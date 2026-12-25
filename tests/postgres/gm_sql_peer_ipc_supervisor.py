@@ -8,6 +8,7 @@ from pathlib import Path
 import psycopg
 from internal.runtime.gm_metadata_peer_proposal import MetadataPeer,_wire,_start_ticks
 from internal.runtime.gm_sql_metadata_peer_proposal import ScopeMetadata,SQLMetadataPeerLock,static_peer_fields
+from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata,SQLRawPurposePeerLock,raw_peer_fields
 
 def read_root(path,limit):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
@@ -21,9 +22,16 @@ def read_root(path,limit):
 def run(config_path,source_path,custody_path):
     assert os.geteuid()==0
     original=json.loads(read_root(config_path,4096))
-    assert original.keys()=={"scope","database"} and original["database"]=="smarton_w07_service"
-    scope=ScopeMetadata(**original["scope"])
-    assert type(scope.require_form2) is bool
+    assert original.keys() in ({"scope","database"},{"scope","database","raw_witness"}) and original["database"]=="smarton_w07_service"
+    raw=original.get("raw_witness",False)
+    assert type(raw) is bool
+    scope=(RawScopeMetadata if raw else ScopeMetadata)(**original["scope"])
+    if raw:
+        assert (scope.source_uid,scope.custody_uid)==(42001,42002)
+    else:
+        assert type(scope.require_form2) is bool
+    adapter=SQLRawPurposePeerLock if raw else SQLMetadataPeerLock
+    fields=raw_peer_fields if raw else static_peer_fields
     with tempfile.TemporaryDirectory() as tmp:
         os.chmod(tmp,0o755)
         directory=tmp+"/endpoint";os.mkdir(directory,0o711);os.chown(directory,42002,42002)
@@ -44,11 +52,11 @@ def run(config_path,source_path,custody_path):
                     os.write(ready_w,b"y");conn,_=listener.accept();listener.close()
                 else:
                     os.read(ready_r,1);conn=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET);conn.settimeout(20);conn.connect(path)
-                role="gm_plan_projector" if side=="source" else "customer_strategy_gm_custody_reader"
+                role="gm_plan_projector" if side=="source" else ("gm_raw_storage_witness" if raw else "customer_strategy_gm_custody_reader")
                 with psycopg.connect(dsn,autocommit=False) as pre:
                     actual=pre.execute("SELECT current_database(),current_user,session_user,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())").fetchone()
                     if actual!=(original["database"],role,role,True):raise RuntimeError("fixture SQL TLS identity")
-                lock=SQLMetadataPeerLock(side=side,scope=scope,expected_database=original["database"],
+                lock=adapter(side=side,scope=scope,expected_database=original["database"],
                     connections=lambda:psycopg.connect(dsn,autocommit=False),enabled=True,custody_wait_seconds=25)
                 diag={"sql_role_tls":True,"lock_called":False,"lock_entered":False,"current_calls":0,"current_ok":0,"lock_exit":False}
                 @contextmanager
@@ -80,7 +88,7 @@ def run(config_path,source_path,custody_path):
         try:
             expiry=min(int(time.time())+90,scope.enrollment_expires_at)
             binding=dict(source_uid=42001,source_pid=sp,source_start_ticks=_start_ticks(sp),
-                custody_uid=42002,custody_pid=cp,custody_start_ticks=_start_ticks(cp),**static_peer_fields(scope,expiry))
+                custody_uid=42002,custody_pid=cp,custody_start_ticks=_start_ticks(cp),**fields(scope,expiry))
             os.write(write,_wire(binding));os.close(write);os.chmod(f,0o400)
             os.write(start_w,b"yy");os.close(result_w)
             results=[]

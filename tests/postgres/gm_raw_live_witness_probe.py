@@ -1,0 +1,159 @@
+"""Actual disposable signed/locked managed GM form2 + independent live witness.
+
+No raw profile/store access, no provider dispatch. The existing real kernel
+peer supervisor is reused with distinct offline fixture role credentials.
+"""
+from dataclasses import asdict
+import json, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+import psycopg
+from psycopg.conninfo import make_conninfo
+import w07_service_harness as pg
+import customer_run_case as customer
+from internal.runtime.gm_raw_sql_peer_proposal import RawScopeMetadata
+
+PLAN = "gm_plan_projector"
+CUSTODY = "gm_raw_storage_witness"
+OLD_CUSTODY = "customer_strategy_gm_custody_reader"
+ROLES = ("gm_raw_owner_approver","gm_raw_source_approver","gm_raw_storage_approver")
+UP = "gm_raw_live_witness_v1.proposal.sql"
+DOWN = "gm_raw_live_witness_v1_down.proposal.sql"
+
+def prepare(admin, db, authority, digest, base, custody, base_expiry, expiry, check):
+    assert os.getenv("GM_RAW_LIVE_WITNESS_ONLY") == "yes"
+    assert os.getenv("GITHUB_ACTIONS") == "true"
+    assert (pg.HOST, pg.DB, pg.ADMIN_USER) == ("127.0.0.1","smarton_w07_service","smarton_ci")
+    k = authority.key
+    migrations = pg.ROOT / "internal/db"
+    with admin() as c:
+        customer._logins(c,(CUSTODY,))
+        c.execute((migrations/UP).read_text(),prepare=False);c.commit()
+        c.execute((migrations/DOWN).read_text(),prepare=False);c.commit()
+        check("raw_live_empty_reverse",c.execute("SELECT to_regnamespace('gm_raw_live_v1') IS NULL").fetchone()==(True,))
+        c.commit();c.execute((migrations/UP).read_text(),prepare=False);c.commit()
+        row = c.execute("""SELECT l.account,l.grant_generation,l.binding_generation,l.source_receipt_sha256,f.credential_generation,f.credential_sha256
+          FROM snapshot_v1.a13_ga4_lineage l JOIN gm_commitment_v1.enrollment e ON (e.tenant,e.subject)=(l.tenant_id,l.subject)
+          JOIN snapshot_v1.ga4_live_request_form f ON (f.tenant_id,f.subject,f.receipt_sha256)=(l.tenant_id,l.subject,l.source_receipt_sha256)
+          WHERE f.form=2 AND EXISTS(SELECT 1 FROM jsonb_array_elements(e.sources) x WHERE x->>0='A13_attribution_evidence'
+             AND (x->>3,(x->>4)::bigint,x->>5,x->>2,x->>1)=(l.job_id,l.lease_generation,l.worker_actor,l.output_sha256,l.artifact_receipt_id))""").fetchone()
+        assert row is not None, "actual enrolled form2 fixture"
+        c.execute("""INSERT INTO gm_raw_live_v1.source_row(scope_sha,base_sha,tenant,subject,account,grant_generation,binding_generation,receipt_sha,credential_generation,credential_sha,base_expiry,expiry)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(digest,base,k.tenant,k.subject,*row,base_expiry,expiry))
+        c.commit()
+    with db(PLAN) as c:
+        check("raw_live_requires_actual_quorum",c.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(False,))
+    with db(CUSTODY) as c:
+        check("raw_live_register_requires_actual_quorum",c.execute("SELECT gm_raw_live_v1.register(%s)",(digest,)).fetchone()==(False,))
+    return RawScopeMetadata(base,custody,digest,42001,42002,expiry),row
+
+def run(admin,db,authority,marker,check):
+    scope,row=marker; digest=scope.raw_scope_sha256; k=authority.key
+    def call(role,name,arg=digest):
+        with db(role) as c:return c.execute("SELECT gm_raw_live_v1."+name+"(%s)",(arg,)).fetchone()
+    def denied(role,stmt,args=()):
+        try:
+            with db(role) as c:c.execute(stmt,args)
+        except psycopg.errors.InsufficientPrivilege:return True
+        return False
+    check("raw_live_old_custody_not_new_role",denied(OLD_CUSTODY,"SELECT gm_raw_live_v1.register(%s)",(digest,)))
+    check("raw_live_source_no_direct_raw",denied(PLAN,"SELECT * FROM profile_v1.profile_version"))
+    check("raw_live_custody_no_direct_scope",denied(CUSTODY,"SELECT * FROM gm_raw_purpose_v1.enrollment"))
+    check("raw_live_custody_no_direct_credential",denied(CUSTODY,"SELECT * FROM snapshot_v1.ga4_live_credential"))
+    check("raw_live_custody_no_extension",denied(CUSTODY,"SELECT * FROM gm_witness_ext.pgrowlocks('gm_raw_live_v1.source_row')"))
+    check("raw_live_no_source_registration",call(CUSTODY,"register")==(False,))
+    check("raw_live_wrong_scope",call(PLAN,"publish","0"*64)==(False,))
+    with db(PLAN) as c:
+        check("raw_live_wrong_uid_binding",c.execute("SELECT gm_raw_live_v1.binding_matches(%s,42001,42003)",(digest,)).fetchone()==(False,))
+    account,grant,binding,receipt,generation,credential=row
+    with admin() as c:
+        original=c.execute("SELECT request_sha256,response_sha256,observed_at,recorded_at FROM snapshot_v1.ga4_live_setup_proof WHERE (tenant_id,subject,receipt_sha256)=(%s,%s,%s)",(k.tenant,k.subject,receipt)).fetchone()
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("DELETE FROM snapshot_v1.ga4_live_setup_proof WHERE (tenant_id,subject,receipt_sha256)=(%s,%s,%s)",(k.tenant,k.subject,receipt))
+    with db(PLAN) as s:
+        old=s.execute("SELECT * FROM gm_full_witness_v1.publish()").fetchall()
+        check("old_full_witness_without_form2_never_raw_ready",len(old)==1 and old[0][-2:]==(False,False))
+        check("raw_live_publish_denies_missing_form2",s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(False,))
+        check("raw_live_custody_cannot_register_old_full_witness",call(CUSTODY,"register")==(False,))
+    with admin() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("INSERT INTO snapshot_v1.ga4_live_setup_proof(tenant_id,subject,receipt_sha256,request_sha256,response_sha256,observed_at,recorded_at) VALUES(%s,%s,%s,%s,%s,%s,%s)",(k.tenant,k.subject,receipt,*original))
+    with db(PLAN) as s:
+        check("raw_live_actual_post_form2_managed_publish",s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,))
+        check("raw_live_actual_current_full_credential_locked",s.execute("SELECT gm_raw_live_v1.source_current(%s)",(digest,)).fetchone()==(True,))
+        check("raw_live_independent_custody_sees_exact_marker",call(CUSTODY,"custody_ready")==(True,))
+        blocked=False
+        try:
+            with db(ROLES[0]) as c:
+                c.execute("SET LOCAL lock_timeout='200ms'")
+                c.execute("SELECT gm_raw_purpose_v1.decide(%s,'revoke')",(digest,))
+        except psycopg.errors.LockNotAvailable:blocked=True
+        check("raw_live_actual_raw_revoke_serializes",blocked)
+        blocked=False
+        try:
+            with db("customer_strategy_limit_admin") as c:
+                c.execute("SET LOCAL lock_timeout='200ms'")
+                c.execute("SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)",(k.subject,customer._run["key"]))
+        except psycopg.errors.LockNotAvailable:blocked=True
+        check("raw_live_actual_manifest_revoke_serializes",blocked)
+        blocked=False
+        try:
+            with admin() as c:
+                c.execute("SET LOCAL lock_timeout='200ms'")
+                c.execute("SELECT 1 FROM snapshot_v1.ga4_live_credential WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s) FOR UPDATE",(k.tenant,k.subject,account,grant,binding,generation))
+        except psycopg.errors.LockNotAvailable:blocked=True
+        check("raw_live_actual_credential_update_serializes",blocked)
+    check("raw_live_marker_released_on_source_exit",call(CUSTODY,"custody_ready")==(False,))
+    mode=os.getenv("GM_RAW_LIVE_WITNESS_MODE","peer")
+    if mode=="aba":
+        # Registration is observed in a separate committed transaction; same
+        # transaction cannot lock its own new registration. Reopened source
+        # with new XID cannot resurrect the exact old registration.
+        with db(PLAN) as s:
+            assert s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,)
+            with db(CUSTODY) as c:
+                check("raw_live_actual_registration",c.execute("SELECT gm_raw_live_v1.register(%s)",(digest,)).fetchone()==(True,))
+                check("raw_live_uncommitted_registration_denied",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(False,))
+            with db(CUSTODY) as c:
+                check("raw_live_committed_custody_begin",c.execute("SELECT gm_raw_live_v1.custody_begin(%s)",(digest,)).fetchone()==(True,))
+                check("raw_live_committed_custody_current",c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(True,))
+                s.commit()
+                check("raw_live_source_exit_denies_custody_current",c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(False,))
+                check("raw_live_new_source_cannot_resurrect",s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,) and c.execute("SELECT gm_raw_live_v1.custody_current(%s)",(digest,)).fetchone()==(False,))
+                check("raw_live_failed_finish_denied",c.execute("SELECT gm_raw_live_v1.custody_finish(%s)",(digest,)).fetchone()==(False,))
+        check("raw_live_registration_never_reused",call(CUSTODY,"register")==(False,))
+    else:
+        # Actual product metadata peer entry: two kernel UIDs, isolated
+        # fixture TLS DB passwords, exact root-owned inherited binding.
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chmod(tmp,0o755)
+            ca=str(Path(tmp)/"fixture-db-ca.pem");shutil.copyfile(os.environ["ROLE052_TEST_CA"],ca);os.chmod(ca,0o644)
+            def root_file(name,value):
+                staging=Path(tmp)/(name+".staging");target=Path(tmp)/name
+                fd=os.open(staging,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+                with os.fdopen(fd,"w") as out:out.write(value)
+                try:subprocess.run(["sudo","-n","install","-m","0400","-o","root","-g","root",str(staging),str(target)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                finally:staging.unlink()
+                return str(target)
+            config=root_file("scope.json",json.dumps({"scope":asdict(scope),"database":pg.DB,"raw_witness":True},sort_keys=True,separators=(",",":")))
+            def secret(role,name):
+                return root_file(name,make_conninfo(host=pg.HOST,port=pg.PORT,dbname=pg.DB,user=role,password=pg.ROLES[role],sslmode="verify-full",sslrootcert=ca,connect_timeout=5))
+            cmd=["sudo","-n","env","-i","PATH=/usr/bin:/bin",f"PYTHONPATH={pg.ROOT}",sys.executable,str(pg.ROOT/"tests/postgres/gm_sql_peer_ipc_supervisor.py"),config,secret(PLAN,"source.dsn"),secret(CUSTODY,"custody.dsn")]
+            proc=subprocess.run(cmd,timeout=90,check=True,capture_output=True,text=True)
+            result=json.loads(proc.stdout.strip().splitlines()[-1])
+            ok=(result.get("actual_separate_uid_sql_metadata_peer") is True and result.get("exit_success") is True and result.get("raw") is False and {x.get("side") for x in result["results"]}=={"source","custody"} and all(x.get("ok") is True and x.get("both_false") is True for x in result["results"]))
+            if not ok:print(json.dumps({"raw_live_peer_diagnostic_only":result}))
+            check("raw_live_actual_kernel_peer_sql_metadata",ok)
+        with admin() as c:
+            check("raw_live_durable_exact_custody_finish",c.execute("SELECT count(*)=1 AND bool_and(finished_at IS NOT NULL) FROM gm_raw_live_v1.registration").fetchone()==(True,))
+        with db(PLAN) as s:
+            check("raw_live_new_source_still_cannot_replay_custody",s.execute("SELECT gm_raw_live_v1.publish(%s)",(digest,)).fetchone()==(True,) and call(CUSTODY,"register")==(False,) and call(CUSTODY,"custody_begin")==(False,))
+    with db(ROLES[1]) as c:check("raw_live_actual_independent_revoke",c.execute("SELECT gm_raw_purpose_v1.decide(%s,'revoke')",(digest,)).fetchone()==(True,))
+    check("raw_live_after_revoke_denied",call(PLAN,"publish")==(False,))
+    with admin() as c:
+        try:c.execute((pg.ROOT/"internal/db"/DOWN).read_text(),prepare=False)
+        except psycopg.errors.RaiseException as exc:c.rollback();check("raw_live_populated_rollback_refused",exc.diag.message_primary=="nonempty raw live witness history")
+        else:raise AssertionError("raw live witness populated rollback accepted")
+        check("raw_live_no_gm_hold_attempt_dispatch",c.execute("""SELECT (SELECT count(*) FROM snapshot_v1.gm_hold_approval WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)""",(k.job_id,)*3).fetchone()==(0,0,0))
+    # The originating test accumulates independent actual approvals as well;
+    # do not equate total checks with completion or accepted raw authority.
+    return {"gm_raw_live_pg16":True,"mode":mode,"actual_source_access":False,"storage_read_authorized":False,"execution_authorized":False,"current_form2_live_metadata_only":True,"external_provider_calls":0}
