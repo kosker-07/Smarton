@@ -35,5 +35,18 @@ def main():
             "--entrypoint","/usr/bin/python3",image,"-I","-c",
             "import os,stat;from pathlib import Path;p=Path('/run/smarton-key-gateway');assert os.geteuid()==65534;assert set(x.name for x in p.iterdir())=={'gateway.key','gateway.pem','route.json','server-ca.pem'};assert all((x.stat().st_uid,x.stat().st_gid,stat.S_IMODE(x.stat().st_mode))==(0,65534,0o440) for x in p.iterdir());assert not os.access(p/'gateway.key',os.W_OK);assert not Path('/run/secrets/smarton-strategy-key-enrollment').exists();assert not Path('/run/smarton-signed-a01-review').exists();print('HOLD_MOUNT_ONLY')"],capture_output=True,timeout=30)
         check("actual_reader_only_mount_no_vault_broker",p.returncode==0 and p.stdout.strip()==b"HOLD_MOUNT_ONLY")
+        # Existing six-service review Compose stays unchanged and must never
+        # be used as the prospective 115 DB launcher.
+        legacy=root/"legacy-compose";legacy.mkdir(mode=0o700)
+        for name in ("customer-db-runtime.env","customer-reader.env","key-enrollment.env","identity-db-runtime.env","identity-issuer.env","identity-edge.env","offboard-approver.env","offboard-executor.env","offboard-auditor.env"):
+            (legacy/name).write_text("");(legacy/name).chmod(0o400)
+        env={**os.environ,"SMARTON_CUSTOMER_SUPERVISOR_ROOT":str(legacy)}
+        c=subprocess.run(["docker","compose","-p","smarton-host-legacy-review","-f",str(ROOT/"deploy/smarton/compose.customer-host-review.yaml"),"--profile","*","config","--format","json"],env=env,capture_output=True,timeout=30)
+        check("legacy_exact_compose_resolves_offline",c.returncode==0)
+        obj=json.loads(c.stdout)
+        check("legacy_no_public_ports",all(not v.get("ports") and v.get("network_mode")!="host" for v in obj["services"].values()))
+        check("legacy_distinct_business_identity_networks",set(obj["networks"])=={"business","identity"} and all(v["internal"] is True for v in obj["networks"].values()))
+        check("legacy_distinct_fresh_business_identity_volumes",set(obj["volumes"])=={"customer-business-data","customer-identity-data","customer-local-peer"} and all(not v.get("external") for v in obj["volumes"].values()))
+        check("legacy_db_image_explicit_not_prospective115",obj["services"]["customer-db"]["image"]=="smarton-host-customer-db-offboard:review")
         print(json.dumps({"actual_root_mount_fixture":True,"actual_reader_container":True,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"production":False,"external_provider_calls":0},sort_keys=True),flush=True)
 if __name__=="__main__":main()
