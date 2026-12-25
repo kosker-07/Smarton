@@ -176,4 +176,8 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
         check("actual_existing_vault_ref_generation_unchanged_after_wire",d.execute("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active",(k.tenant,)).fetchone()==(ref,generation))
         check("actual_A06_plan_and_child_accepted",d.execute("SELECT count(*) FROM snapshot_v1.queue_job WHERE (tenant_id,subject)=(%s,%s) AND request_key IN (%s,%s) AND state='ACCEPTED'",(k.tenant,k.subject,k.job_id,"copy1-"+k.job_id)).fetchone()==(2,))
         check("actual_A06_one_dispatch_one_usage_child_zero",d.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s)",(k.job_id,k.job_id,"copy1-"+k.job_id)).fetchone()==(1,1,0))
+    if os.getenv("SMARTON_MEDIA_ACTUAL_PARENT_ONLY")=="yes":
+        from customer_strategy_media_execution_case import run_on_accepted_parent
+        media=run_on_accepted_parent(ad,db,ctx["gm_authority"])
+        check("actual_same_catalog_media_fixture_chain",media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0)
     print(json.dumps(dict(actual_guarded_GM_to_A06_wire_copy=True,passed=len(CHECKS),checks=sorted(CHECKS),actual_A06_plan_accepted=True,actual_A06_copy_child_accepted=True,actual_A06_local_tls=1,specialist_dispatch=1,specialist_usage=1,external_provider_calls=0,actual_customer=False,production=False,profile="mixed_pg16_not_fresh115")),flush=True)

@@ -105,6 +105,7 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
     if os.getenv('SMARTON_SPECIALIST_GM_HANDOFF_ONLY')=='yes':
         from specialist_actual_gm_handoff_case import run as specialist_handoff
         specialist_ctx=specialist_handoff(admin,db,authority)
+        if os.getenv('SMARTON_MEDIA_ACTUAL_PARENT_ONLY')=='yes':specialist_ctx['gm_authority']=authority
         if os.getenv('SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY')=='yes':
             from specialist_actual_gm_a06_claim_case import run as specialist_A06_claim
             specialist_A06_claim(specialist_ctx)
