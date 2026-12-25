@@ -249,6 +249,63 @@ def finalize_response(x):
             assert c.returncode==0 and not c.stderr and len(c.stdout)<4096
             print(c.stdout.decode('ascii').strip())
         finally:os.close(f);os.close(raw);os.close(norm)
+def final_review_child(config_fd,normalized_fd,db_ca):
+    phase='mount'
+    try:
+        x=json.loads(read_root(config_fd,150000));mode=x['mode'];assert os.geteuid()==(42005 if mode=='evidence' else 42007 if mode=='project' else 42006) and os.getgroups()==[]
+        assert sha256(Path(db_ca).read_bytes()).hexdigest()==x['db_ca_sha']
+        import psycopg
+        from internal.runtime.gm_openai_actual_final_review_broker import run_final
+        from internal.skills.role_execution import ExecutionKey
+        expected={'target':{'artifact_reader'},'evidence':{'gm_final_review_writer','artifact_evidence_writer'},'a15':{'gm_final_review_writer','artifact_reader','artifact_reviewer'},'project':{'gm_customer_draft_writer'}}[mode]
+        assert set(x['passwords'])==expected
+        def login(role):
+            return lambda:psycopg.connect(host='127.0.0.1',port=55432,dbname=DB,user=role,password=x['passwords'][role],sslmode='verify-full',sslrootcert=db_ca,connect_timeout=5)
+        connects={role:login(role) for role in expected}
+        raw=None;sources={}
+        if mode!='target':
+            st=os.fstat(normalized_fd);assert stat.S_ISREG(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1 and 0<st.st_size<=262144
+            raw=os.pread(normalized_fd,262145,0);assert len(raw)==st.st_size and sha256(raw).hexdigest()==x['parent_sha']
+            if mode!='project':
+                for job,g,actor,digest,hex_value in x['sources']:
+                    data=bytes.fromhex(hex_value);assert sha256(data).hexdigest()==digest
+                    sources[(job,g,actor,digest)]=data
+                assert len(sources)==4
+        phase=mode
+        result=run_final(mode,ExecutionKey(**x['key']),x['parent_sha'],raw,sources,x['evidence_actor'],x['reviewer_actor'],connects,database=DB,target_value=x.get('target'),proof_value=x.get('proof_sha'))
+        print(json.dumps(dict(ok=True,uid=os.geteuid(),pid=os.getpid(),mode=mode,**result)),flush=True)
+    except Exception as e:
+        allowed={'final actor scope','final target','final protected parent','final canonical source rows','final source scope','final protected source','final evidence target','final evidence receipt','final independent proof','final A15 receipt','final canonical acceptance','final replay','final customer projection'}
+        print(json.dumps(dict(ok=False,error=type(e).__name__,phase=phase,reason=str(e) if type(e) is ValueError and str(e) in allowed else None)),flush=True)
+def final_review_response(x):
+    assert os.geteuid()==0
+    r=Path(x.pop('response_path'));st=r.stat(follow_symlinks=False)
+    assert r.parent==Path('/tmp') and r.name.startswith('smarton-gm-response-') and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700 and not r.is_symlink()
+    static=x.pop('static_dir',None);passwords=x.pop('passwords');sources=x.pop('sources');ca=x.pop('db_ca').encode('ascii');x['db_ca_sha']=sha256(ca).hexdigest()
+    assert set(passwords)=={'gm_final_review_writer','artifact_reader','artifact_evidence_writer','artifact_reviewer','gm_customer_draft_writer'}
+    with tempfile.TemporaryDirectory(prefix='gm-final-review-') as td:
+        t=Path(td);os.chmod(t,0o755);app,runtime=use_gm_static(Path(static)) if static else prepare_gm_static(t)
+        ca_path=t/'db-ca.pem';ca_path.write_bytes(ca);os.chmod(ca_path,0o444)
+        norm=os.open(r/'normalized',os.O_RDONLY|os.O_NOFOLLOW);results={}
+        def run(mode,roles,extra):
+            cfg=dict(x,mode=mode,passwords={role:passwords[role] for role in roles},**extra)
+            f=root_file(t/('config-'+mode),json.dumps(cfg,separators=(',',':')).encode('ascii'))
+            uid=42005 if mode=='evidence' else 42007 if mode=='project' else 42006
+            def drop():os.setgroups([]);os.setgid(uid);os.setuid(uid)
+            try:
+                c=subprocess.run([str(runtime/'bin/python'),'-B',str(app/'launch.py'),'--final-review-child',str(f),str(norm),str(ca_path)],cwd=app,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,pass_fds=(f,norm),preexec_fn=drop,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},timeout=18)
+                assert c.returncode==0 and not c.stderr and len(c.stdout)<8192
+                z=json.loads(c.stdout);results[mode]=z;return z
+            finally:os.close(f)
+        try:
+            a=run('target',('artifact_reader',),{})
+            if a.get('ok'):
+                b=run('evidence',('gm_final_review_writer','artifact_evidence_writer'),{'sources':sources,'target':a['target']})
+                if b.get('ok'):
+                    c=run('a15',('gm_final_review_writer','artifact_reader','artifact_reviewer'),{'sources':sources,'proof_sha':b['proof_sha']})
+                    if c.get('ok'):run('project',('gm_customer_draft_writer',),{})
+            print(json.dumps(results),flush=True)
+        finally:os.close(norm)
 def prepare_gm_static(t):
     app=t/'app';app.mkdir(mode=0o755)
     shutil.copytree(Path(__file__).resolve().parents[2]/'internal',app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
@@ -270,7 +327,7 @@ def use_gm_static(t):
         st=d.stat(follow_symlinks=False);assert st.st_uid==0 and (stat.S_IMODE(st.st_mode)&0o022)==0 and not d.is_symlink()
     assert (app/'launch.py').read_bytes()==Path(__file__).read_bytes()
     src=Path(__file__).resolve().parents[2]/'internal'
-    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py','runtime/gm_openai_actual_attempt_broker_review.py','runtime/gm_openai_actual_launch_broker_review.py','runtime/gm_openai_payload_vault_review.py','runtime/provider_openai_managed_gm_response_review.py','runtime/gm_openai_actual_response_finalize_broker_review.py'):
+    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py','runtime/gm_openai_actual_attempt_broker_review.py','runtime/gm_openai_actual_launch_broker_review.py','runtime/gm_openai_payload_vault_review.py','runtime/provider_openai_managed_gm_response_review.py','runtime/gm_openai_actual_response_finalize_broker_review.py','runtime/gm_openai_actual_final_review_broker.py'):
         assert (app/'internal'/entry).read_bytes()==(src/entry).read_bytes()
     return app,runtime
 
@@ -362,6 +419,10 @@ if __name__=='__main__':
         review_response(json.loads(b))
     elif sys.argv[1]=='--finalize-child':finalize_response_child(*map(int,sys.argv[2:5]),sys.argv[5])
     elif sys.argv[1]=='--finalize-response':finalize_response(bounded_stdin())
+    elif sys.argv[1]=='--final-review-child':final_review_child(int(sys.argv[2]),int(sys.argv[3]),sys.argv[4])
+    elif sys.argv[1]=='--final-review-response':
+        b=sys.stdin.buffer.read(150001);assert 0<len(b)<=150000
+        final_review_response(json.loads(b))
     elif sys.argv[1]=='--prepare-response':
         assert os.geteuid()==0;print(json.dumps({'path':tempfile.mkdtemp(prefix='smarton-gm-response-',dir='/tmp')}))
     elif sys.argv[1] in ('--verify-response','--cleanup-response'):

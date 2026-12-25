@@ -98,6 +98,35 @@ def project_for_response(admin,t,s,root,key,lease,scope):
         if exact!=(out[1],):return None
     return out
 
+def _final_phase(admin,t,s,root,key,parent,scope):
+    from internal.skills.role_execution import ExecutionKey
+    if type(key) is not ExecutionKey or (key.tenant,key.subject,key.job_id,key.lease_generation)!=(t,s,root,1) or type(parent) is not str or len(parent)!=64:return False
+    with admin() as c:
+        row=c.execute("""SELECT q.state,q.generation,q.producer,q.draft_sha256,a.state,a.output_sha256,p.digest,p.source_tuple,
+         (SELECT count(*) FROM snapshot_v1.gm_output_source x WHERE (x.tenant_id,x.subject,x.job_id,x.generation,x.artifact_receipt_id,x.source_tuple_sha256,x.seal_sha256)=(p.tenant,p.subject,p.job,p.generation,'draft-'||p.digest,p.source_tuple,p.seal)),
+         (SELECT count(*) FROM snapshot_v1.artifact_receipt x WHERE (x.tenant_id,x.job_subject,x.job_key,x.generation,x.receipt_id,x.digest,x.actor_id,x.kind,x.provenance)=(p.tenant,p.subject,p.job,p.generation,'draft-'||p.digest,p.digest,p.worker,'GM_strategy','AGENT_ARTIFACT'))
+         FROM gm_openai_actual_promotion_v1.promoted p JOIN snapshot_v1.queue_job q ON (p.tenant,p.subject,p.job,p.generation)=(q.tenant_id,q.subject,q.request_key,q.generation)
+         JOIN snapshot_v1.role_attempt a ON (p.tenant,p.subject,p.job,p.generation)=(a.tenant_id,a.subject,a.job_id,a.lease_generation)
+         WHERE (p.scope_sha,p.tenant,p.subject,p.job,p.generation)=(%s,%s,%s,%s,1)""",(scope,t,s,root)).fetchone()
+        return row is not None and row[:7]==('REVIEW_PENDING',1,key.worker_actor,parent,'REVIEW_PENDING',parent,parent) and row[8:]==(6,1)
+
+def project_for_final_review(admin,t,s,root,key,parent,scope):
+    """Separate immutable promoted draft review; not an execution lease."""
+    assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY')=='yes' and os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+    assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
+    if not _final_phase(admin,t,s,root,key,parent,scope):return None
+    with admin() as c:
+        accepted=c.execute("""SELECT a.stage,q.request_key,q.generation,q.draft_sha256,q.producer,q.reviewer
+          FROM snapshot_v1.customer_strategy_run_job a JOIN snapshot_v1.queue_job q ON (a.tenant_id,a.subject,a.job_key)=(q.tenant_id,q.subject,q.request_key)
+          WHERE (a.tenant_id,a.subject,a.request_key)=(%s,%s,%s) AND q.state='ACCEPTED' AND a.stage IN ('A01','A02','A13','A14') ORDER BY a.stage""",(t,s,root)).fetchall()
+        if [x[0] for x in accepted]!=list(KINDS):return None
+    out=_project_from_bytes(admin,t,s,root,_read_accepted(admin,t,s,root,accepted))
+    if out is None or not _final_phase(admin,t,s,root,key,parent,scope):return None
+    with admin() as c:
+        actual=c.execute("SELECT source_kind,source_id,source_sha256 FROM snapshot_v1.gm_output_source WHERE (tenant_id,subject,job_id,generation,source_tuple_sha256)=(%s,%s,%s,1,%s) ORDER BY source_kind COLLATE \"C\"",(t,s,root,out[1])).fetchall()
+        if actual!=[tuple(x[:3]) for x in out[0]]:return None
+    return out
+
 def _project_from_bytes(admin,t,s,root,out):
     if out is None:return None
     rows,store,raw=out
