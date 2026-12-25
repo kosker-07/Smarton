@@ -91,7 +91,9 @@ def run(ctx):
         # or replacement vault. No new actual provider credential.
         budget=BudgetAuthority(fac("budget_runtime"),fac("budget_receipt_issuer"),fac("budget_reconciler"),expected_database=pg.DB)
         reserve="specialist-reserve-A06-actual-GM"
-        check("existing_cap_reserves_A06",budget.reserve(Context(t,s,True,True),Request(reserve,"operating",period,"USD",4),enabled=True).reason,"reserved")
+        from specialist_actual_budget_probe_case import reserve_probe
+        reserve_probe(a,db,tenant=t,subject=s,request=reserve,period=period,check=check,
+               invoke=lambda:budget.reserve(Context(t,s,True,True),Request(reserve,"operating",period,"USD",4),enabled=True))
         lease=queue.claim(t,s,j,worker,seconds=60);check("actual_A06_queue_claim",lease is not None and lease.generation==1,True)
         k=ExecutionKey(t,s,j,worker,1)
         with a() as c:
