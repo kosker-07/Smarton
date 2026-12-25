@@ -66,7 +66,7 @@ BEGIN
  IF e IS NULL OR jsonb_typeof(e)<>'object' OR (SELECT count(*) FROM jsonb_object_keys(e))<>5 OR cap IS NULL OR cap NOT BETWEEN 1 AND 100000000 THEN RETURN false; END IF;
  FOREACH stage IN ARRAY ARRAY['A01','A02','A13','A14','GM'] LOOP
  v:=e->stage;
- IF v IS NULL OR jsonb_typeof(v)<>'object' OR (SELECT count(*) FROM jsonb_object_keys(v))<>8 OR NOT(v ?& ARRAY['provider','model','config_sha','credential_ref','credential_generation','source_version_sha','purpose','cap_micro'])
+ IF v IS NULL OR jsonb_typeof(v)<>'object' OR ((SELECT count(*) FROM jsonb_object_keys(v))<>8 AND NOT(stage='A01' AND (SELECT count(*) FROM jsonb_object_keys(v))=9 AND coalesce(v->>'execution_plan_sha','')~'^[a-f0-9]{64}$')) OR NOT(v ?& ARRAY['provider','model','config_sha','credential_ref','credential_generation','source_version_sha','purpose','cap_micro'])
  OR v->>'provider' NOT IN ('openai','deepseek') OR coalesce(v->>'model','') !~ '^[A-Za-z0-9_.-]{1,128}$' OR coalesce(v->>'config_sha','') !~ '^[a-f0-9]{64}$'
  OR coalesce(v->>'credential_ref','') !~ '^[A-Za-z0-9_-]{1,128}$' OR coalesce(v->>'source_version_sha','') !~ '^[a-f0-9]{64}$'
  OR v->>'purpose' IS DISTINCT FROM ('strategy-draft:'||stage) OR jsonb_typeof(v->'credential_generation')<>'number' OR coalesce(v->>'credential_generation','') !~ '^[1-9][0-9]{0,14}$'
@@ -134,7 +134,7 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles p WHERE p.rolname=session_user AND p.rolcanlogin AND NOT(p.rolsuper OR p.rolbypassrls OR p.rolcreaterole OR p.rolcreatedb OR p.rolinherit OR p.rolreplication)
  AND NOT EXISTS(SELECT 1 FROM pg_auth_members am WHERE am.member=p.oid OR am.roleid=p.oid)) THEN RETURN false;END IF;
  IF EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1')
- AND p.oid<>to_regprocedure('snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)')::oid AND has_function_privilege(session_user,p.oid,'EXECUTE'))
+ AND NOT(p.oid=ANY(array_remove(ARRAY[to_regprocedure('snapshot_v1.admit_customer_strategy_manifest_stage(text,text,text,text,text,jsonb,bigint)')::oid,to_regprocedure('snapshot_v1.prepare_manifest_a01(text,text,text,text,jsonb,jsonb)')::oid,to_regprocedure('snapshot_v1.derive_manifest_a01(text,text,text,text,jsonb,jsonb)')::oid],NULL))) AND has_function_privilege(session_user,p.oid,'EXECUTE'))
  OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f')
  AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))) THEN RETURN false;END IF;
  -- Bind before any lookup based on caller-supplied tenant/run. Rebinding requires a different reviewed design.
@@ -161,9 +161,9 @@ BEGIN
  IF (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job a JOIN snapshot_v1.queue_job b ON (b.tenant_id,b.subject,b.request_key)=(a.tenant_id,a.subject,a.job_key) WHERE (a.tenant_id,a.subject,a.request_key)=(t,s,k) AND ((stage_value='A02' AND a.stage='A01') OR (stage_value='A14' AND a.stage='A13') OR (stage_value='GM' AND a.stage<>'GM')) AND b.state='ACCEPTED') <> (CASE stage_value WHEN 'A02' THEN 1 WHEN 'A14' THEN 1 WHEN 'GM' THEN 4 ELSE 0 END) THEN RETURN false;END IF;
  -- Current credential identity only; no ciphertext is selected or exposed.
  IF witness->>'provider'='deepseek' THEN
-  PERFORM 1 FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t AND v.key_ref=witness->>'credential_ref' AND v.generation=(witness->>'credential_generation')::bigint FOR SHARE;
+  PERFORM 1 FROM snapshot_v1.deepseek_vault v WHERE v.tenant_id=t AND v.active AND v.key_ref=witness->>'credential_ref' AND v.generation=(witness->>'credential_generation')::bigint FOR SHARE;
  ELSE
-  PERFORM 1 FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t AND v.key_ref=witness->>'credential_ref' AND v.generation=(witness->>'credential_generation')::bigint FOR SHARE;
+  PERFORM 1 FROM snapshot_v1.customer_api_vault v WHERE v.tenant_id=t AND v.active AND v.key_ref=witness->>'credential_ref' AND v.generation=(witness->>'credential_generation')::bigint FOR SHARE;
  END IF;
  IF NOT FOUND THEN RETURN false;END IF;
  stage_cap:=(witness->>'cap_micro')::bigint;
