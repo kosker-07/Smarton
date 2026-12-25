@@ -150,7 +150,7 @@ def install():
     trim('openai_managed_a14_stage_launch_case.py',"    # Disposable tamper negative:","    check('stage_A14_actual_independent_presend_observation'")
     # Broker private schema/ACL remain exact; actual independent actor
     # binds once. No test revocation or policy drift in this lane.
-    trim('openai_managed_a14_stage_broker_case.py',"    with admin() as c:\n        c.execute(\"ALTER POLICY a14_stage_broker_exact_read","    with factory('snapshot_seed')() as c:")
+    trim('openai_managed_a14_stage_broker_case.py',"    with admin() as c:\n        c.execute(\"ALTER POLICY a14_stage_broker_exact_read ON snapshot_v1.manifest_a14_stage_launch_observed USING(false)\");c.commit()","    with factory('snapshot_seed')() as c:")
     trim('openai_managed_a14_stage_broker_case.py',"    # An owner binding is not sufficient","    owner_bind(actor)")
     trim('openai_managed_a14_stage_broker_case.py',"    for label,kwargs in","    with admin() as c:\n        c.execute(\"DELETE FROM snapshot_v1.manifest_a14_stage_broker_disabled")
     replace('openai_managed_a14_stage_broker_case.py',"        c.execute(\"DELETE FROM snapshot_v1.manifest_a14_stage_broker_disabled WHERE job_id=%s\",(j,))\n        check('a14_stage_broker_all_denials_no_request_consumption',counts(c),(0,0,0,0))","        check('a14_stage_broker_untouched_positive_no_request_consumption',counts(c),(0,0,0,0))")
