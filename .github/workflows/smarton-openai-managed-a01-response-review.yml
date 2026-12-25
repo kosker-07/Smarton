@@ -1,0 +1,82 @@
+name: SMARTon managed OpenAI A01 independent exact receipt and output
+on:
+  push:
+    branches: ['ci/roky-managed-a01-response-1925']
+permissions: {}
+jobs:
+  managed-response-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [positive, unknown]
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "ead7dd85714e480985a3c1c72cef2781d81a698c"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual PG16 exact managed receipt and independent artifact review
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          MANAGED_A01_RESPONSE_CASE: ${{ matrix.case }}
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t managed-response-pg16 deploy/smarton
+          docker run -d --name managed-response-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres managed-response-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec managed-response-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec managed-response-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" managed-response-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" managed-response-pg16:/tmp/pgreview.pem
+          docker exec -u root managed-response-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres managed-response-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres managed-response-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres managed-response-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart managed-response-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec managed-response-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec managed-response-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_managed_a01_response_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/managed-response.jsonl"
+          python - "$RUNNER_TEMP/managed-response.jsonl" <<'PY'
+          import json,sys,os
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['managed_a01_response_pg16'] and not x['execution_authorized']
+          assert x['case']==os.environ['MANAGED_A01_RESPONSE_CASE'] and x['passed']==len(set(x['checks'])) and x['external_provider_calls']==x['actual_wire_calls']==0
+          assert {'managed_response_exact_committed_dispatch_and_admission','managed_response_direct_not_sent_after_admission_denied','managed_response_receipt_before_observation_denied','managed_response_private_grants_restored'}<=set(x['checks'])
+          if x['case']=='positive':
+              assert {'managed_response_actual_one_private_observation','managed_response_actual_independent_usage_receipt','managed_response_forged_output_finish_denied','managed_response_actual_canonical_finish','managed_response_actual_independent_pass','managed_response_actual_queue_accept_after_review','managed_response_accepted_role_no_autocharge'}<=set(x['checks'])
+          else:
+              assert {'managed_response_actual_unknown_finish','managed_response_late_observation_after_unknown_denied','managed_response_late_receipt_after_unknown_denied','managed_response_unknown_no_promotion_even_exact_bytes','managed_response_unknown_no_artifact_final'}<=set(x['checks'])
+          PY
