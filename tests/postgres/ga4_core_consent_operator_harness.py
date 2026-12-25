@@ -1,0 +1,234 @@
+"""Actual disposable PG16 mTLS and local synthetic OIDC TLS, never real GA4."""
+import base64
+import hmac
+import http.server
+import json
+import os
+import secrets
+import ssl
+import socket
+import sys
+import threading
+import time
+from datetime import datetime,timedelta,timezone
+from hashlib import sha256
+from pathlib import Path
+from urllib.parse import parse_qs,urlsplit
+
+import jwt
+import psycopg
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import w07_service_harness as pg
+from internal.connectors.marketing_reports import GOOGLE,MarketingBinding
+from internal.db.migration_authority import migrate
+from internal.auth.oidc_identity import SubjectBinding
+from internal.runtime.public_oidc import ProviderPolicy
+from internal.runtime.ga4_core_consent import (
+    ROLE,HOST,ISSUER,CLIENT,REDIRECT,PURPOSE,STATUS,VerifiedConsentMetadata,action_digest,
+    _policy_pin,load_operator,GA4ConsentOperator,GA4ConsentDB
+)
+
+ROOT=pg.ROOT;PEM=Path(os.environ["CORE_FIXTURE_PKI"]);MOUNT=Path("/run/secrets")
+READER="ga4_core_preflight_reader";REVIEWER="ga4_core_consent_reviewer"
+CHECKS=[]
+
+def expect(name,got,want):
+    if got!=want:raise AssertionError(name+": unexpected result")
+    if name in CHECKS:raise AssertionError("duplicate check")
+    CHECKS.append(name)
+
+def deny(name,call,code="42501"):
+    try:call()
+    except psycopg.Error as e:expect(name,e.sqlstate,code)
+    else:raise AssertionError(name+": unexpected access")
+
+class IdPFixture:
+    """Synthetic private TLS code exchanger; no Google, external call or browser."""
+    def __init__(self,key,secret):
+        self.key=key;self.secret=secret;self.pending=None;self.claim=None;self.code=None
+        self.count=0;self.on_exchange=None
+    def prepare(self,pending,mode="ok",hook=None):
+        self.pending=pending;self.code=secrets.token_urlsafe(32);self.on_exchange=hook
+        now=int(time.time())
+        claim={"iss":ISSUER,"sub":"fixture-presence","aud":CLIENT,"exp":now+120,"iat":now,
+               "auth_time":now,"nonce":pending.nonce,"acr":"mfa-test","amr":["pwd","otp","mfa"],
+               "smarton_ga4_consent":{"decision":"approve","actionSha256":pending.action.hex(),"purpose":PURPOSE}}
+        if mode=="missing":del claim["smarton_ga4_consent"]
+        if mode=="wrong":claim["smarton_ga4_consent"]["actionSha256"]="00"*32
+        if mode=="no_mfa":claim["amr"]=["pwd"]
+        if mode=="wrong_nonce":claim["nonce"]=secrets.token_urlsafe(32)
+        if mode=="wrong_subject":claim["sub"]="other"
+        if mode=="denied":claim["smarton_ga4_consent"]["decision"]="deny"
+        self.claim=claim
+        return self.code
+    def handler(self):
+        owner=self
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self,*_):pass
+            def do_POST(self):
+                try:
+                    if self.path!="/realms/smarton-ga4-consent/protocol/openid-connect/token":raise ValueError()
+                    n=int(self.headers["Content-Length"])
+                    if not 1<=n<=8192:raise ValueError()
+                    body=parse_qs(self.rfile.read(n).decode("ascii"),strict_parsing=True)
+                    expected={"grant_type":["authorization_code"],"code":[owner.code],"redirect_uri":[REDIRECT],
+                     "client_id":[CLIENT],"client_secret":[owner.secret],"code_verifier":[owner.pending.verifier]}
+                    if body!=expected or owner.code is None:raise ValueError()
+                    owner.code=None
+                    owner.count+=1
+                    if owner.on_exchange:owner.on_exchange()
+                    token=jwt.encode(owner.claim,owner.key,algorithm="RS256",headers={"kid":"fixture"})
+                    raw=json.dumps({"id_token":token}).encode()
+                    self.send_response(200);self.send_header("Content-Type","application/json")
+                    self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw)
+                except Exception:
+                    self.send_response(403);self.send_header("Content-Length","0");self.end_headers()
+        return Handler
+
+def main():
+    if (pg.HOST,pg.PORT,pg.ADMIN_USER,pg.ADMIN_PASSWORD)!=("127.0.0.1","5432","smarton_ci","core_preflight_disposable_test_only"):
+        raise AssertionError("isolated fixture only")
+    sys.path.insert(0,str(ROOT/"deploy"/"smarton"))
+    from roles import CANONICAL
+    pg.ROLES.update({r:"fixture_"+secrets.token_hex(24) for r in (*CANONICAL,READER,REVIEWER,ROLE)})
+    pg.ensure_roles_and_database()
+    def db(role):return pg.connect(role,pg.ROLES[role])
+    def mtls(role,alternate=False,cert=True):
+        label="alternate-consent" if alternate else role
+        args=dict(host=HOST,port=5432,user=role,password=pg.ROLES[role],dbname=pg.DB,sslmode="verify-full",sslrootcert=str(PEM/"ca.pem"),connect_timeout=3)
+        if cert:args.update(sslcert=str(PEM/(label+".crt")),sslkey=str(PEM/(label+".key")))
+        return psycopg.connect(**args)
+    def admin(q,args=()):
+        with pg.admin_connect(pg.DB) as c:return c.execute(q,args).fetchall()
+    def raw(role,q,args=(),alternate=False):
+        with mtls(role,alternate=alternate) as c:return c.execute(q,args).fetchone()
+    def role_file(path):
+        with pg.connect(pg.ADMIN_USER,pg.ADMIN_PASSWORD) as c:c.execute((ROOT/path).read_text(),prepare=False)
+    with db("snapshot_owner") as c:migrate(c,expected_database=pg.DB)
+    pg.seed()
+    tenant,subject,actor="Lale","Okur","FixtureIndependentReviewer"
+    with db("snapshot_seed") as c:
+        pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'ga4_core_consent_reviewer',true)",(tenant,actor))
+    def bind(c):
+        pg.bind(c,tenant);c.execute("SELECT set_config('smarton.connector_subject',%s,true)",(subject,))
+    inv=MarketingBinding(tenant,GOOGLE,"acct","111","com.fixture.app",None,"222","333","Android","1:111:android:af1200","UTC","EUR",1,1)
+    with db("connector_seed") as c:
+        bind(c);c.execute("INSERT INTO snapshot_v1.connector_grant(tenant_id,subject,source,account,scope,generation,expires_at) VALUES(%s,%s,'ga4_firebase','acct','property:read:sessions',1,%s)",(tenant,subject,int(time.time())+3600))
+    with db("ga4_binding_approver") as c:
+        bind(c);c.execute("INSERT INTO snapshot_v1.ga4_live_binding(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,platform,time_zone,binding_sha256,expires_at) VALUES(%s,%s,'acct',1,1,'222','333','Android','UTC',%s,clock_timestamp()+interval '1 hour')",(tenant,subject,inv.fingerprint))
+    role_file("internal/db/ga4_answer_stream_v1.proposal.sql")
+    role_file("internal/db/ga4_setup_proof_v1.proposal.sql")
+    ref=sha256(b"ga4-mvp-viewer").digest()
+    with db("ga4_binding_approver") as c:
+        bind(c);c.execute("INSERT INTO snapshot_v1.ga4_live_credential(tenant_id,subject,account,grant_generation,binding_generation,property_id,stream_id,credential_generation,credential_sha256,active,expires_at) VALUES(%s,%s,'acct',1,1,'222','333',1,%s,true,clock_timestamp()+interval '1 hour')",(tenant,subject,ref))
+    role_file("internal/db/ga4_core_collector_preflight_v1.proposal.sql")
+    up="internal/db/ga4_core_consent_operator_v1.proposal.sql"
+    down="internal/db/ga4_core_consent_operator_v1_down.proposal.sql"
+    role_file(up);role_file(down);role_file(up)
+    expect("empty_rollback_reapply",admin("SELECT count(*) FROM snapshot_v1.ga4_core_consent_enrollment"),[(0,)])
+    peer=lambda role,alt=False:raw(role,"SELECT snapshot_v1.ga4_core_consent_peer()" if role==ROLE else "SELECT snapshot_v1.ga4_core_peer_sha256()",alternate=alt)[0]
+    preflight_peer,reviewer_peer,consent_peer=peer(READER),peer(REVIEWER),peer(ROLE)
+    alt_peer=peer(ROLE,True)
+    expect("four_distinct_mtls_peers",len({preflight_peer,reviewer_peer,consent_peer,alt_peer}),4)
+    try:
+        with mtls(ROLE,cert=False):pass
+    except psycopg.OperationalError:CHECKS.append("missing_certificate_denied")
+    else:raise AssertionError("certificate required")
+    fields=(tenant,subject,actor,"acct",1,1,inv.fingerprint.hex(),1,ref.hex(),"222","333","Android","UTC",preflight_peer.hex(),reviewer_peer.hex())
+    with db("snapshot_owner") as c:
+        scope=c.execute("""SELECT sha256(convert_to(jsonb_build_array('ga4-core-preflight-v1',%s::text,%s::text,%s::text,%s::text,%s::bigint,%s::bigint,%s::text,%s::bigint,%s::text,%s::text,%s::text,%s::text,%s::text,%s::text,%s::text)::text,'UTF8'))""",fields).fetchone()[0]
+        c.execute("INSERT INTO snapshot_v1.ga4_core_preflight_scope VALUES(true,%s,%s,%s,%s,%s,%s,'acct',1,1,%s,1,%s,'222','333','Android','UTC')",(scope,preflight_peer,reviewer_peer,tenant,subject,actor,inv.fingerprint,ref))
+    before=admin("SELECT (SELECT count(*) FROM snapshot_v1.ga4_live_observation),(SELECT count(*) FROM snapshot_v1.customer_session)")
+    key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    secret=secrets.token_urlsafe(32)
+    policy=ProviderPolicy(issuer=ISSUER,authorization_endpoint=ISSUER+"/protocol/openid-connect/auth",token_endpoint=ISSUER+"/protocol/openid-connect/token",jwks_endpoint=ISSUER+"/protocol/openid-connect/certs",client_id=CLIENT,provider_ref=CLIENT,
+        keys={"fixture":key.public_key()},bindings={"fixture-presence":SubjectBinding(tenant,subject)},mfa_acr=frozenset({"mfa-test"}))
+    policy_pin=_policy_pin(policy,tenant,subject)
+    def put(name,value):
+        p=MOUNT/name;p.write_text(value);p.chmod(0o600)
+    for a,b in (("ca.pem","ga4-consent-db-ca.pem"),(ROLE+".crt","ga4-consent.crt"),(ROLE+".key","ga4-consent.key")):
+        put(b,(PEM/a).read_text())
+    put("ga4-consent-dsn",f"host={HOST} port=5432 dbname={pg.DB} user={ROLE} password={pg.ROLES[ROLE]} sslmode=verify-full sslrootcert=/run/secrets/ga4-consent-db-ca.pem sslcert=/run/secrets/ga4-consent.crt sslkey=/run/secrets/ga4-consent.key connect_timeout=3")
+    put("ga4-consent-oidc-policy.json",json.dumps(dict(issuer=policy.issuer,authorization_endpoint=policy.authorization_endpoint,token_endpoint=policy.token_endpoint,jwks_endpoint=policy.jwks_endpoint,client_id=CLIENT,provider_ref=CLIENT,keys={"fixture":key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode("ascii")},bindings={"fixture-presence":{"tenant":tenant,"subject":subject}},mfa_acr=["mfa-test"])))
+    put("ga4-consent-oidc-client-secret",secret)
+    # Product operator refuses ambient libpq / provider values. Fixture
+    # setup above used admin-only env; remove those before loading it.
+    for k in tuple(os.environ):
+        if k.startswith(("PG","SSL_CERT")):del os.environ[k]
+    os.environ["SMARTON_DATABASE"]=pg.DB
+    os.environ["SMARTON_GA4_CONSENT_ENABLE"]="0"
+    expect("operator_default_off",load_operator(),None)
+    os.environ["SMARTON_GA4_CONSENT_ENABLE"]="1"
+    def configure(g,peer_digest=consent_peer):
+        put("ga4-consent-config.json",json.dumps({"scopeSha256":scope.hex(),"reviewGeneration":g,"peerSha256":peer_digest.hex(),"tenant":tenant,"subject":subject}))
+        return load_operator()
+    def approve(g,evidence=True):
+        action=action_digest(scope,g,consent_peer,policy_pin,tenant,subject)
+        with db("snapshot_owner") as c:
+            c.execute("INSERT INTO snapshot_v1.ga4_core_consent_enrollment VALUES(%s,%s,%s,%s,%s,%s,%s)",(scope,g,consent_peer,policy_pin,tenant,subject,action))
+        if evidence:
+            got=raw(REVIEWER,"SELECT snapshot_v1.ga4_core_record_review(%s,%s,%s,%s)",(scope,g,action,datetime.now(timezone.utc)+timedelta(minutes=5)))
+            expect("independent_review_"+str(g),got,(True,))
+        return configure(g)
+    fixture=IdPFixture(key,secret)
+    expect("issuer_name_loopback_only",{a[4][0] for a in socket.getaddrinfo("identity.smarton.4you-tech.com",443,type=socket.SOCK_STREAM)},{"127.0.0.1"})
+    server=http.server.ThreadingHTTPServer(("127.0.0.1",443),fixture.handler())
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(str(PEM/"idp.pem"),str(PEM/"idp.key"))
+    server.socket=tls.wrap_socket(server.socket,server_side=True)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        op=approve(1,evidence=False)
+        expect("missing_independent_review_denies",op.begin(),None)
+        action=op.action
+        expect("real_review_exact",raw(REVIEWER,"SELECT snapshot_v1.ga4_core_record_review(%s,1,%s,%s)",(scope,action,datetime.now(timezone.utc)+timedelta(minutes=5))),(True,))
+        expect("ordinary_preflight_still_hold",raw(READER,"SELECT snapshot_v1.ga4_core_preflight_status(%s,1)",(scope,)),("METADATA_MATCHED_EXECUTION_HOLD",))
+        expect("same_cn_different_actual_cert_denied",raw(ROLE,"SELECT snapshot_v1.ga4_core_consent_transition(%s,\'issue\',%s,%s,%s,NULL)",(action,b"s"*32,b"n"*32,b"p"*32),alternate=True),(False,))
+        with db("snapshot_owner") as c:c.execute("GRANT SELECT ON snapshot_v1.ga4_core_consent_challenge TO ga4_core_consent_operator")
+        try:expect("extra_table_acl_denied",configure(1).begin(),None)
+        finally:
+            with db("snapshot_owner") as c:c.execute("REVOKE SELECT ON snapshot_v1.ga4_core_consent_challenge FROM ga4_core_consent_operator")
+        expect("alternate_peer_wrong_scope",configure(1,alt_peer).begin(),None)
+        op=configure(1)
+        start=op.begin()
+        if start is None:raise AssertionError("actual issue did not succeed")
+        pending,url=start
+        q=parse_qs(urlsplit(url).query)
+        expect("authorization_exact_pkce_scope_and_explicit_prompt",(q["client_id"],q["code_challenge"],q["prompt"],q["smarton_action_sha256"]),( [CLIENT],[pending.challenge],["consent"],[action.hex()]))
+        code=fixture.prepare(pending)
+        expect("wrong_state_no_exchange",op.complete(pending,state=secrets.token_urlsafe(32),code=code),None)
+        expect("no_exchange_before_durable_claim",fixture.count,0)
+        proof=op.complete(pending,state=pending.state,code=code)
+        expect("actual_tls_signed_mfa_exact_consent",(type(proof),proof.action_sha256,proof.status,proof.execution_authorized),(VerifiedConsentMetadata,action,STATUS,False))
+        expect("durable_verified_digest_only",admin("SELECT phase,token_sha256= %s FROM snapshot_v1.ga4_core_consent_challenge WHERE action_sha256=%s",(proof.token_sha256,action)),[("VERIFIED",True)])
+        expect("one_shot_replay",op.complete(pending,state=pending.state,code=code),None)
+        expect("one_shot_issue_replay",op.begin(),None)
+        expect("one_tls_exchange",fixture.count,1)
+        for g,mode in enumerate(("missing","wrong","no_mfa","wrong_nonce","wrong_subject","denied"),2):
+            op=approve(g)
+            p,_=op.begin()
+            v=fixture.prepare(p,mode)
+            expect("signed_"+mode+"_denied",op.complete(p,state=p.state,code=v),None)
+            expect("burned_"+mode,admin("SELECT phase FROM snapshot_v1.ga4_core_consent_challenge WHERE action_sha256=%s",(op.action,)),[("CLAIMED",)])
+            expect("no_retry_"+mode,op.complete(p,state=p.state,code=v),None)
+        op=approve(8)
+        p,_=op.begin()
+        def revoke():
+            if raw(REVIEWER,"SELECT snapshot_v1.ga4_core_revoke_review(%s,9)",(scope,))!=(True,):raise ValueError("revoke")
+        v=fixture.prepare(p,hook=revoke)
+        expect("independent_revoke_during_actual_tls_denies",op.complete(p,state=p.state,code=v),None)
+        expect("revoked_not_verified",admin("SELECT phase FROM snapshot_v1.ga4_core_consent_challenge WHERE action_sha256=%s",(op.action,)),[("CLAIMED",)])
+        deny("operator_no_direct_table",lambda:raw(ROLE,"SELECT * FROM snapshot_v1.ga4_core_consent_challenge"))
+        deny("operator_no_canonical_append",lambda:raw(ROLE,"SELECT snapshot_v1.ga4_append_proven(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)"))
+        deny("reviewer_cannot_mint_consent",lambda:raw(REVIEWER,"SELECT snapshot_v1.ga4_core_consent_transition(NULL,NULL,NULL,NULL,NULL,NULL)"))
+        deny("populated_rollback_refused",lambda:role_file(down),code="P0001")
+        expect("populated_evidence_preserved",admin("SELECT count(*) FROM snapshot_v1.ga4_core_consent_challenge"),[(8,)])
+        expect("provider_and_customer_session_rows_unchanged",admin("SELECT (SELECT count(*) FROM snapshot_v1.ga4_live_observation),(SELECT count(*) FROM snapshot_v1.customer_session)"),before)
+        expect("no_google_key_mounted",(MOUNT/"smarton-ga4-service-account.json").exists(),False)
+        print(json.dumps({"checks":CHECKS,"passed":len(CHECKS),"failed":0,"actual_pg16":True,"actual_local_oidc_tls":True,"actual_signed_fixture_consent":True,
+          "actual_customer_consent":False,"ga4_provider_calls":0,"external_calls":0,"execution_authorized":False,"production":False},sort_keys=True))
+    finally:
+        server.shutdown();server.server_close();thread.join(timeout=3)
+if __name__=="__main__":main()
