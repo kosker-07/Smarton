@@ -219,6 +219,25 @@ def main():
         offboard_install(migration,ok=False,user="70:70");require("offboard_install_wrong_peer_denied",True)
         require("offboard_exact_local_install",json.loads(offboard_install(migration))=={"installed":True})
         require("offboard_local_install_idempotent",json.loads(offboard_install(migration))=={"installed":False})
+        # Drift of the reviewed SECURITY DEFINER's configuration or volatility
+        # must block both the local installer and the next product phase.
+        reviewed_offboard="snapshot_v1.offboard_approved_customer(bytea,text,text)"
+        peer_sql(1176,"smarton_admin","ALTER FUNCTION "+reviewed_offboard+" RESET ALL")
+        require("offboard_null_proconfig_actual",peer_sql(1176,"smarton_admin","SELECT proconfig IS NULL FROM pg_proc WHERE oid=to_regprocedure('"+reviewed_offboard+"')")=="t")
+        offboard_install(migration,ok=False);require("offboard_null_proconfig_install_denied",True)
+        stop(db)
+        start_db("ga4-schema",ok=False);require("offboard_null_proconfig_product_phase_denied",True)
+        start_db("vault-admin")
+        peer_sql(1176,"smarton_admin","ALTER FUNCTION "+reviewed_offboard+" SET search_path=pg_catalog,pg_temp")
+        require("offboard_search_path_exact_restored",json.loads(offboard_install(migration))=={"installed":False})
+        peer_sql(1176,"smarton_admin","ALTER FUNCTION "+reviewed_offboard+" STABLE")
+        require("offboard_volatility_drift_actual",peer_sql(1176,"smarton_admin","SELECT provolatile::text FROM pg_proc WHERE oid=to_regprocedure('"+reviewed_offboard+"')")=="s")
+        offboard_install(migration,ok=False);require("offboard_volatility_install_denied",True)
+        stop(db)
+        start_db("ga4-schema",ok=False);require("offboard_volatility_product_phase_denied",True)
+        start_db("vault-admin")
+        peer_sql(1176,"smarton_admin","ALTER FUNCTION "+reviewed_offboard+" VOLATILE")
+        require("offboard_volatility_exact_restored",json.loads(offboard_install(migration))=={"installed":False})
         stop(db)
         STAGE="dedicated GA4 schema phase"
         start_db("ga4-schema",ok=False,without_approval=True)

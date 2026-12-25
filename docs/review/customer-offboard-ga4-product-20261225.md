@@ -8,7 +8,10 @@ UID 1184 and exact three pinned SQL proposals. Both catalog fences run before
 network runtime. Every reviewed catalog boolean must be explicitly TRUE,
 including function proconfig; a NULL function configuration cannot be skipped
 by PostgreSQL boolean aggregation. The disposable fixture resets a reviewed
-function search path, requires phase denial, then restores the exact setting. Runtime permits exactly 26 private mTLS DB logins (19 existing
+function search path, requires phase denial, then restores the exact setting.
+The offboarding SECURITY DEFINER is likewise pinned by exact signature,
+VOLATILE classification and explicit pg_catalog/pg_temp search path; RESET
+ALL and STABLE drift deny installer and next phase until exact restoration. Runtime permits exactly 26 private mTLS DB logins (19 existing
 customer roles, vault writer, six GA4 roles), plus three distinct offboarding
 local peers; there is no remote offboarding login and no local GA4 schema
 administrator in runtime. GA4 roles cannot offboard and offboarding peers

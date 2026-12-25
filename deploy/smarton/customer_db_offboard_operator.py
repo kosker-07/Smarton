@@ -12,9 +12,10 @@ ACTORS={'approve':('customer_offboard_approver',1181),'execute':('customer_offbo
 HEX=re.compile(r'[a-f0-9]{64}',re.ASCII)
 
 def exact_catalog(db):
-    need(db.execute("""SELECT p.prosecdef,pg_get_userbyid(p.proowner),encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),
+    need(db.execute("""SELECT p.prosecdef,pg_get_userbyid(p.proowner),encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.provolatile::text,
+        COALESCE(cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp',false),
         has_function_privilege('customer_offboard_runtime',p.oid,'EXECUTE'),NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND NOT(a.grantee=(SELECT oid FROM pg_roles WHERE rolname='customer_offboard_runtime') AND a.privilege_type='EXECUTE' AND NOT a.is_grantable))
-        FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.offboard_approved_customer(bytea,text,text)')""").fetchone()==(True,'snapshot_owner',BODY,True,True),'exact-offboard-function')
+        FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.offboard_approved_customer(bytea,text,text)')""").fetchone()==(True,'snapshot_owner',BODY,'v',True,True,True),'exact-offboard-function')
 
 def install(db,nonce):
     from psycopg import sql
