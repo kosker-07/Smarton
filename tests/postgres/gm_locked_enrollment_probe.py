@@ -64,6 +64,28 @@ def run(admin,db,repo,planned,authority,accepted,producers,session_digest=None):
             sources.append([ref.kind,ref.id,ref.digest,sj,gen,producers[ref.kind]])
         else:sources.append([ref.kind,ref.id,ref.digest,None,None,None])
     expiry=min(planned.expires_at,int(time.time())+120)
+    if os.getenv("GM_FULL_SOURCE_PARITY_ONLY")=="yes":
+        # Separate actual fictional enrollment is bounded by the earliest
+        # canonical proof and actual upstream deadlines/consents, not an
+        # arbitrary 120s fixture timer. Never extend any grant, source or lease.
+        a01=accepted["A01_competitor_profile"];a02=accepted["A02_market_matrix"];a13=accepted["A13_attribution_evidence"];a14=accepted["A14_performance_report"]
+        with admin() as c:
+            bounds=c.execute("""SELECT
+              (SELECT min(floor(extract(epoch FROM deadline))::bigint) FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=ANY(%s::text[])),
+              (SELECT min(consent_until) FROM snapshot_v1.a01_public_approval WHERE tenant_id=%s AND subject=%s AND job_id=%s AND generation=%s),
+              (SELECT min(consent_until) FROM snapshot_v1.a02_source_approval WHERE tenant_id=%s AND subject=%s AND job_id=%s AND generation=%s),
+              (SELECT min(consent_until) FROM snapshot_v1.a13_provider_consent WHERE tenant_id=%s AND subject=%s AND job_id=%s AND generation=%s),
+              (SELECT min(consent_until) FROM snapshot_v1.a14_history_approval WHERE tenant_id=%s AND subject=%s AND job_id=%s AND generation=%s),
+              (SELECT min(expires_epoch) FROM snapshot_v1.a01_public_derived_consent WHERE tenant_id=%s AND subject=%s AND target_job=%s AND target_generation=%s),
+              (SELECT min(floor(extract(epoch FROM expires_at))::bigint) FROM snapshot_v1.a14_aggregate_handoff WHERE tenant_id=%s AND subject=%s AND target_job=%s)
+              """,(k.tenant,k.subject,[a01[0],a02[0],a13[0],a14[0]],
+                     k.tenant,k.subject,a01[0],a01[1],k.tenant,k.subject,a02[0],a02[1],
+                     k.tenant,k.subject,a13[0],a13[1],k.tenant,k.subject,a14[0],a14[1],
+                     k.tenant,k.subject,a02[0],a02[1],k.tenant,k.subject,a14[0])).fetchone()
+        assert all(type(v) is int for v in bounds)
+        expiry=min(planned.expires_at,*bounds)
+        assert expiry>time.time()
+        print(json.dumps({"full_source_fixture_enrollment_remaining_seconds":expiry-int(time.time())}))
     with admin() as c:
         c.execute("""INSERT INTO gm_commitment_v1.enrollment(tenant,subject,job,worker,generation,scope,provider,model,seal,source_tuple,authority_sha,expiry,sources)
           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)""",
@@ -97,6 +119,10 @@ def run(admin,db,repo,planned,authority,accepted,producers,session_digest=None):
           (k.tenant,k.subject,sj,gen,digest,k.job_id,k.lease_generation,authority.model,expiry+30)).fetchone()[0]
     check("independent_exact_a13_downstream_model_consent",ok is True)
     check("sealed_planned_exact_enrollment_metadata_only",gate()==[(sha,planned.seal_sha256,planned.source_tuple_sha256,expiry,False)])
+    if os.getenv("GM_FULL_SOURCE_PARITY_ONLY")=="yes":
+        from gm_full_source_parity_probe import run as full_source_probe
+        full_source_probe(admin,db,repo,authority,sha,accepted,session_digest)
+        return
     if os.getenv("GM_TX_WITNESS_ONLY")=="yes":
         from gm_tx_witness_probe import run as witness_probe
         witness_probe(admin,db,authority,sha)
