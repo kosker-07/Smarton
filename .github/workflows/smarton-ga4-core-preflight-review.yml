@@ -1,0 +1,75 @@
+name: SMARTon exact independent GA4 metadata operator mTLS review
+on:
+  push:
+    branches: ['review/roky-ga4-core-preflight-1510-fix-ci']
+permissions: {}
+jobs:
+  core-preflight:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Prepare isolated synthetic credentials and driver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-psycopg python3-jwt python3-cryptography
+          umask 077
+          dir="$RUNNER_TEMP/core-pki"
+          mkdir -p "$dir"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-ca' -keyout "$dir/ca.key" -out "$dir/ca.pem" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=smarton-customer-db.railway.internal' -keyout "$dir/server.key" -out "$dir/server.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:smarton-customer-db.railway.internal,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$dir/server.ext"
+          openssl x509 -req -days 1 -in "$dir/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAcreateserial -extfile "$dir/server.ext" -out "$dir/server.pem" >/dev/null 2>&1
+          printf 'extendedKeyUsage=clientAuth\n' >"$dir/client.ext"
+          for label in ga4_core_preflight_reader ga4_core_consent_reviewer alternate; do
+            cn="$label"
+            if [[ "$label" == alternate ]]; then cn=ga4_core_preflight_reader; fi
+            openssl req -newkey rsa:2048 -nodes -subj "/CN=$cn" -keyout "$dir/$label.key" -out "$dir/$label.csr" >/dev/null 2>&1
+            openssl x509 -req -days 1 -in "$dir/$label.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" -CAserial "$dir/ca.srl" -extfile "$dir/client.ext" -out "$dir/$label.crt" >/dev/null 2>&1
+          done
+          echo '127.0.0.1 smarton-customer-db.railway.internal' | sudo tee -a /etc/hosts >/dev/null
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /run/secrets
+      - name: Build actual independent metadata image and prove default closure
+        run: |
+          set -euo pipefail
+          docker build -q -f Dockerfile.ga4-core-preflight -t smarton-core-preflight-fixture .
+          test "$(docker inspect --format '{{.Config.User}}' smarton-core-preflight-fixture)" = '65534:65534'
+          test "$(docker run --rm --network none smarton-core-preflight-fixture)" = DISABLED
+          set +e
+          value="$(docker run --rm --network none --user 0 -e SMARTON_GA4_CORE_PREFLIGHT_ENABLE=1 smarton-core-preflight-fixture)"
+          result=$?
+          set -e
+          test "$value" = HOLD
+          test "$result" = 2
+      - name: Actual isolated PG16 with independently authenticated mTLS roles
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/core-pki"
+          docker run -d --name ga4-core-preflight-pg -p 127.0.0.1:5432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=core_preflight_disposable_test_only -e POSTGRES_DB=postgres postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea >/dev/null
+          ready() { for i in $(seq 1 30); do docker exec ga4-core-preflight-pg pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && return; sleep 1; done; return 1; }
+          ready
+          for file in ca.pem server.pem server.key; do docker cp "$dir/$file" ga4-core-preflight-pg:/tmp/"$file"; done
+          docker exec -u root ga4-core-preflight-pg sh -ec 'chown postgres:postgres /tmp/ca.pem /tmp/server.pem /tmp/server.key; chmod 600 /tmp/server.key'
+          for s in "ssl_cert_file='/tmp/server.pem'" "ssl_key_file='/tmp/server.key'" "ssl_ca_file='/tmp/ca.pem'" "ssl=on"; do docker exec -u postgres ga4-core-preflight-pg psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -qc "ALTER SYSTEM SET $s"; done
+          docker exec -u postgres ga4-core-preflight-pg sh -ec '
+            h="$PGDATA/pg_hba.conf"
+            cp "$h" "$h.old"
+            { printf "%s\n" "hostssl all ga4_core_preflight_reader,ga4_core_consent_reviewer all scram-sha-256 clientcert=verify-full clientname=CN" "hostnossl all ga4_core_preflight_reader,ga4_core_consent_reviewer all reject"; cat "$h.old"; } >"$h"
+          '
+          docker restart ga4-core-preflight-pg >/dev/null
+          ready
+          PGHOST=127.0.0.1 PGPORT=5432 PGUSER=smarton_ci PGPASSWORD=core_preflight_disposable_test_only CORE_FIXTURE_PKI="$dir" CORE_IMAGE_MOUNT="$RUNNER_TEMP/core-image-secrets" /usr/bin/python3 -B tests/postgres/ga4_core_preflight_harness.py
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f ga4-core-preflight-pg || true
+          sudo rm -rf "$RUNNER_TEMP/core-pki" "$RUNNER_TEMP/core-image-secrets"
+          sudo rm -f /run/secrets/ga4-core-preflight.json /run/secrets/ga4-core-preflight-dsn /run/secrets/ga4-core-db-ca.pem /run/secrets/ga4-core-preflight.crt /run/secrets/ga4-core-preflight.key
