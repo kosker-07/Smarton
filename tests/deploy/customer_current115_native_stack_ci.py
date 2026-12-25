@@ -237,12 +237,15 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
                 restart_result=json.loads(p.stdout)
                 check("stack_actual_native_restart_browser_all_checks",restart_result["actual_restart_native_browser"] and restart_result["passed"]==len(set(restart_result["checks"]))==24 and restart_result["failed"]==restart_result["provider_calls"]==0)
                 print(json.dumps(restart_result,sort_keys=True),flush=True)
-        dc("--profile","current115-native-stack-review","stop","stack-reader","stack-customer-https",enable=True)
-        cmd("docker","stop",rid)
         # No runtime admin connection was created. Socketless readonly audit
         # of exact same stopped scratch volume after browser, no role grants.
         keysha=b["request_key_sha256"];assert re.fullmatch(r"[0-9a-f]{64}",keysha)
         query="SELECT CASE WHEN (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request WHERE tenant_id='fixture-tenant-a' AND subject='fixture-person' AND encode(sha256(convert_to(request_key,'UTF8')),'hex')='"+keysha+"') AND (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request) AND (SELECT count(*)=0 FROM snapshot_v1.queue_job) AND (SELECT count(*)=0 FROM snapshot_v1.customer_api_vault) AND (SELECT count(*)=0 FROM snapshot_v1.role_attempt_grant) AND (SELECT count(*)=0 FROM snapshot_v1.production_dispatch) AND (SELECT count(*)=0 FROM snapshot_v1.production_usage_receipt) AND (SELECT count(*)=19 FROM pg_authid WHERE rolpassword IS NOT NULL) AND (SELECT count(*)=0 FROM pg_roles WHERE rolname IN ('snapshot_seed','customer_strategy_limit_admin','customer_strategy_starter','customer_strategy_dispatcher','role_attempt_runtime','vault_writer') AND has_database_privilege(oid,'smarton','CONNECT')) THEN 'STACK_AUDIT_OK' ELSE 'STACK_AUDIT_DENY' END AS stack_result;"
+        if os.getenv("SMARTON_CURRENT115_BACKUP_FIXTURE_ONLY")=="yes":
+            from customer_current115_native_backup_restore_ci import backup_restore
+            backup_restore(root=root,cmd=cmd,check=check,info=info,ip_for=ip_for,curl=curl,names=names,rid=rid,volume=volume,runtime_project=runtime_project,baseenv=baseenv,enabled=enabled,stack=stack,runtime_spec=RUNTIME,stack_spec=STACK,identity_ip=identity_ip,public_id=public_id,public_app=public_app,dbids=dbids,browser=browser,runner=runner,uid=uid,gid=gid,browser_script=ROOT/"tests/deploy/customer_current115_native_restart_browser_ci.py",query=query)
+        dc("--profile","current115-native-stack-review","stop","stack-reader","stack-customer-https",enable=True)
+        cmd("docker","stop",rid)
         out=cmd("docker","run","--rm","-i","--network","none","-v",volume+":/var/lib/postgresql/data","--entrypoint","/bin/sh","smarton-prospective115-runtime:review","-ec","su-exec postgres postgres --single -D /var/lib/postgresql/data/pgdata -c log_statement=none -c log_min_error_statement=panic smarton",data=(query+"\n").encode())
         check("stack_exact_same_catalog_one_customer_request_no_authority",b'stack_result = "STACK_AUDIT_OK"' in out)
         print(json.dumps({"actual_native_customer_stack":True,"actual_private_business_listener":True,"actual_separate_identity_db_clusters":2,"external_provider_calls":0,"production":False}),flush=True)
