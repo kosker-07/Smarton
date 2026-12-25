@@ -1,7 +1,7 @@
 """Fresh corrected 115 additive specialist proposals only, never legacy bridge."""
 import json,os
 ROLES=("customer_strategy_specialist_owner","customer_strategy_specialist_planner","specialist_response_reviewer","specialist_draft_promoter","customer_strategy_specialist_broker")
-PROPOSALS=("customer_strategy_specialist_dag_v1.proposal.sql","openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql","openai_specialist_output_promotion_v1.proposal.sql","openai_specialist_115_canonical_broker_v1.proposal.sql")
+PROPOSALS=("customer_strategy_specialist_dag_v1.proposal.sql","openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql","openai_specialist_output_promotion_v1.proposal.sql","openai_specialist_115_canonical_broker_v1.proposal.sql","specialist_copy_child_guard_v1.proposal.sql","specialist_copy_a03_lineage_v1.proposal.sql")
 GUARDS=("manifest_transport_catalog","manifest_launch_prerequisites","broker_metadata_prerequisites","managed_a14_response_prereqs","broker_wire_prereqs")
 def inspect(sql,admin,check,apply_sql):
     assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SMARTON_SPECIALIST_115_ADDITIVE_ONLY")=="yes"

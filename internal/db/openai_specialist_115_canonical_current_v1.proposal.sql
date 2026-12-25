@@ -74,7 +74,7 @@ CREATE FUNCTION snapshot_v1.specialist_source_rules()
  $f$;
 DO $rls$ DECLARE x text;
  sc constant text:='tenant_id=nullif(current_setting(''smarton.specialist_source_tenant'',true),'''') AND subject=nullif(current_setting(''smarton.specialist_source_subject'',true),'''') AND job_id=nullif(current_setting(''smarton.specialist_source_job'',true),'''')';
- roles constant text:='session_user IN (''queue_runtime'',''role_attempt_runtime'',''snapshot_owner'') AND ';
+ roles constant text:='session_user IN (''queue_runtime'',''role_attempt_runtime'',''specialist_response_reviewer'',''specialist_draft_promoter'',''snapshot_owner'') AND ';
 BEGIN
  FOREACH x IN ARRAY ARRAY['specialist_source_binding','specialist_source_revoked','specialist_transport_binding'] LOOP
   EXECUTE format('ALTER TABLE snapshot_v1.%I ENABLE ROW LEVEL SECURITY',x);
@@ -87,7 +87,7 @@ BEGIN
 END $rls$;
 -- No direct raw table grant. Scoped owner-definer policies for current reads.
 DO $read$ DECLARE r text;p text;
- ts constant text:='session_user IN (''queue_runtime'',''role_attempt_runtime'') AND tenant_id=nullif(current_setting(''smarton.specialist_source_tenant'',true),'''')';
+ ts constant text:='session_user IN (''queue_runtime'',''role_attempt_runtime'',''specialist_response_reviewer'',''specialist_draft_promoter'') AND tenant_id=nullif(current_setting(''smarton.specialist_source_tenant'',true),'''')';
  bs constant text:='b.tenant_id=nullif(current_setting(''smarton.specialist_source_tenant'',true),'''') AND b.subject=nullif(current_setting(''smarton.specialist_source_subject'',true),'''') AND b.job_id=nullif(current_setting(''smarton.specialist_source_job'',true),'''')';
 BEGIN
  FOREACH r IN ARRAY ARRAY['source','read_grant','artifact_receipt','membership','queue_job'] LOOP
@@ -122,9 +122,12 @@ CREATE FUNCTION snapshot_v1.specialist_job_claim_source_current(t text,s text,j 
 DECLARE b snapshot_v1.specialist_source_binding%ROWTYPE; i jsonb; a snapshot_v1.artifact_receipt%ROWTYPE;
  q snapshot_v1.queue_job%ROWTYPE; target jsonb; n int;
 BEGIN
- IF session_user NOT IN ('queue_runtime','role_attempt_runtime') OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
+ IF session_user NOT IN ('queue_runtime','role_attempt_runtime','specialist_response_reviewer','specialist_draft_promoter') OR t IS NULL OR t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'')
  OR s IS NULL OR j IS NULL OR w IS NULL OR st IS NULL OR st NOT IN ('A03','A06','A07','A08','A09','A10','A11','A12')
  OR (session_user='role_attempt_runtime' AND w IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),''))
+ OR (session_user IN ('specialist_response_reviewer','specialist_draft_promoter') AND
+   (t,s,j) IS DISTINCT FROM (nullif(current_setting('smarton.specialist_output_tenant',true),''),
+   nullif(current_setting('smarton.specialist_output_subject',true),''),nullif(current_setting('smarton.specialist_output_job',true),'')))
  OR NOT snapshot_v1.recovery_is_open() OR snapshot_v1.specialist_job_current(t,s,j,st) IS DISTINCT FROM true THEN RETURN false;END IF;
  PERFORM set_config('smarton.specialist_source_tenant',t,true);
  PERFORM set_config('smarton.specialist_source_subject',s,true);
