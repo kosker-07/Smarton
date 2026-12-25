@@ -83,14 +83,37 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
         check('wrong_phase_commitment_denied',call('gm_hold_writer',phase_stmt,phase_args[:-1]+('0'*64,'PLANNED')),[(False,)])
         # Recognized state exercise only: admin mutates exact synthetic queue
         # fixture inside a rollback-only transaction. Not a canonical claim.
-        def inspect_running(worker,lease,which):
+        def inspect_running(worker,lease,which,diagnostic=False):
             with admin() as c:
                 rev=c.execute("UPDATE snapshot_v1.queue_job SET state='RUNNING',revision=revision+1,generation=%s,lease_owner=%s,lease_until=to_timestamp(%s) WHERE (tenant_id,subject,request_key)=(%s,%s,%s) RETURNING revision",(k.lease_generation,worker,lease,k.tenant,k.subject,k.job_id)).fetchone()[0]
                 c.execute("INSERT INTO snapshot_v1.queue_event(tenant_id,subject,request_key,revision,state) VALUES(%s,%s,%s,%s,'RUNNING')",(k.tenant,k.subject,k.job_id,rev))
+                if diagnostic:
+                    # Disposable rollback-only branch codes. Do not print rows,
+                    # identities, secrets or payloads; original body/ACL restored
+                    # by transaction rollback, no claim or fixture lease changes.
+                    import re
+                    for sig in ('gm_openai_phase_review_v1.scope_matches(gm_raw_openai_purpose_v1.enrollment,text,bigint)','gm_openai_phase_review_v1.current(text,bigint,text,bigint)','gm_openai_phase_review_v1.held_source_current(text,text,text,bigint,text,text)','gm_openai_hold_review_v1.form2_current(gm_raw_openai_purpose_v1.enrollment,bigint)'):
+                        body=c.execute('SELECT pg_get_functiondef(%s::regprocedure)',(sig,)).fetchone()[0]
+                        idx=[0];label=sig.split('(')[0].split('.')[-1]
+                        def failure(m):
+                            idx[0]+=1
+                            return "RAISE EXCEPTION 'gm_phase_diagnostic_"+label+"_"+str(idx[0])+"';"
+                        body=re.sub(r'RETURN false;',failure,body)
+                        body=body.replace("RETURN gm_openai_phase_review_v1.scope_matches(a,phase,lease_value) IS TRUE AND gm_openai_hold_review_v1.form2_current(a,expires) IS TRUE;", "IF gm_openai_phase_review_v1.scope_matches(a,phase,lease_value) IS DISTINCT FROM true THEN RAISE EXCEPTION 'gm_phase_diagnostic_scope_return';END IF; IF gm_openai_hold_review_v1.form2_current(a,expires) IS DISTINCT FROM true THEN RAISE EXCEPTION 'gm_phase_diagnostic_form2_return';END IF; RETURN true;")
+                        body=body.replace("RETURN FOUND AND o.state='HELD';","IF NOT FOUND OR o.state<>'HELD' THEN RAISE EXCEPTION 'gm_phase_diagnostic_outbox';END IF; RETURN true;")
+                        c.execute(body,prepare=False)
                 c.execute("SET LOCAL SESSION AUTHORIZATION gm_hold_writer")
-                actual=c.execute(phase_stmt,phase_args+(which,)).fetchall()
+                try:actual=c.execute(phase_stmt,phase_args+(which,)).fetchall()
+                except psycopg.errors.RaiseException as exc:
+                    if not diagnostic:raise
+                    code=str(exc).splitlines()[0]
+                    if not re.fullmatch(r'gm_phase_diagnostic_[a-z_0-9]+',code):raise AssertionError('unexpected phase diagnostic code') from None
+                    print(code,flush=True);c.rollback();return [(False,)]
                 c.rollback();return actual
-        check('exact_fixture_RUNNING_lease_phase_recognized_no_claim',inspect_running(k.worker_actor,authority.lease_until,'RUNNING'),[(True,)])
+        running=inspect_running(k.worker_actor,authority.lease_until,'RUNNING')
+        if running!=[(True,)] and os.getenv('SMARTON_GM_OPENAI_LATE_FULL_BRIDGE_REGRESSION_ONLY')=='yes':
+            inspect_running(k.worker_actor,authority.lease_until,'RUNNING',diagnostic=True)
+        check('exact_fixture_RUNNING_lease_phase_recognized_no_claim',running,[(True,)])
         check('fixture_RUNNING_wrong_worker_denied',inspect_running('different-worker',authority.lease_until,'RUNNING'),[(False,)])
         check('fixture_RUNNING_wrong_lease_denied',inspect_running(k.worker_actor,authority.lease_until+1,'RUNNING'),[(False,)])
         check('fixture_RUNNING_not_PLANNED_denied',inspect_running(k.worker_actor,authority.lease_until,'PLANNED'),[(False,)])
