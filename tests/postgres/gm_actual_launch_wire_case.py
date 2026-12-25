@@ -75,7 +75,7 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
         from psycopg.types.json import Jsonb
         independent=c.execute("SELECT encode(sha256(convert_to(jsonb_build_array('gm-actual-launch-v1',%s::text,%s::text,%s::text,%s::text,%s::text,%s::text,%s::bigint,%s::jsonb)::text,'UTF8')),'hex')",(scope,ac,ps,aid,auth,worker,expiry,Jsonb(expected))).fetchone()[0]
         check('actual_GM_launch_independent_exact_digest',digest,independent)
-        budget_before=c.execute("SELECT b.spent,b.held FROM snapshot_v1.budget b JOIN snapshot_v1.reservation r USING(tenant_id,kind,period_start,currency) WHERE (r.tenant_id,r.request_key)=(%s,%s)",(k.tenant,authority.reservation_id)).fetchone()
+        budget_before=c.execute("SELECT b.held,b.settled FROM snapshot_v1.budget b JOIN snapshot_v1.reservation r USING(tenant_id,kind,period_start,currency) WHERE (r.tenant_id,r.request_key)=(%s,%s)",(k.tenant,authority.reservation_id)).fetchone()
         check('actual_GM_launch_no_direct_dispatch_insert',c.execute("SELECT NOT has_table_privilege('gm_hold_writer','snapshot_v1.production_dispatch','INSERT'),NOT has_schema_privilege('role_attempt_runtime','gm_openai_actual_launch_v1','USAGE')").fetchone(),(True,True))
     stmt='SELECT gm_openai_actual_launch_v1.admit(%s,%s,%s,%s,%s,%s,%s,%s)'
     nonce='1'*64;nonce_sha=sha256(bytes.fromhex(nonce)).hexdigest()
@@ -108,6 +108,7 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     check('actual_GM_isolated_broker_local_TLS_response',(result.get('ok'),result.get('attempt_id'),result.get('wire_started'),result.get('external_provider_calls')),(True,attempt,True,0))
     out,err=wire.proc.communicate(timeout=15);assert not err and wire.proc.returncode==0
     observed=json.loads(out)
+    if result.get('response_sha256') is None:print(json.dumps({'actual_GM_wire_safe_diagnostic':result.get('wire_error')}),flush=True)
     check('actual_GM_exact_one_local_TLS_wire',observed,dict(calls=1,payload_sha256=payload,response_sha256=result['response_sha256'],exact_six_sources=True,local_tls=True))
     raw=supervisor('--verify-response',wire.response,timeout=10)
     check('actual_GM_protected_raw_response_digest',raw['sha256'],result['response_sha256'])
@@ -127,6 +128,7 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     permit=dict(zip(('request_sha256','payload_sha256','model','credential_ref','configuration_sha256','deadline','approved_input_tokens','input_rate_microusd_per_million','output_rate_microusd_per_million','owner_cap_microusd'),v[:10]))
     check('actual_GM_usage_default_off_before_independent_confirmation',call('production_usage_reviewer','SELECT gm_openai_actual_response_v1.issue_usage(%s,%s)',(scope,'0'*64)),[(False,)])
     review=supervisor('--review-response',dict(response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'),authority=asdict(authority),sources={kind:value.hex() for kind,value in source_bytes.items()},permit=permit,response_sha256=result['response_sha256'],scope=scope,source_tuple=source_tuple,reviewer_password=pg.ROLES[response_reviewer],db_ca=ca),timeout=20)
+    if review.get('ok') is not True:print(json.dumps({'actual_GM_response_reviewer_safe_diagnostic':{k:review.get(k) for k in ('ok','error','state','phase')}}),flush=True)
     check('actual_GM_independent_nonroot_strategy_v2_normalization',(review.get('ok'),review.get('reviewer_uid'),review.get('status'),review.get('strategy_state'),review.get('evidence_count'),review.get('execution_authorized'),review.get('canonical_receipt')),(True,42004,'DRAFT','DRAFT_REVIEW_REQUIRED',6,False,False))
     assert len(review['normalized_sha256'])==len(review['confirmation_sha'])==64
     with admin() as c:
@@ -153,7 +155,7 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     with admin() as c:
         check('actual_GM_exact_terminal_attempt_usage',c.execute("SELECT state,output_sha256,raw_reply_sha256,input_tokens,output_tokens,cost_microusd FROM snapshot_v1.role_attempt WHERE job_id=%s",(k.job_id,)).fetchone(),('REVIEW_PENDING',review['normalized_sha256'],receipt['reply_sha256'],receipt['input_tokens'],receipt['output_tokens'],receipt['cost_microusd']))
         check('actual_GM_exact_terminal_attempt_audits',c.execute("SELECT stage,state,output_sha256 FROM snapshot_v1.role_attempt_audit WHERE job_id=%s AND stage IN ('PRECOMMIT','FINISH','FINAL') ORDER BY observed_at",(k.job_id,)).fetchall(),[(z,'REVIEW_PENDING',review['normalized_sha256']) for z in ('PRECOMMIT','FINISH','FINAL')])
-        check('actual_GM_terminal_response_budget_unchanged',c.execute("SELECT b.spent,b.held FROM snapshot_v1.budget b JOIN snapshot_v1.reservation r USING(tenant_id,kind,period_start,currency) WHERE (r.tenant_id,r.request_key)=(%s,%s)",(k.tenant,authority.reservation_id)).fetchone(),budget_before)
+        check('actual_GM_terminal_response_budget_unchanged',c.execute("SELECT b.held,b.settled FROM snapshot_v1.budget b JOIN snapshot_v1.reservation r USING(tenant_id,kind,period_start,currency) WHERE (r.tenant_id,r.request_key)=(%s,%s)",(k.tenant,authority.reservation_id)).fetchone(),budget_before)
         check('actual_GM_terminal_response_no_queue_promotion_or_settlement',c.execute("SELECT q.state,o.state FROM snapshot_v1.queue_job q JOIN snapshot_v1.outbox o ON o.tenant_id=q.tenant_id AND o.request_key=%s WHERE (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)",(authority.reservation_id,k.tenant,k.subject,k.job_id)).fetchone(),('RUNNING','HELD'))
     check('actual_GM_launch_replay_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
     wire_tag=hmac.new(broker_key,('gm-actual-launch-wire-v1:'+scope+':'+digest+':'+nonce).encode('ascii'),sha256).hexdigest()

@@ -160,6 +160,7 @@ def claim_child(config_fd,pw_fd,ca_path,response_fd=None,wire_ca_path=None):
         print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase,diagnostic=safe)),flush=True)
 def review_response_child(config_fd,raw_fd,normalized_fd,db_ca):
     assert os.geteuid()==42004
+    phase='raw'
     try:
         x=json.loads(read_root(config_fd,150000))
         st=os.fstat(raw_fd);assert stat.S_ISREG(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1 and 0<st.st_size<=262144
@@ -168,7 +169,7 @@ def review_response_child(config_fd,raw_fd,normalized_fd,db_ca):
         from internal.skills.role_execution import ApprovedEvidence,RoleExecutionCoordinator,REVIEWED_MANIFEST
         from internal.skills.openai_transport import DispatchPermit,_payload
         from internal.runtime.provider_openai_managed_gm_response_review import review_managed_gm_response
-        authority=authority_from_wire(x['authority']);k=authority.key
+        phase='request';authority=authority_from_wire(x['authority']);k=authority.key
         manifest,content=_reviewed();refs=authority.role_job.inputs
         assert len(refs)==len(x['sources'])==6 and time.time()<authority.lease_until
         def evidence(key,i):
@@ -180,7 +181,7 @@ def review_response_child(config_fd,raw_fd,normalized_fd,db_ca):
         policy,req=co._prepare(k,authority)
         permit=DispatchPermit(**x['permit'])
         assert sha256(_payload(req)).hexdigest()==permit.payload_sha256
-        out=review_managed_gm_response(authority,req,policy,permit,raw,expected_configuration_sha256=permit.configuration_sha256,expected_payload_sha256=permit.payload_sha256)
+        phase='normalize';out=review_managed_gm_response(authority,req,policy,permit,raw,expected_configuration_sha256=permit.configuration_sha256,expected_payload_sha256=permit.payload_sha256)
         doc=json.loads(out.normalized)
         assert time.time()<authority.lease_until and doc['status']=='DRAFT' and doc['strategy_state']=='DRAFT_REVIEW_REQUIRED' and doc['execution_authorized'] is False
         assert os.write(normalized_fd,out.normalized)==len(out.normalized);os.fsync(normalized_fd)
@@ -189,6 +190,7 @@ def review_response_child(config_fd,raw_fd,normalized_fd,db_ca):
         from internal.skills.role_attempts import _digest
         assert sha256(Path(db_ca).read_bytes()).hexdigest()==x['db_ca_sha']
         norm=os.fstat(normalized_fd);assert (norm.st_uid,stat.S_IMODE(norm.st_mode),norm.st_nlink,norm.st_size)==(0,0o600,1,len(out.normalized))
+        phase='permit'
         with psycopg.connect(host='127.0.0.1',port=55432,dbname=DB,user='gm_openai_actual_response_reviewer',password=x['reviewer_password'],sslmode='verify-full',sslrootcert=db_ca,connect_timeout=5) as db:
             db.execute("SET LOCAL search_path=pg_catalog,pg_temp");db.execute("SET LOCAL lock_timeout='3s'");db.execute("SET LOCAL statement_timeout='20s'")
             assert db.execute("""SELECT session_user,current_user,coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false),NOT(rolsuper OR rolbypassrls OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication) FROM pg_roles WHERE rolname=session_user""").fetchone()==('gm_openai_actual_response_reviewer','gm_openai_actual_response_reviewer',True,True)
@@ -199,10 +201,10 @@ def review_response_child(config_fd,raw_fd,normalized_fd,db_ca):
             ev=out.evidence;usage=out.usage
             body={'tenant_id':k.tenant,'subject':k.subject,'job_id':k.job_id,'request_sha256':ev.request_sha256,'payload_sha256':ev.payload_sha256,'configuration_sha256':ev.configuration_sha256,
              'response_id_sha256':ev.response_id_sha256,'response_sha256':ev.response_sha256,'reply_sha256':ev.reply_sha256,'input_tokens':usage.input_tokens,'output_tokens':usage.output_tokens,'cost_microusd':usage.cost_microusd,'provider':'openai'}
-            confirmation=db.execute('SELECT gm_openai_actual_response_v1.confirm(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(x['scope'],Jsonb(body),out.normalized_sha256,norm.st_dev,norm.st_ino,norm.st_size,norm.st_uid,_digest(authority),x['source_tuple'])).fetchone()[0]
+            phase='confirm';confirmation=db.execute('SELECT gm_openai_actual_response_v1.confirm(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(x['scope'],Jsonb(body),out.normalized_sha256,norm.st_dev,norm.st_ino,norm.st_size,norm.st_uid,_digest(authority),x['source_tuple'])).fetchone()[0]
             assert type(confirmation) is str and len(confirmation)==64
         print(json.dumps({'ok':True,'reviewer_uid':os.geteuid(),'normalized_sha256':out.normalized_sha256,'confirmation_sha':confirmation,'status':doc['status'],'strategy_state':doc['strategy_state'],'evidence_count':len(doc['evidence_ids']),'execution_authorized':False,'canonical_receipt':False}),flush=True)
-    except Exception as e:print(json.dumps({'ok':False,'error':type(e).__name__}),flush=True)
+    except Exception as e:print(json.dumps({'ok':False,'error':type(e).__name__,'state':getattr(e,'sqlstate',None),'phase':phase}),flush=True)
 def review_response(x):
     assert os.geteuid()==0
     r=Path(x.pop('response_path'));st=r.stat(follow_symlinks=False)
