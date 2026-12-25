@@ -1,0 +1,12 @@
+name: GM metadata peer finish ordering review only
+on:
+  push:
+    branches: [review/roky-gm-peer-finish-order-ci]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo -n env PYTHONPATH="$PWD" python3 -B tests/gm_metadata_peer_proposal_test.py -v
