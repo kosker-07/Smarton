@@ -12,7 +12,8 @@ from internal.connectors.ga4_live import Binding,GA4ReportClient,GoogleServiceAc
 from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier,StreamSetupProof
 from internal.connectors.marketing_reports import GOOGLE,MarketingBinding
 from internal.connectors.read_broker import Grant
-from internal.runtime.ga4_core_consent import VerifiedConsentMetadata,STATUS
+from internal.runtime.ga4_core_consent_metadata import VerifiedConsentMetadata,STATUS
+from internal.runtime.ga4_core_peer import CoreExecutionPeer
 
 ROLES={'source':'ga4_core_execution_source','audit':'ga4_core_execution_audit','append':'ga4_observation_writer'}
 SQL={'source':'SELECT snapshot_v1.ga4_core_execution_source(%s,%s,%s,%s,%s,%s,%s,%s)',
@@ -47,14 +48,22 @@ class CoreExecutionRole:
 
 class GA4CoreExecution:
     """A one-shot service operation from a signed consent, not a caller-supplied MFA boolean."""
-    def __init__(self,source,audit,append,tokens,*,enabled=False,clock=time.time):
+    def __init__(self,source,audit,append,tokens,*,enabled=False,clock=time.time,independent=False):
         r=(source,audit,append)
-        if not all(type(x) is CoreExecutionRole for x in r) or tuple(x.role for x in r)!=('source','audit','append') or len({x.peer for x in r})!=3 or len({x.db for x in r})!=1 or type(tokens) is not GoogleServiceAccountTokens or type(enabled) is not bool or not callable(clock):raise ValueError('GA4 execution configuration')
-        self.source,self.audit,self.append,self.tokens=source,audit,append,tokens;self.enabled=enabled;self.clock=clock
+        # Existing exact direct-role composition remains for isolated review
+        # fixtures only. Product launcher explicitly demands Unix peers; it
+        # cannot receive audit/append DSNs or arbitrary callable substitutes.
+        exact=(type(source) is CoreExecutionRole and type(audit) is CoreExecutionPeer and type(append) is CoreExecutionPeer) if independent is True else all(type(x) is CoreExecutionRole for x in r)
+        if type(independent) is not bool or not exact or tuple(x.role for x in r)!=('source','audit','append') or len({x.peer for x in r})!=3 or len({x.db for x in r})!=1 or type(tokens) is not GoogleServiceAccountTokens or type(enabled) is not bool or not callable(clock):raise ValueError('GA4 execution configuration')
+        if independent and (audit.plan!=append.plan or source.peer!=audit.plan.peer('source')):raise ValueError('GA4 independent execution plan')
+        self.source,self.audit,self.append,self.tokens=source,audit,append,tokens;self.enabled=enabled;self.clock=clock;self.independent=independent
     def collect(self,consent,binding):
         if not self.enabled or type(consent) is not VerifiedConsentMetadata or consent.status!=STATUS or consent.execution_authorized is not False or not all(map(_digest,(consent.action_sha256,consent.state_sha256,consent.token_sha256))) or type(binding) is not Binding or type(binding.inventory) is not MarketingBinding or binding.credential_ref!='ga4-mvp-viewer' or type(binding.credential_generation) is not int:return None
         a=(consent.action_sha256,consent.state_sha256,consent.token_sha256);b=binding.inventory
         if b.source!=GOOGLE:return None
+        if self.independent:
+            plan=self.audit.plan
+            if (a,binding.subject,b.fingerprint,binding.credential_generation)!=(plan.arguments(),plan.subject,plan.binding_sha,plan.generation):return None
         def source(op,payload=None):return self.source.call((*a,binding.subject,b.fingerprint,binding.credential_generation,op,payload))
         try:
             expiry=source('begin')
