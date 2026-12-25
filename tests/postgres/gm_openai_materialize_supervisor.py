@@ -135,11 +135,14 @@ def claim_child(config_fd,pw_fd,ca_path):
     assert sha256(Path(ca_path).read_bytes()).hexdigest()==x['ca_sha256']
     try:
         with psycopg.connect(host='127.0.0.1',port=55432,dbname=DB,user='gm_hold_writer',password=password,sslmode='verify-full',sslrootcert=ca_path,connect_timeout=5) as db:
-            out=claim_only(db,**x['claim'])
+            if x['claim'].get('operation')=='attempt':
+                from internal.runtime.gm_openai_actual_attempt_broker_review import claim_attempt
+                opts=dict(x['claim']);opts.pop('operation');out=claim_attempt(db,**opts)
+            else:out=claim_only(db,**x['claim'])
         print(json.dumps(dict(ok=True,**out)),flush=True)
     except Exception as ex:
         # Fixed internal diagnostics only; no arbitrary exception text.
-        allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim'}
+        allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim','attempt connection','attempt authentication key','attempt login','attempt TLS','attempt not current','attempt custody mismatch','attempt not approved'}
         phase=str(ex) if type(ex) is ValueError and str(ex) in allowed else None
         print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase)),flush=True)
 def prepare_gm_static(t):
@@ -163,7 +166,7 @@ def use_gm_static(t):
         st=d.stat(follow_symlinks=False);assert st.st_uid==0 and (stat.S_IMODE(st.st_mode)&0o022)==0 and not d.is_symlink()
     assert (app/'launch.py').read_bytes()==Path(__file__).read_bytes()
     src=Path(__file__).resolve().parents[2]/'internal'
-    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py'):
+    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py','runtime/gm_openai_actual_attempt_broker_review.py'):
         assert (app/'internal'/entry).read_bytes()==(src/entry).read_bytes()
     return app,runtime
 
