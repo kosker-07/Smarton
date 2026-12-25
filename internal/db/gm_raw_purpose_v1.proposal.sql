@@ -134,7 +134,7 @@ CREATE FUNCTION gm_raw_purpose_v1.role_exact(r name) RETURNS boolean
 CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
  DECLARE e gm_commitment_v1.enrollment%ROWTYPE;c gm_custody_v1.enrollment%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;
- fs jsonb; l snapshot_v1.customer_strategy_limit%ROWTYPE; v snapshot_v1.customer_strategy_run_policy%ROWTYPE; q snapshot_v1.queue_grant%ROWTYPE; runrow snapshot_v1.customer_strategy_run%ROWTYPE;
+ fs jsonb; l snapshot_v1.customer_strategy_limit%ROWTYPE; policy_row snapshot_v1.customer_strategy_run_policy%ROWTYPE; q snapshot_v1.queue_grant%ROWTYPE; runrow snapshot_v1.customer_strategy_run%ROWTYPE;
  BEGIN
  SELECT * INTO e FROM gm_commitment_v1.enrollment WHERE singleton;
  IF NOT FOUND OR a.base_sha<>gm_commitment_v1.enrollment_sha(e)
@@ -169,8 +169,8 @@ CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) 
  OR runrow.deadline<to_timestamp(a.expiry) THEN RETURN false; END IF;
  SELECT * INTO l FROM snapshot_v1.customer_strategy_limit z WHERE z.tenant_id=a.tenant ORDER BY version DESC LIMIT 1;
  IF NOT FOUND OR l.version<>a.limit_version OR l.max_open=0 OR l.max_day=0 OR l.valid_until<to_timestamp(a.expiry) THEN RETURN false;END IF;
- SELECT * INTO v FROM snapshot_v1.customer_strategy_run_policy z WHERE z.tenant_id=a.tenant ORDER BY version DESC LIMIT 1;
- IF NOT FOUND OR v.version<>a.policy_version OR v.max_minutes<runrow.minutes OR v.valid_until<to_timestamp(a.expiry) THEN RETURN false;END IF;
+ SELECT * INTO policy_row FROM snapshot_v1.customer_strategy_run_policy z WHERE z.tenant_id=a.tenant ORDER BY version DESC LIMIT 1;
+ IF NOT FOUND OR policy_row.version<>a.policy_version OR policy_row.max_minutes<runrow.minutes OR policy_row.valid_until<to_timestamp(a.expiry) THEN RETURN false;END IF;
  SELECT * INTO q FROM snapshot_v1.queue_grant z WHERE (z.tenant_id,z.subject)=(a.tenant,a.subject);
  IF NOT FOUND OR NOT q.active OR q.expires_at<to_timestamp(a.expiry) THEN RETURN false;END IF;
  IF (SELECT count(*) FROM snapshot_v1.customer_strategy_principal z WHERE z.tenant_id=a.tenant AND z.active AND ((z.duty='POLICY' AND z.actor=a.owner_actor) OR (z.duty='START' AND z.actor=a.operator_actor)))<>2
