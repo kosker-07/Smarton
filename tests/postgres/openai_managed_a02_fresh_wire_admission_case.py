@@ -31,6 +31,9 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,request,check):
         c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true),set_config('smarton.stage_broker_job',%s,true),set_config('smarton.stage_broker_epoch',%s,true)",(t,s,j,str(ep)))
     def counts(c):
         return c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_stage_broker_consumed WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.manifest_stage_a02_dispatch_scope WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.manifest_stage_a02_wire_admission WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s)",(j,)*4).fetchone()
+    with admin() as c:
+        held_before=c.execute("SELECT r.amount,b.held,b.settled,(SELECT count(*) FROM snapshot_v1.budget_receipt e WHERE e.tenant_id=r.tenant_id AND e.request_key=r.request_key) FROM snapshot_v1.reservation r JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency) WHERE r.tenant_id=%s AND r.request_key=%s",(t,a.reservation_id)).fetchone()
+        assert held_before is not None and held_before[0]>0
     try:
         with factory(canonical)() as c:
             bind(c);call(c,'stage_a02_arm_dispatch');raise AssertionError('no-enable arm did not fail closed')
@@ -78,7 +81,8 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,request,check):
     with factory('customer_strategy_stage_transport_broker')() as c:
         check('stage_wire_fresh_durable_metadata_unknown',c.execute("SELECT snapshot_v1.mark_stage_a02_broker_unknown(%s,%s,%s,%s,%s)",(t,s,j,ep,digest)).fetchone(),(True,));c.commit()
     with admin() as c:
-        check('stage_wire_fresh_no_A02_receipt_or_output',c.execute("SELECT a.state,o.state,a.output_sha256,(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s) FROM snapshot_v1.role_attempt a JOIN snapshot_v1.role_attempt_grant g USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.outbox o ON (g.tenant_id,g.reservation_id)=(o.tenant_id,o.request_key) WHERE a.job_id=%s",(j,j)).fetchone(),('UNKNOWN_EXTERNAL','HELD',None,0))
+        check('stage_wire_fresh_no_A02_receipt_or_output',c.execute("SELECT a.state,o.state,a.output_sha256,(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s) FROM snapshot_v1.role_attempt a JOIN snapshot_v1.role_attempt_grant g USING(tenant_id,subject,job_id,lease_generation) JOIN snapshot_v1.outbox o ON (g.tenant_id,g.reservation_id)=(o.tenant_id,o.request_key) WHERE a.job_id=%s",(j,j)).fetchone(),('UNKNOWN_EXTERNAL','UNKNOWN_EXTERNAL',None,0))
+        check('stage_wire_fresh_reservation_money_unchanged',c.execute("SELECT r.amount,b.held,b.settled,(SELECT count(*) FROM snapshot_v1.budget_receipt e WHERE e.tenant_id=r.tenant_id AND e.request_key=r.request_key) FROM snapshot_v1.reservation r JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency) WHERE r.tenant_id=%s AND r.request_key=%s",(t,a.reservation_id)).fetchone(),held_before)
         check('stage_wire_fresh_old_A01_receipt_immutable',c.execute("SELECT jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text) FROM snapshot_v1.manifest_broker_response_reviewed x").fetchone()[0],prior)
         check('stage_wire_fresh_one_admission_no_resend',counts(c),(1,1,1,1))
 def install():
