@@ -28,26 +28,30 @@ class MixedFixtureSpecialistRepo(RoleAttemptRepository):
         if stmt not in _MAP:raise AssertionError("mixed isolated RPC only")
         return super()._run(_MAP[stmt],args)
 
-def run(ctx):
+def run(ctx,role="A06",prepared=False):
+    assert role in ("A06","A07","A08","A09","A10","A12") and (role=="A06" or (prepared is True and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes"))
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes" and os.getenv("SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY")=="yes"
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==("127.0.0.1",55432,"smarton_ci","smarton_w07_service")
     a,db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
-    parent=ctx["parent"];role="A06";j=ctx["jobs"][role];worker="fixture-actual-specialist-"+role; reviewer="fixture-actual-specialist-A15"
+    parent=ctx["parent"];j=ctx["jobs"][role];worker="fixture-actual-specialist-"+role; reviewer="fixture-actual-specialist-A15"
     assert j=="sp1-"+parent+"-"+role
     checks=[]
     def check(n,a,b):
+        if role!="A06":n=n.replace("A06",role)
         assert n not in checks and a==b,(n,a,b)
-        checks.append(n);print("ACTUAL_GM_A06_PASS "+n,flush=True)
+        checks.append(n);print("ACTUAL_GM_"+role+"_PASS "+n,flush=True)
     def fac(role):return lambda:db(role)
     def pins(c):
         return dict(c.execute("""SELECT p.oid::regprocedure::text,json_build_array(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl)::text FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace""").fetchall())
     with a() as c:
-        prior=pins(c)
-        for path in ("openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql"):
-            c.execute((ROOT/"internal/db"/path).read_text(),prepare=False);c.commit()
-            now=pins(c);check("historical_body_acl_unchanged_"+path,all(now.get(k)==v for k,v in prior.items()),True)
+        if not prepared:
+            prior=pins(c)
+            for path in ("openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql"):
+                c.execute((ROOT/"internal/db"/path).read_text(),prepare=False);c.commit()
+                now=pins(c);check("historical_body_acl_unchanged_"+path,all(now.get(k)==v for k,v in prior.items()),True)
         check("original_five_accepted",c.execute("""SELECT count(*) FROM snapshot_v1.customer_strategy_run_job r JOIN snapshot_v1.queue_job q ON (r.tenant_id,r.subject,r.job_key)=(q.tenant_id,q.subject,q.request_key) WHERE (r.tenant_id,r.subject,r.request_key)=(%s,%s,%s) AND q.state='ACCEPTED'""",(t,s,parent)).fetchone(),(5,))
-        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,%s,true),(%s,%s,'artifact_reviewer_A15',true)",(t,worker,"artifact_producer_A06",t,reviewer))
+        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,%s,true),(%s,%s,'artifact_reviewer_A15',true) ON CONFLICT DO NOTHING",(t,worker,"artifact_producer_"+role,t,reviewer))
+        check("actual_role_worker_current",c.execute("SELECT member_role,active FROM snapshot_v1.membership WHERE (tenant_id,subject)=(%s,%s)",(t,worker)).fetchone(),("artifact_producer_"+role,True))
         period=c.execute("SELECT date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()[0]
         vault=c.execute("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active",(t,)).fetchone()
         assert vault is not None
@@ -56,14 +60,15 @@ def run(ctx):
     wire_enabled=os.getenv("SMARTON_SPECIALIST_GM_A06_WIRE_ONLY")=="yes"
     if wire_enabled:
         from specialist_actual_gm_a06_wire_case import prepare as wire_prepare, invoke as wire_invoke
-        wire_pins=wire_prepare(ctx)
+        if not prepared:ctx['wire_pins']=wire_prepare(ctx)
+        wire_pins=ctx['wire_pins']
     manifest,content=reviewed_bytes();loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     entry=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role]);contract=loader.load(role,entry["skill"],entry["version"],entry["digest"])
     policy=fixture_policy(contract);inputs=[];rows=[];contents={}
     with a() as c:
         for item in policy.job.inputs:
-            assert item.producer_role is None and item.provenance in ("VERSIONED_FACTS","OWNER_POLICY","VERIFIED_JOB_INPUT")
-            item=replace(item,tenant=t);v=item.kind.encode();source_ref="fixture-actual-A06-"+item.kind
+            assert item.producer_role is None and item.provenance in ("VERSIONED_FACTS","OWNER_POLICY","VERIFIED_JOB_INPUT","PUBLIC_EVIDENCE","AUTHORIZED_AGGREGATE")
+            item=replace(item,tenant=t);v=item.kind.encode();source_ref="fixture-actual-"+role+"-"+item.kind
             c.execute("INSERT INTO snapshot_v1.source VALUES(%s,%s,'verified')",(t,source_ref))
             c.execute("INSERT INTO snapshot_v1.read_grant VALUES(%s,%s,%s,ARRAY['snapshot:read'],true,floor(extract(epoch FROM clock_timestamp()+interval '10 minutes'))::bigint)",(t,s,source_ref))
             inputs.append(item);contents[item.id]=v
@@ -94,7 +99,7 @@ def run(ctx):
         # Reserve existing current operating allocation, not a new owner policy
         # or replacement vault. No new actual provider credential.
         budget=BudgetAuthority(fac("budget_runtime"),fac("budget_receipt_issuer"),fac("budget_reconciler"),expected_database=pg.DB)
-        reserve="specialist-reserve-A06-actual-GM"
+        reserve="specialist-reserve-"+role+"-actual-GM"
         from specialist_actual_budget_probe_case import reserve_probe
         reserve_probe(a,db,tenant=t,subject=s,request=reserve,period=period,check=check,
                invoke=lambda:budget.reserve(Context(t,s,True,True),Request(reserve,"operating",period,"USD",4),enabled=True))
@@ -104,8 +109,8 @@ def run(ctx):
             deadline,lease_until=c.execute("SELECT floor(extract(epoch FROM deadline))::bigint,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)).fetchone()
         now=int(time.time());expires=min(lease_until,now+50)
         au=Authority(k,role,contract.skill,contract.version,contract.digest,contract.envelope.digest,REVIEWED_MANIFEST,job,
-             POLICY_VERSION,"actual-specialist-scope-A06",1,reserve,1,"operating","USD",40000,MODEL,"gpt-primary","openai",
-             "actual-specialist-idem-A06",deadline,lease_until,expires,expires,30000,512,"AUTHORIZED_PILOT",True,True,True,True,1,"model_inference","model_inference")
+             POLICY_VERSION,"actual-specialist-scope-"+role,1,reserve,1,"operating","USD",40000,MODEL,"gpt-primary","openai",
+             "actual-specialist-idem-"+role,deadline,lease_until,expires,expires,30000,512,"AUTHORIZED_PILOT",True,True,True,True,1,"model_inference","model_inference")
         def evidence(key,aid):
             if key!=k:return None
             refitem=next((x for x in job.inputs if x.id==aid),None)
@@ -120,7 +125,7 @@ def run(ctx):
         with db("production_grant_issuer") as c:
             c.execute("SELECT set_config('smarton.tenant',%s,true)",(t,))
             c.execute("INSERT INTO snapshot_v1.role_attempt_grant("+",".join(_COLUMNS)+") VALUES("+",".join(["%s"]*len(_COLUMNS))+")",tuple(vals[x] for x in _COLUMNS))
-        config=pin(b"fixture-actual-accepted-GM-specialist-A06-config")
+        config=pin(("fixture-actual-accepted-GM-specialist-"+role+"-config").encode())
         with db("production_provider_approver") as c:
             c.execute("SELECT set_config('smarton.tenant',%s,true)",(t,))
             c.execute("""INSERT INTO snapshot_v1.production_provider_approval(tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at) VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,30000,1000000,1000000,40000,to_timestamp(%s))""",(t,s,j,_digest(au),MODEL,plan.request.request_sha256,plan.payload_sha256,config,ref,expires))
@@ -140,7 +145,10 @@ def run(ctx):
             check("actual_A06_one_claim_no_dispatch_usage",c.execute("SELECT (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(j,j,j)).fetchone(),(1,0,0))
             check("actual_existing_credential_generation_unmodified",c.execute("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active",(t,)).fetchone(),vault)
             check("actual_old_GM_transport_guards_unchanged",c.execute("SELECT snapshot_v1.manifest_transport_catalog(),snapshot_v1.manifest_launch_prerequisites(),snapshot_v1.broker_metadata_prerequisites()").fetchone(),(True,True,True))
-        print(json.dumps(dict(actual_guarded_GM_to_A06_claim=True,passed=len(checks),checks=checks,actual_specialist_claimed=1,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+        if role=="A06":
+            print(json.dumps(dict(actual_guarded_GM_to_A06_claim=True,passed=len(checks),checks=checks,actual_specialist_claimed=1,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+        else:
+            print(json.dumps(dict(actual_guarded_GM_to_specialist_claim=True,role=role,passed=len(checks),checks=checks,actual_specialist_claimed=1,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
         if wire_enabled:
             wire_invoke(ctx,wire_pins,au,plan,claim,manifest,content,evidence,source_sha,owner,config,ref,credential_generation,expires)
 
@@ -148,4 +156,10 @@ def run(ctx):
         with a() as c:
             if "jit" in previous:c.execute(sql.SQL("ALTER ROLE queue_runtime SET jit TO {}").format(sql.Literal(previous["jit"])))
             else:c.execute("ALTER ROLE queue_runtime RESET jit")
-
+    if not prepared and role=="A06" and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes":
+        for next_role in ("A07","A08","A09","A10","A12"):
+            run(ctx,role=next_role,prepared=True)
+        with a() as c:
+            accepted=c.execute("""SELECT x.role,q.state FROM snapshot_v1.customer_strategy_specialist_job x JOIN snapshot_v1.queue_job q ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key) WHERE (x.tenant_id,x.subject,x.request_key)=(%s,%s,%s) ORDER BY x.role""",(t,s,parent)).fetchall()
+            assert accepted==[(r,"ACCEPTED" if r not in ("A03","A11") else "PLANNED") for r in ("A03","A06","A07","A08","A09","A10","A11","A12")]
+        print(json.dumps(dict(actual_guarded_GM_six_specialists=True,accepted=6,remaining_dependency_bound=2,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)

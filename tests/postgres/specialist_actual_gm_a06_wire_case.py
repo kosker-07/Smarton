@@ -62,9 +62,14 @@ def prepare(ctx):
     return dict(pins=pins,f=f,copy_pre=copy_pre)
 def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,config,ref,generation,expires):
     guard()
-    f=wire_pins["f"];pins=wire_pins["pins"];db=f["connect"];ad=f["admin"];k=a.key
-    check("actual_A06_profile_scope",a.role=="A06" and k.job_id==ctx["jobs"]["A06"])
-    launch_sha=sha256(b"actual-guarded-GM-A06-fixture-launch-v1").hexdigest()
+    f=wire_pins["f"];pins=wire_pins["pins"];db=f["connect"];ad=f["admin"];k=a.key;stage=a.role
+    assert stage in ("A06","A07","A08","A09","A10","A12")
+    local=[];base_check=globals()["check"]
+    def check(n,v):
+        name=n if stage=="A06" else stage+"_"+n.replace("A06",stage)
+        base_check(name,v);local.append(name)
+    check("actual_A06_profile_scope",k.job_id==ctx["jobs"][stage])
+    launch_sha=sha256(("actual-guarded-GM-"+stage+"-fixture-launch-v1").encode()).hexdigest()
     with db("snapshot_owner") as d:
         d.execute("SELECT set_config('smarton.specialist_source_tenant',%s,true),set_config('smarton.specialist_source_subject',%s,true),set_config('smarton.specialist_source_job',%s,true)",(k.tenant,k.subject,k.job_id))
         d.execute("""INSERT INTO snapshot_v1.specialist_transport_binding VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,to_timestamp(%s))""",
@@ -117,7 +122,7 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
                     raise
             setattr(g,name,observed)
         return g
-    with TLSFixture(gateway(),fixture_key=KEY,response_id="resp_synthetic_actual_guarded_gm_a06") as wire:
+    with TLSFixture(gateway(),fixture_key=KEY,response_id="resp_synthetic_actual_guarded_gm_"+stage.lower()) as wire:
         result=wire.execute()
         if not (wire.calls==[True] and result.state=="REVIEW_PENDING" and result.production is False and result.execution_authorized is False):
             with ad() as diag:
@@ -128,7 +133,7 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
                  (SELECT count(*) FROM snapshot_v1.specialist_broker_observation WHERE job_id=%s),
                  (SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s),
                  (SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(k.job_id,)*6).fetchone()
-            print(json.dumps(dict(actual_A06_wire_safe_diagnostic=True,wire_calls=wire.calls,result_state=result.state,
+            print(json.dumps(dict(actual_A06_wire_safe_diagnostic=True,stage=stage,wire_calls=wire.calls,result_state=result.state,
                   phases=phases,durable_request=state[0],durable_consume_state=state[1],dispatch=state[2],observation=state[3],attempt_state=state[4],usage=state[5])),flush=True)
         check("actual_A06_protected_canonical_TLS_once",wire.calls==[True] and result.state=="REVIEW_PENDING" and result.production is False and result.execution_authorized is False)
         check("actual_A06_exact_response_custody",type(result.raw_response) is bytes and sha256(result.raw_response).hexdigest()==result.response_sha256 and sha256(result.normalized).hexdigest()==result.normalized_sha256)
@@ -163,7 +168,7 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
             d.execute(sql.SQL("ALTER ROLE {} SET jit=off").format(sql.Identifier(role)))
     try:
         with patch.object(dag,"DB",pg.DB):
-            final=run_observed_output_fixture(f,pins,authority=a,manifest=manifest,content=content,evidence=evidence,raw=result.raw_response,observed=obs,repository=repo,claim=claim,after_accepted=accepted)
+            final=run_observed_output_fixture(f,pins,authority=a,manifest=manifest,content=content,evidence=evidence,raw=result.raw_response,observed=obs,repository=repo,claim=claim,after_accepted=accepted if stage=="A06" else None)
     finally:
         with ad() as d:
             for role,settings in saved.items():
@@ -171,9 +176,16 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
                 else:d.execute(sql.SQL("ALTER ROLE {} RESET jit").format(sql.Identifier(role)))
         with ad() as d:
             check("actual_copy_reviewer_writer_jit_restored",all(dict(v.split("=",1) for v in (d.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or []))==settings for role,settings in saved.items()))
-    check("actual_A06_reference_plan_A15_accepted",final.get("accepted") is True)
+    check("actual_A06_reference_plan_A15_accepted" if stage=="A06" else "actual_A15_accepted",final.get("accepted") is True)
     with ad() as d:
         check("actual_existing_vault_ref_generation_unchanged_after_wire",d.execute("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active",(k.tenant,)).fetchone()==(ref,generation))
-        check("actual_A06_plan_and_child_accepted",d.execute("SELECT count(*) FROM snapshot_v1.queue_job WHERE (tenant_id,subject)=(%s,%s) AND request_key IN (%s,%s) AND state='ACCEPTED'",(k.tenant,k.subject,k.job_id,"copy1-"+k.job_id)).fetchone()==(2,))
-        check("actual_A06_one_dispatch_one_usage_child_zero",d.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s)",(k.job_id,k.job_id,"copy1-"+k.job_id)).fetchone()==(1,1,0))
-    print(json.dumps(dict(actual_guarded_GM_to_A06_wire_copy=True,passed=len(CHECKS),checks=sorted(CHECKS),actual_A06_plan_accepted=True,actual_A06_copy_child_accepted=True,actual_A06_local_tls=1,specialist_dispatch=1,specialist_usage=1,external_provider_calls=0,actual_customer=False,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+        if stage=="A06":
+            check("actual_A06_plan_and_child_accepted",d.execute("SELECT count(*) FROM snapshot_v1.queue_job WHERE (tenant_id,subject)=(%s,%s) AND request_key IN (%s,%s) AND state='ACCEPTED'",(k.tenant,k.subject,k.job_id,"copy1-"+k.job_id)).fetchone()==(2,))
+            check("actual_A06_one_dispatch_one_usage_child_zero",d.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s)",(k.job_id,k.job_id,"copy1-"+k.job_id)).fetchone()==(1,1,0))
+        else:
+            check("actual_exact_role_accepted",d.execute("SELECT state,draft_sha256 FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(k.tenant,k.subject,k.job_id)).fetchone()==("ACCEPTED",result.normalized_sha256))
+            check("actual_one_dispatch_one_usage",d.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(k.job_id,k.job_id)).fetchone()==(1,1))
+    if stage=="A06":
+        print(json.dumps(dict(actual_guarded_GM_to_A06_wire_copy=True,passed=len(CHECKS),checks=sorted(CHECKS),actual_A06_plan_accepted=True,actual_A06_copy_child_accepted=True,actual_A06_local_tls=1,specialist_dispatch=1,specialist_usage=1,external_provider_calls=0,actual_customer=False,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+    else:
+        print(json.dumps(dict(actual_guarded_GM_to_specialist_wire=True,role=stage,passed=len(local),checks=sorted(local),actual_role_accepted=True,actual_local_tls=1,specialist_dispatch=1,specialist_usage=1,external_provider_calls=0,actual_customer=False,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
