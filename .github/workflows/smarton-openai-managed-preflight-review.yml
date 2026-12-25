@@ -1,0 +1,27 @@
+name: SMARTon OpenAI managed review metadata (isolated)
+on:
+  push:
+    branches: ['ci/roky-managed-openai-preflight-1739']
+permissions: {}
+jobs:
+  openai-managed-review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Exact review source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "a461654230aceb10c40a8787f4cab6382df1734f"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Actual OpenAI managed request metadata review, no dispatch
+        run: |
+          python -B -m unittest discover -s tests/skills -p test_openai_managed_preflight.py -v
+      - name: Unchanged OpenAI transport regression, fixture-only
+        run: |
+          python -B -m unittest discover -s tests/skills -p test_openai_transport.py -v
