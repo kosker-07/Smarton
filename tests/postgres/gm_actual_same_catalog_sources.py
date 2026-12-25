@@ -30,6 +30,9 @@ def accepted_bytes(admin,t,s,root):
           ON (a.tenant_id,a.subject,a.job_key)=(q.tenant_id,q.subject,q.request_key)
           WHERE (a.tenant_id,a.subject,a.request_key,a.stage,a.job_key)=(%s,%s,%s,'GM',%s)""",
           (t,s,root,root)).fetchone()!=('PLANNED',0):return None
+    return _read_accepted(admin,t,s,root,accepted)
+
+def _read_accepted(admin,t,s,root,accepted):
     # No partial, missing or counterfeit private fixture input; actual retained
     # protected source bytes are checked by device/inode/digest after commit.
     def exact(n,a,b):
@@ -54,8 +57,48 @@ def accepted_bytes(admin,t,s,root):
         rows.append([KINDS[role],'draft-'+digest,digest,j,g,producer]);raw[KINDS[role]]=data
     return rows,store,raw
 
+def _response_phase(admin,t,s,root,key,lease,scope):
+    from internal.skills.role_execution import ExecutionKey
+    if type(key) is not ExecutionKey or (key.tenant,key.subject,key.job_id,key.lease_generation)!=(t,s,root,1) or type(lease) is not int or lease<=time.time() or type(scope) is not str or len(scope)!=64:return False
+    with admin() as c:
+        row=c.execute("""SELECT q.state,q.generation,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint,o.claimed,o.lease_until,
+          a.state,a.attempt_id,i.attempt_id,a.request_sha256,i.request_sha,d.request_sha256,d.payload_sha256,v.payload_sha,
+          i.dispatch_sha=encode(sha256(convert_to((to_jsonb(d)-'dispatched_at')::text,'UTF8')),'hex'),w.backend_pid=i.backend_pid,w.source_xid<>i.source_xid,v.expiry
+          FROM snapshot_v1.customer_strategy_run_job x JOIN snapshot_v1.queue_job q ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key)
+          JOIN gm_openai_commitment_v1.commitment v ON (v.tenant,v.subject,v.job,v.generation,v.scope_sha)=(q.tenant_id,q.subject,q.request_key,q.generation,%s)
+          JOIN gm_openai_claim_only_v1.opened o ON (o.scope_sha,o.tenant,o.subject,o.job,o.generation)=(v.scope_sha,v.tenant,v.subject,v.job,v.generation)
+          JOIN gm_openai_actual_launch_v1.issued i ON i.scope_sha=v.scope_sha JOIN gm_openai_actual_launch_v1.wire_started w ON w.scope_sha=v.scope_sha
+          JOIN snapshot_v1.role_attempt a ON (a.tenant_id,a.subject,a.job_id,a.lease_generation)=(v.tenant,v.subject,v.job,v.generation)
+          JOIN snapshot_v1.production_dispatch d ON (d.tenant_id,d.subject,d.job_id)=(v.tenant,v.subject,v.job)
+          WHERE (x.tenant_id,x.subject,x.request_key,x.stage,x.job_key)=(%s,%s,%s,'GM',%s) AND d.provider='openai'""",(scope,t,s,root,root)).fetchone()
+        if row is None:return False
+        phase,g,worker,until,claimed,claim_until,state,aid,issued_aid,req,ireq,dreq,payload,cpayload,dispatch_exact,backend_exact,wire_tx,expiry=row
+        return (phase,g,worker,until,claimed,claim_until,state,aid,req,dreq,payload,dispatch_exact,backend_exact,wire_tx,expiry)==('RUNNING',1,key.worker_actor,lease,True,lease,'PRESEND',issued_aid,ireq,ireq,cpayload,True,True,True,lease) and lease>time.time()
+
+def accepted_bytes_for_response(admin,t,s,root,key,lease,scope):
+    """Separate exact actual RUNNING/PRESEND reread, never preclaim enrollment."""
+    assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY')=='yes' and os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+    assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
+    if not _response_phase(admin,t,s,root,key,lease,scope):return None
+    with admin() as c:
+        accepted=c.execute("""SELECT a.stage,q.request_key,q.generation,q.draft_sha256,q.producer,q.reviewer
+          FROM snapshot_v1.customer_strategy_run_job a JOIN snapshot_v1.queue_job q ON (a.tenant_id,a.subject,a.job_key)=(q.tenant_id,q.subject,q.request_key)
+          WHERE (a.tenant_id,a.subject,a.request_key)=(%s,%s,%s) AND q.state='ACCEPTED' AND a.stage IN ('A01','A02','A13','A14') ORDER BY a.stage""",(t,s,root)).fetchall()
+        if [x[0] for x in accepted]!=list(KINDS):return None
+    return _read_accepted(admin,t,s,root,accepted)
+
 def project(admin,t,s,root):
-    out=accepted_bytes(admin,t,s,root)
+    return _project_from_bytes(admin,t,s,root,accepted_bytes(admin,t,s,root))
+
+def project_for_response(admin,t,s,root,key,lease,scope):
+    out=_project_from_bytes(admin,t,s,root,accepted_bytes_for_response(admin,t,s,root,key,lease,scope))
+    if out is None or not _response_phase(admin,t,s,root,key,lease,scope):return None
+    with admin() as c:
+        exact=c.execute("SELECT source_tuple_sha FROM gm_openai_commitment_v1.commitment WHERE (scope_sha,tenant,subject,job,generation,expiry)=(%s,%s,%s,%s,1,%s)",(scope,t,s,root,lease)).fetchone()
+        if exact!=(out[1],):return None
+    return out
+
+def _project_from_bytes(admin,t,s,root,out):
     if out is None:return None
     rows,store,raw=out
     with admin() as c:

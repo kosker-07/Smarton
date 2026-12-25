@@ -108,8 +108,9 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     check('actual_GM_protected_raw_response_digest',raw['sha256'],result['response_sha256'])
     # Re-read the canonical accepted four protected files and two exact
     # versioned profile DB bytes independently of the provider request.
-    from gm_actual_same_catalog_sources import project
-    reread=project(admin,k.tenant,k.subject,k.job_id);assert reread is not None
+    print(json.dumps({'actual_GM_protected_local_TLS_once':True,'actual_GM_raw_response_custody':True,'remaining_original_lease_seconds':round(lease-time.time(),2),'canonical_receipt':False,'external_provider_calls':0}),flush=True)
+    from gm_actual_same_catalog_sources import project_for_response
+    reread=project_for_response(admin,k.tenant,k.subject,k.job_id,k,lease,scope);assert reread is not None
     source_rows,source_tuple,_,source_bytes=reread
     check('actual_GM_response_independent_exact_six_source_reread',[(x[0],x[1],x[2]) for x in source_rows],sorted([(x.kind,x.id,x.digest) for x in authority.role_job.inputs]))
     with admin() as c:
