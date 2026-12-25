@@ -19,7 +19,8 @@ def test():
         checks.add(name)
     def deny(name,fn):
         try:
-            with closing(fn()):pass
+            v=fn()
+            if hasattr(v,'close'):v.close()
         except Exception:ok(name,True)
         else:raise AssertionError(name)
     ok('legacy_exact_endpoint_unchanged',old.DATABASE=='smarton_w07_service' and old.ROOT.as_posix()=='/run/secrets')
