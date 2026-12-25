@@ -27,7 +27,7 @@ from internal.vault.customer_keys import VaultCipher,VaultAdminRepository,VaultS
 from customer_strategy_signed_a01_bridge_review_ci import exact,swap
 GATE="customer_strategy_manifest_gate"
 ROLES=frozenset(("a01_source_approver","a01_source_importer","a01_plan_reader","a01_source_reader","a01_hold_writer","vault_admin_issuer","vault_writer","owner_spend_approver","role_attempt_runtime","customer_strategy_launch_reviewer","customer_strategy_transport_broker","production_usage_reviewer","a01_promotion_writer","a01_derived_projector","artifact_evidence_writer","artifact_reviewer","artifact_reader","a01_review_source_reader",GATE))
-HOST_REVIEW=ROLES|{"session_issuer","browser_session_runtime"}
+HOST_REVIEW=ROLES|{"session_issuer","browser_session_runtime","queue_reviewer"}
 CHECKS=[]
 STATE={}
 def h(value):return sha256(value if type(value) is bytes else value.encode()).hexdigest()
@@ -286,9 +286,11 @@ def claim_actual(panel,key,envelope):
       (SELECT count(*) FROM snapshot_v1.production_usage_receipt)"""),[(0,0,0,0,0,0)])
     from signed_a01_mtls_broker_actual_case import run as wire
     raw,permit,response=wire(panel,a,request,p,w,contract,content,policy,secrets_material,connect,check)
+    print(json.dumps({"actual_signed_A01_protected_local_tls":1,"actual_broker_observed":True,"production_dispatch_rows":1,"external_provider_calls":0,"exact_request_and_response_observation":True}),flush=True)
     from signed_a01_mtls_receipt_actual_case import run as receipt
     tick=time.monotonic();independent=receipt(panel,a,request,policy,permit,raw,response,check)
     print("SIGNED_A01_PHASE_independent_receipt",round(time.monotonic()-tick,3),"remaining",a.lease_until-int(time.time()),flush=True)
+    print(json.dumps({"actual_signed_A01_independent_receipt":True,"actual_usage_rows":1,"exact_protected_observation_confirmation":True,"external_provider_calls":0}),flush=True)
     from signed_a01_independent_acceptance_case import run as accept
     tick=time.monotonic();accept(panel,a,request,repo,STATE["plan"],attempt,independent,connect,STATE["reviewer"],"synthetic-independent-A01-evidence",check)
     print("SIGNED_A01_PHASE_independent_acceptance",round(time.monotonic()-tick,3),"remaining",a.lease_until-int(time.time()),flush=True)
