@@ -126,6 +126,19 @@ def run(factory,admin,t,s,root,check):
           EXISTS(SELECT FROM snapshot_v1.role_attempt_audit a WHERE (a.tenant_id,a.subject,a.job_id,a.lease_generation,a.stage,a.state,a.output_sha256)=(h.tenant_id,h.subject,h.source_job,h.source_generation,'FINISH','REVIEW_PENDING',h.output_sha256))
           FROM snapshot_v1.gm_evidence_handoff h WHERE (h.tenant_id,h.subject,h.job_id)=(%s,%s,%s) ORDER BY h.kind""",(t,s,root)).fetchall()
         print(json.dumps({'actual_GM_exact_predecessor_grant_provider_attempt_precommit_finish':lineage}),flush=True)
+        # Historical source-current uses source consent/freshness/deadline,
+        # not a replacement attempt lease. Report only remaining seconds.
+        fourth=next(r for r in rows if r[0]=='A14_performance_report')
+        values=c.execute("""SELECT
+          (SELECT min(consent_until) FROM snapshot_v1.a14_history_approval WHERE (tenant_id,subject,job_id,generation)=(%s,%s,%s,%s)),
+          (SELECT floor(extract(epoch FROM expires_at))::bigint FROM snapshot_v1.a14_aggregate_handoff WHERE (tenant_id,subject,target_job)=(%s,%s,%s)),
+          (SELECT floor(extract(epoch FROM deadline))::bigint FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)),
+          (SELECT floor(extract(epoch FROM expires_at))::bigint FROM snapshot_v1.queue_grant WHERE (tenant_id,subject)=(%s,%s)),
+          (SELECT lease_until FROM snapshot_v1.role_attempt_grant WHERE (tenant_id,subject,job_id,lease_generation)=(%s,%s,%s,%s)),
+          (SELECT floor(extract(epoch FROM expires_at))::bigint FROM snapshot_v1.production_provider_approval WHERE (tenant_id,subject,job_id,lease_generation)=(%s,%s,%s,%s)),
+          (SELECT floor(extract(epoch FROM expires_at))::bigint FROM snapshot_v1.customer_strategy_manifest WHERE (tenant_id,subject,request_key)=(%s,%s,%s)),
+          floor(extract(epoch FROM clock_timestamp()))::bigint""",(t,s,fourth[3],fourth[4],t,s,fourth[3],t,s,fourth[3],t,s,t,s,fourth[3],fourth[4],t,s,fourth[3],fourth[4],t,s,root)).fetchone()
+        print(json.dumps({'actual_GM_A14_remaining_seconds':dict(zip(('history_consent','aggregate_handoff','queue_deadline','queue_grant','original_worker_lease','provider_approval','owner_manifest'),[None if x is None else x-values[-1] for x in values[:-1]]))}),flush=True)
     with factory('gm_evidence_approver')() as c:
         pg.bind(c,t);c.execute("SELECT set_config('smarton.gm_subject',%s,true)",(s,))
         check('actual_GM_independent_exact_bundle_seal',c.execute("SELECT snapshot_v1.seal_gm_evidence(%s,%s,%s,%s)",(t,s,root,seal)).fetchone(),(True,));c.commit()
