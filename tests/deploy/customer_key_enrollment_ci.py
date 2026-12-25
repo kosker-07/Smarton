@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import re
+import inspect
 import ssl
 import subprocess
 import sys
@@ -48,7 +49,12 @@ def expect(name,x,y=True):
     CHECKS.append(name)
 def cmd(*args,ok=True,timeout=90,data=None):
     p=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
-    if (p.returncode==0)!=ok:raise AssertionError("fixture subprocess status")
+    if (p.returncode==0)!=ok:
+        # Report only the fixed invocation location, command category and
+        # exit code. Never echo args, stdout/stderr, SQL or credential values.
+        caller=inspect.currentframe().f_back.f_lineno
+        category=args[0]+("-"+args[1] if args[0]=="docker" else "")
+        raise AssertionError(f"fixture subprocess {category} line {caller} exit {p.returncode}")
     return p.stdout
 def write(path,data):
     path.write_bytes(data);path.chmod(0o600)
@@ -115,6 +121,7 @@ def main():
             cmd("docker","exec","-u","postgres",DB,"psql","-U",pg.ADMIN_USER,"-d","postgres","-v","ON_ERROR_STOP=1","-qc","ALTER SYSTEM SET "+setting)
         write(root/"hba-prefix",("hostssl smarton vault_writer "+SUBNET+" scram-sha-256 clientcert=verify-full clientname=CN\nhost all vault_writer all reject\n").encode())
         cmd("docker","cp",str(root/"hba-prefix"),DB+":/tmp/hba-prefix")
+        cmd("docker","exec","-u","root",DB,"chmod","0644","/tmp/hba-prefix")
         cmd("docker","exec","-u","postgres",DB,"sh","-ec","cat /tmp/hba-prefix \"$PGDATA/pg_hba.conf\" > \"$PGDATA/pg_hba.fixture\"; mv \"$PGDATA/pg_hba.fixture\" \"$PGDATA/pg_hba.conf\"")
         cmd("docker","restart",DB);ready_pg()
         pg.ensure_roles_and_database()
