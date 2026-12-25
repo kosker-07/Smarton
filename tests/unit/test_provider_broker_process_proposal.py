@@ -18,8 +18,8 @@ from test_provider_transport_broker_proposal import FixtureAuthority,LocalFixtur
 WORKER=42041
 BROKER=42042
 
-def drop(uid):
-    os.setgroups([]);os.setgid(uid);os.setuid(uid)
+def drop(uid,*,group=None,supplementary=()):
+    os.setgroups(list(supplementary));os.setgid(uid if group is None else group);os.setuid(uid)
 
 def restrict_new_sockets():
     # Real Linux seccomp fixture: all nonlocal socket/socketpair creation
@@ -61,6 +61,11 @@ def round_trip(mode):
         os.chmod(td,0o755);root=Path(td);endpoint=root/'endpoint';private=root/'private'
         endpoint.mkdir(mode=0o711);private.mkdir(mode=0o700)
         os.chown(endpoint,BROKER,BROKER);os.chown(private,BROKER,BROKER)
+        # A fictional root-owned 0440 marker (not any real secret)
+        # demonstrates the actual inherited broker-group exposure.
+        group_marker=root/'fixture-group-only'
+        group_marker.write_bytes(b'fixture-group-marker')
+        os.chown(group_marker,0,BROKER);os.chmod(group_marker,0o440)
         cert=root/'cert.pem';certkey=root/'fixture-key.pem'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',str(certkey),'-out',str(cert)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         os.chown(certkey,BROKER,BROKER);os.chmod(certkey,0o600)
@@ -70,7 +75,10 @@ def round_trip(mode):
             try:
                 os.close(write);os.close(start_w);os.close(result_r)
                 uid=BROKER if side=='broker' else WORKER
-                drop(uid);os.read(start_r,1)
+                drop(uid,group=(BROKER if mode=='worker_primary_group' and side=='worker' else None),
+                     supplementary=((BROKER,) if mode=='worker_supplementary_group' and side=='worker' else
+                                    (WORKER,) if mode=='broker_supplementary_group' and side=='broker' else ()))
+                os.read(start_r,1)
                 if side=='broker':
                     os.close(ready_r);os.close(ack_w)
                     secret=secrets.token_urlsafe(32)
@@ -95,6 +103,8 @@ def round_trip(mode):
                     except PermissionError:private_block=True
                     try:certkey.read_bytes();tls_key_block=False
                     except PermissionError:tls_key_block=True
+                    try:group_reachable=group_marker.read_bytes()==b'fixture-group-marker'
+                    except PermissionError:group_reachable=False
                     conn=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET);conn.connect(str(endpoint/'sock'))
                     if mode=='malformed':
                         conn.send(b'{"kind":"x","kind":"y"}');conn.close();outcome='MALFORMED';safe=False
@@ -103,7 +113,7 @@ def round_trip(mode):
                         reply=BrokerWorkerTransport(read,conn,enabled=(mode!='worker_off'),clock=clock)(target)
                         conn.close()
                         outcome=reply.outcome;safe=reply.raw_reply==b'{"draft":"safe fictional text"}'
-                    report(result_w,side,dict(outcome=outcome,safe=safe,ip_block=ip_block,private_block=private_block,tls_key_block=tls_key_block))
+                    report(result_w,side,dict(outcome=outcome,safe=safe,ip_block=ip_block,private_block=private_block,tls_key_block=tls_key_block,group_reachable=group_reachable))
                     os.write(ack_w,b'y')
                 os._exit(0)
             except Exception as exc:
@@ -149,6 +159,18 @@ class ActualPrivatePeer(unittest.TestCase):
         r=self.checked('malformed');self.assertFalse(r['broker']['ok']);self.assertEqual(r['broker']['key_reads'],0)
     def test_revoked_after_actual_TLS_no_provider_bytes(self):
         r=self.checked('revoked');self.assertEqual(r['worker']['outcome'],'NOT_SENT');self.assertEqual((r['broker']['handshakes'],r['broker']['bodies']),(1,0))
+    def test_worker_primary_gid_of_broker_denied_before_key(self):
+        r=self.checked('worker_primary_group')
+        self.assertTrue(r['worker']['group_reachable'])
+        self.assertEqual((r['worker']['outcome'],r['broker']['key_reads'],r['broker']['bodies']),('NOT_SENT',0,0))
+    def test_worker_supplementary_broker_group_denied_before_key(self):
+        r=self.checked('worker_supplementary_group')
+        self.assertTrue(r['worker']['group_reachable'])
+        self.assertEqual((r['worker']['outcome'],r['broker']['key_reads'],r['broker']['bodies']),('NOT_SENT',0,0))
+    def test_broker_supplementary_worker_group_denied_before_key(self):
+        r=self.checked('broker_supplementary_group')
+        self.assertFalse(r['worker']['group_reachable'])
+        self.assertEqual((r['worker']['outcome'],r['broker']['key_reads'],r['broker']['bodies']),('NOT_SENT',0,0))
     def test_real_product_adapter_default_off_no_gateway(self):
         self.assertEqual(CanonicalProviderBrokerAdapter().execute_bound(request_at(int(time.time())),None,lambda:True).outcome,'NOT_SENT')
         self.assertEqual(CanonicalProviderBrokerAdapter(enabled=True).execute_bound(request_at(int(time.time())),None,lambda:True).outcome,'NOT_SENT')
