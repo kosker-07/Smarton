@@ -48,7 +48,7 @@ def prepare(ctx):
             c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,%s,true) ON CONFLICT DO NOTHING",(t,actor,role))
             check("actual_independent_actor_"+actor,c.execute("SELECT member_role,active FROM snapshot_v1.membership WHERE (tenant_id,subject)=(%s,%s)",(t,actor)).fetchone()==(role,True))
         c.commit()
-        for path in ("openai_specialist_output_promotion_v1.proposal.sql","openai_specialist_115_canonical_broker_v1.proposal.sql"):
+        for path in ("openai_specialist_output_promotion_v1.proposal.sql","openai_specialist_mixed_canonical_broker_v1.proposal.sql"):
             c.execute((ROOT/"internal/db"/path).read_text(),prepare=False);c.commit()
         after=dict(c.execute("""SELECT p.oid::regprocedure::text,json_build_array(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl)::text FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace AND p.proname NOT LIKE 'specialist_%'""").fetchall())
         check("actual_wire_old_functions_unchanged",all(after.get(k)==v for k,v in pre.items()))
