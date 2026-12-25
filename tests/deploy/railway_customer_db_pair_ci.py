@@ -172,6 +172,8 @@ def main():
         appenv=private(root/"app.env","".join(k+"="+v+"\n" for k,v in env.items()).encode())
         gateway=json.loads(call("docker","network","inspect",net))[0]["IPAM"]["Config"][0]["Gateway"]
         def start_app():
+            global STAGE
+            STAGE="actual customer Docker start"
             call("docker","run","-d","--pull=never","--name",app,"--network",net,
                  "--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
                  "--tmpfs","/run/secrets:uid=65534,gid=65534,mode=0700","--tmpfs","/tmp:mode=1777",
@@ -181,6 +183,7 @@ def main():
             h=info["HostConfig"]
             require("actual_app_nonroot_no_public_ports_"+str(len(CHECKS)),
                     info["Config"]["User"]=="65534:65534" and h["ReadonlyRootfs"] and h["CapDrop"]==["ALL"] and not h["PortBindings"])
+            STAGE="actual customer private health"
             address=info["NetworkSettings"]["Networks"][net]["IPAddress"]
             def request(path,host=HOST,headers=None):
                 headers={"Host":host,**({"X-Forwarded-Proto":"https","X-Forwarded-For":"192.0.2.1"} if host==HOST else {}),**(headers or {})}
@@ -195,18 +198,25 @@ def main():
                     if request("/health","healthcheck.railway.app")[0]==200:return request
                 except OSError:pass
                 if not json.loads(call("docker","inspect",app))[0]["State"]["Running"]:
+                    log=subprocess.run(["docker","logs",app],capture_output=True,timeout=10)
+                    markers=[m for m in ("SMARTon customer identity entry rejected","SMARTon customer mTLS runtime rejected","SMARTon customer runtime rejected") if m.encode() in log.stdout+log.stderr]
+                    print("PAIR app fixed failure markers",markers,flush=True)
                     raise AssertionError("actual customer app rejected")
                 time.sleep(.3)
             raise AssertionError("customer app readiness timeout")
         with served(gateway,idp,str(certfile),str(keyfile)):
             ask=start_app()
-            require("actual_customer_readiness",ask("/ready")[0]==200)
+            STAGE="actual customer public readiness"
+            ready=ask("/ready")[0]
+            print("PAIR readiness status",ready,flush=True)
+            require("actual_customer_readiness",ready==200)
             status,_,body=ask("/login/status")
             require("actual_customer_local_login_available",status==200 and json.loads(body)=={"available":True})
             require("actual_customer_read_only_shell",ask("/customer/")[0]==200)
             require("wrong_public_host_denied",ask("/customer/","smarton-app-production.up.railway.app")[0]==421)
             state,_,body=ask("/v1/session/status")
             require("not_signed_in_initially",state==401 and json.loads(body)=={"authenticated":False})
+            STAGE="actual customer local browser generation"
             cookies={}
             def remember(headers):
                 for name,value in headers:
@@ -235,12 +245,14 @@ def main():
                     c.request(method,target,body=body,headers=headers)
                     r=c.getresponse();return r.status,r.getheaders(),r.read()
                 finally:c.close()
+            STAGE="actual fixture IdP PKCE authorization"
             u=urlsplit(location);status,_,html=fixture("GET",u.path+"?"+u.query)
             ticket=re.search(rb'name="ticket" value="([A-Za-z0-9_-]+)"',html)
             require("isolated_idp_exact_pkce_authorize",status==200 and ticket is not None)
             status,h,_=fixture("POST","/approve",urlencode({"ticket":ticket.group(1).decode(),"who":"customer"}))
             loc=next((v for k,v in h if k.lower()=="location"),"");require("fixture_approval_redirect",status==303 and loc.startswith(ORIGIN+"/oidc/callback?"))
             u=urlsplit(loc);target=u.path+"?"+u.query
+            STAGE="actual app valid but unenrolled identity callback"
             status,_,_=ask(target,headers=browser_headers("cross-site"))
             require("valid_fixture_identity_not_enrolled_denied",status==403)
             require("actual_valid_pkce_exchange_no_customer_cookie",idp.visits==[(True,False)] and idp.exchanges==[True])
@@ -272,5 +284,6 @@ def main():
 if __name__=="__main__":
     try:main()
     except BaseException as exc:
-        print("CUSTOMER PAIR FAILED stage "+STAGE+" exception "+type(exc).__name__,file=sys.stderr)
+        reason=str(exc) if type(exc) is AssertionError and re.fullmatch(r"[A-Za-z0-9 _-]{1,120}",str(exc)) else "redacted"
+        print("CUSTOMER PAIR FAILED stage "+STAGE+" exception "+type(exc).__name__+" reason "+reason+" completed "+",".join(CHECKS),file=sys.stderr)
         raise SystemExit(1)

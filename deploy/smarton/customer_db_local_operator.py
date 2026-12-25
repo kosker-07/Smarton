@@ -102,9 +102,9 @@ def provision(conn,digest,passwords):
     from psycopg import sql
     with conn.transaction():
         local_identity(conn,"smarton_admin")
-        conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(7162857602340991)")
         conn.execute("SET LOCAL lock_timeout='5s'")
         conn.execute("SET LOCAL statement_timeout='30s'")
+        conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(7162857602340991)")
         owner=conn.execute("SELECT pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname=current_database()").fetchone()
         need(owner==("smarton_admin",),"fresh-database-owner")
         # Fresh cluster only. Never reset/adopt an owner cluster or rerun roles
