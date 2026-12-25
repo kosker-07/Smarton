@@ -134,11 +134,14 @@ def run():
     runtime_stages=('a01','a02','a13') if a02_runtime=='yes' else ('a01','a13')
     new_order=tuple('customer_strategy_manifest_'+stage+'_runtime' for stage in runtime_stages)+(
       'customer_strategy_manifest_transport_deny','gm_commitment_enrollment_v1','gm_custody_enrollment_v1','gm_commitment_profile_parity_v1','gm_commitment_tx_witness_v1','gm_commitment_full_source_parity_v1','gm_commitment_full_proof_witness_v1','gm_commitment_form2_current_v1','gm_commitment_full_witness_current_v1','customer_strategy_manifest_launch_observation')
+    broker_metadata=os.getenv('SMARTON_COMBINED_BROKER_METADATA')=='yes'
+    if broker_metadata:new_order+=('customer_strategy_manifest_broker_capability',)
     gm_roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver')
     custody_roles=('customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader')
     display_role='gm_display_approver'
     launch_role='customer_strategy_launch_reviewer'
-    authority_roles=gm_roles+custody_roles+(display_role,launch_role)
+    broker_role='customer_strategy_transport_broker'
+    authority_roles=gm_roles+custody_roles+(display_role,launch_role)+((broker_role,) if broker_metadata else ())
     with admin() as c:_logins(c,authority_roles)
     # Effective privileges for *every* existing ordinary fixture login, at individual
     # schema/function/table/column/sequence granularity, including PUBLIC inheritance.
@@ -363,6 +366,18 @@ def run():
             expect(label+'_custody_unbound_full_observe_begin_denied',c.execute('SELECT * FROM gm_full_witness_v1.observe_begin()').fetchall(),[])
             expect(label+'_custody_unbound_full_observe_finish_denied',c.execute('SELECT * FROM gm_full_witness_v1.observe_finish()').fetchall(),[])
             expect(label+'_custody_unbound_current_callback_denied',c.execute('SELECT * FROM gm_full_witness_v1.observe_current()').fetchall(),[])
+        if broker_metadata:
+            with admin() as c:
+                expect(label+'_broker_metadata_prerequisites',c.execute("SELECT snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.manifest_transport_catalog()").fetchone()[0],True)
+                expect(label+'_broker_exact_function_acl',c.execute("""SELECT array_agg((n.nspname||'.'||p.proname)::text ORDER BY n.nspname,p.proname),count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                   WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1','gm_form2_v1') AND has_function_privilege(%s,p.oid,'EXECUTE')""",(broker_role,)).fetchone(),(['snapshot_v1.broker_mark_unknown','snapshot_v1.request_broker_launch'],2))
+                expect(label+'_broker_no_raw_or_cross_schema_or_consumer',c.execute("""SELECT NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1','gm_form2_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER'))),
+                   NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1','gm_form2_v1') AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
+                   has_schema_privilege(%s,'snapshot_v1','USAGE') AND NOT has_schema_privilege(%s,'snapshot_v1','CREATE'),
+                   NOT has_function_privilege('role_attempt_runtime','snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)','EXECUTE')""",(broker_role,)*6).fetchone(),(True,True,True,True))
+                expect(label+'_broker_no_binding_request_or_dispatch',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.manifest_broker_disabled),(SELECT count(*) FROM snapshot_v1.manifest_broker_request),(SELECT count(*) FROM snapshot_v1.manifest_broker_consumed),(SELECT count(*) FROM snapshot_v1.manifest_broker_unknown),(SELECT count(*) FROM snapshot_v1.production_dispatch)").fetchone(),(0,0,0,0,0,0))
+            with db(broker_role) as c:
+                expect(label+'_broker_unbound_request_unknown_denied',(c.execute("SELECT snapshot_v1.request_broker_launch(1,%s,%s,%s,%s,clock_timestamp()+interval '1 minute')",('0'*64,'1'*64,'2'*64,'3'*64)).fetchone()[0],c.execute("SELECT snapshot_v1.broker_mark_unknown(1,%s)",('3'*64,)).fetchone()[0]),(False,False))
         with db(launch_role) as c:
             expect(label+'_launch_unbound_approve_revoke_denied',(c.execute("SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,clock_timestamp()+interval '1 minute')",('0'*64,'1'*64,'2'*64)).fetchone()[0],c.execute('SELECT snapshot_v1.revoke_manifest_launch()').fetchone()[0]),(False,False))
         for role,inventory in pre_a14_acl.items():expect(label+'_'+role+'_derivation_no_direct_acl_change',acl_inventory(role),inventory)
@@ -387,6 +402,8 @@ def run():
                 expect('full_witness_source_down_removes_only_own_schemas',c.execute("""SELECT to_regnamespace('gm_projection_v1') IS NULL,
                     to_regnamespace('gm_full_witness_v1') IS NULL,to_regnamespace('gm_witness_v1') IS NOT NULL,
                     to_regnamespace('gm_witness_ext') IS NOT NULL""").fetchone(),(True,True,True,True))
+    if broker_metadata:
+        with admin() as c:expect('broker_empty_rollback_removed',c.execute("SELECT to_regclass('snapshot_v1.manifest_broker_binding') IS NULL,to_regclass('snapshot_v1.manifest_broker_unknown') IS NULL,to_regprocedure('snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)') IS NULL,NOT has_schema_privilege(%s,'snapshot_v1','USAGE')",(broker_role,)).fetchone(),(True,True,True,True))
     # Reverse review-only removal occurs while the older proposals and seeded data remain present.
     # Compare exact privilege and data snapshots before further rollback.
     expect('new_runtime_rollback_acl_exact',all_existing_acl(),before_new_acl)
@@ -420,6 +437,6 @@ def run():
     if os.getenv('SMARTON_GM_RECOVERY_GATE_ONLY')=='1':
         import gm_metadata_recovery_gate_case
         gm_metadata_recovery_gate_case.run(admin,db,expect,pg)
-    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_profile_parity_digest_only':True,'gm_transaction_witness_metadata_only':True,'gm_full_source_parity_metadata_only':True,'gm_full_witness_metadata_only':True,'gm_full_source_profile_scope_restored':True,'gm_form2_current_prerequisite':True,'gm_current_callback_metadata_only':True,'independent_launch_observation_only':True,'gm_internal_owner_acl_exact':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'accepted_display_overlay':True,'display_approver_unbound':True,'display_old009_067_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_profile_parity_digest_only':True,'gm_transaction_witness_metadata_only':True,'gm_full_source_parity_metadata_only':True,'gm_full_witness_metadata_only':True,'gm_full_source_profile_scope_restored':True,'gm_form2_current_prerequisite':True,'gm_current_callback_metadata_only':True,'independent_launch_observation_only':True,'broker_metadata_only':broker_metadata,'gm_internal_owner_acl_exact':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'accepted_display_overlay':True,'display_approver_unbound':True,'display_old009_067_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
