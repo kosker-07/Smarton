@@ -1,0 +1,26 @@
+name: Higgsfield media private technical review
+on:
+  push:
+    branches: ['review/higgsfield-media-rest-technical-20261225']
+    paths: ['.github/workflows/higgsfield-media-technical-review.yml']
+permissions: {}
+jobs:
+  synthetic-fixed-transport:
+    if: github.repository == 'kosker-07/Smarton' && github.ref == 'refs/heads/review/higgsfield-media-rest-technical-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact source candidate
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 123cbec02a7b964532777a7f5a69be34e82ad027
+          test "$(git rev-parse FETCH_HEAD)" = "123cbec02a7b964532777a7f5a69be34e82ad027"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^{tree})" = "04a6e4647f577cdf3bbbd5036ddf01cf6fdd8ae4"
+      - name: Run actual adapter entry with synthetic fixed HTTP transport without network
+        run: |
+          set -euo pipefail
+          sudo unshare -n -- /usr/bin/python3 -B -m unittest discover -s tests/connectors -p 'test_higgsfield_media.py' -v
