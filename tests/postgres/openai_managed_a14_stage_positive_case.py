@@ -67,6 +67,7 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,plan,source,repo,attempt,
                     if expected:assert type(packet) is dict
                     else:check('stage_A14_positive_restart_no_private_output',packet,None)
                     return packet
+                print(json.dumps({'A14_positive_before_broker_lease_seconds':max(0,int(a.lease_until-time.time()))}),flush=True)
                 packet=broker(True)
                 check('stage_A14_positive_single_actual_A14_TLS_POST',observed,[{'path':'/v1/responses','body_sha':payload,'exact_length':True,'credential_ok':True,'correlation':correlation,'tls':True}])
                 broker(False);check('stage_A14_positive_restart_no_second_A14_TLS_POST',len(observed),1)
@@ -83,6 +84,7 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,plan,source,repo,attempt,
             check('stage_A14_positive_canonical_output_pending',c.execute("SELECT state,output_sha256 FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone(),('PRESEND',None))
         from openai_a14_composed_receipt_reviewer_process_hook import exercise
         from openai_a14_response_promotion_case import complete
+        print(json.dumps({'A14_positive_before_reviewer_permit_seconds':max(0,int(permit.deadline-time.time()))}),flush=True)
         isolated=exercise(admin,a,req,policy,permit,received,independent,check)
         print(json.dumps({'actual_A14_protected_TLS_observed':True,'actual_A14_independent_receipt':True,'actual_external_provider_calls':0,'A14_output_accepted':False}),flush=True)
         digest,proof,verdict=complete(factory,admin,t,s,key,a,req,repo,attempt,isolated,source_plan,check)
@@ -103,7 +105,12 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,plan,source,repo,attempt,
 def install():
     safety()
     from openai_managed_a14_stage_broker_case import install as prior
-    prior()
+    from unittest.mock import patch
+    import openai_a01_a02_a13_accepted_same_catalog_hook as accepted
+    from openai_actual_upstream_custody_hook import install as custody
+    # Custody hook binds the original three-stage installer before this patch.
+    # All actual prior acceptance points capture exact protected bytes once.
+    with patch.object(accepted,'install',custody):prior()
     folder=Path(__file__).resolve().parent
     # Preserve upstream actual claims and independent launch; pass actual source plan through fixture-only continuation.
     edits={
@@ -115,4 +122,40 @@ def install():
         for before,after in pairs:
             assert raw.count(before)==1,(name,before);raw=raw.replace(before,after,1)
         path.write_text(raw)
+    # The 50-second immutable lease is unchanged. This separate positive
+    # lane does not rerun destructive negatives already covered by the
+    # independent late-owner, isolated claim, launch and metadata cases.
+    # Keep all actual positive admissions, current/held proof and replay.
+    def trim(name,start,end):
+        path=folder/name;raw=path.read_text()
+        assert raw.count(start)==1 and raw.count(end)==1,(name,start,end)
+        i=raw.index(start);j=raw.index(end,i);assert j>i
+        path.write_text(raw[:i]+raw[j:])
+    def replace(name,before,after):
+        path=folder/name;raw=path.read_text()
+        assert raw.count(before)==1,(name,before)
+        path.write_text(raw.replace(before,after,1))
+    # A14 untouched owner consent and actual held plan after previous source acceptance.
+    trim('openai_managed_a14_late_actual_case.py',"    try:call(factory,owner,'SELECT snapshot_v1.approve_manifest_a14_plan","    check('late_A14_atomic_owner_exact_plan'")
+    trim('openai_managed_a14_late_actual_case.py',"    check('late_A14_independent_owner_revoked'","    r=holder.reserve(plan,enabled=True)")
+    # The same protected worker claim with one clean-exec replay; no
+    # revocation mutation in the positive fixture after lease allocation.
+    trim('openai_managed_a14_late_v9_claim_case.py',"        with factory(owner)() as c:\n            check('v9_late_A14_independent_source_revoked'","        decision=adapter.claim()")
+    trim('openai_managed_a14_late_v9_claim_case.py',"        with factory(owner)() as c:\n            check('v9_late_A14_source_revoked_after_queue'","        r=invoke(['wrong_stage','forbidden_operation','claim_only','replay'])")
+    trim('openai_managed_a14_late_v9_claim_case.py',"        check('v9_late_A14_wrong_stage_denied'","        check('v9_late_A14_actual_isolated_current_claim'")
+    replace('openai_managed_a14_late_v9_claim_case.py',"r=invoke(['wrong_stage','forbidden_operation','claim_only','replay'])","r=invoke(['claim_only','replay'])")
+    # Exact independent approval and PRESEND, no destructive map/plan
+    # deletes or revival of an approved attempt in this positive lane.
+    trim('openai_managed_a14_stage_launch_case.py',"    check('stage_A14_cross_tenant_denied'","    check('stage_A14_actual_independent_job_epoch_approval'")
+    trim('openai_managed_a14_stage_launch_case.py',"    # Disposable tamper negative:","    check('stage_A14_actual_independent_presend_observation'")
+    # Broker private schema/ACL remain exact; actual independent actor
+    # binds once. No test revocation or policy drift in this lane.
+    trim('openai_managed_a14_stage_broker_case.py',"    with admin() as c:\n        c.execute(\"ALTER POLICY a14_stage_broker_exact_read","    with factory('snapshot_seed')() as c:")
+    trim('openai_managed_a14_stage_broker_case.py',"    # An owner binding is not sufficient","    owner_bind(actor)")
+    trim('openai_managed_a14_stage_broker_case.py',"    for label,kwargs in","    with admin() as c:\n        c.execute(\"DELETE FROM snapshot_v1.manifest_a14_stage_broker_disabled")
+    replace('openai_managed_a14_stage_broker_case.py',"        c.execute(\"DELETE FROM snapshot_v1.manifest_a14_stage_broker_disabled WHERE job_id=%s\",(j,))\n        check('a14_stage_broker_all_denials_no_request_consumption',counts(c),(0,0,0,0))","        check('a14_stage_broker_untouched_positive_no_request_consumption',counts(c),(0,0,0,0))")
+    # Keep actual capture calls for A01/A02/A13, but perform the
+    # distinct four-role custody verification once after A14 acceptance
+    # (duplicate assertion labels would fail strict CI accounting).
+    replace('openai_managed_a13_stage_positive_case.py',"        from openai_actual_upstream_custody_case import verify\n        verify(admin,check)\n","")
 if __name__=='__main__':install()
