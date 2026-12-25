@@ -10,7 +10,7 @@ CHECKS=[]
 def check(name,condition):
     if name in CHECKS or not condition:raise AssertionError(name)
     CHECKS.append(name)
-def cmd(*args,data=None,ok=True,timeout=240):
+def cmd(*args,data=None,ok=True,timeout=240,expected_reason=None):
     r=subprocess.run(args,input=data,capture_output=True,timeout=timeout)
     if (r.returncode==0)!=ok:
         # Fixture-only bounded operator reasons; never print input or argv.
@@ -18,6 +18,7 @@ def cmd(*args,data=None,ok=True,timeout=240):
             if line.startswith(( "OPENAI_FAULT_DIAGNOSTIC ","OPENAI_PHASE_HOLD ","OPENAI_DIAGNOSTIC ","SMARTon prospective OpenAI A14 corrected dormant schema operator rejected","SMARTon prospective schema operator rejected")):
                 print(line,flush=True)
         raise AssertionError("fixture command outcome "+str(args[:2])+" exit "+str(r.returncode))
+    if expected_reason is not None and expected_reason not in r.stderr:raise AssertionError("wrong negative reason")
     return r.stdout
 def main():
     assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="kosker-07/Smarton"
@@ -66,7 +67,7 @@ def main():
                 args[args.index("SMARTON_OPENAI_A14_CORRECTED_DORMANT_PROSPECTIVE_SCHEMA_REVIEW_APPROVED=1")]="SMARTON_OPENAI_A14_RESPONSE_DORMANT_PROSPECTIVE_SCHEMA_REVIEW_APPROVED=1"
             if fault:args+=["-e","GITHUB_ACTIONS=true","-e","SMARTON_A14_CORRECTED_DORMANT_INSTALL_FAULT_FIXTURE_ONLY=yes","-e","SMARTON_A14_CORRECTED_DORMANT_INSTALL_FAULT_TARGET="+fault]
             args+=[image,"-I",("/review/tests/deploy/customer_strategy_openai_a14_corrected_dormant_install_fault.py" if fault else ("/review/deploy/smarton/customer_strategy_openai_a14_response_dormant_install_review.py" if old115 else "/review/deploy/smarton/customer_strategy_openai_a14_composed_dormant_install_review.py" if a14_profile else "/review/deploy/smarton/customer_strategy_openai_v8_composed_dormant_install_review.py" if v8_profile else "/review/deploy/smarton/customer_strategy_ga4_install_review.py" if base_profile else ("/review/deploy/smarton/customer_strategy_openai_install_review.py" if prior_profile else ("/review/deploy/smarton/customer_strategy_openai_late_install_review.py" if late_profile else ("/review/deploy/smarton/customer_strategy_openai_v4_install_review.py" if v4_profile else ("/review/deploy/smarton/customer_strategy_openai_metadata_install_review.py" if metadata_profile else ("/review/deploy/smarton/customer_strategy_openai_a02_dormant_install_review.py" if a02_profile else "/review/deploy/smarton/customer_strategy_openai_a14_corrected_dormant_install_review.py"))))))),phase]
-            out=cmd(*args,data=encode(value),ok=ok)
+            out=cmd(*args,data=encode(value),ok=ok,expected_reason=b"fresh database owner" if old115 else None)
             return json.loads(out) if ok else None
         hba(m.ADMIN)
         invoke("bootstrap",ok=False,user="0:0");check("actual_wrong_os_uid_denied",True)
