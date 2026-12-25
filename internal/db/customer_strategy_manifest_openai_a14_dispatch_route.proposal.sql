@@ -2,6 +2,8 @@
 BEGIN;
 SET LOCAL ROLE snapshot_owner; SET LOCAL search_path=pg_catalog,pg_temp;
 DO $pre$ BEGIN IF snapshot_v1.stage_a14_wire_prereqs() IS DISTINCT FROM true OR snapshot_v1.manifest_transport_catalog() IS DISTINCT FROM true OR snapshot_v1.manifest_a14_derivation_pins() IS DISTINCT FROM true OR (SELECT count(*) FROM (VALUES ('snapshot_v1.manifest_transport_catalog()','69051a92042660880fa3f2c05a7d366dd7b9f4073b6bed03e3d35dcd102a5d58'),('snapshot_v1.manifest_a14_dispatch_stopped()','9007bceab3a21665980da5bcb09a20e80182f48d62d932c3014011b82483ea49'),('snapshot_v1.manifest_a14_derivation_pins()','913017eb927e74ca1b5b411fd426d0446c3abe5567b51687c2beabe31d384992'),('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)','eb6335e83fd3155547628fc6eb9f8da9e90a8b569139cb1939dd383f93c7156b'),('snapshot_v1.manifest_launch_prerequisites()','6af769ffa8b47c2bdfc43b9cb45a0efc61bdfbdf5ab6ecf0f89c599990f7a0eb'),('snapshot_v1.broker_metadata_prerequisites()','a7b4a6d46d75356c45661d6729bf5f6ce7613c559ab333ac87936bcd42897914'),('snapshot_v1.consume_production_dispatch(text,text,text,text,bigint,text,text,text)','c1bc0293df1647e807dae2b2e3dfd7533f094adcbff8858f2f3f3e20210e7c02'),('snapshot_v1.reverify_production_dispatch(text,text,text,text,bigint,text,text,text)','5622b031e7d250b4a50bb1c7e3bdb62f5509c350802ca8ee142012d964a6c8b1')) v(sig,digest) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND pg_get_userbyid(p.proowner)='snapshot_owner')<>8 THEN RAISE EXCEPTION 'exact A14 route prior pins required';END IF;END $pre$;
+CREATE POLICY manifest_transport_exact_a14_identity ON snapshot_v1.customer_strategy_manifest_a14_plan FOR SELECT TO snapshot_owner
+ USING(session_user='role_attempt_runtime' AND tenant_id=nullif(current_setting('smarton.run_tenant',true),'') AND subject=nullif(current_setting('smarton.request_subject',true),'') AND job_id=nullif(current_setting('smarton.manifest_transport_job',true),''));
 CREATE OR REPLACE FUNCTION snapshot_v1.manifest_dispatch_scope_current(t text,s text,j text,w text,g bigint,r text,p text,m text) RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE ident text;plan snapshot_v1.customer_strategy_manifest_a02_plan%ROWTYPE;p13 snapshot_v1.customer_strategy_manifest_a13_plan%ROWTYPE;p14 snapshot_v1.customer_strategy_manifest_a14_plan%ROWTYPE;
 BEGIN
@@ -199,7 +201,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_transport_catalog() RETURNS bool
  ('snapshot_v1.manifest_transport_deny()',true,'v')
  ) v(sig,definer,volatility) JOIN pg_proc x ON x.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=x.proowner
  ) AND (SELECT count(*)=2 FROM pg_class x WHERE x.oid IN ('snapshot_v1.manifest_broker_send_enable'::regclass,'snapshot_v1.manifest_broker_dispatch_scope'::regclass) AND x.relrowsecurity AND x.relforcerowsecurity AND pg_get_userbyid(x.relowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(x.relacl,acldefault('r',x.relowner))) a WHERE a.grantee<>x.relowner)) AND (SELECT count(*)=2 FROM pg_constraint x WHERE x.contype='p' AND x.conrelid IN ('snapshot_v1.production_dispatch'::regclass,'snapshot_v1.deepseek_presend'::regclass)
- AND pg_get_constraintdef(x.oid)='PRIMARY KEY (tenant_id, subject, job_id)');
+ AND pg_get_constraintdef(x.oid)='PRIMARY KEY (tenant_id, subject, job_id)') AND EXISTS(SELECT FROM pg_policy a JOIN pg_policy b ON b.polrelid='snapshot_v1.customer_strategy_manifest_a01_prepared'::regclass AND b.polname='manifest_transport_exact_a01_identity' WHERE a.polrelid='snapshot_v1.customer_strategy_manifest_a14_plan'::regclass AND a.polname='manifest_transport_exact_a14_identity' AND a.polcmd='r' AND b.polcmd='r' AND a.polpermissive AND b.polpermissive AND a.polroles=ARRAY[to_regrole('snapshot_owner')::oid] AND b.polroles=a.polroles AND a.polwithcheck IS NULL AND b.polwithcheck IS NULL AND pg_get_expr(a.polqual,a.polrelid)=pg_get_expr(b.polqual,b.polrelid));
  $f$;
 CREATE OR REPLACE FUNCTION snapshot_v1.manifest_a14_derivation_pins() RETURNS boolean
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
@@ -315,7 +317,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_launch_prerequisites() RETURNS b
  FROM (VALUES ('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','065e5b2ad2d3089669850a4c433c3b75d8097a04ed1ad7d8e033a852750d729a',false,'v'),
 ('snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','a3163367aab6669df63a1b16839a2d7740aaf941c8e891cb200eb0f9cb7fac67',false,'v'),
 ('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','ac93eb900c41c6be6cde48d643545b495bb14ae299d42140048ec9ee5f10d05f',false,'v'),
-('snapshot_v1.manifest_transport_catalog()','5b86336896081dfb38ac24832c26b6aa78d987fb6cebae02f295931ea70831b3',false,'s'),
+('snapshot_v1.manifest_transport_catalog()','d55d70cf01ca87cfa2b6287d21af86c3266b14040b351c3bfb3551a34dbdbf75',false,'s'),
 ('snapshot_v1.manifest_transport_deny()','84b42c7d3f401df31db5957f6aeb59f015673a3b4102711c63b0949d43b518b3',true,'v')) v(sig,digest,definer,volatility) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
  $f$;
 CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
@@ -323,7 +325,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS b
  AND snapshot_v1.manifest_launch_prerequisites()
  AND snapshot_v1.stage_launch_prereqs()
  AND EXISTS(SELECT 1 FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.role_attempt'::regclass AND x.tgname='zz_manifest_launch_observe_presend' AND x.tgfoid=to_regprocedure('snapshot_v1.manifest_launch_observe_presend()') AND x.tgtype=17 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgconstraint=0 AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text=(SELECT attnum::text FROM pg_attribute WHERE attrelid=x.tgrelid AND attname='state' AND NOT attisdropped))
- FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','35650e9198408b2ef5ca42a6182eb923f330a1dd7ff6ba3a66cb9a06e7110d6e',false,'s',false),
+ FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','078fa8632cabc24ce991cfa0b4adbfddc85b1ab8574faefd89ce5ffa27056963',false,'s',false),
 ('snapshot_v1.manifest_launch_plan(text,text,text,text)','ffac07f0478a0b01f6e2450fe4489132c4fbd1c656cbc26204f89e5b910f0e8a',false,'v',false),
 ('snapshot_v1.manifest_launch_reviewer_acl()','7af978255c93950a806ab8971797efa76d5293fe33ea0a12503eec8fe242f38a',false,'s',false),
 ('snapshot_v1.approve_manifest_launch(text,text,text,timestamptz)','2df37586a513b4b178df68aa03f8889d676794aea86bfddb2ea77ac93f01d6fc',true,'v',true),
