@@ -43,6 +43,11 @@ def begin(factory,admin,expect,tenant,subject,digest):
     expect('run_owner_window',window(240),1);expect('run_operator_starts',start.start(key,240),'STARTED');began=time.time()
     with admin() as c:jobs=dict(c.execute('SELECT stage,job_key FROM snapshot_v1.customer_strategy_run_job WHERE request_key=%s',(key,)).fetchall())
     expect('run_five_stages',(sorted(jobs),jobs['GM']),(['A01','A02','A13','A14','GM'],key))
+    if os.getenv('MANIFEST_METADATA_ONLY')=='yes':
+        import customer_strategy_manifest_case as proof
+        with admin() as c:_logins(c,('customer_strategy_manifest_gate',))
+        proof.run(factory,admin,tenant,subject,key,jobs,'customer_strategy_manifest_gate',request.LIMITS)
+        raise SystemExit(0)
     _run.update(jobs=jobs,key=key,began=began,admin=admin,expect=expect,window=window,tenant=tenant,subject=subject,
         round=CustomerStrategyDispatch(factory(request.DISPATCHER),expected_database=pg.DB,tenant=tenant,subject=subject).round,told=lambda:(lambda r:(r.status,r.body.get('state')))(api.status(digest)))
 def submit(queue,context,key,predecessor=None):
