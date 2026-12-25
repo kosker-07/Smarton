@@ -76,13 +76,38 @@ def _load_binding(fd,clock):
         return b if _binding_valid(b,clock) else None
     except Exception:return None
 
+def _isolated_process_identity(pid,uid):
+    # Distinct effective UIDs alone do not protect a group-readable private
+    # broker DSN. Check *current* real/effective/saved/filesystem UID/GID,
+    # supplementary groups, and effective/permitted/ambient capabilities.
+    # If procfs visibility is unavailable, there is no peer authority.
+    rows={}
+    with open('/proc/'+str(pid)+'/status','r',encoding='ascii') as fp:
+        for line in fp:
+            name,sep,value=line.partition(':')
+            if not sep:continue
+            if name in ('Uid','Gid','Groups'):
+                if name in rows:return False
+                rows[name]=[int(x) for x in value.split()]
+            elif name in ('CapPrm','CapEff','CapAmb'):
+                if name in rows:return False
+                rows[name]=int(value.strip(),16)
+    return rows=={'Uid':[uid]*4,'Gid':[uid]*4,'Groups':[],
+                  'CapPrm':0,'CapEff':0,'CapAmb':0}
+
+
 def _peer(conn,b,side,clock):
-    if type(conn) is not socket.socket or conn.family!=socket.AF_UNIX or conn.type!=socket.SOCK_SEQPACKET or not _binding_valid(b,clock):return False
-    mine=(b.worker_pid,b.worker_uid,b.worker_start_ticks) if side=='worker' else (b.broker_pid,b.broker_uid,b.broker_start_ticks)
-    other=(b.broker_pid,b.broker_uid,b.broker_start_ticks) if side=='worker' else (b.worker_pid,b.worker_uid,b.worker_start_ticks)
-    pid,uid,gid=struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))
-    return ((os.getpid(),os.geteuid(),_start_ticks(os.getpid()))==mine and
-            (pid,uid,_start_ticks(pid))==other)
+    try:
+        if side not in ('worker','broker') or type(conn) is not socket.socket or conn.family!=socket.AF_UNIX or conn.type!=socket.SOCK_SEQPACKET or not _binding_valid(b,clock):return False
+        mine=(b.worker_pid,b.worker_uid,b.worker_start_ticks) if side=='worker' else (b.broker_pid,b.broker_uid,b.broker_start_ticks)
+        other=(b.broker_pid,b.broker_uid,b.broker_start_ticks) if side=='worker' else (b.worker_pid,b.worker_uid,b.worker_start_ticks)
+        pid,uid,gid=struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))
+        return ((os.getpid(),os.geteuid(),_start_ticks(os.getpid()))==mine and
+                (pid,uid,_start_ticks(pid))==other and gid==other[1] and
+                _isolated_process_identity(mine[0],mine[1]) and
+                _isolated_process_identity(other[0],other[1]) and
+                _start_ticks(mine[0])==mine[2] and _start_ticks(other[0])==other[2])
+    except Exception:return False
 
 def _send(conn,obj):
     raw=_wire(obj)
