@@ -87,7 +87,7 @@ def run(factory,admin,tenant,subject,root,key,request,execution,commit,policy,sc
                 body=self.rfile.read(int(self.headers['Content-Length']))
                 received.append((self.path,self.headers.get('Authorization'),body,self.connection.version()))
                 raw=json.dumps({'id':'fictional-a01-db-permit','model':MODEL,'choices':[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':json.dumps(reply)}}],'usage':{'prompt_tokens':10,'completion_tokens':5,'total_tokens':15}}).encode()
-                self.send_response(200);self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw)
+                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw)
         server=http.server.ThreadingHTTPServer((FIXTURE_HOST,FIXTURE_PORT),Handler)
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(cert,private)
         server.socket=ctx.wrap_socket(server.socket,server_side=True)
