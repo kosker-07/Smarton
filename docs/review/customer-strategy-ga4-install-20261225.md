@@ -23,8 +23,10 @@ resume via the original idempotent verifier. Every proposal source and
 completion journal commit in the same transaction; a failed SQL/guard rolls
 back both. The catalog fingerprint covers schema, objects, function bodies,
 roles/ACL, policies, index definitions, constraints and canonical ledger,
-excluding secret values and customer rows. Completed phase replay is
-no-op only if the latest catalog matches, and terminal admin rechecks all
+excluding secret values and customer rows. Each exact phase uses a fresh peer connection (some pinned SQL creates
+transaction-scoped temp tables; the namespace must not leak to the next
+phase), while the separate coordinator holds the group advisory lock.
+Completed phase replay is no-op only if the latest catalog matches, and terminal admin rechecks all
 19 exact SCRAM commitments and the dormant GA4 guard.
 
 The isolated hosted fixture must prove genuine PG16 local kernel peer,

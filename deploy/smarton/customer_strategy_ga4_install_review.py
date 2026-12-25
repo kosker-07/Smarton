@@ -367,7 +367,7 @@ def execute_step(db,i,nonce,pw,*,atomic=atomic_action):
             need(db.execute("SELECT current_user,session_user").fetchone()==(s.actor,s.actor) and history_is(db,s.canonical_count),"atomic phase identity/history")
             append(db,i,"complete",catalog(db))
 
-def run_group(db,start,nonce,pw):
+def run_group(db,start,nonce,pw,*,connections=None):
     step_names=[s.name for s in STEPS];need(start in step_names and start!="bootstrap","phase choice")
     start_index=step_names.index(start);actor=STEPS[start_index].actor
     need(start_index==1 or STEPS[start_index-1].actor!=actor,"group boundary")
@@ -384,7 +384,15 @@ def run_group(db,start,nonce,pw):
                 if current==len(STEPS) and actor==ADMIN:terminal(db,pw)
                 return {"alreadyComplete":True,"completed":current,"next":STEPS[current].name if current<len(STEPS) else None,"production":False}
             need(start_index<=current<end,"group out of order")
-        for i in range(current,end):execute_step(db,i,nonce,pw)
+        for i in range(current,end):
+            # Some exact reviewed proposals create transaction-scoped temp
+            # tables. PostgreSQL retains the temp namespace for a session
+            # after their commit/drop. Keep the independent coordinator
+            # session lock, but each actual phase receives a fresh peer
+            # connection. Never weaken the temp-schema boundary.
+            if connections is None:execute_step(db,i,nonce,pw)
+            else:
+                with connections() as fresh:execute_step(fresh,i,nonce,pw)
         return {"alreadyComplete":False,"completed":end,"next":STEPS[end].name if end<len(STEPS) else None,"production":False}
     finally:
         if db.info.transaction_status.name!="IDLE":db.rollback()
@@ -400,15 +408,17 @@ def main():
     source_check();nonce,pw=parse(sys.stdin.buffer.read(16385));phase=sys.argv[1]
     steps={s.name:s for s in STEPS}
     need(phase in steps,"phase choice")
-    with psycopg.connect(host=SOCKET,port=5432,dbname=DB,user=steps[phase].actor,sslmode="disable",connect_timeout=5,autocommit=False,
-                         application_name="smarton-prospective-schema-review") as db:
+    def connection():
+        return psycopg.connect(host=SOCKET,port=5432,dbname=DB,user=steps[phase].actor,sslmode="disable",connect_timeout=5,autocommit=False,
+                              application_name="smarton-prospective-schema-review")
+    with connection() as db:
         if phase=="bootstrap":
             with db.transaction():
                 local_identity(db,ADMIN);db.execute("SET LOCAL lock_timeout='5s'");db.execute("SELECT pg_advisory_lock(%s)",(LOCK,))
             try:result=bootstrap(db,nonce,pw)
             finally:
                 with db.transaction():db.execute("SELECT pg_advisory_unlock(%s)",(LOCK,))
-        else:result=run_group(db,phase,nonce,pw)
+        else:result=run_group(db,phase,nonce,pw,connections=connection)
     print(json.dumps(result,sort_keys=True))
 if __name__=="__main__":
     try:main()

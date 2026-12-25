@@ -84,6 +84,7 @@ def main():
             if phase=="proposal-vault_enrollment_binding":
                 f=invoke(phase,fault="proposal-rollback")
                 check("actual_proposal_SQL_and_journal_rolled_back",f["rollbackOrDurableIntentVerified"])
+            print("GROUP_START "+phase,flush=True)
             x=invoke(phase)
             check("actual_group_"+phase,x["completed"]>0 and not x["production"])
             check("group_replay_"+phase,invoke(phase)["alreadyComplete"] is True)
