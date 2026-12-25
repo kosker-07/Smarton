@@ -119,6 +119,7 @@ def run(factory,db,admin,tenant,subject,vref,period):
     check('independent_exact_later_plan',phase('approve_manifest_a13_plan',role=owner))
     check('owner_plan_replay_denied',phase('approve_manifest_a13_plan',role=owner),False)
     check('wrong_stage_plan_denied',phase('prepare_manifest_a13',w={**env['A13'],'purpose':'strategy-draft:A14'}),False)
+    check('wrong_provider_descriptor_denied',phase('prepare_manifest_a13',w={**env['A13'],'provider':'deepseek','model':'deepseek-flash'}),False)
     check('gate_cannot_self_approve',not call(gate,'SELECT NOT has_function_privilege(current_user,%s,\'EXECUTE\')',('snapshot_v1.approve_manifest_a13_plan(text,text,text,text,jsonb,jsonb)',)),False)
     def counts():
         with admin() as c:return c.execute("SELECT (SELECT count(*) FROM snapshot_v1.a13_hold_approval),(SELECT count(*) FROM snapshot_v1.a13_hold_binding),(SELECT count(*) FROM snapshot_v1.role_attempt_grant),(SELECT count(*) FROM snapshot_v1.production_provider_approval),(SELECT count(*) FROM snapshot_v1.deepseek_approval),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone()
@@ -308,6 +309,11 @@ def run(factory,db,admin,tenant,subject,vref,period):
     check('exact_real_request',actual.request_sha256,request.request_sha256)
     check('preclaim_audit',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',actual.request_sha256)))
     check('actual_attempt',repo.claim(AttemptBinding(authority,actual.request_sha256)) is not None)
+    def assert_no_key_material(label):
+        with factory('role_attempt_runtime')() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,worker))
+            check(label,c.execute("SELECT count(*) FROM snapshot_v1.resolve_customer_key_cipher(%s,%s,%s,%s,1,%s,%s)",(tenant,subject,jobid,worker,vref,config)).fetchone()[0],0)
+    assert_no_key_material('actual_claimed_worker_has_no_ciphertext')
     if runtime_guard:
         def denied_presend(name):
             check(name,repo.audit(AuditEvent('PRESEND','AUTHORIZED',actual.request_sha256)),False)
@@ -332,6 +338,7 @@ def run(factory,db,admin,tenant,subject,vref,period):
         try:c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,1,%s,%s,%s)",(tenant,subject,jobid,worker,actual.request_sha256,execution['provider']['payload_sha256'],rp.MODEL)).fetchall()
         except psycopg.errors.InsufficientPrivilege as exc:check('normal_provider_send_fence',exc.diag.message_primary,'manifest A13 send remains disabled');c.rollback()
         else:raise AssertionError('manifest A13 dispatch unexpectedly permitted')
+    assert_no_key_material('after_dispatch_denial_worker_has_no_ciphertext')
     with admin() as c:check('no_dispatch_or_result_consent',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.deepseek_dispatch_binding),(SELECT count(*) FROM snapshot_v1.a13_result_consent)").fetchone(),(0,0,0))
     print(json.dumps(dict(manifest_a13_pg16=True,passed=len(checks),checks=checks,external_provider_calls=0,dispatch_rows=0,execution_authorized=False,runtime_guard=runtime_guard)),flush=True)
 
