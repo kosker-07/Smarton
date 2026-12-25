@@ -1,0 +1,69 @@
+name: SMARTon GM protected payload and phase-aware held source current
+on:
+  push:
+    branches: ['ci/roky-gm-openai-phase-current-2026']
+permissions: {}
+jobs:
+  startup:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact candidate checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "3ef044512882b2715bd6872ec79d4605a0e4f3aa"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned dependencies and strict queue config tests
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/role052"
+          "$RUNNER_TEMP/role052/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -m unittest discover -s tests/deploy -p 'test_role_queue_055.py'
+          PYTHONPATH=. "$RUNNER_TEMP/role052/bin/python" -B tests/gm_commitment_broker_contract_test.py
+      - name: Disposable real TLS PostgreSQL16
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/role052.key" -out "$RUNNER_TEMP/role052.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t role055-pg16 deploy/smarton
+          docker run -d --name role055-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres role055-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/role052.key" role055-pg16:/tmp/role052.key
+          docker cp "$RUNNER_TEMP/role052.pem" role055-pg16:/tmp/role052.pem
+          docker exec -u root role055-pg16 sh -ec 'chown postgres:postgres /tmp/role052.key /tmp/role052.pem; chmod 600 /tmp/role052.key; chmod 644 /tmp/role052.pem'
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/role052.pem'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/role052.key'"
+          docker exec -u postgres role055-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart role055-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec role055-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          export PYTHONDONTWRITEBYTECODE=1 SMARTON_055_DISPOSABLE_ONLY=yes FULL_CHAIN_GM_DISPATCH=1 A02_WORKER_FIXTURE=success A14_WORKER_FIXTURE=success SMARTON_045_DISPOSABLE_ONLY=yes PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=postgres PGUSER=smarton_ci PGPASSWORD=shared_role_union_disposable_test_only ROLE052_TEST_CA="$RUNNER_TEMP/role052.pem"
+          export SMARTON_GM_OPENAI_PHASE_CURRENT_ONLY=yes SMARTON_GM_OPENAI_PAYLOAD_CUSTODY_ONLY=yes SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY=yes SMARTON_GM_OPENAI_DURABLE_COMMIT_ONLY=yes SMARTON_GM_OPENAI_MATERIALIZE_ONLY=yes SMARTON_GM_OPENAI_RAW_FAST_FIXTURE=yes SMARTON_GM_OPENAI_RAW_ONLY=yes SMARTON_GM_OPENAI_PLAN_ONLY=yes GM_CASE=gm-managed-openai-first CUSTOMER_RUN=yes GM_ENROLLMENT_GATE_ONLY=yes GM_FULL_SOURCE_PARITY_ONLY=yes GM_GA4_FORM2_PARITY_ONLY=yes
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com' | sudo tee -a /etc/hosts >/dev/null
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/provider.key" -out "$RUNNER_TEMP/provider.pem" -subj /CN=api.openai.com -addext subjectAltName=DNS:api.openai.com,DNS:api.deepseek.com >/dev/null 2>&1
+          sudo cp "$RUNNER_TEMP/provider.pem" /usr/local/share/ca-certificates/provider.crt && sudo update-ca-certificates >/dev/null
+          export GM_PROVIDER_CERT="$RUNNER_TEMP/provider.pem" GM_PROVIDER_KEY="$RUNNER_TEMP/provider.key"
+          "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/gm_managed_openai_plan_case.py
+          "$RUNNER_TEMP/role052/bin/python" -B tests/postgres/full_chain_055_harness.py | tee "$RUNNER_TEMP/role052.jsonl"
+          python - "$RUNNER_TEMP/role052.jsonl" <<'PY'
+          import json,sys
+          result=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert result['gm_openai_positive_hold_pg16'] and not result['execution_authorized'] and not result['provider_authorized'] and result['role_grant_rows']==0 and result['synthetic_hold_rows']==1
+          assert result['prior_materialization_checks']>=25
+          assert result['passed']==len(set(result['checks'])) and result['gm_dispatch_rows']==0 and result['external_provider_calls']==0
+          assert all(k in result['checks'] for k in ('actual_independent_exact_final_approval','actual_canonical_GM_operating_hold_reserved','actual_canonical_GM_hold_replay_no_second_reservation','exact_held_GM_role_grant_still_denied','revoked_final_reviewer_stops_canonical_hold_replay','held_but_no_execution_authority','actual_held_PLANNED_source_phase_current','exact_fixture_RUNNING_lease_phase_recognized_no_claim','phase_fixture_rolled_back_no_canonical_claim','revocation_denies_held_phase_current'))
+          PY
+      - name: Cleanup only disposable fixture
+        if: always()
+        run: |
+          docker rm -f role055-pg16 || true
+          rm -f "$RUNNER_TEMP/role052.key" "$RUNNER_TEMP/role052.pem"
