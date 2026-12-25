@@ -20,7 +20,7 @@ jobs:
       - name: Pinned fixture dependencies and exact source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'f7a244764bfc252efeff98e3bca55f1b93c45161'
+          test "$(git rev-parse HEAD)" = '09135ac86e97badaca9a812dc288bb37e044944c'
           test "$(git rev-parse HEAD^{tree})" = 'aa1d738d796458bb79c3add9840a085854a96967'
           python -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
       - name: Existing canonical product, actual source and attempt/hold/vault metadata
