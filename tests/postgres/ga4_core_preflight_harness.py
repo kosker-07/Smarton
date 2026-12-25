@@ -92,13 +92,12 @@ def main():
     credential(1)
     before=admin("SELECT count(*) FROM snapshot_v1.ga4_live_observation")
     role_file(UP)
-    owner_file(DOWN)
+    role_file(DOWN)
     role_file(UP)
     expect("empty_rollback_reapply",admin("SELECT count(*) FROM snapshot_v1.ga4_core_preflight_scope"),[(0,)])
     def peer(role,alternate=False):
         with mtls(role,alternate) as c:
-            return c.execute("""SELECT sha256(convert_to(jsonb_build_array(client_dn,client_serial::text,issuer_dn)::text,'UTF8'))
-              FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl AND client_dn IS NOT NULL AND issuer_dn IS NOT NULL AND client_serial>0""").fetchone()[0]
+            return c.execute("SELECT snapshot_v1.ga4_core_peer_sha256()").fetchone()[0]
     service_peer=peer(READER); reviewer_peer=peer(REVIEWER); alternate_peer=peer(READER,True)
     expect("distinct_authenticated_mtls_peers",len({service_peer,reviewer_peer,alternate_peer}),3)
     try:
@@ -204,9 +203,10 @@ def main():
     credential(2,False)
     expect("credential_generation_revoked_real_pg",startup(),(2,"HOLD"))
     expect("review_denied_when_source_stale",record(5),False)
-    denied("populated_rollback_refused",lambda:owner_file(DOWN),code="P0001")
+    denied("populated_rollback_refused",lambda:role_file(DOWN),code="P0001")
     expect("no_observation_rows_added",admin("SELECT count(*) FROM snapshot_v1.ga4_live_observation"),before)
-    expect("service_login_only_metadata",admin("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND has_function_privilege('ga4_core_preflight_reader',p.oid,'EXECUTE')"""),[(1,)])
+    expect("service_login_only_metadata",admin("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND has_function_privilege('ga4_core_preflight_reader',p.oid,'EXECUTE')"""),[(2,)])
+    denied("metadata_reader_no_direct_sslinfo",lambda:raw(READER,"SELECT ga4_core_ssl_meta.ssl_client_dn()"))
     expect("no_provider_key_mounted",(MOUNT/"smarton-ga4-service-account.json").exists(),False)
     print(json.dumps({"checks":checks,"passed":len(checks),"failed":0,"actual_pg16":True,"distinct_mtls_peers":3,
             "external_provider_calls":0,"actual_consent_verified":False,"actual_mfa_verified":False,

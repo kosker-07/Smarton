@@ -26,7 +26,7 @@ _FILES = {
 _STATUS = "snapshot_v1.ga4_core_preflight_status(bytea,bigint)"
 # Exact source-body pins, generated once from the reviewed SQL proposal. No
 # dynamic reading of repository content or acceptance of arbitrary routines.
-_PINS = {'snapshot_v1.ga4_core_peer_sha256()': ('6cdc5fabc6309a166b199b2df054294c80e214dd54081c8667ce9e8865b42fb1', False, 's'), 'snapshot_v1.ga4_core_preflight_acl()': ('4f05fd040658788e6f19347cff4bc17f654f3e5d331ed5cc4b27420f5df0f5ba', False, 's'), 'snapshot_v1.ga4_core_preflight_bound(bytea)': ('40a2c160a6e80ff65ebf04852d85a702ce02b9854814e125b26607a5bae6b5fd', False, 'v'), 'snapshot_v1.ga4_core_preflight_current(snapshot_v1.ga4_core_preflight_scope)': ('63ac7be6d67103987c30f701f2faa021e6d394a007fb7ba0037b090a182d95f8', False, 'v'), 'snapshot_v1.ga4_core_record_review(bytea,bigint,bytea,timestamptz)': ('458e47b4374f9edfe59ec35c468327e2b16bf099e7cf7972687dcc75d7c43f16', True, 'v'), 'snapshot_v1.ga4_core_revoke_review(bytea,bigint)': ('73f6c5f28865d4f9187e985a0346568f98671295cd9fa529465bf1f4e2d86109', True, 'v'), 'snapshot_v1.ga4_core_preflight_status(bytea,bigint)': ('556a15f40c0d5bf31aa760269dfd0bbfe0adf5c398db8de8da50cc783365ddb5', True, 'v')}
+_PINS = {'snapshot_v1.ga4_core_peer_sha256()': ('7f9ddc4db9cb38cdf427d6f3f64934c2334f87d9de9dcf7511852b9feaface7c', True, 's'), 'snapshot_v1.ga4_core_preflight_acl()': ('f7a9dfddfdb0c53bc032e959c9dd74a08de378e3d1df2584422960608dc7b95e', False, 's'), 'snapshot_v1.ga4_core_preflight_bound(bytea)': ('40a2c160a6e80ff65ebf04852d85a702ce02b9854814e125b26607a5bae6b5fd', False, 'v'), 'snapshot_v1.ga4_core_preflight_current(snapshot_v1.ga4_core_preflight_scope)': ('63ac7be6d67103987c30f701f2faa021e6d394a007fb7ba0037b090a182d95f8', False, 'v'), 'snapshot_v1.ga4_core_record_review(bytea,bigint,bytea,timestamptz)': ('458e47b4374f9edfe59ec35c468327e2b16bf099e7cf7972687dcc75d7c43f16', True, 'v'), 'snapshot_v1.ga4_core_revoke_review(bytea,bigint)': ('73f6c5f28865d4f9187e985a0346568f98671295cd9fa529465bf1f4e2d86109', True, 'v'), 'snapshot_v1.ga4_core_preflight_status(bytea,bigint)': ('556a15f40c0d5bf31aa760269dfd0bbfe0adf5c398db8de8da50cc783365ddb5', True, 'v')}
 
 
 class PreflightUnavailable(RuntimeError):
@@ -115,9 +115,7 @@ def _current_role(db, database, peer):
       pg_my_temp_schema()=0,NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole
       AND NOT r.rolcreatedb AND NOT r.rolinherit AND NOT r.rolreplication AND r.rolcanlogin,
       NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid),
-      (SELECT sha256(convert_to(jsonb_build_array(client_dn,client_serial::text,issuer_dn)::text,'UTF8'))
-       FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl AND version IN ('TLSv1.2','TLSv1.3')
-       AND client_dn IS NOT NULL AND issuer_dn IS NOT NULL AND client_serial>0)
+      snapshot_v1.ga4_core_peer_sha256()
       FROM pg_roles r WHERE r.rolname=current_user""").fetchone()
     if got != (database, _ROLE, _ROLE, "read committed", "off", True, True, True, peer):
         _deny()
@@ -127,7 +125,7 @@ def _current_role(db, database, peer):
        WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
        AND n.nspname NOT LIKE 'pg_temp_%' AND n.nspname NOT LIKE 'pg_toast_temp_%'
        AND has_function_privilege(current_user,p.oid,'EXECUTE')
-       AND p.oid<>to_regprocedure(%s))
+       AND p.oid NOT IN (to_regprocedure(%s),to_regprocedure('snapshot_v1.ga4_core_peer_sha256()')))
       AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
        AND n.nspname NOT LIKE 'pg_temp_%' AND n.nspname NOT LIKE 'pg_toast_temp_%'

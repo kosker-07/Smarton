@@ -14,7 +14,7 @@ enabled mode it accepts only the independently provisioned new isolated
 customer DB hostname and a dedicated metadata-only SCRAM+mTLS login; requires
 a bounded protected fixed DSN/CA/client cert/key mount, rejects env overrides,
 refuses collection flags and enabled root, verifies its peer identity hash
-and exact SQL routine bodies/ownership/ACL, and calls only one status method.
+and exact SQL routine bodies/ownership/ACL, and calls only its own TLS peer digest and one status method.
 A match exits 2 with `METADATA_MATCHED_EXECUTION_HOLD`, never successful
 collection/authorization. No customer data is returned; only constant status.
 
@@ -29,7 +29,7 @@ session/vault/append routines, and no reviewer rights. Readiness checks
 current source and review generations/expiry/revoke, recovery, actor membership,
 scope and role, locking current canonical source. SQL result is metadata only.
 Dry-run rollback accepts only empty unenrolled proposal; do not delete evidence.
-No canonical migration, existing role grants, customer service/HBA modifications,
+Uses PostgreSQL 16's supplied [sslinfo](https://www.postgresql.org/docs/16/sslinfo.html) extension in a fresh private schema: all PUBLIC function access revoked, only the schema owner receives exact functions needed to attest the current backend certificate. Existing pg_stat_ssl fields are hidden under the definer; no CN-only or caller-supplied hash fallback. Independent installer must explicitly accept this separate extension before any migration. No canonical migration, existing application-runtime role grants, customer service/HBA modifications,
 production integration or provisioning. Any combined release must separately
 review recovery topology and down migration with the current full candidate.
 

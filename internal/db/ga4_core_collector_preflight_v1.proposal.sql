@@ -10,6 +10,16 @@ BEGIN
    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=x.oid OR m.roleid=x.oid)) THEN RAISE EXCEPTION 'core preflight role prerequisite'; END IF;
  END LOOP;
 END $p$;
+-- PostgreSQL pg_stat_ssl hides peer fields inside a differently privileged
+-- SECURITY DEFINER. Use PostgreSQL 16's supplied sslinfo for this backend's
+-- actual verified client certificate. Private schema and no PUBLIC EXECUTE.
+CREATE SCHEMA ga4_core_ssl_meta AUTHORIZATION snapshot_owner;
+REVOKE ALL ON SCHEMA ga4_core_ssl_meta FROM PUBLIC;
+CREATE EXTENSION sslinfo WITH SCHEMA ga4_core_ssl_meta VERSION '1.2';
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ga4_core_ssl_meta FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ga4_core_ssl_meta.ssl_is_used(),ga4_core_ssl_meta.ssl_version(),
+ ga4_core_ssl_meta.ssl_client_cert_present(),ga4_core_ssl_meta.ssl_client_dn_field(text),
+ ga4_core_ssl_meta.ssl_client_dn(),ga4_core_ssl_meta.ssl_client_serial(),ga4_core_ssl_meta.ssl_issuer_dn() TO snapshot_owner;
 SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,pg_temp;
 CREATE TABLE snapshot_v1.ga4_core_preflight_scope (
@@ -74,10 +84,14 @@ BEGIN
  END LOOP;
 END $p$;
 CREATE FUNCTION snapshot_v1.ga4_core_peer_sha256() RETURNS bytea
- LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
- SELECT sha256(convert_to(jsonb_build_array(client_dn,client_serial::text,issuer_dn)::text,'UTF8'))
- FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl AND version IN ('TLSv1.2','TLSv1.3')
- AND client_dn IS NOT NULL AND issuer_dn IS NOT NULL AND client_serial>0
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT sha256(convert_to(jsonb_build_array(ga4_core_ssl_meta.ssl_client_dn(),ga4_core_ssl_meta.ssl_client_serial()::text,ga4_core_ssl_meta.ssl_issuer_dn())::text,'UTF8'))
+ WHERE session_user IN ('ga4_core_preflight_reader','ga4_core_consent_reviewer')
+ AND EXISTS(SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='sslinfo' AND e.extversion='1.2' AND n.nspname='ga4_core_ssl_meta')
+ AND ga4_core_ssl_meta.ssl_is_used() AND ga4_core_ssl_meta.ssl_client_cert_present()
+ AND ga4_core_ssl_meta.ssl_version() IN ('TLSv1.2','TLSv1.3')
+ AND ga4_core_ssl_meta.ssl_client_dn_field('CN')=session_user
+ AND ga4_core_ssl_meta.ssl_client_dn() IS NOT NULL AND ga4_core_ssl_meta.ssl_issuer_dn() IS NOT NULL AND ga4_core_ssl_meta.ssl_client_serial()>0
  $f$;
 REVOKE ALL ON FUNCTION snapshot_v1.ga4_core_peer_sha256() FROM PUBLIC;
 CREATE FUNCTION snapshot_v1.ga4_core_preflight_acl() RETURNS boolean
@@ -89,6 +103,7 @@ CREATE FUNCTION snapshot_v1.ga4_core_preflight_acl() RETURNS boolean
  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND n.nspname NOT LIKE 'pg_temp_%' AND n.nspname NOT LIKE 'pg_toast_temp_%'
   AND has_function_privilege(session_user,p.oid,'EXECUTE')
+  AND p.oid<>to_regprocedure('snapshot_v1.ga4_core_peer_sha256()')
   AND NOT (session_user='ga4_core_preflight_reader' AND p.oid=to_regprocedure('snapshot_v1.ga4_core_preflight_status(bytea,bigint)'))
   AND NOT (session_user='ga4_core_consent_reviewer' AND p.oid IN (to_regprocedure('snapshot_v1.ga4_core_record_review(bytea,bigint,bytea,timestamptz)'),to_regprocedure('snapshot_v1.ga4_core_revoke_review(bytea,bigint)'))))
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -178,6 +193,7 @@ BEGIN
 END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.ga4_core_preflight_status(bytea,bigint) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO ga4_core_preflight_reader,ga4_core_consent_reviewer;
+GRANT EXECUTE ON FUNCTION snapshot_v1.ga4_core_peer_sha256() TO ga4_core_preflight_reader,ga4_core_consent_reviewer;
 GRANT EXECUTE ON FUNCTION snapshot_v1.ga4_core_preflight_status(bytea,bigint) TO ga4_core_preflight_reader;
 GRANT EXECUTE ON FUNCTION snapshot_v1.ga4_core_record_review(bytea,bigint,bytea,timestamptz),snapshot_v1.ga4_core_revoke_review(bytea,bigint) TO ga4_core_consent_reviewer;
 COMMIT;
