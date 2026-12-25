@@ -1,0 +1,13 @@
+# Independent REVIEW enrollment-capable customer database. Fresh v2 volume only.
+FROM postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+RUN apk add --no-cache busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 krb5-libs=1.22.5-r0 openssl=3.5.10-r0 libssl3=3.5.10-r0 libcrypto3=3.5.10-r0
+RUN set -eu; \
+    for row in 'smarton_enroll_issuer:1171' 'smarton_enroll_runtime:1172' 'smarton_enroll_revoker:1173' 'smarton_enroll_auditor:1174'; do \
+      name="${row%:*}"; uid="${row#*:}"; \
+      addgroup -g "$uid" "$name"; adduser -D -H -u "$uid" -G "$name" -s /sbin/nologin "$name"; \
+      test "$(id -u "$name"):$(id -g "$name")" = "$uid:$uid"; \
+    done
+COPY deploy/smarton/railway-pg-customer-enrollment-entry.sh /deployment/
+COPY deploy/smarton/railway-postgres-final.sh /deployment/bin/postgres
+RUN chmod 0555 /deployment/bin/postgres /deployment/railway-pg-customer-enrollment-entry.sh && (command -v gosu || command -v su-exec) && test -x /usr/local/bin/postgres && test -x /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/deployment/railway-pg-customer-enrollment-entry.sh"]
