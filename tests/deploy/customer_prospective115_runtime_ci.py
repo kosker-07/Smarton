@@ -9,7 +9,7 @@ SPEC=ROOT/"deploy/smarton/compose.customer-prospective115-runtime-review.yaml"
 def actual_runtime(root,project,db,sql,old_dc,creds,profile,check,*,before_runtime=None,after_runtime=None):
     assert os.getenv("SMARTON_PROSPECTIVE115_TLS_FIXTURE_ONLY")=="yes"
     m=profile.core; schema=m.SCHEMA
-    if before_runtime is not None:before_runtime(sql,m,check)
+    if before_runtime is not None:before_runtime(sql,profile,check,root,db)
     ident=sql(m.ADMIN,"SELECT system_identifier::text FROM pg_control_system()")
     plan=sql(m.ADMIN,"SELECT plan_sha256 FROM "+schema+".marker")
     journal=sql(m.ADMIN,"SELECT encode(sha256(convert_to(string_agg(ordinal::text||'|'||event||'|'||phase||'|'||actor||'|'||source_sha256||'|'||catalog_sha256,E'\\n' ORDER BY ordinal,event),'UTF8')),'hex') FROM "+schema+".journal")
