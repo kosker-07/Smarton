@@ -89,6 +89,24 @@ CREATE POLICY gm_raw_custody_read ON gm_custody_v1.enrollment FOR SELECT TO snap
  USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_custody_v1.enrollment.gm_enrollment_sha));
 CREATE POLICY gm_raw_custody_decision_read ON gm_custody_v1.decision FOR SELECT TO snapshot_owner
  USING(session_user IN ('gm_raw_owner_approver','gm_raw_source_approver','gm_raw_storage_approver') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE e.base_sha=gm_custody_v1.decision.gm_enrollment_sha AND e.custody_sha=gm_custody_v1.decision.custody_sha));
+-- Exact managed owner/current stage read predicates, all internal only. These
+-- are approval-time checks; final raw consumption must independently repeat
+-- locked canonical source, current manifest and peer/custody checks.
+DO $pol$ DECLARE tab text; pred text; BEGIN
+ FOR tab,pred IN SELECT * FROM (VALUES
+ ('customer_strategy_principal','e.tenant=customer_strategy_principal.tenant_id AND ((customer_strategy_principal.duty=''POLICY'' AND customer_strategy_principal.actor=e.owner_actor) OR (customer_strategy_principal.duty=''START'' AND customer_strategy_principal.actor=e.operator_actor))'),
+ ('membership','e.tenant=membership.tenant_id AND membership.subject IN (e.owner_actor,e.operator_actor,e.subject,e.worker)'),
+ ('queue_grant','(e.tenant,e.subject)=(queue_grant.tenant_id,queue_grant.subject)'),
+ ('queue_job','(e.tenant,e.subject)=(queue_job.tenant_id,queue_job.subject) AND (queue_job.request_key=e.job OR EXISTS(SELECT 1 FROM jsonb_array_elements(e.sources) x WHERE x->>3=queue_job.request_key))'),
+ ('customer_strategy_limit','e.tenant=customer_strategy_limit.tenant_id'),
+ ('customer_strategy_run_policy','e.tenant=customer_strategy_run_policy.tenant_id'),
+ ('customer_strategy_run','(e.tenant,e.subject,e.run_key)=(customer_strategy_run.tenant_id,customer_strategy_run.subject,customer_strategy_run.request_key)'),
+ ('customer_strategy_run_job','(e.tenant,e.subject,e.run_key)=(customer_strategy_run_job.tenant_id,customer_strategy_run_job.subject,customer_strategy_run_job.request_key)'),
+ ('deepseek_vault','e.tenant=deepseek_vault.tenant_id'),
+ ('customer_api_vault','e.tenant=customer_api_vault.tenant_id')) v(t,p) LOOP
+ EXECUTE format('CREATE POLICY gm_raw_current_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(session_user IN (''gm_raw_owner_approver'',''gm_raw_source_approver'',''gm_raw_storage_approver'') AND EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment e WHERE %s))',tab,pred);
+ END LOOP;
+END;$pol$;
 CREATE FUNCTION gm_raw_purpose_v1.record_sha(e gm_raw_purpose_v1.enrollment) RETURNS text
  LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
  SELECT encode(sha256(convert_to(jsonb_build_array('smarton-gm-raw-purpose-v1',to_jsonb(e))::text,'UTF8')),'hex')
@@ -108,7 +126,7 @@ CREATE FUNCTION gm_raw_purpose_v1.role_exact(r name) RETURNS boolean
 CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
  DECLARE e gm_commitment_v1.enrollment%ROWTYPE;c gm_custody_v1.enrollment%ROWTYPE;m snapshot_v1.customer_strategy_manifest%ROWTYPE;
- fs jsonb;
+ fs jsonb; l snapshot_v1.customer_strategy_limit%ROWTYPE; v snapshot_v1.customer_strategy_run_policy%ROWTYPE; q snapshot_v1.queue_grant%ROWTYPE; runrow snapshot_v1.customer_strategy_run%ROWTYPE;
  BEGIN
  SELECT * INTO e FROM gm_commitment_v1.enrollment WHERE singleton;
  IF NOT FOUND OR a.base_sha<>gm_commitment_v1.enrollment_sha(e)
@@ -133,6 +151,32 @@ CREATE FUNCTION gm_raw_purpose_v1.scope_matches(a gm_raw_purpose_v1.enrollment) 
  OR a.expiry>extract(epoch FROM m.expires_at)
  OR EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_manifest_revoked v WHERE (v.tenant_id,v.subject,v.request_key)=(a.tenant,a.subject,a.run_key))
  THEN RETURN false;END IF;
+ -- Actual current managed run, mapping, independent principals, policy and
+ -- selected key generation. These are conditions for recording approval,
+ -- not a live source-read transaction witness.
+ PERFORM set_config('smarton.run_tenant',a.tenant,true);
+ PERFORM set_config('smarton.request_subject',a.subject,true);
+ SELECT * INTO runrow FROM snapshot_v1.customer_strategy_run z WHERE (z.tenant_id,z.subject,z.request_key)=(a.tenant,a.subject,a.run_key);
+ IF NOT FOUND OR (runrow.operator,runrow.policy_version) IS DISTINCT FROM (a.operator_actor,a.policy_version)
+ OR runrow.deadline<to_timestamp(a.expiry) THEN RETURN false; END IF;
+ SELECT * INTO l FROM snapshot_v1.customer_strategy_limit z WHERE z.tenant_id=a.tenant ORDER BY version DESC LIMIT 1;
+ IF NOT FOUND OR l.version<>a.limit_version OR l.max_open=0 OR l.max_day=0 OR l.valid_until<to_timestamp(a.expiry) THEN RETURN false;END IF;
+ SELECT * INTO v FROM snapshot_v1.customer_strategy_run_policy z WHERE z.tenant_id=a.tenant ORDER BY version DESC LIMIT 1;
+ IF NOT FOUND OR v.version<>a.policy_version OR v.max_minutes<runrow.minutes OR v.valid_until<to_timestamp(a.expiry) THEN RETURN false;END IF;
+ SELECT * INTO q FROM snapshot_v1.queue_grant z WHERE (z.tenant_id,z.subject)=(a.tenant,a.subject);
+ IF NOT FOUND OR NOT q.active OR q.expires_at<to_timestamp(a.expiry) THEN RETURN false;END IF;
+ IF (SELECT count(*) FROM snapshot_v1.customer_strategy_principal z WHERE z.tenant_id=a.tenant AND z.active AND ((z.duty='POLICY' AND z.actor=a.owner_actor) OR (z.duty='START' AND z.actor=a.operator_actor)))<>2
+ OR (SELECT count(*) FROM snapshot_v1.membership z WHERE z.tenant_id=a.tenant AND z.active AND ((z.subject=a.owner_actor AND z.member_role='customer_strategy_owner') OR (z.subject=a.operator_actor AND z.member_role='customer_strategy_operator') OR (z.subject=a.subject AND z.member_role='viewer') OR (z.subject=a.worker AND z.member_role='artifact_producer_GM')))<>4 THEN RETURN false;END IF;
+ IF NOT snapshot_v1.customer_strategy_manifest_map_exact(a.tenant,a.subject,a.run_key)
+ OR NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job j ON (j.tenant_id,j.subject,j.request_key)=(z.tenant_id,z.subject,z.job_key) WHERE (z.tenant_id,z.subject,z.request_key,z.stage,z.job_key)=(a.tenant,a.subject,a.run_key,'GM',a.job) AND j.state='PLANNED' AND j.generation=0)
+ OR (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job z JOIN snapshot_v1.queue_job j ON (j.tenant_id,j.subject,j.request_key)=(z.tenant_id,z.subject,z.job_key)
+ JOIN LATERAL jsonb_array_elements(a.sources) x ON (z.stage,z.job_key,j.generation,j.draft_sha256,j.producer)=(split_part(x->>0,'_',1),x->>3,(x->>4)::bigint,x->>2,x->>5)
+ WHERE (z.tenant_id,z.subject,z.request_key)=(a.tenant,a.subject,a.run_key) AND j.state='ACCEPTED' AND j.producer<>j.reviewer)<>4 THEN RETURN false;END IF;
+ IF a.provider='deepseek' THEN
+ IF NOT EXISTS(SELECT 1 FROM snapshot_v1.deepseek_vault z WHERE z.tenant_id=a.tenant AND z.active AND z.key_ref=a.gm_descriptor->>'credential_ref' AND z.generation=(a.gm_descriptor->>'credential_generation')::bigint) THEN RETURN false;END IF;
+ ELSIF a.provider='openai' THEN
+ IF NOT EXISTS(SELECT 1 FROM snapshot_v1.customer_api_vault z WHERE z.tenant_id=a.tenant AND z.active AND z.key_ref=a.gm_descriptor->>'credential_ref' AND z.generation=(a.gm_descriptor->>'credential_generation')::bigint) THEN RETURN false;END IF;
+ ELSE RETURN false;END IF;
  RETURN true;
  END;$f$;
 CREATE FUNCTION gm_raw_purpose_v1.decide(expected_sha text,action_value text) RETURNS boolean
