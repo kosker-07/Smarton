@@ -1,0 +1,84 @@
+# Review only; no default active services, external egress, DB or provider calls.
+name: smarton-openai-receipt-host-review
+x-isolated: &isolated
+  profiles: [receipt-host-review]
+  read_only: true
+  cap_drop: [ALL]
+  cap_add: [SETUID, SETGID]
+  security_opt: ["no-new-privileges:true"]
+  network_mode: none
+  restart: "no"
+  pids_limit: 32
+  ulimits:
+    core: {soft: 0, hard: 0}
+services:
+  broker:
+    <<: *isolated
+    image: smarton-openai-receipt-broker:review
+    build:
+      context: ../..
+      dockerfile: Dockerfile.openai-receipt-host-review
+      target: broker
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "-B", "/review/deploy/smarton/openai_receipt_host_drop.py", "broker"]
+    volumes:
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/broker-secrets
+        target: /run/secrets
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/broker-launch
+        target: /run/smarton-broker-launch
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/peer
+        target: /run/smarton-broker-peer
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/handoff
+        target: /run/smarton-handoff
+        bind: {create_host_path: false}
+  worker:
+    <<: *isolated
+    image: smarton-openai-receipt-worker:review
+    build:
+      context: ../..
+      dockerfile: Dockerfile.openai-receipt-host-review
+      target: worker
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "-B", "/review/deploy/smarton/openai_receipt_host_drop.py", "worker"]
+    pid: "service:broker"
+    volumes:
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/worker-launch
+        target: /run/smarton-broker-launch
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/peer
+        target: /run/smarton-broker-peer
+        read_only: true
+        bind: {create_host_path: false}
+  reviewer:
+    <<: *isolated
+    image: smarton-openai-receipt-reviewer:review
+    build:
+      context: ../..
+      dockerfile: Dockerfile.openai-receipt-host-review
+      target: reviewer
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "-B", "/review/deploy/smarton/openai_receipt_host_drop.py", "reviewer"]
+    # Separate private PID namespace; no broker/worker peer endpoint or sink.
+    volumes:
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/reviewer-secrets
+        target: /run/secrets
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_RECEIPT_SUPERVISOR_ROOT:?protected root required}/reviewer-input
+        target: /run/smarton-review-input
+        read_only: true
+        bind: {create_host_path: false}
