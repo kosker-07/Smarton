@@ -175,10 +175,11 @@ def main():
         # The three fixed reports via a separate operator startup, never a customer route.
         def permit(kind):
             with db('ga4_report_approver') as c:return c.execute('SELECT snapshot_v1.ga4_ext_approve(%s,%s,%s,%s,1,1,1,%s,%s,%s,true)',(tenant,subject,'acct',kind,inventory.fingerprint,b'a'*32,int(time.time())+600)).fetchone()[0]
-        def extended_program(enabled='1',authorized='1',run=False):
+        def extended_program(enabled='1',authorized='1',run=False,alter=None):
             put('smarton-ga4-binding.json',json.dumps({'subject':subject,'inventory':{f:getattr(inventory,f) for f in MarketingBinding.__dataclass_fields__},'credentialRef':ref,'credentialGeneration':generation[0]}))
             put('smarton-ga4-extended-reader-dsn',dsn('connector_reader'))
             put('smarton-ga4-extended-writer-dsn',dsn('ga4_report_writer'))
+            if alter is not None:alter(SECRETS/'smarton-ga4-extended-reader-dsn')
             old=dict(os.environ)
             try:
                 for k in [k for k in os.environ if k.startswith('PG') or k.startswith('SMARTON_DB_')]:del os.environ[k]
@@ -190,6 +191,19 @@ def main():
         expect('extended_disabled_no_google',google.calls,[])
         expect('extended_start_requires_authorization',extended_program('1','0',run=True),1)
         expect('extended_unauthorized_no_google',google.calls,[])
+        mountpath=SECRETS/'smarton-ga4-extended-reader-dsn'
+        google.calls.clear()
+        try:expect('extended_start_rejects_public_mount_file',extended_program(run=True,alter=lambda p:p.chmod(0o644)),1)
+        finally:mountpath.chmod(0o600)
+        alias=SECRETS/'extended-reader-original-for-fixture'
+        def symlink(p):
+            p.rename(alias);p.symlink_to(alias)
+        try:expect('extended_start_rejects_symlink',extended_program(run=True,alter=symlink),1)
+        finally:mountpath.unlink();alias.rename(mountpath)
+        def hardlink(p):os.link(p,alias)
+        try:expect('extended_start_rejects_hardlink',extended_program(run=True,alter=hardlink),1)
+        finally:alias.unlink()
+        expect('extended_unsafe_mounts_ask_nobody',google.calls,[])
         collector=extended_program()
         expect('extended_start_composes_program',type(collector),ga4_extended_launch.Collector)
         collect=lambda kind:collector.collect(kind)
@@ -203,6 +217,11 @@ def main():
         for kind in CATALOG:
             expect('report_'+kind,shown(kind),200)
         last=list(CATALOG)[-1];had=reports()
+        secretfile=SECRETS/'smarton-ga4-service-account.json'
+        try:
+            secretfile.chmod(0o644)
+            expect('report_insecure_lazy_key_asks_nobody',went(lambda:collect(last))[:2],(None,[]))
+        finally:secretfile.chmod(0o600)
         credential('wrong');expect('report_wrong_key',went(lambda:collect(last))[:2],(None,[OAUTH]));credential('right')
         approve();expect('report_old_generation_asks_nobody',went(lambda:collect(last))[:2],(None,[]));collector=extended_program()
         google.during[ADMIN]=lambda:approve(False);expect('report_withdrawn_after_the_stream',went(lambda:collect(last))[:2],(None,[OAUTH,ADMIN]));approve();collector=extended_program()

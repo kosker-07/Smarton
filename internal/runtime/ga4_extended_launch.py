@@ -7,7 +7,7 @@ grants and per-report approvals remain mandatory. Importing does no I/O.
 import json
 import os
 import re
-from pathlib import Path
+import stat
 
 from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
 from internal.connectors.ga4_extended import CATALOG, ReportClient
@@ -32,10 +32,34 @@ def _deny():
 
 
 def _read(name, limit):
-    with Path(_PREFIX+name).open("rb") as file:
-        value=file.read(limit+1)
-    if not 1<=len(value)<=limit:_deny()
-    return value.decode("utf-8")
+    # Same protected-mount contract as other private startup credentials:
+    # root-owned read-only service mount or a private current-UID file.
+    # An opened directory and descriptor prevent path substitution/symlinks.
+    directory=os.open(_PREFIX.rstrip("/"),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        owner=os.geteuid()
+        mount=os.fstat(directory)
+        if mount.st_uid not in (0,owner) or mount.st_mode&0o022:_deny()
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+        try:
+            st=os.fstat(fd)
+            mode=stat.S_IMODE(st.st_mode)
+            permitted=((st.st_uid==0 and mode in (0o400,0o440)) or
+                       (st.st_uid==owner and mode in (0o400,0o600)))
+            if not stat.S_ISREG(st.st_mode) or not permitted or st.st_nlink!=1 or not 1<=st.st_size<=limit:_deny()
+            chunks=[];remaining=limit+1
+            while remaining:
+                chunk=os.read(fd,remaining)
+                if not chunk:break
+                chunks.append(chunk);remaining-=len(chunk)
+            value=b"".join(chunks)
+            after=os.fstat(fd)
+            if (len(value)!=st.st_size or not 1<=len(value)<=limit or
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_mode,after.st_uid,after.st_nlink)!=
+                (st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_mode,st.st_uid,st.st_nlink)):_deny()
+            return value.decode("utf-8")
+        finally:os.close(fd)
+    finally:os.close(directory)
 
 
 def _json(raw):
