@@ -64,7 +64,7 @@ def main():
         nonce=secrets.token_hex(32);bootstrap={"version":1,"clusterNonce":nonce,"passwords":passwords}
         migration={"version":1,"clusterNonce":nonce}
         admin_pass=secrets.token_hex(32)
-        call("docker","network","create","--internal","--subnet","172.30.187.0/24",net)
+        call("docker","network","create","--internal","--subnet","172.30.187.0/24","--gateway","172.30.187.1",net)
         require("internal_network",json.loads(call("docker","network","inspect",net))[0]["Internal"] is True)
         for vol in (volume,sock,legacy):call("docker","volume","create",vol)
         call("docker","run","--pull=never","-d","--name",client,"--network",net,"--entrypoint","sleep",PG,"infinity")
@@ -341,13 +341,17 @@ def main():
              "SMARTON_CUSTOMER_SESSION_VIEW_KEY_B64":b64(secrets.token_bytes(32)),"SMARTON_CUSTOMER_KEY_GATEWAY_ENABLE":"1"}
         base=tuple(sorted(set(_ROLES)|{"oidc_challenge_runtime","browser_session_runtime","profile_reader","ga4_customer_reader","ga4_report_reader","customer_budget_reader"}))
         require("exact_fourteen_customer_business_roles",len(base)==14 and set(base)<set(CORE))
+        require("reader_password_inventory_exact",set(base).issubset(passwords))
         for role in base:
             k=role.upper()
             env["SMARTON_RAILWAY_DB_CLIENT_"+k+"_CERT_B64"]=b64((root/(role+".crt")).read_bytes())
             env["SMARTON_RAILWAY_DB_CLIENT_"+k+"_KEY_B64"]=b64((root/(role+".key")).read_bytes())
             env["SMARTON_DB_"+k]=f"host={DB_HOST} port=5432 dbname=smarton user={role} password={passwords[role]} sslmode=verify-full sslrootcert=/run/secrets/smarton-db-ca.pem"
         appenv=private(root/"app.env","".join(k+"="+v+"\n" for k,v in env.items()).encode())
-        gateway=json.loads(call("docker","network","inspect",net))[0]["IPAM"]["Config"][0]["Gateway"]
+        STAGE="exact disposable network gateway"
+        config=json.loads(call("docker","network","inspect",net))[0]["IPAM"]["Config"][0]
+        gateway=config.get("Gateway")
+        require("explicit_fixture_gateway",gateway=="172.30.187.1")
         def start_app():
             global STAGE
             STAGE="actual customer Docker start"
