@@ -55,14 +55,15 @@ def _exchange(body,timeout,context,peer_sha,before_write):
     left=lambda:deadline-time.monotonic()
     # Literal IP and fixed port. No DNS lookup for a provider hostname and no proxy option.
     conn=http.client.HTTPSConnection(FIXTURE_HOST,FIXTURE_PORT,timeout=timeout,context=context)
-    timer=reply=None
+    timer=reply=watchdog=None
     try:
         conn.connect()
         if left()<=0 or conn.sock is None:raise TimeoutError()
         sock=conn.sock
         if sock.getpeername()[0]!=FIXTURE_HOST or sha256(sock.getpeercert(binary_form=True)).hexdigest()!=peer_sha:raise ValueError('fixture peer')
+        watchdog=sock.dup()  # response may detach/close original socket on Connection: close
         def abort():
-            try:sock.shutdown(socket.SHUT_RDWR)
+            try:watchdog.shutdown(socket.SHUT_RDWR)
             except OSError:pass
         timer=threading.Timer(left(),abort);timer.daemon=True;timer.start()
         before_write()
@@ -75,7 +76,8 @@ def _exchange(body,timeout,context,peer_sha,before_write):
         if left()<=0:raise TimeoutError()
         return verified_body(raw,length,MAX_RESPONSE)
     finally:
-        if timer is not None:timer.cancel()
+        if timer is not None:timer.cancel();timer.join()
+        if watchdog is not None:watchdog.close()
         try:
             if reply is not None:reply.close()
         finally:conn.close()

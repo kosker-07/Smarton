@@ -13,14 +13,20 @@ class FixtureLoopbackTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp=TemporaryDirectory();path=Path(cls.tmp.name);key=path/'key.pem';cert=path/'cert.pem'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',str(key),'-out',str(cert),'-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        cls.pem=cert.read_text();cls.pin=sha256(ssl.PEM_cert_to_DER_cert(cls.pem)).hexdigest();cls.received=[]
+        cls.pem=cert.read_text();cls.pin=sha256(ssl.PEM_cert_to_DER_cert(cls.pem)).hexdigest();cls.received=[];cls.slow=False
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_POST(self):
                 body=self.rfile.read(int(self.headers['Content-Length']))
                 cls.received.append((self.path,self.headers.get('Authorization'),body,self.connection.version()))
                 raw=json.dumps({'id':'fixture-a01-loopback','model':MODEL,'choices':[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':'{"fictional":true}'}}],'usage':{'prompt_tokens':10,'completion_tokens':5,'total_tokens':15}}).encode()
-                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers()
+                if cls.slow:
+                    try:
+                        for b in raw:
+                            self.wfile.write(bytes([b]));self.wfile.flush();time.sleep(.12)
+                    except (BrokenPipeError,ConnectionResetError,ssl.SSLError):pass
+                else:self.wfile.write(raw)
         cls.server=http.server.ThreadingHTTPServer((FIXTURE_HOST,FIXTURE_PORT),Handler)
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2;context.load_cert_chain(cert,key)
         cls.server.socket=context.wrap_socket(cls.server.socket,server_side=True)
@@ -82,6 +88,15 @@ class FixtureLoopbackTest(unittest.TestCase):
         self.assertIn(tls,('TLSv1.2','TLSv1.3'))
         self.assertEqual(self.consumes,self.rechecks)
         self.assertEqual(len(self.usage),1)
+    def test_connection_close_slow_drip_absolute_timeout(self):
+        type(self).slow=True
+        self.permit=replace(self.permit,deadline=int(time.time())+3)
+        began=time.monotonic()
+        try:result=self.transport()(self.request)
+        finally:type(self).slow=False
+        elapsed=time.monotonic()-began
+        self.assertEqual(result.outcome,'UNKNOWN');self.assertEqual(len(self.received),1)
+        self.assertLess(elapsed,4.5)
     def test_transport_stops_when_token_bound_fails(self):
         self.deny(token_count=lambda body,model,c:TokenCountEvidence(_sha(body),c,h('tokenizer'),1001))
 if __name__=='__main__':unittest.main()
