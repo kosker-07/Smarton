@@ -11,6 +11,7 @@ DROP FUNCTION snapshot_v1.manifest_a14_claim_fence();
 DROP FUNCTION snapshot_v1.manifest_a14_derive_at_hold();
 DROP FUNCTION snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text);
 DROP FUNCTION snapshot_v1.manifest_a14_runtime_form2_current(text,text,text,bigint,text);
+DROP FUNCTION snapshot_v1.manifest_a14_derivation_seams();
 DROP FUNCTION snapshot_v1.manifest_a14_derivation_pins();
 DO $p$ DECLARE tab text;BEGIN
  FOREACH tab IN ARRAY ARRAY['role_attempt_grant','production_provider_approval','deepseek_approval'] LOOP EXECUTE format('DROP POLICY manifest_a14_derived_insert ON snapshot_v1.%I',tab);END LOOP;

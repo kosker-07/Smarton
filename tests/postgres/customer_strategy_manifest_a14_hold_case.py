@@ -52,6 +52,7 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
             check('derive_empty_rollback',c.execute("SELECT to_regprocedure('snapshot_v1.manifest_a14_derive_at_hold()') IS NULL").fetchone()[0],True)
             c.execute(deriveup,prepare=False);c.commit()
             check('derive_canonical_pins',c.execute("SELECT snapshot_v1.manifest_a14_derivation_pins()").fetchone()[0],True)
+            check('derive_exact_catalog_seams',c.execute("SELECT snapshot_v1.manifest_a14_derivation_seams()").fetchone()[0],True)
     contract,content=_reviewed()
     _,request=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=lambda _:None,evidence=plan.planned,claim=lambda _:None,finish=lambda *_:None,transport=lambda _:None,audit=lambda _:True,enable_role_artifact_v2=True,provider=rp.PROVIDER)._prepare(key,a)
     with db('production_provider_approver') as c:
@@ -182,6 +183,40 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(t,s,account,gg,bg,cg))
         check('shortened_latest_GA4_credential_denied',form2_denied('manifest A14 form2 credential changed'),True)
         fixture_sql("UPDATE snapshot_v1.ga4_live_credential SET expires_at=%s WHERE (tenant_id,subject,account,grant_generation,binding_generation,credential_generation)=(%s,%s,%s,%s,%s,%s)",(cred_exp,t,s,account,gg,bg,cg))
+    if derive:
+        def pin_denies():
+            try:actual_hold()
+            except psycopg.errors.InsufficientPrivilege as exc:return exc.diag.message_primary=='manifest A14 derivation prerequisite changed'
+            return False
+        def mutate(stmt):
+            with admin() as c:c.execute(stmt,prepare=False);c.commit()
+        # Disposable-only catalog drift; every positive restore restores exact original body.
+        for name in ('manifest_a14_hold_binding_fence','manifest_a14_latest_ga4_fence','manifest_a14_dispatch_stopped'):
+            with admin() as c:original=c.execute("SELECT pg_get_functiondef(to_regprocedure(%s))",('snapshot_v1.'+name+'()',)).fetchone()[0]
+            mutate("CREATE OR REPLACE FUNCTION snapshot_v1."+name+"() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ BEGIN RETURN NEW; END; $$")
+            check('tampered_body_'+name+'_denies_atomic_hold',pin_denies(),True)
+            mutate(original)
+        # A missing form2 guard and a wrong trigger OID/timing cannot be substituted by name alone.
+        with admin() as c:
+            original=c.execute("SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid='snapshot_v1.a14_hold_binding'::regclass AND tgname='manifest_a14_latest_ga4_fence'").fetchone()[0]
+        mutate("DROP TRIGGER manifest_a14_latest_ga4_fence ON snapshot_v1.a14_hold_binding")
+        check('missing_form2_trigger_denies_atomic_hold',pin_denies(),True)
+        mutate("CREATE TRIGGER manifest_a14_latest_ga4_fence BEFORE INSERT ON snapshot_v1.a14_hold_binding FOR EACH ROW EXECUTE FUNCTION snapshot_v1.manifest_a14_hold_binding_fence()")
+        check('wrong_trigger_oid_denies_atomic_hold',pin_denies(),True)
+        mutate("DROP TRIGGER manifest_a14_latest_ga4_fence ON snapshot_v1.a14_hold_binding")
+        mutate("CREATE TRIGGER manifest_a14_latest_ga4_fence AFTER INSERT ON snapshot_v1.a14_hold_binding FOR EACH ROW EXECUTE FUNCTION snapshot_v1.manifest_a14_latest_ga4_fence()")
+        check('wrong_trigger_timing_denies_atomic_hold',pin_denies(),True)
+        mutate("DROP TRIGGER manifest_a14_latest_ga4_fence ON snapshot_v1.a14_hold_binding")
+        mutate(original)
+        mutate("ALTER TABLE snapshot_v1.production_dispatch DISABLE TRIGGER manifest_a14_dispatch_stopped")
+        check('disabled_dispatch_guard_denies_atomic_hold',pin_denies(),True)
+        mutate("ALTER TABLE snapshot_v1.production_dispatch ENABLE TRIGGER manifest_a14_dispatch_stopped")
+        mutate("GRANT EXECUTE ON FUNCTION snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text) TO customer_strategy_manifest_a14_gate")
+        check('unexpected_direct_helper_acl_denies_atomic_hold',pin_denies(),True)
+        mutate("REVOKE EXECUTE ON FUNCTION snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text) FROM customer_strategy_manifest_a14_gate")
+        with admin() as c:check('exact_catalog_restored',c.execute("SELECT snapshot_v1.manifest_a14_derivation_pins() AND snapshot_v1.manifest_a14_derivation_seams()").fetchone()[0],True)
+        check('all_prerequisite_tamper_no_money',money(),(0,0))
+        check('all_prerequisite_tamper_no_authority',counts(),(1,0,0,0,0,0))
     check('post_prepare_negatives_no_money',money(),(0,0))
     check('post_prepare_negatives_no_A14_authority',counts(),(1,0,0,0,0,0))
     check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
