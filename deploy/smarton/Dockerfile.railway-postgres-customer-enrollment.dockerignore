@@ -1,0 +1,6 @@
+**
+!deploy/
+!deploy/smarton/
+!deploy/smarton/Dockerfile.railway-postgres-customer-enrollment
+!deploy/smarton/railway-pg-customer-enrollment-entry.sh
+!deploy/smarton/railway-postgres-final.sh
