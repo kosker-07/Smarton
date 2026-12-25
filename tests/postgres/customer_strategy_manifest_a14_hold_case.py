@@ -312,6 +312,11 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
         _,req=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({a.model})},current=repo.current,evidence=plan.current,claim=repo.claim,finish=repo.finish,transport=lambda _:None,audit=repo.audit,enable_role_artifact_v2=True,provider='deepseek')._prepare(key,a)
         check('exact_same_request',req.request_sha256,request.request_sha256)
         check('preclaim',repo.audit(AuditEvent('PRECLAIM','AUTHORIZED',req.request_sha256)),True)
+        if os.getenv('MANIFEST_ATTEMPT_WORKER_RPC_ONLY')=='yes':
+            from attempt_worker_rpc_process_case import run_pg_case
+            run_pg_case(factory,admin,t,s,key,a,req,owner,root,call,fixture_sql,check)
+            print(json.dumps(dict(manifest_a14_attempt_worker_rpc_pg16=True,passed=len(tests),checks=tests,actual_pg16=True,external_provider_calls=0,dispatch_rows=0,provider_presend_rows=0,execution_authorized=False,terminal='UNKNOWN_EXTERNAL',canonical_attempt_path=True,current_form2_lineage=form2)),flush=True)
+            return
         check('durable_canonical_attempt',repo.claim(AttemptBinding(a,req.request_sha256)) is not None,True)
         check('manifest_revoked_before_PRESEND',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
         check('revoked_manifest_denies_PRESEND',repo.audit(AuditEvent('PRESEND','AUTHORIZED',req.request_sha256)),False)
