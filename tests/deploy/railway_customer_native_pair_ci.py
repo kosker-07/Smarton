@@ -36,6 +36,7 @@ sys.path.insert(0,str(ROOT/"tests/postgres"))
 from railway_customer_pg_boundary_ci import certs,private,call,CORE,PG,HOST as DB_HOST
 sys.path.insert(0,str(ROOT/"tests/customer-idp"))
 import protocol as native
+from signed_in_customer_flow import Authority
 HOST="smarton.4you-tech.com";ORIGIN="https://"+HOST
 IDP=native.HOST;ISSUER=native.ISS;CLIENT=native.CLIENT;ACR="2"
 from internal.runtime.launch import _ROLES
