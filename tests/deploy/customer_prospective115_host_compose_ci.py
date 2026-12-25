@@ -36,7 +36,8 @@ def main():
         creds={"version":1,"clusterNonce":secrets.token_hex(32),"passwords":{r:secrets.token_hex(32) for r in m.CREDENTIAL_ROLES}}
         encoded=json.dumps(creds,separators=(",",":")).encode()
         try:
-            cfg=json.loads(dc("config","--format","json"))
+            cfg=json.loads(dc("--profile","*","config","--format","json"))
+            check("actual_default_profile_empty",not dc("config","--services").decode().split())
             check("only_two_disjoint_current_peer_services",set(cfg["services"])=={DB,OP})
             check("all_profiles_explicit_default_off",all(v.get("profiles") for v in cfg["services"].values()))
             check("no_network_or_public_ports",all(v["network_mode"]=="none" and not v.get("ports") for v in cfg["services"].values()))
