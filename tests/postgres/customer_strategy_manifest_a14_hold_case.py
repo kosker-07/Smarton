@@ -332,12 +332,16 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
                 for table,name in (('customer_strategy_manifest_a01_prepared','customer_strategy_manifest_a01_derivation'),('customer_strategy_manifest_a02_plan','customer_strategy_manifest_a02_derivation'),('customer_strategy_manifest_a13_plan','customer_strategy_manifest_a13_derivation')):
                     if c.execute("SELECT to_regclass(%s) IS NULL",('snapshot_v1.'+table,)).fetchone()[0]:
                         c.execute((mig/(name+'.proposal.sql')).read_text(),prepare=False);c.commit()
+                for stage in ('a01','a02','a13'):
+                    c.execute((mig/('customer_strategy_manifest_'+stage+'_runtime.proposal.sql')).read_text(),prepare=False);c.commit()
+                c.execute((mig/'customer_strategy_manifest_transport_deny.proposal.sql').read_text(),prepare=False);c.commit()
                 launchup=(mig/'customer_strategy_manifest_launch_observation.proposal.sql').read_text()
                 launchdown=(mig/'customer_strategy_manifest_launch_observation_down.proposal.sql').read_text()
                 c.execute(launchup,prepare=False);c.commit()
                 c.execute(launchdown,prepare=False);c.commit()
                 check('launch_empty_rollback',c.execute("SELECT to_regclass('snapshot_v1.manifest_launch_approval') IS NULL").fetchone()[0],True)
                 c.execute(launchup,prepare=False);c.commit()
+                check('launch_exact_current_runtime_and_shared_deny_prerequisites',c.execute("SELECT snapshot_v1.manifest_launch_prerequisites()").fetchone()[0],True)
                 plan_sha=c.execute("SELECT execution_plan_sha FROM snapshot_v1.customer_strategy_manifest_a14_plan WHERE job_id=%s",(j,)).fetchone()[0]
             def approve_launch(plan_hash=plan_sha,request_hash=req.request_sha256,payload_hash=p['provider']['payload_sha256'],expires=a.lease_until):
                 return call(reviewer_role,"SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,to_timestamp(%s))",(plan_hash,request_hash,payload_hash,expires))
@@ -349,6 +353,9 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
             check('launch_forged_plan_denied',approve_launch(plan_hash=h('fake')),False)
             check('launch_forged_payload_denied',approve_launch(payload_hash=h('fake')),False)
             check('launch_beyond_lease_denied',approve_launch(expires=a.lease_until+1),False)
+            with admin() as c:c.execute("ALTER TABLE snapshot_v1.deepseek_presend DISABLE TRIGGER zz_manifest_transport_deny");c.commit()
+            check('launch_shared_deny_drift_blocks_approval',approve_launch(),False)
+            with admin() as c:c.execute("ALTER TABLE snapshot_v1.deepseek_presend ENABLE TRIGGER zz_manifest_transport_deny");c.commit()
             check('launch_independent_exact_metadata_approval',approve_launch(),True)
             check('launch_reapproval_denied',approve_launch(),False)
             with admin() as c:

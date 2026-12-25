@@ -8,6 +8,7 @@ DROP FUNCTION snapshot_v1.approve_manifest_launch(text,text,text,timestamptz);
 DROP FUNCTION snapshot_v1.revoke_manifest_launch();
 DROP FUNCTION snapshot_v1.manifest_launch_reviewer_acl();
 DROP FUNCTION snapshot_v1.manifest_launch_plan(text,text,text,text);
+DROP FUNCTION snapshot_v1.manifest_launch_prerequisites();
 DROP POLICY launch_actor_exact_read ON snapshot_v1.membership;
 DROP POLICY launch_actor_exact_lock ON snapshot_v1.membership;
 DROP POLICY launch_manifest_exact_read ON snapshot_v1.customer_strategy_manifest;

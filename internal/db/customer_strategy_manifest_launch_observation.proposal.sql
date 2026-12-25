@@ -2,6 +2,22 @@
 BEGIN;
 DO $p$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname='customer_strategy_launch_reviewer' AND r.rolcanlogin AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)) THEN RAISE EXCEPTION 'launch reviewer prerequisites';END IF;END $p$;
 SET LOCAL ROLE snapshot_owner;SET LOCAL search_path=pg_catalog,pg_temp;
+CREATE FUNCTION snapshot_v1.manifest_launch_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT count(*)=6 AND coalesce(bool_and(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=v.digest AND p.prosecdef=v.definer AND p.provolatile::text=v.volatility AND r.rolname='snapshot_owner' AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)),false)
+ AND snapshot_v1.manifest_transport_catalog()
+ AND snapshot_v1.manifest_a01_runtime_pins() AND snapshot_v1.manifest_a01_runtime_seams()
+ AND snapshot_v1.manifest_a02_runtime_pins() AND snapshot_v1.manifest_a02_runtime_seams()
+ AND snapshot_v1.manifest_a13_runtime_pins() AND snapshot_v1.manifest_a13_runtime_seams()
+ AND snapshot_v1.manifest_a14_derivation_pins() AND snapshot_v1.manifest_a14_derivation_seams()
+ FROM (VALUES ('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','7d318ab7772efac05c114519ecba311cf7e0ff6fd8a013f7cfd47c993eac51f2',false,'v'),
+('snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','052f90acb853f570b445b6349ccf6ad8f3a481adcd079fa712f3b042f08ca9f4',false,'v'),
+('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','3eb4d7c52c6a966f3494f7c2d40e4c3b23821e9a5efa3b2b073ccf0a2324ed9b',false,'v'),
+('snapshot_v1.manifest_a14_runtime_current(text,text,text,text,bigint,text)','56802b470beb1b59cd0ef1f82f7631356cbc6e94674c790bd44b891acc7cd534',false,'v'),
+('snapshot_v1.manifest_transport_catalog()','5004cd6a3bf8e71f28b0744770d6dea706d9bf922ca50c9d64afb5c48a275a10',false,'s'),
+('snapshot_v1.manifest_transport_deny()','80ce149d30950931f4353fcee04f1aa0c49def5e7448abcb7d56fd0b43623e3d',true,'v')) v(sig,digest,definer,volatility) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
+ $f$;
+REVOKE ALL ON FUNCTION snapshot_v1.manifest_launch_prerequisites() FROM PUBLIC;
+DO $p$ BEGIN IF NOT snapshot_v1.manifest_launch_prerequisites() THEN RAISE EXCEPTION 'launch exact existing runtime/deny prerequisites differ';END IF;END $p$;
 CREATE TABLE snapshot_v1.manifest_launch_binding(
  reviewer_login name PRIMARY KEY CHECK(reviewer_login='customer_strategy_launch_reviewer'),tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,
  reviewer_actor snapshot_v1.label NOT NULL,stage text NOT NULL CHECK(stage IN ('A01','A02','A13','A14')),
@@ -74,7 +90,7 @@ CREATE FUNCTION snapshot_v1.approve_manifest_launch(expected_plan text,expected_
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE b snapshot_v1.manifest_launch_binding%ROWTYPE;p jsonb;
 BEGIN
- IF NOT snapshot_v1.manifest_launch_reviewer_acl() OR NOT snapshot_v1.recovery_is_open() OR expires IS NULL OR expires<=clock_timestamp() THEN RETURN false;END IF;
+ IF NOT snapshot_v1.manifest_launch_reviewer_acl() OR NOT snapshot_v1.manifest_launch_prerequisites() OR NOT snapshot_v1.recovery_is_open() OR expires IS NULL OR expires<=clock_timestamp() THEN RETURN false;END IF;
  SELECT * INTO b FROM snapshot_v1.manifest_launch_binding x WHERE x.reviewer_login=session_user;IF NOT FOUND THEN RETURN false;END IF;
  p:=snapshot_v1.manifest_launch_plan(b.tenant_id,b.subject,b.job_id,b.stage);
  IF p IS NULL OR (expected_plan,expected_request,expected_payload) IS DISTINCT FROM (p->>'plan_sha',p->>'request_sha',p->>'payload_sha') OR expires>to_timestamp((p->>'lease_until')::bigint) OR b.reviewer_actor IN (b.subject,p->>'owner_actor',p->>'operator_actor',p->>'worker_actor') THEN RETURN false;END IF;
@@ -105,6 +121,7 @@ BEGIN
  PERFORM set_config('smarton.run_tenant',NEW.tenant_id,true);PERFORM set_config('smarton.request_subject',NEW.subject,true);PERFORM set_config('smarton.launch_job',NEW.job_id,true);
  SELECT * INTO a FROM snapshot_v1.manifest_launch_approval x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id);
  IF NOT FOUND THEN RETURN NEW;END IF;
+ IF NOT snapshot_v1.manifest_launch_prerequisites() THEN RAISE EXCEPTION 'launch existing runtime/deny prerequisites changed' USING ERRCODE='42501';END IF;
  IF NOT pg_try_advisory_xact_lock(hashtextextended('manifest_launch:'||NEW.tenant_id||':'||NEW.job_id,0)) THEN RAISE EXCEPTION 'launch observation busy' USING ERRCODE='42501';END IF;
  IF a.expires_at<=clock_timestamp() OR EXISTS(SELECT 1 FROM snapshot_v1.manifest_launch_revoked x WHERE (x.tenant_id,x.subject,x.job_id)=(NEW.tenant_id,NEW.subject,NEW.job_id)) THEN RAISE EXCEPTION 'independent launch metadata revoked or expired' USING ERRCODE='42501';END IF;
  PERFORM set_config('smarton.launch_actor',a.reviewer_actor,true);
