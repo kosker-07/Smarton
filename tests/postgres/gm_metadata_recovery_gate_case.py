@@ -4,7 +4,7 @@ import psycopg
 from internal.recovery.fenced_restore import gate_problems
 from psycopg import sql
 
-TABLES=[('gm_commitment_v1','enrollment'),('gm_commitment_v1','decision'),('gm_custody_v1','enrollment'),('gm_custody_v1','decision'),('gm_witness_v1','source_row'),('gm_witness_v1','observation')]
+TABLES=[('gm_commitment_v1','enrollment'),('gm_commitment_v1','decision'),('gm_custody_v1','enrollment'),('gm_custody_v1','decision'),('gm_witness_v1','source_row'),('gm_witness_v1','observation'),('gm_full_witness_v1','source_row'),('gm_full_witness_v1','observation')]
 EXPECTED=sorted('.'.join(x) for x in TABLES)
 def run(admin,db,expect,pg):
     assert pg.HOST=='127.0.0.1' and pg.ADMIN_USER=='smarton_ci'
@@ -23,13 +23,13 @@ def run(admin,db,expect,pg):
         c.execute((m/'profile_recovery_gate_v1.proposal.sql').read_text(),prepare=False);c.commit()
     def before():
         with admin() as c:
-            acl=c.execute("""SELECT n.nspname,c.relname,c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext') AND c.relkind IN ('r','p','f') ORDER BY 1,2""").fetchall()
+            acl=c.execute("""SELECT n.nspname,c.relname,c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_full_witness_v1','gm_projection_v1') AND c.relkind IN ('r','p','f') ORDER BY 1,2""").fetchall()
             old=c.execute("""SELECT n.nspname,c.relname,t.tgname,t.tgtype,t.tgfoid,t.tgenabled FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','owner_password_v1') AND (left(t.tgname,15)='a_recovery_gate' OR t.tgname='end_owner_session_on_quarantine') ORDER BY 1,2,3""").fetchall()
             return acl,old
     def missing():
         with admin() as c:return gate_problems(c)
     baseline=before()
-    expect('gm_recovery_exact_missing_six',missing(),EXPECTED)
+    expect('gm_recovery_exact_missing_eight',missing(),EXPECTED)
     owner_install('gm_metadata_recovery_gate_v1.proposal.sql')
     expect('gm_recovery_full_inventory_gated',missing(),[])
     expect('gm_recovery_existing_trigger_acl_unchanged',before(),baseline)
@@ -50,9 +50,14 @@ def run(admin,db,expect,pg):
         except psycopg.Error as e:expect('gm_recovery_populated_rollback_denied',e.diag.message_primary,'GM recovery rollback populated');c.rollback()
         else:raise AssertionError('populated down accepted')
     expect('gm_recovery_populated_gate_retained',missing(),[])
+    with admin() as c:
+        # Offline witness metadata provisioning only, same fixed digest as independently approved enrollment.
+        c.execute('INSERT INTO gm_full_witness_v1.source_row VALUES(%s,floor(extract(epoch FROM clock_timestamp()))::bigint+300)',(digest,));c.commit()
+        expect('gm_recovery_open_full_witness_metadata_provisioned',c.execute('SELECT enrollment_sha FROM gm_full_witness_v1.source_row').fetchone()[0],digest)
+    with db('gm_plan_projector') as c:expect('gm_recovery_full_witness_no_actual_canonical_sources',c.execute('SELECT * FROM gm_full_witness_v1.publish()').fetchall(),[])
     def counts():
         with admin() as c:return tuple(c.execute(sql.SQL('SELECT count(*) FROM {}.{}').format(sql.Identifier(s),sql.Identifier(t))).fetchone()[0] for s,t in TABLES)
-    expect('gm_recovery_metadata_only_fixture_counts',counts(),(1,1,0,0,0,0))
+    expect('gm_recovery_metadata_only_fixture_counts',counts(),(1,1,0,0,0,0,1,0))
     with db('gm_plan_projector') as c:expect('gm_recovery_no_actual_source_authority',c.execute('SELECT * FROM gm_commitment_v1.locked_enrollment()').fetchall(),[])
     # Actual irreversible canonical quarantine on this disposable database only.
     with admin() as c:
@@ -75,7 +80,7 @@ def run(admin,db,expect,pg):
             ('delete',sql.SQL('DELETE FROM {} WHERE false').format(rel)),
             ('truncate',sql.SQL('TRUNCATE {}').format(rel))):
             expect('gm_recovery_'+s+'_'+t+'_'+op+'_statement_denied',denied('snapshot_owner',stmt),True)
-    expect('gm_recovery_metadata_evidence_preserved',counts(),(1,1,0,0,0,0))
+    expect('gm_recovery_metadata_evidence_preserved',counts(),(1,1,0,0,0,0,1,0))
     expect('gm_recovery_full_catalog_post_quarantine',missing(),[])
     expect('gm_recovery_existing_gates_and_acl_preserved',before(),baseline)
     with admin() as c:
