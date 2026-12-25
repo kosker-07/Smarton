@@ -1,0 +1,165 @@
+# Review only: isolated host-supervised customer runtime. No active default
+# profile, no public ports, no implicit initialization or deployment.
+# Inputs must be independently provisioned; this is not Railway import IaC.
+name: smarton-customer-host-review
+x-no-escalation: &nonroot
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+x-offboard-peer: &offboard-peer
+  <<: *nonroot
+  profiles: [offboard-peer-reviewed]
+  image: smarton-host-customer-reader:review
+  network_mode: none
+  entrypoint: ["/usr/bin/python3", "-I", "/review/deploy/smarton/customer_db_offboard_operator.py"]
+services:
+  customer-db:
+    profiles: [runtime-reviewed]
+    image: smarton-host-customer-db-offboard:review
+    restart: "no"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/customer-db-runtime.env']
+    volumes:
+      - customer-business-data:/var/lib/postgresql/data
+      - customer-local-peer:/var/run/postgresql
+    networks:
+      business:
+        aliases: [smarton-customer-db.railway.internal]
+  customer-reader:
+    <<: *nonroot
+    profiles: [runtime-reviewed]
+    image: smarton-host-customer-reader:review
+    user: "65534:65534"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/customer-reader.env']
+    tmpfs: ["/run/secrets:uid=65534,gid=65534,mode=0700", "/tmp:mode=1777"]
+    volumes:
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/key-gateway
+        target: /run/smarton-key-gateway
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [business]
+  key-enrollment:
+    <<: *nonroot
+    profiles: [runtime-reviewed]
+    image: smarton-host-customer-key:review
+    user: "65534:65534"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/key-enrollment.env']
+    volumes:
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/key-enrollment
+        target: /run/secrets/smarton-key-enrollment
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      business:
+        ipv4_address: 172.30.199.17
+        aliases: [smarton-customer-key-enrollment.railway.internal]
+  identity-db:
+    profiles: [runtime-reviewed]
+    image: smarton-host-customer-idp-db:review
+    restart: "no"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/identity-db-runtime.env']
+    volumes:
+      - customer-identity-data:/var/lib/postgresql/data
+    networks:
+      identity:
+        aliases: [smarton-customer-idp-db.railway.internal]
+  identity-issuer:
+    <<: *nonroot
+    profiles: [runtime-reviewed]
+    image: smarton-host-customer-idp:review
+    # Keycloak needs its owned writable runtime directory; no writable secret mount.
+    read_only: false
+    user: "1000:0"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/identity-issuer.env']
+    volumes:
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/identity-issuer
+        target: /run/smarton-customer-idp
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      identity:
+        aliases: [smarton-customer-idp.railway.internal]
+  identity-edge:
+    <<: *nonroot
+    profiles: [runtime-reviewed]
+    image: smarton-host-customer-idp-edge:review
+    user: "101:101"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/identity-edge.env']
+    tmpfs: ["/tmp:mode=1777"]
+    volumes:
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/identity-edge
+        target: /run/smarton-customer-idp-edge
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      identity: {}
+      business:
+        aliases: [smarton-customer-idp-edge.railway.internal]
+  offboard-approver:
+    <<: *offboard-peer
+    user: "1181:1181"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-approver.env']
+    command: ["approve"]
+    volumes:
+      - customer-local-peer:/var/run/postgresql
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/pinned-review
+        target: /review
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-approver
+        target: /run/customer-offboard
+        read_only: true
+        bind: {create_host_path: false}
+  offboard-executor:
+    <<: *offboard-peer
+    user: "1182:1182"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-executor.env']
+    command: ["execute"]
+    volumes:
+      - customer-local-peer:/var/run/postgresql
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/pinned-review
+        target: /review
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-executor
+        target: /run/customer-offboard
+        read_only: true
+        bind: {create_host_path: false}
+  offboard-auditor:
+    <<: *offboard-peer
+    user: "1183:1183"
+    env_file: ['${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-auditor.env']
+    command: ["audit"]
+    volumes:
+      - customer-local-peer:/var/run/postgresql
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/pinned-review
+        target: /review
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_CUSTOMER_SUPERVISOR_ROOT:?protected input root required}/offboard-auditor
+        target: /run/customer-offboard
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  business:
+    internal: true
+    ipam:
+      config: [{subnet: 172.30.199.0/24}]
+  identity:
+    internal: true
+    ipam:
+      config: [{subnet: 172.30.198.0/24}]
+volumes:
+  customer-business-data: {}
+  customer-identity-data: {}
+  customer-local-peer: {}
