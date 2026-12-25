@@ -16,7 +16,7 @@ cmp -s "$root/activation-scope.txt" /etc/nginx/smarton-two-realm-scope.txt || ho
 actual=$(sha256sum "$root/activation-scope.txt")
 [ "${actual%% *}" = "${SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256:-}" ] || hold
 # Exact pinned Alpine openssl with its own musl loader; no host apt drift.
-openssl(){ set -- /opt/smarton-pki/lib/ld-musl-*.so.1 "$@"; loader="$1"; shift; "$loader" --library-path /opt/smarton-pki/lib /opt/smarton-pki/openssl "$@"; }
+openssl(){ set -- /opt/smarton-pki/lib/libc.musl-*.so.1 "$@"; loader="$1"; shift; "$loader" --library-path /opt/smarton-pki/lib /opt/smarton-pki/openssl "$@"; }
 # Distinct issuer trusts, independently reviewed external server certificate.
 for f in consent-ca.pem customer-ca.pem; do
  [ "$(grep -c '^-----BEGIN CERTIFICATE-----$' "$root/$f")" = 1 ] || hold
