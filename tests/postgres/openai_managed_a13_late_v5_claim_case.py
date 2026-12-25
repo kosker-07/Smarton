@@ -109,7 +109,6 @@ def isolated_claim(factory,admin,t,s,root,key,a,req,base,contract,content,eviden
             try:dispatch=c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,key.job_id,key.worker_actor,key.lease_generation,req.request_sha256,sha256(__import__('internal.skills.openai_transport',fromlist=['_payload'])._payload(req)).hexdigest(),a.model)).fetchall();c.rollback();denied=not dispatch
             except __import__('psycopg').errors.InsufficientPrivilege:c.rollback();denied=True
             check('v5_late_A13_direct_dispatch_denied',denied,True)
-        with admin() as c:check('v5_late_A13_prior_A01_A02_pins_exact',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.broker_wire_prereqs(),snapshot_v1.stage_launch_prereqs()").fetchone(),(True,)*5)
         return AttemptClaim(key,req.request_sha256,a.reservation_id,row[0][1])
     finally:
         with admin() as c:
@@ -118,6 +117,7 @@ def isolated_claim(factory,admin,t,s,root,key,a,req,base,contract,content,eviden
                 else:c.execute(sql.SQL('ALTER ROLE {} RESET {}').format(sql.Identifier(role),sql.Identifier(setting)))
             c.commit()
             check('v5_late_A13_role_config_restored',dict(v.split('=',1) for v in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or [])),before)
+            check('v5_late_A13_prior_A01_A02_pins_exact',c.execute("SELECT snapshot_v1.manifest_a01_runtime_pins(),snapshot_v1.manifest_a02_runtime_pins(),snapshot_v1.manifest_a13_runtime_pins(),snapshot_v1.broker_wire_prereqs(),snapshot_v1.stage_launch_prereqs()").fetchone(),(True,)*5)
 
 def install():
     safety()
