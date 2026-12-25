@@ -53,7 +53,7 @@ class OpenAILoopbackReviewWire:
         conn=http.client.HTTPSConnection('127.0.0.1',self.port,context=ctx,timeout=remaining())
         timer=response=None
         try:
-            conn.connect();sock=conn.sock
+            conn.connect();conn.auto_open=0;sock=conn.sock
             if type(sock) is not ssl.SSLSocket or sock.getpeername()[0]!='127.0.0.1':
                 raise ValueError('non-loopback review peer')
             cert=sock.getpeercert(binary_form=True)

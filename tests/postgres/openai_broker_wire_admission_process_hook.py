@@ -3,14 +3,13 @@
 It supplies only fictional credentials through a root supervisor pipe. No
 deployed runtime grant, credential, provider send, or public authorization.
 """
-import json,os,subprocess,sys,time
+import contextlib,http.server,json,os,socket,ssl,subprocess,sys,tempfile,threading,time
 from base64 import b64encode
 from internal.skills.openai_transport import _payload
-from internal.runtime.provider_openai_loopback_review_wire import redacted_correlation
-import openai_lost_reply_wire_case as fixturewire
+from internal.runtime.provider_openai_loopback_review_wire import OpenAILoopbackReviewWire,redacted_correlation
 from hashlib import sha256
 from pathlib import Path
-from psycopg import sql
+from psycopg import errors,sql
 import w07_service_harness as pg
 from internal.runtime.provider_transport_broker_proposal import exact_request_shape_sha256
 
@@ -18,17 +17,85 @@ def safety():
     assert os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY')=='yes'
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.ADMIN_PASSWORD,pg.DB)==('127.0.0.1',55432,'smarton_ci','shared_role_union_disposable_test_only','smarton_w07_service')
 
+@contextlib.contextmanager
+def managed_race_provider(correlation,mode,revoke):
+    # Raw loopback accept precedes server TLS handshake. In the revoked
+    # matrix cell, independent owner DELETE must commit at that exact seam.
+    observed=[];events=[]
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version='HTTP/1.1'
+        def log_message(self,*args):pass
+        def do_POST(self):
+            n=int(self.headers.get('Content-Length','-1'))
+            if not 0<n<=262144:raise AssertionError('wrong fixture request size')
+            body=self.rfile.read(n)
+            observed.append({'path':self.path,'body_sha':sha256(body).hexdigest(),
+                'exact_length':len(body)==n,'credential_ok':self.headers.get('Authorization')=='Bearer sk-synthetic-never-sent-a01',
+                'correlation':self.headers.get('X-Client-Request-Id'),'tls':isinstance(self.connection,ssl.SSLSocket)})
+            if mode=='positive':
+                revoke(expect_locked=True);events.append('delete_locked_after_post')
+            else:events.append('unexpected_post')
+            self.close_connection=True
+            try:self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:pass
+    with tempfile.TemporaryDirectory(prefix='smarton-managed-race-') as directory:
+        cert=Path(directory)/'cert.pem';key=Path(directory)/'key.pem'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1',
+            '-keyout',str(key),'-out',str(cert),'-subj','/CN=127.0.0.1',
+            '-addext','subjectAltName=IP:127.0.0.1'],check=True,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(cert,key)
+        class Server(http.server.ThreadingHTTPServer):
+            def get_request(self):
+                raw,addr=super().get_request()
+                try:
+                    raw.settimeout(10);events.append('raw_accepted')
+                    if mode=='revoked':
+                        revoke(expect_locked=False);events.append('delete_committed_before_tls')
+                    tls=ctx.wrap_socket(raw,server_side=True);events.append('tls_complete')
+                    return tls,addr
+                except BaseException as exc:
+                    events.append('accept_error_'+type(exc).__name__)
+                    raw.close();raise
+            def handle_error(self,request,client_address):
+                exc=sys.exc_info()[0]
+                events.append('handler_error_'+(exc.__name__ if exc else 'unknown'))
+        server=Server(('127.0.0.1',0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        pem=cert.read_bytes();digest=sha256(ssl.PEM_cert_to_DER_cert(pem.decode())).hexdigest()
+        try:yield OpenAILoopbackReviewWire(server.server_port,pem,digest,correlation),observed,events
+        finally:
+            server.shutdown();server.server_close();thread.join(timeout=5)
+
 def exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check):
     safety();body=_payload(req);assert sha256(body).hexdigest()==p['provider']['payload_sha256']
+    mode=os.getenv('SMARTON_MANAGED_WIRE_RACE','positive');assert mode in ('positive','revoked')
     correlation=redacted_correlation(req.request_sha256)
-    original=fixturewire._TEST_KEY;fixturewire._TEST_KEY='sk-synthetic-never-sent-a01'
-    try:
-        with fixturewire.fake_provider(correlation,response='lost') as (wire,observed):
-            _exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check,wire,observed,body)
+    def revoke(expect_locked,*,during_wire=True):
+        # Independent owner login on another actual PG connection. The
+        # admission and canonical dispatch must already be durably visible.
+        with admin() as c:
+            assert c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_wire_admission WHERE job_id=%s AND state='MAY_HAVE_SENT'),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(j,j,j)).fetchone()==(1,1,0)
+            if during_wire:assert c.execute("SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone()==('PRESEND',)
+        locked=False
+        try:
+            with factory('snapshot_owner')() as c:
+                c.execute("SET LOCAL lock_timeout='250ms'")
+                c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true),set_config('smarton.broker_job',%s,true)",(t,s,j))
+                assert c.execute("DELETE FROM snapshot_v1.manifest_broker_send_enable WHERE (tenant_id,subject,job_id,epoch)=(%s,%s,%s,%s)",(t,s,j,epoch)).rowcount==1
+                c.commit()
+        except errors.LockNotAvailable:locked=True
+        assert locked is expect_locked
+    with managed_race_provider(correlation,mode,revoke) as (wire,observed,events):
+        _exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check,wire,observed,body,mode,events,revoke)
+        if mode=='positive':
             check('managed_wire_total_exact_one_loopback_post',len(observed),1)
-    finally:fixturewire._TEST_KEY=original
+            check('managed_wire_actual_owner_lock_then_delete',events,['raw_accepted','tls_complete','delete_locked_after_post','postcommit_delete'])
+        else:
+            check('managed_wire_revoked_before_tls_zero_post',len(observed),0)
+            check('managed_wire_actual_owner_delete_before_tls',events,['raw_accepted','delete_committed_before_tls','tls_complete'])
 
-def _exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check,wire,observed,body):
+def _exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check,wire,observed,body,mode,events,revoke):
     safety()
     canonical_role='role_attempt_runtime'
     settings=('log_parameter_max_length','log_parameter_max_length_on_error')
@@ -60,10 +127,11 @@ def _exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check,wire,ob
         try:value=json.loads(result.stdout)
         except json.JSONDecodeError:value={'invalid_process_output':True}
         if not expected:value.pop('redacted_diagnostic',None)
+        outcome=('lost-reply' if mode=='positive' else 'revoked-before-wire') if expected else 'denied'
         check('broker_canonical_OS_peer_process_'+('consumed' if expected else 'denied')+'_'+str(len(seen)),
-          (result.returncode,value),(0,{'canonical_metadata_consumed':expected,'broker_exit':78,'private_dsns_denied':True,'ip_denied':True,'no_ipc_payload':True}))
-        check('managed_wire_process_delta_'+str(len(seen)),len(observed)-before_wire,1 if expected else 0)
-        if expected:
+          (result.returncode,value),(0,{'canonical_metadata_consumed':expected,'wire_outcome':outcome,'broker_exit':78,'private_dsns_denied':True,'ip_denied':True,'no_ipc_payload':True}))
+        check('managed_wire_process_delta_'+str(len(seen)),len(observed)-before_wire,1 if expected and mode=='positive' else 0)
+        if expected and mode=='positive':
             item=observed[-1];check('managed_wire_exact_TLS_approved_body_and_redacted_correlation',item,{'path':'/v1/responses','body_sha':p['provider']['payload_sha256'],'exact_length':True,'credential_ok':True,'correlation':wire.correlation,'tls':True})
         seen.append(expected)
     with admin() as c:
@@ -106,11 +174,15 @@ def _exercise(admin,factory,t,s,j,key,a,req,p,plan_sha,brole,epoch,check,wire,ob
             c.execute("SELECT set_config('smarton.run_tenant',%s,true),set_config('smarton.request_subject',%s,true),set_config('smarton.broker_job',%s,true)",(t,s,j))
             c.execute("INSERT INTO snapshot_v1.manifest_broker_send_enable VALUES(%s,%s,%s,'A01',%s,%s,to_timestamp(%s))",(t,s,j,epoch,launch_sha,min(int(time.time())+40,a.lease_until-1)));c.commit()
         run_process(True)
+        if mode=='positive':
+            revoke(expect_locked=False,during_wire=False);events.append('postcommit_delete')
+        with admin() as c:
+            check('managed_wire_owner_enable_absent_after_revocation',c.execute("SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable WHERE job_id=%s",(j,)).fetchone(),(0,))
         # The actual broker process exits HOLD/consumed only when all eight
         # exact same-transaction and cross-transaction witness checks pass.
         check('broker_dispatch_process_full_exact_assertions',seen==[False,False,False,True],True)
         with admin() as c:
-            check('broker_dispatch_exact_one_permit_unknown_single_loopback_wire',counts(c),(1,1,1,1,0))
+            check('broker_dispatch_exact_one_permit_unknown_'+('single_loopback_wire' if mode=='positive' else 'revoked_zero_wire'),counts(c),(1,1,1,1,0))
             receipt=c.execute("""SELECT r.challenge_sha,x.challenge_sha,u.challenge_sha,r.attempt_id,x.attempt_id
               FROM snapshot_v1.manifest_broker_request r JOIN snapshot_v1.manifest_broker_consumed x USING(tenant_id,subject,job_id)
               JOIN snapshot_v1.manifest_broker_unknown u USING(tenant_id,subject,job_id) WHERE r.job_id=%s""",(j,)).fetchone()
