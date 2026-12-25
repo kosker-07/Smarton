@@ -6,6 +6,7 @@ SELECT pg_advisory_xact_lock(726485109::bigint);
 ALTER TABLE gm_raw_purpose_v1.enrollment NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE gm_raw_purpose_v1.decision NO FORCE ROW LEVEL SECURITY;
 DO $f$ BEGIN
+ IF EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid IN ('gm_raw_purpose_v1.enrollment'::regclass,'gm_raw_purpose_v1.decision'::regclass) AND NOT t.tgisinternal AND (left(t.tgname,15)='a_recovery_gate' OR t.tgfoid=to_regprocedure('snapshot_v1.write_recovery_gate()'))) THEN RAISE EXCEPTION 'reverse independent raw purpose recovery gate first';END IF;
  IF EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment) OR EXISTS(SELECT 1 FROM gm_raw_purpose_v1.decision) THEN RAISE EXCEPTION 'nonempty independent raw purpose history'; END IF;
 END;$f$;
 DO $p$ DECLARE t text; BEGIN
