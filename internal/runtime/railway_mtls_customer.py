@@ -121,7 +121,7 @@ def create_application():
         import os,psycopg
         from psycopg.conninfo import conninfo_to_dict
         from .launch import load_configuration,compose_application
-        from .railway_mtls_closed_db import params_for
+        from .railway_customer_db_params import params_for
         from .public_oidc import GenerationOIDC
         from .customer import _ASSETS
         config=validate_environment(dict(os.environ),load_configuration,conninfo_to_dict)
@@ -129,6 +129,12 @@ def create_application():
         runtime=compose_application(config,factory,None)
         if type(runtime) is not GenerationOIDC:
             raise ValueError("customer identity composition")
+        # Reuse the actual login readiness predicate before opening the public
+        # listener. A valid certificate alone does not establish that this
+        # database has the vetted functions and ACLs needed for login. This
+        # verifies local capabilities, not real IdP/provider availability.
+        if runtime._ready() is not True:
+            raise ValueError("customer login readiness")
         return CustomerReadOnlyBoundary(runtime,config.origin,_ASSETS,may_ask=config.strategy_request_enabled,may_budget=config.customer_budget_enabled)
     except Exception:
         raise RuntimeError("SMARTon customer mTLS runtime rejected") from None

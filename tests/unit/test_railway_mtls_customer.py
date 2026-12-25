@@ -153,6 +153,28 @@ class OriginalComposition(unittest.TestCase):
         self.assertIsNone(app._runtime._ga4_live)
         self.assertEqual(app._runtime._origin,"https://smarton.4you-tech.com")
 
+    def test_actual_factory_refuses_unready_login_before_returning_boundary(self):
+        from unittest.mock import patch
+        from internal.runtime.public_oidc import GenerationOIDC
+        from internal.runtime.railway_mtls_customer import create_application,CustomerReadOnlyBoundary
+        from internal.runtime.launch import load_configuration
+        cfg=load_configuration(env(),parse)
+        # Reuse an actual class object and the real create_application function;
+        # the isolated unit replaces DB configuration, not the admission gate.
+        app=object.__new__(GenerationOIDC)
+        with patch("internal.runtime.railway_mtls_customer.validate_environment",return_value=cfg), \
+             patch("internal.runtime.railway_mtls_customer.verified_mtls_factory",return_value=object()), \
+             patch("internal.runtime.launch.compose_application",return_value=app), \
+             patch.object(GenerationOIDC,"_ready",return_value=False) as ready:
+            with self.assertRaisesRegex(RuntimeError,"customer mTLS runtime rejected"):create_application()
+            ready.assert_called_once_with()
+        with patch("internal.runtime.railway_mtls_customer.validate_environment",return_value=cfg), \
+             patch("internal.runtime.railway_mtls_customer.verified_mtls_factory",return_value=object()), \
+             patch("internal.runtime.launch.compose_application",return_value=app), \
+             patch.object(GenerationOIDC,"_ready",return_value=True) as ready:
+            self.assertIs(type(create_application()),CustomerReadOnlyBoundary)
+            ready.assert_called_once_with()
+
 
 class ReadOnlyBoundary(unittest.TestCase):
     def setUp(self):

@@ -70,11 +70,37 @@ END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.broker_disable_lock() FROM PUBLIC;
 CREATE TRIGGER broker_disable_lock BEFORE INSERT ON snapshot_v1.manifest_broker_disabled FOR EACH ROW EXECUTE FUNCTION snapshot_v1.broker_disable_lock();
 CREATE FUNCTION snapshot_v1.broker_metadata_acl() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
- SELECT session_user='customer_strategy_transport_broker' AND has_function_privilege(session_user,'snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz)','EXECUTE') AND has_function_privilege(session_user,'snapshot_v1.broker_mark_unknown(bigint,text)','EXECUTE') AND EXISTS(SELECT 1 FROM pg_roles r WHERE rolname=session_user AND rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
- AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1') AND has_function_privilege(session_user,p.oid,'EXECUTE') AND p.oid NOT IN (to_regprocedure('snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz)'),to_regprocedure('snapshot_v1.broker_mark_unknown(bigint,text)')))
+ SELECT session_user='customer_strategy_transport_broker' AND has_function_privilege(session_user,'snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz)','EXECUTE') AND has_function_privilege(session_user,'snapshot_v1.broker_mark_unknown(bigint,text)','EXECUTE') AND has_function_privilege(session_user,'snapshot_v1.attest_broker_launch(text,text,text,bigint,text,text,text,text,timestamptz)','EXECUTE') AND EXISTS(SELECT 1 FROM pg_roles r WHERE rolname=session_user AND rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
+ AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1') AND has_function_privilege(session_user,p.oid,'EXECUTE') AND p.oid NOT IN (to_regprocedure('snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz)'),to_regprocedure('snapshot_v1.broker_mark_unknown(bigint,text)'),to_regprocedure('snapshot_v1.attest_broker_launch(text,text,text,bigint,text,text,text,text,timestamptz)')))
  AND NOT EXISTS(SELECT 1 FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext','gm_projection_v1','gm_full_witness_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,p.oid,'DELETE,TRUNCATE,TRIGGER')));
  $f$;
 REVOKE ALL ON FUNCTION snapshot_v1.broker_metadata_acl() FROM PUBLIC;
+CREATE FUNCTION snapshot_v1.attest_broker_launch(t text,s text,j text,expected_epoch bigint,expected_launch_sha text,expected_plan_sha text,expected_request_sha text,expected_payload_sha text,expires timestamptz) RETURNS boolean
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE b snapshot_v1.manifest_broker_binding%ROWTYPE;a snapshot_v1.manifest_launch_approval%ROWTYPE;
+BEGIN
+ -- Metadata startup only: no request, consume, provider or credential grant.
+ -- Current stage/hold/source validation stays with the private canonical callback.
+ IF NOT snapshot_v1.broker_metadata_acl() OR NOT snapshot_v1.broker_metadata_prerequisites() OR NOT snapshot_v1.recovery_is_open()
+ OR expected_launch_sha IS NULL OR expected_launch_sha!~'^[a-f0-9]{64}$' OR expires IS NULL OR expires<=clock_timestamp() THEN RETURN false;END IF;
+ SELECT * INTO b FROM snapshot_v1.manifest_broker_binding x WHERE x.broker_login=session_user;
+ IF NOT FOUND OR (b.tenant_id,b.subject,b.job_id,b.epoch) IS DISTINCT FROM (t,s,j,expected_epoch) THEN RETURN false;END IF;
+ PERFORM set_config('smarton.run_tenant',b.tenant_id,true);PERFORM set_config('smarton.request_subject',b.subject,true);
+ PERFORM set_config('smarton.broker_job',b.job_id,true);PERFORM set_config('smarton.broker_actor',b.broker_actor,true);
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('manifest_launch:'||b.tenant_id||':'||b.job_id,0))
+ OR NOT pg_try_advisory_xact_lock(hashtextextended('manifest_broker:'||b.tenant_id||':'||b.job_id,0)) THEN RETURN false;END IF;
+ IF EXISTS(SELECT 1 FROM snapshot_v1.manifest_broker_disabled x WHERE (x.tenant_id,x.subject,x.job_id,x.epoch)=(t,s,j,b.epoch))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.manifest_launch_revoked x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j))
+ OR EXISTS(SELECT 1 FROM snapshot_v1.manifest_broker_request x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j)) THEN RETURN false;END IF;
+ SELECT * INTO a FROM snapshot_v1.manifest_launch_approval x WHERE (x.tenant_id,x.subject,x.job_id,x.stage)=(t,s,j,b.stage);
+ IF NOT FOUND OR (a.plan_sha,a.request_sha,a.payload_sha) IS DISTINCT FROM (expected_plan_sha,expected_request_sha,expected_payload_sha)
+ OR expected_launch_sha IS DISTINCT FROM encode(sha256(convert_to(to_jsonb(a)::text,'UTF8')),'hex')
+ OR a.expires_at<expires OR a.expires_at<=clock_timestamp() OR b.broker_actor IN (b.subject,a.reviewer_actor) THEN RETURN false;END IF;
+ PERFORM 1 FROM snapshot_v1.membership x WHERE (x.tenant_id,x.subject,x.member_role,x.active)=(t,b.broker_actor,'customer_strategy_transport_broker',true) FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN false;END IF;
+ RETURN expires>clock_timestamp() AND EXISTS(SELECT 1 FROM snapshot_v1.manifest_launch_observed x WHERE (x.tenant_id,x.subject,x.job_id,x.request_sha,x.payload_sha)=(t,s,j,a.request_sha,a.payload_sha));
+END;$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.attest_broker_launch(text,text,text,bigint,text,text,text,text,timestamptz) FROM PUBLIC;
 CREATE FUNCTION snapshot_v1.request_broker_launch(expected_epoch bigint,expected_plan_sha text,expected_request_sha text,expected_payload_sha text,challenge_sha text,expires timestamptz) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE b snapshot_v1.manifest_broker_binding%ROWTYPE;a snapshot_v1.manifest_launch_approval%ROWTYPE;o snapshot_v1.manifest_launch_observed%ROWTYPE;
@@ -147,5 +173,5 @@ BEGIN
 END;$f$;
 REVOKE ALL ON FUNCTION snapshot_v1.broker_mark_unknown(bigint,text) FROM PUBLIC;
 GRANT USAGE ON SCHEMA snapshot_v1 TO customer_strategy_transport_broker;
-GRANT EXECUTE ON FUNCTION snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz),snapshot_v1.broker_mark_unknown(bigint,text) TO customer_strategy_transport_broker;
+GRANT EXECUTE ON FUNCTION snapshot_v1.request_broker_launch(bigint,text,text,text,text,timestamptz),snapshot_v1.broker_mark_unknown(bigint,text),snapshot_v1.attest_broker_launch(text,text,text,bigint,text,text,text,text,timestamptz) TO customer_strategy_transport_broker;
 COMMIT;
