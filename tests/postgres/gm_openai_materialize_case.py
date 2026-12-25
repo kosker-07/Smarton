@@ -79,7 +79,7 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
         def never(*a,**kw):raise AssertionError('provider/execution prohibited')
         co=RoleExecutionCoordinator(manifest,content,expected_manifest_sha256=REVIEWED_MANIFEST,model_routes={'gpt-primary':frozenset({authority.model})},current=never,evidence=evidence,claim=never,finish=never,transport=never,audit=lambda _:True,enable_gm_strategy_v2=True,provider='openai')
         _,expected=co._prepare(k,authority);expected_payload=sha256(_payload(expected)).hexdigest()
-        expiry=min(raw[4],authority.lease_until,int(time.time())+160)
+        expiry=min(raw[4],authority.lease_until) if os.getenv('SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY')=='yes' else min(raw[4],authority.lease_until,int(time.time())+160)
         assert expiry>time.time()+45
         e=Enrollment(k,authority.scope_grant_id,source,'source-'+raw_scope,'owner-'+raw_scope,'storage-'+raw_scope,'openai',authority.model,raw[9],raw[10],expiry,tuple(SourceIdentity(*x) for x in raw[12]),_digest(authority))
         ca=Path(os.environ['ROLE052_TEST_CA']).read_text()
@@ -104,6 +104,10 @@ def run(admin,db,authority,plan,raw_scope,base_sha,custody_sha,material,raw_chec
                 check('worker_no_durable_commitment_schema',c.execute("SELECT NOT has_schema_privilege('role_attempt_runtime','gm_openai_commitment_v1','USAGE')").fetchone(),(True,))
         with db(source) as c:check('actual_new_source_transaction_replay_denied',c.execute('SELECT gm_openai_materialize_v1.source_enter(%s)',(raw_scope,)).fetchone(),(False,))
         with db(custody) as c:check('actual_registration_replay_denied',c.execute('SELECT gm_openai_materialize_v1.custody_register(%s)',(raw_scope,)).fetchone(),(False,))
+        if os.getenv('SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY')=='yes':
+            from gm_openai_commit_hold_case import run as positive_hold
+            positive_hold(admin,db,authority,raw_scope,checks)
+            return
         print(json.dumps(dict(gm_openai_materialize_pg16=True,passed=len(checks),checks=checks,prior_raw_checks=len(raw_checks),actual_source_profile_rows=2,actual_private_file_rows=4,external_provider_calls=0,gm_dispatch_rows=0,hold_authorized=False,execution_authorized=False,raw_emitted_to_worker=False)),flush=True)
     finally:
         # Only this disposable root-owned copy, original historical store preserved.
