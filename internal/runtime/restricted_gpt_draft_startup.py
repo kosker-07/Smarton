@@ -105,24 +105,35 @@ def inspect(db,p):
         need(type(row)is tuple and len(row)==1 and row[0] in CODES and time.time()<p['expires_at'])
         return row[0]
 
+class StartupHold(RuntimeError):
+    def __init__(self,code):self.code=code
+
+def checked(code,operation):
+    try:return operation()
+    except Exception:raise StartupHold(code) from None
+
 def run_once():
     need(sys.argv[1:]==[] and os.environ.get(ENABLE)=='authorized_metadata_only')
     need(not any(k.startswith(('PG','OPENAI','DEEPSEEK','HIGGSFIELD','NVIDIA','LD_','SSL_','PYTHON')) or k.lower().endswith('_proxy') or (k.startswith('SMARTON_') and k!=ENABLE) for k in os.environ))
     need(os.getuid()==os.geteuid()!=0 and os.getgid()==os.getegid()!=0 and not os.getgroups())
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-    pr,pi=immutable_root_fd(PLAN_FD,8192,{0o400});p=parse_plan(pr)
-    need((os.geteuid(),os.getegid())==(p['broker_uid'],p['broker_gid']))
-    dr,di=immutable_root_fd(DSN_FD,4096,{0o400});ca,ci=immutable_root_fd(CA_FD,65536,{0o444})
-    need(len({pi,di,ci})==3 and sha256(ca).hexdigest()==p['ca_sha256'])
-    params=dsn_parameters(dr,p)
+    pr,pi=checked('HOLD_STARTUP_DESCRIPTOR',lambda:immutable_root_fd(PLAN_FD,8192,{0o400}))
+    p=checked('HOLD_STARTUP_PLAN',lambda:parse_plan(pr))
+    checked('HOLD_STARTUP_IDENTITY',lambda:need((os.geteuid(),os.getegid())==(p['broker_uid'],p['broker_gid'])))
+    dr,di=checked('HOLD_STARTUP_DESCRIPTOR',lambda:immutable_root_fd(DSN_FD,4096,{0o400}))
+    ca,ci=checked('HOLD_STARTUP_DESCRIPTOR',lambda:immutable_root_fd(CA_FD,65536,{0o444}))
+    checked('HOLD_STARTUP_DESCRIPTOR',lambda:need(len({pi,di,ci})==3 and sha256(ca).hexdigest()==p['ca_sha256']))
+    params=checked('HOLD_STARTUP_DSN',lambda:dsn_parameters(dr,p))
     del dr,ca
     import psycopg
-    with closing(psycopg.connect(**params,autocommit=False)) as db:return inspect(db,p)
+    db=checked('HOLD_STARTUP_CONNECTION',lambda:psycopg.connect(**params,autocommit=False))
+    with closing(db):return checked('HOLD_STARTUP_QUERY',lambda:inspect(db,p))
 
 def main():
     # Every verdict is HOLD, including an independently current matching plan.
     # Fixed enum only; do not print a tenant, job, credential ref, DSN or exception.
     try:code=run_once()
+    except StartupHold as exc:code=exc.code
     except Exception:code='HOLD_STARTUP'
     print('restricted GPT: '+code,flush=True)
     return 78

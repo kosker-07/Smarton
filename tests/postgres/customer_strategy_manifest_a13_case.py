@@ -252,6 +252,13 @@ def run(factory,db,admin,tenant,subject,vref,period):
            plan_sha256=plan_sha,request_sha256=request.request_sha256,payload_sha256=execution['provider']['payload_sha256'],source_receipt_sha256=receipt.hex(),
            scope_id=scope,scope_generation=1,job_sha256=_digest(job),configuration_sha256=config,credential_ref=vref,cap_microusd=10000,wanted_model='gpt-review')
         pre_ledger=ledger();pre_rows=counts()
+        # Prove the exact metadata RPC itself before launching the isolated process.
+        # In the hosted fixture only, classify SQL failure without exposing any data.
+        with factory('role_attempt_runtime')() as c:
+            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(tenant,worker))
+            try:direct=c.execute("SELECT "+SIG.split('(')[0]+"("+','.join(['%s']*len(FIELDS))+")",tuple(p[x] for x in FIELDS)).fetchone()
+            except Exception as exc:raise AssertionError(('restricted_gpt_direct_sql',type(exc).__name__,getattr(exc,'sqlstate',None))) from None
+            check('restricted_gpt_direct_current',direct,('HOLD_GPT_PROVIDER_REQUIRED',))
         result=subprocess.run(['sudo','-n',sys.executable,str(Path(__file__).resolve().with_name('restricted_gpt_startup_process_case.py'))],
            input=json.dumps(dict(fixture='disposable-pg16-restricted-gpt-startup',host=pg.HOST,port=int(pg.PORT),database=pg.DB,password=pg.ROLES['role_attempt_runtime'],ca=ca,plan=p)).encode(),
            capture_output=True,timeout=35)
@@ -259,7 +266,7 @@ def run(factory,db,admin,tenant,subject,vref,period):
         tested=json.loads(result.stdout)
         check('restricted_gpt_actual_broker_process',result.returncode,0)
         for name,want in dict(exact_current='HOLD_GPT_PROVIDER_REQUIRED',wrong_payload='HOLD_SCOPE',wrong_receipt='HOLD_CURRENT_AUTHORITY',
-           wrong_request='HOLD_UNBOUND_CUSTOMER_REQUEST',over_cap='HOLD_STARTUP',wrong_process='HOLD_STARTUP',ambient_credential='HOLD_STARTUP',root_denied='HOLD_STARTUP').items():
+           wrong_request='HOLD_UNBOUND_CUSTOMER_REQUEST',over_cap='HOLD_STARTUP_PLAN',wrong_process='HOLD_STARTUP_IDENTITY',ambient_credential='HOLD_STARTUP',root_denied='HOLD_STARTUP').items():
             check('restricted_gpt_'+name,tested.get(name),want)
         def inspect():
             return repo._run("SELECT "+SIG.split('(')[0]+"("+','.join(['%s']*len(FIELDS))+")",tuple(p[x] for x in FIELDS))
