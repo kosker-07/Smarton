@@ -133,7 +133,7 @@ def run():
     if a02_runtime not in ('yes','no'):raise AssertionError('exact A02 flag required')
     runtime_stages=('a01','a02','a13') if a02_runtime=='yes' else ('a01','a13')
     new_order=tuple('customer_strategy_manifest_'+stage+'_runtime' for stage in runtime_stages)+(
-      'customer_strategy_manifest_transport_deny','gm_commitment_enrollment_v1','gm_custody_enrollment_v1')
+      'customer_strategy_manifest_transport_deny','gm_commitment_enrollment_v1','gm_custody_enrollment_v1','gm_commitment_profile_parity_v1','gm_commitment_tx_witness_v1')
     gm_roles=('gm_plan_projector','gm_plan_owner_approver','gm_plan_source_approver')
     custody_roles=('customer_strategy_gm_custody_approver','customer_strategy_gm_custody_reader')
     display_role='gm_display_approver'
@@ -143,32 +143,32 @@ def run():
     # schema/function/table/column/sequence granularity, including PUBLIC inheritance.
     # New GM roles must remain independent; snapshot_owner is the new schema object owner.
     existing_acl_roles=sorted(set(pg.ROLES)-set(authority_roles)-{'snapshot_owner'})
-    def all_existing_acl():
+    def all_existing_acl(roles=existing_acl_roles):
         with admin() as c:
             schemas=c.execute("""SELECT r.rolname::text,n.nspname::text,v.priv FROM pg_roles r CROSS JOIN pg_namespace n
               CROSS JOIN (VALUES('USAGE'),('CREATE')) v(priv)
-              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
-              AND has_schema_privilege(r.oid,n.oid,v.priv) ORDER BY 1,2,3""",(existing_acl_roles,)).fetchall()
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
+              AND has_schema_privilege(r.oid,n.oid,v.priv) ORDER BY 1,2,3""",(roles,)).fetchall()
             funcs=c.execute("""SELECT r.rolname::text,n.nspname::text,p.proname::text,pg_get_function_identity_arguments(p.oid)
               FROM pg_roles r CROSS JOIN pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
-              AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
+              AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY 1,2,3,4""",(roles,)).fetchall()
             relations=c.execute("""SELECT r.rolname::text,n.nspname::text,p.relname::text,v.priv
               FROM pg_roles r CROSS JOIN pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
               CROSS JOIN (VALUES('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'),('REFERENCES'),('TRIGGER')) v(priv)
-              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
-              AND p.relkind IN ('r','p','v','m','f') AND has_table_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
+              AND p.relkind IN ('r','p','v','m','f') AND has_table_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(roles,)).fetchall()
             columns=c.execute("""SELECT r.rolname::text,n.nspname::text,p.relname::text,a.attname::text,v.priv
               FROM pg_roles r CROSS JOIN pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
               JOIN pg_attribute a ON a.attrelid=p.oid CROSS JOIN (VALUES('SELECT'),('INSERT'),('UPDATE'),('REFERENCES')) v(priv)
-              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
               AND p.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
-              AND has_column_privilege(r.oid,p.oid,a.attnum,v.priv) ORDER BY 1,2,3,4,5""",(existing_acl_roles,)).fetchall()
+              AND has_column_privilege(r.oid,p.oid,a.attnum,v.priv) ORDER BY 1,2,3,4,5""",(roles,)).fetchall()
             sequences=c.execute("""SELECT r.rolname::text,n.nspname::text,p.relname::text,v.priv
               FROM pg_roles r CROSS JOIN pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
               CROSS JOIN (VALUES('USAGE'),('SELECT'),('UPDATE')) v(priv)
-              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
-              AND p.relkind='S' AND has_sequence_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(existing_acl_roles,)).fetchall()
+              WHERE r.rolname=ANY(%s) AND n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
+              AND p.relkind='S' AND has_sequence_privilege(r.oid,p.oid,v.priv) ORDER BY 1,2,3,4""",(roles,)).fetchall()
             return schemas,funcs,relations,columns,sequences
     # Display has exactly one intentional existing-reader EXECUTE swap. Preserve
     # every other role/table/column privilege and the original 009/current 067 bodies.
@@ -194,6 +194,25 @@ def run():
         expect(label+'_display_original_009_067_exact',original_display_functions(),before_display_functions)
     display_acl_exact('display_install')
     before_new_acl=all_existing_acl()
+    # Internal owner-to-owner digest-only bridge. Both roles are NOLOGIN.
+    # Ignore inherent ownership of each owner's own schema, but compare all
+    # cross-owner schema/function/table/column/sequence authority exactly.
+    def cross_owner_acl():
+        rows=all_existing_acl(['snapshot_owner','profile_owner'])
+        return tuple({row for row in part if
+            (row[0]=='profile_owner' and row[1]!='profile_v1') or
+            (row[0]=='snapshot_owner' and row[1]=='profile_v1')} for part in rows)
+    before_owner_cross_acl=cross_owner_acl()
+    def owner_cross_exact(label):
+        after=cross_owner_acl()
+        wanted_schema=before_owner_cross_acl[0]|{('profile_owner','gm_commitment_v1','USAGE')}
+        source_rows={r for r in after[1] if r[:3]==('profile_owner','gm_commitment_v1','profile_scope')}
+        digest_rows_only={r for r in after[1] if r[:3]==('snapshot_owner','profile_v1','gm_plan_profile_commitments')}
+        expect(label+'_gm_profile_exact_internal_function_grants',
+            (len(source_rows),len(digest_rows_only),after[1]==before_owner_cross_acl[1]|source_rows|digest_rows_only),
+            (1,1,True))
+        expect(label+'_gm_profile_exact_internal_schema_and_no_raw_table_grants',
+            (after[0]==wanted_schema,after[2:]==before_owner_cross_acl[2:]),(True,True))
     for name in new_order:install(name+'.proposal.sql')
     def scope_checks(label):
         expect(label+'_budget_acl_ready',CustomerBudgetReader(factory('customer_budget_reader'),expected_database=pg.DB,enabled=True).ready(),True)
@@ -236,14 +255,30 @@ def run():
               sorted('manifest_'+stage+'_'+suffix for stage in runtime_stages+('a14',) for suffix in ('claim_fence','attempt_fence')))
             expect(label+'_shared_two_denial_seams',c.execute("SELECT snapshot_v1.manifest_transport_catalog(),(SELECT count(*) FROM pg_trigger WHERE tgname='zz_manifest_transport_deny' AND tgenabled='O' AND tgrelid IN ('snapshot_v1.production_dispatch'::regclass,'snapshot_v1.deepseek_presend'::regclass))").fetchone(),(True,2))
             expect(label+'_shared_private_functions',c.execute("SELECT NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_transport_identity(text,text,text)','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_transport_catalog()','EXECUTE'),NOT has_function_privilege('role_attempt_runtime','snapshot_v1.manifest_transport_deny()','EXECUTE')").fetchone(),(True,True,True))
-            for role,allowed,own_schema in ((gm_roles[0],['gm_commitment_v1.locked_enrollment'],'gm_commitment_v1'), (gm_roles[1],['gm_commitment_v1.decide'],'gm_commitment_v1'), (gm_roles[2],['gm_commitment_v1.decide'],'gm_commitment_v1'), (custody_roles[0],['gm_custody_v1.decide'],'gm_custody_v1'), (custody_roles[1],['gm_custody_v1.locked_metadata','gm_custody_v1.witness_current'],'gm_custody_v1')):
+            for role,allowed,own_schemas in ((gm_roles[0],['gm_commitment_v1.locked_enrollment','gm_commitment_v1.profile_parity','gm_witness_v1.publish_metadata'],['gm_commitment_v1','gm_witness_v1']), (gm_roles[1],['gm_commitment_v1.decide'],['gm_commitment_v1']), (gm_roles[2],['gm_commitment_v1.decide'],['gm_commitment_v1']), (custody_roles[0],['gm_custody_v1.decide'],['gm_custody_v1']), (custody_roles[1],['gm_custody_v1.locked_metadata','gm_custody_v1.witness_current','gm_witness_v1.observe_begin','gm_witness_v1.observe_finish'],['gm_custody_v1','gm_witness_v1'])):
                 expect(label+'_'+role+'_exact_metadata_only_acl',c.execute("""SELECT array_agg((n.nspname||'.'||p.proname)::text ORDER BY n.nspname,p.proname),count(*)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND has_function_privilege(%s,p.oid,'EXECUTE')""",(role,)).fetchone(),(allowed,len(allowed)))
+                    WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext') AND has_function_privilege(%s,p.oid,'EXECUTE')""",(role,)).fetchone(),(allowed,len(allowed)))
                 expect(label+'_'+role+'_no_raw_or_schema_expansion',c.execute("""SELECT
-                    NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER'))),
-                    NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND n.nspname<>%s AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
-                    has_schema_privilege(%s,%s,'USAGE') AND NOT has_schema_privilege(%s,%s,'CREATE')""",(role,role,own_schema,role,role,role,own_schema,role,own_schema)).fetchone(),(True,True,True))
+                    NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext') AND p.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER'))),
+                    NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext') AND NOT (n.nspname=ANY(%s)) AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
+                    (SELECT count(*) FROM pg_namespace n WHERE n.nspname=ANY(%s) AND has_schema_privilege(%s,n.oid,'USAGE') AND NOT has_schema_privilege(%s,n.oid,'CREATE'))=%s""",(role,role,own_schemas,role,role,own_schemas,role,role,len(own_schemas))).fetchone(),(True,True,True))
+            expect(label+'_profile_parity_private_digest_only',c.execute("""SELECT
+                has_function_privilege('profile_owner','gm_commitment_v1.profile_scope()','EXECUTE'),
+                has_function_privilege('snapshot_owner','profile_v1.gm_plan_profile_commitments()','EXECUTE'),
+                NOT has_function_privilege('snapshot_owner','profile_v1.gm_plan_locked_profile_payloads()','EXECUTE'),
+                NOT has_function_privilege('gm_plan_projector','profile_v1.gm_plan_locked_profile_payloads()','EXECUTE'),
+                NOT has_function_privilege('gm_plan_projector','profile_v1.gm_plan_profile_commitments()','EXECUTE'),
+                NOT has_function_privilege('gm_plan_projector','gm_commitment_v1.profile_scope()','EXECUTE'),
+                NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname='profile_owner'),
+                (SELECT NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolinherit) FROM pg_roles WHERE rolname='snapshot_owner')""").fetchone(),(True,)*8)
+            expect(label+'_restricted_witness_extension_only',c.execute("""SELECT
+                (SELECT count(*) FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pgrowlocks' AND n.nspname='gm_witness_ext'),
+                has_function_privilege('snapshot_owner','gm_witness_ext.pgrowlocks(text)','EXECUTE'),
+                NOT has_function_privilege('gm_plan_projector','gm_witness_ext.pgrowlocks(text)','EXECUTE'),
+                NOT has_function_privilege('customer_strategy_gm_custody_reader','gm_witness_ext.pgrowlocks(text)','EXECUTE'),
+                NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('gm_witness_v1','gm_witness_ext') AND EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0))""").fetchone(),(1,True,True,True,True))
+            expect(label+'_witness_no_source_or_observation_records',c.execute("SELECT (SELECT count(*) FROM gm_witness_v1.source_row),(SELECT count(*) FROM gm_witness_v1.observation)").fetchone(),(0,0))
             expect(label+'_gm_no_enrollment_or_decisions',c.execute("SELECT (SELECT count(*) FROM gm_commitment_v1.enrollment),(SELECT count(*) FROM gm_commitment_v1.decision),(SELECT count(*) FROM gm_custody_v1.enrollment),(SELECT count(*) FROM gm_custody_v1.decision)").fetchone(),(0,0,0,0))
             expect(label+'_new_runtime_no_provider_presend_or_gm_authority',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.deepseek_presend),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='GM'),(SELECT count(*) FROM snapshot_v1.gm_hold_binding)").fetchone(),(0,0,0))
             expect(label+'_a14_no_hold_or_grants',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.a14_hold_approval),(SELECT count(*) FROM snapshot_v1.a14_hold_binding),(SELECT count(*) FROM snapshot_v1.role_attempt_grant WHERE role='A14')").fetchone(),(0,0,0))
@@ -252,12 +287,12 @@ def run():
             expect(label+'_display_original_pins_current',c.execute("SELECT snapshot_v1.gm_shown_rules_unchanged()").fetchone()[0],True)
             expect(label+'_display_no_principal_or_decision',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.gm_display_principal),(SELECT count(*) FROM snapshot_v1.gm_accepted_display)").fetchone(),(0,0))
             expect(label+'_display_approver_exact_acl',c.execute("""SELECT array_agg((n.nspname||'.'||p.proname)::text ORDER BY n.nspname,p.proname),count(*)
-              FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1')
+              FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext')
               AND has_function_privilege(%s,p.oid,'EXECUTE')""",(display_role,)).fetchone(),(['snapshot_v1.approve_gm_display','snapshot_v1.revoke_gm_display'],2))
             expect(label+'_display_approver_no_raw_or_cross_schema',c.execute("""SELECT
-              NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1') AND p.relkind IN ('r','p','v','m','f')
+              NOT EXISTS(SELECT FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext') AND p.relkind IN ('r','p','v','m','f')
                 AND (has_any_column_privilege(%s,p.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,p.oid,'DELETE,TRUNCATE,TRIGGER'))),
-              NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('profile_v1','gm_commitment_v1','gm_custody_v1') AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
+              NOT EXISTS(SELECT FROM pg_namespace n WHERE n.nspname IN ('profile_v1','gm_commitment_v1','gm_custody_v1','gm_witness_v1','gm_witness_ext') AND (has_schema_privilege(%s,n.oid,'USAGE') OR has_schema_privilege(%s,n.oid,'CREATE'))),
               has_schema_privilege(%s,'snapshot_v1','USAGE') AND NOT has_schema_privilege(%s,'snapshot_v1','CREATE')""",(display_role,)*6).fetchone(),(True,True,True))
         accept_reader=GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB,accepted_display=True)
         old_reader=GMCustomerDraftRepository(factory('gm_customer_draft_reader'),expected_database=pg.DB)
@@ -267,10 +302,13 @@ def run():
             expect(label+'_display_unbound_approve_revoke_denied',(
               c.execute("SELECT snapshot_v1.approve_gm_display('Lale','Okur','unbound',1,%s,%s,'unbound',clock_timestamp()+interval '1 minute')",('0'*64,'1'*64)).fetchone()[0],
               c.execute("SELECT snapshot_v1.revoke_gm_display('Lale','Okur','unbound',1,'unbound')").fetchone()[0]),(False,False))
+        owner_cross_exact(label)
         # No direct privilege changes to pre-existing logins after all new overlays are installed.
         expect(label+'_all_existing_login_acl_exact',all_existing_acl(),before_new_acl)
         with db(gm_roles[0]) as c:
             expect(label+'_gm_unbound_metadata_denied',c.execute("SELECT * FROM gm_commitment_v1.locked_enrollment()").fetchall(),[])
+            expect(label+'_gm_unbound_profile_parity_denied',c.execute('SELECT * FROM gm_commitment_v1.profile_parity()').fetchall(),[])
+            expect(label+'_gm_unbound_witness_publish_denied',c.execute('SELECT * FROM gm_witness_v1.publish_metadata()').fetchall(),[])
         for role in gm_roles[1:]:
             with db(role) as c:
                 expect(label+'_'+role+'_unbound_decide_denied',c.execute("SELECT gm_commitment_v1.decide(%s,'approve')",('0'*64,)).fetchone()[0],False)
@@ -279,6 +317,8 @@ def run():
         with db(custody_roles[1]) as c:
             expect(label+'_custody_unbound_metadata_denied',c.execute("SELECT * FROM gm_custody_v1.locked_metadata()").fetchall(),[])
             expect(label+'_custody_unbound_witness_denied',c.execute("SELECT gm_custody_v1.witness_current(%s,%s,'123',pg_backend_pid())",('0'*64,'1'*64)).fetchone()[0],False)
+            expect(label+'_custody_unbound_observe_begin_denied',c.execute('SELECT * FROM gm_witness_v1.observe_begin()').fetchall(),[])
+            expect(label+'_custody_unbound_observe_finish_denied',c.execute('SELECT * FROM gm_witness_v1.observe_finish()').fetchall(),[])
         for role,inventory in pre_a14_acl.items():expect(label+'_'+role+'_derivation_no_direct_acl_change',acl_inventory(role),inventory)
         for stage,role in (('a01','customer_strategy_manifest_gate'),('a02','customer_strategy_manifest_a02_gate'),('a13','customer_strategy_manifest_a13_gate')):
             with db(role) as c:
@@ -295,14 +335,17 @@ def run():
     # Reverse review-only removal occurs while the older proposals and seeded data remain present.
     # Compare exact privilege and data snapshots before further rollback.
     expect('new_runtime_rollback_acl_exact',all_existing_acl(),before_new_acl)
+    expect('new_runtime_rollback_internal_owner_cross_acl_exact',cross_owner_acl(),before_owner_cross_acl)
     expect('new_runtime_rollback_seed_exact',digest_rows(),before)
     with admin() as c:
         expect('new_runtime_rollback_removes_only_new_objects',c.execute("""SELECT
           to_regnamespace('gm_commitment_v1') IS NULL AND to_regnamespace('gm_custody_v1') IS NULL,
+          to_regnamespace('gm_witness_v1') IS NULL AND to_regnamespace('gm_witness_ext') IS NULL AND NOT EXISTS(SELECT FROM pg_extension WHERE extname='pgrowlocks'),
+          to_regprocedure('profile_v1.gm_plan_locked_profile_payloads()') IS NULL AND to_regprocedure('profile_v1.gm_plan_profile_commitments()') IS NULL,
           to_regprocedure('snapshot_v1.manifest_transport_catalog()') IS NULL,
           NOT EXISTS(SELECT FROM pg_trigger WHERE tgname='zz_manifest_transport_deny'),
           NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1' AND p.proname=ANY(%s)),
-          snapshot_v1.manifest_a14_derivation_seams()""",([f'manifest_{stage}_runtime_current' for stage in runtime_stages],)).fetchone(),(True,True,True,True,True))
+          snapshot_v1.manifest_a14_derivation_seams()""",([f'manifest_{stage}_runtime_current' for stage in runtime_stages],)).fetchone(),(True,True,True,True,True,True,True))
         expect('new_runtime_rollback_preserves_old_stage_fences',c.execute("""SELECT count(*) FROM pg_trigger
           WHERE tgname ~ '^manifest_a(01|02|13|14)_(dispatch_stopped|hold_binding_fence)$' AND tgenabled='O'""").fetchone()[0],8)
     install('gm_accepted_display_v1_down.proposal.sql')
@@ -319,6 +362,6 @@ def run():
     display_acl_exact('display_reapply')
     for name in new_order:install(name+'.proposal.sql')
     scope_checks('reapplied')
-    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'accepted_display_overlay':True,'display_approver_unbound':True,'display_old009_067_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
+    print(json.dumps({'combined_disposable_pg16':True,'passed':len(checks),'checks':checks,'fixture_roles':len(pg.ROLES),'ordered_proposals':True,'stage_fences':['A01','A02','A13','A14'],'runtime_stages':[stage.upper() for stage in runtime_stages+('a14',)],'shared_send_deny':True,'gm_enrollment_metadata_only':True,'gm_custody_metadata_only':True,'gm_profile_parity_digest_only':True,'gm_transaction_witness_metadata_only':True,'gm_internal_owner_acl_exact':True,'gm_storage_read_authorized':False,'gm_source_access_authorized':False,'existing_login_acl_unchanged':True,'accepted_display_overlay':True,'display_approver_unbound':True,'display_old009_067_unchanged':True,'a14_derivation_fenced':True,'a14_no_direct_derive':True,'a14_form2_fence':True,'canonical_unchanged':True,'existing_seed_rows_retained':True,'provider_calls':0,'canonical_adopted':False,'production_ready':False}),flush=True)
 
 if __name__=='__main__':run()
