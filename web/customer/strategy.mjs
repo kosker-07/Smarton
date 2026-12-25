@@ -26,7 +26,7 @@ export function admissionOutcome(reply){
  return "UNKNOWN";
 }
 // What the server says of the customer's latest own request. An open one, or one whose end nobody knows, keeps the button off.
-const OPEN=Object.freeze(["QUEUED","WORKING","REVIEW","UNKNOWN"]);
+const OPEN=Object.freeze(["QUEUED","WORKING","REVIEW","UNKNOWN","CHECK_REQUIRED"]);
 export function requestIsOpen(request){return OPEN.includes(request);}
 export function shownAdmission(local,request,reading){
  if(local==="PENDING")return local;
