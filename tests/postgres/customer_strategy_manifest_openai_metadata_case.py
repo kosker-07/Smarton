@@ -119,9 +119,17 @@ def run(factory,admin,tenant,subject,key,jobs,login,owner):
     fixture_update('customer_api_vault','generation=generation+1','tenant_id=%s',(tenant,))
     check('actual_vault_rotation_denies_old_metadata',attest(),False)
     fixture_update('customer_api_vault','generation=%s','tenant_id=%s',(generation,tenant))
-    fixture_update('customer_api_vault','active=false','tenant_id=%s',(tenant,))
-    check('actual_vault_inactive_denied',attest(),False)
-    fixture_update('customer_api_vault','active=true','tenant_id=%s',(tenant,))
+    # Existing canonical vault CHECK requires revoked row fields cleared.
+    # Keep the exact synthetic encrypted row inside PG tempfile, never read
+    # material into the reviewer or Python, and restore only in this fixture.
+    with admin() as c:
+        c.execute('CREATE TEMP TABLE fixture_openai_previous AS SELECT * FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s',(tenant,))
+        c.execute('SET session_replication_role=replica')
+        c.execute("UPDATE snapshot_v1.customer_api_vault SET active=false,key_ref=NULL,encryption_key_version=NULL,nonce=NULL,ciphertext=NULL,monthly_cap_minor=NULL WHERE tenant_id=%s",(tenant,))
+        c.commit()
+        check('actual_vault_inactive_denied',attest(),False)
+        c.execute("UPDATE snapshot_v1.customer_api_vault v SET active=p.active,key_ref=p.key_ref,encryption_key_version=p.encryption_key_version,nonce=p.nonce,ciphertext=p.ciphertext,monthly_cap_minor=p.monthly_cap_minor FROM fixture_openai_previous p WHERE v.tenant_id=p.tenant_id")
+        c.execute('DROP TABLE fixture_openai_previous');c.commit()
     fixture_update('customer_api_vault','monthly_cap_minor=1','tenant_id=%s',(tenant,))
     check('actual_vault_cap_reduction_denied',attest(),False)
     fixture_update('customer_api_vault','monthly_cap_minor=%s','tenant_id=%s',(v_cap,tenant))
