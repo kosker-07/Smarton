@@ -41,6 +41,13 @@ from internal.runtime.ga4_core_consent import (
 )
 
 pg.DB="smarton"
+# The legacy fixture connect() default captured its old DB name at import.
+# Keep the product launcher database fixed; only redirect this disposable
+# fixture helper's omitted database argument.
+_fixture_connect=pg.connect
+def _product_fixture_connect(user,password,db=None,autocommit=False):
+    return _fixture_connect(user,password,db=pg.DB if db is None else db,autocommit=autocommit)
+pg.connect=_product_fixture_connect
 ROOT=pg.ROOT;PEM=Path(os.environ["CORE_FIXTURE_PKI"]);MOUNT=Path("/run/secrets")
 READER="ga4_core_preflight_reader";REVIEWER="ga4_core_consent_reviewer"
 SOURCE="ga4_core_execution_source";AUDIT="ga4_core_execution_audit";APPEND="ga4_observation_writer"
