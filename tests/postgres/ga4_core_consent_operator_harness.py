@@ -192,15 +192,19 @@ def main():
             with db("snapshot_owner") as c:c.execute("REVOKE SELECT ON snapshot_v1.ga4_core_consent_challenge FROM ga4_core_consent_operator")
         expect("alternate_peer_wrong_scope",configure(1,alt_peer).begin(),None)
         op=configure(1)
-        start=op.begin()
-        if start is None:raise AssertionError("actual issue did not succeed")
-        pending,url=start
-        q=parse_qs(urlsplit(url).query)
-        expect("authorization_exact_pkce_scope_and_explicit_prompt",(q["client_id"],q["code_challenge"],q["prompt"],q["smarton_action_sha256"]),( [CLIENT],[pending.challenge],["consent"],[action.hex()]))
-        code=fixture.prepare(pending)
-        expect("wrong_state_no_exchange",op.complete(pending,state=secrets.token_urlsafe(32),code=code),None)
-        expect("no_exchange_before_durable_claim",fixture.count,0)
-        proof=op.complete(pending,state=pending.state,code=code)
+        if os.environ.get("CORE_CONSENT_SURFACE_REVIEW")=="yes":
+            from ga4_consent_surface_case import run_surface
+            pending,code,proof=run_surface(op,fixture,expect)
+        else:
+            start=op.begin()
+            if start is None:raise AssertionError("actual issue did not succeed")
+            pending,url=start
+            q=parse_qs(urlsplit(url).query)
+            expect("authorization_exact_pkce_scope_and_explicit_prompt",(q["client_id"],q["code_challenge"],q["prompt"],q["smarton_action_sha256"]),( [CLIENT],[pending.challenge],["consent"],[action.hex()]))
+            code=fixture.prepare(pending)
+            expect("wrong_state_no_exchange",op.complete(pending,state=secrets.token_urlsafe(32),code=code),None)
+            expect("no_exchange_before_durable_claim",fixture.count,0)
+            proof=op.complete(pending,state=pending.state,code=code)
         expect("actual_tls_signed_mfa_exact_consent",(type(proof),proof.action_sha256,proof.status,proof.execution_authorized),(VerifiedConsentMetadata,action,STATUS,False))
         expect("durable_verified_digest_only",admin("SELECT phase,token_sha256= %s FROM snapshot_v1.ga4_core_consent_challenge WHERE action_sha256=%s",(proof.token_sha256,action)),[("VERIFIED",True)])
         expect("one_shot_replay",op.complete(pending,state=pending.state,code=code),None)
