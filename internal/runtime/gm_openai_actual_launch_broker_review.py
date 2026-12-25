@@ -1,6 +1,6 @@
 """Review-only actual GM protected local synthetic wire. No real key or network."""
 from hashlib import sha256
-import hmac,http.client,ssl,time,os,socket,threading
+import hmac,http.client,ssl,time,os,socket,threading,secrets
 from internal.runtime.gm_openai_payload_vault_review import ProtectedPayloadVault
 from internal.skills.openai_transport import json_body_length,verified_body
 
@@ -11,6 +11,7 @@ def launch_local(db,*,binding,scope,tenant,subject,job,generation,broker_key_hex
     if sha256(open(wire_ca,'rb').read()).hexdigest()!=wire_ca_sha:raise ValueError('launch local CA')
     vault=ProtectedPayloadVault(binding['path'],binding['device'],binding['inode'],binding['uid'],scope)
     args=(tenant,subject,job,generation,scope)
+    nonce=secrets.token_bytes(32);nonce_sha=sha256(nonce).hexdigest()
     def guard():
         db.execute("SET LOCAL search_path=pg_catalog,pg_temp")
         db.execute("SET LOCAL lock_timeout='3s'");db.execute("SET LOCAL statement_timeout='20s'")
@@ -25,8 +26,8 @@ def launch_local(db,*,binding,scope,tenant,subject,job,generation,broker_key_hex
             digest,lease,attempt,dispatch,payload,device,inode,size,uid=rows[0]
             with vault.locked_receipt(payload) as actual:
                 if actual!=(device,inode,size,uid):raise ValueError('launch custody mismatch')
-                tag=hmac.new(key,('gm-actual-launch-admit-v1:'+scope+':'+digest).encode('ascii'),sha256).hexdigest()
-                if db.execute('SELECT gm_openai_actual_launch_v1.admit(%s,%s,%s,%s,%s,%s,%s)',args+(digest,tag)).fetchone()!=(True,):
+                tag=hmac.new(key,('gm-actual-launch-admit-v1:'+scope+':'+digest+':'+nonce_sha).encode('ascii'),sha256).hexdigest()
+                if db.execute('SELECT gm_openai_actual_launch_v1.admit(%s,%s,%s,%s,%s,%s,%s,%s)',args+(digest,nonce_sha,tag)).fetchone()!=(True,):
                     raise ValueError('launch not approved')
         # No external host, proxy, production credential or retry. Admit has
         # committed before any network attempt; only this same DB backend may
@@ -41,8 +42,8 @@ def launch_local(db,*,binding,scope,tenant,subject,job,generation,broker_key_hex
                 if actual!=(device,inode,size,uid):raise ValueError('launch custody mismatch')
                 with db.transaction():
                     guard()
-                    proof=hmac.new(key,('gm-actual-launch-wire-v1:'+scope+':'+digest).encode('ascii'),sha256).hexdigest()
-                    z=db.execute('SELECT * FROM gm_openai_actual_launch_v1.begin_wire(%s,%s,%s,%s,%s,%s,%s)',args+(digest,proof)).fetchall()
+                    proof=hmac.new(key,('gm-actual-launch-wire-v1:'+scope+':'+digest+':'+nonce.hex()).encode('ascii'),sha256).hexdigest()
+                    z=db.execute('SELECT * FROM gm_openai_actual_launch_v1.begin_wire(%s,%s,%s,%s,%s,%s,%s,%s)',args+(digest,nonce.hex(),proof)).fetchall()
                     if len(z)!=1 or z[0][:9]!=(digest,lease,attempt,dispatch,payload,device,inode,size,uid):raise ValueError('wire not current')
                     # Catch all network errors inside the transaction: one-shot
                     # wire marker commits even if reply is ambiguous. No retry.

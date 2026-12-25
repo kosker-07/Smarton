@@ -25,7 +25,7 @@ CREATE TABLE gm_openai_actual_launch_v1.decision(
  action text NOT NULL CHECK(action IN ('approve','revoke')),decided_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(scope_sha,action));
 CREATE TABLE gm_openai_actual_launch_v1.issued(
  scope_sha text PRIMARY KEY REFERENCES gm_openai_actual_launch_v1.binding(scope_sha),
- candidate_sha text NOT NULL CHECK(candidate_sha~'^[a-f0-9]{64}$'),attempt_id text NOT NULL UNIQUE CHECK(attempt_id~'^[a-f0-9]{32}$'),dispatch_sha text NOT NULL CHECK(dispatch_sha~'^[a-f0-9]{64}$'),backend_pid integer NOT NULL DEFAULT pg_backend_pid(),backend_start timestamptz NOT NULL,request_sha text NOT NULL CHECK(request_sha~'^[a-f0-9]{64}$'),authority_sha text NOT NULL CHECK(authority_sha~'^[a-f0-9]{64}$'),worker text NOT NULL,
+ candidate_sha text NOT NULL CHECK(candidate_sha~'^[a-f0-9]{64}$'),attempt_id text NOT NULL UNIQUE CHECK(attempt_id~'^[a-f0-9]{32}$'),dispatch_sha text NOT NULL CHECK(dispatch_sha~'^[a-f0-9]{64}$'),backend_pid integer NOT NULL DEFAULT pg_backend_pid(),wire_nonce_sha text NOT NULL CHECK(wire_nonce_sha~'^[a-f0-9]{64}$'),request_sha text NOT NULL CHECK(request_sha~'^[a-f0-9]{64}$'),authority_sha text NOT NULL CHECK(authority_sha~'^[a-f0-9]{64}$'),worker text NOT NULL,
  issuer name NOT NULL CHECK(issuer='gm_hold_writer'),source_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
  issued_at timestamptz NOT NULL DEFAULT clock_timestamp());
 DO $p$ DECLARE t text;BEGIN FOREACH t IN ARRAY ARRAY['binding','decision','issued'] LOOP
@@ -170,20 +170,20 @@ BEGIN
 END;$f$;
 CREATE POLICY gm_actual_launch_dispatch_insert ON snapshot_v1.production_dispatch FOR INSERT TO snapshot_owner
  WITH CHECK(gm_openai_actual_launch_v1.dispatch_allowed(to_jsonb(production_dispatch)));
-CREATE FUNCTION gm_openai_actual_launch_v1.admit(t text,s text,j text,g bigint,h text,expected text,proof text) RETURNS boolean
+CREATE FUNCTION gm_openai_actual_launch_v1.admit(t text,s text,j text,g bigint,h text,expected text,nonce_sha text,proof text) RETURNS boolean
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
 DECLARE a record;cl gm_openai_claim_only_v1.binding%ROWTYPE;d snapshot_v1.production_dispatch%ROWTYPE;n integer;
 BEGIN
- IF session_user<>'gm_hold_writer' OR coalesce(expected,'')!~'^[a-f0-9]{64}$' OR coalesce(proof,'')!~'^[a-f0-9]{64}$' THEN RETURN false;END IF;
+ IF session_user<>'gm_hold_writer' OR coalesce(expected,'')!~'^[a-f0-9]{64}$' OR coalesce(proof,'')!~'^[a-f0-9]{64}$' OR coalesce(nonce_sha,'')!~'^[a-f0-9]{64}$' THEN RETURN false;END IF;
  PERFORM set_config('smarton.gm_actual_launch_scope',h,true);
  IF EXISTS(SELECT FROM gm_openai_actual_launch_v1.issued i WHERE i.scope_sha=h) THEN RETURN false;END IF;
  SELECT * INTO a FROM gm_openai_actual_launch_v1.current_dispatch(t,s,j,g,h,'CLAIMED');
  IF NOT FOUND OR a.candidate_sha<>expected OR NOT gm_openai_actual_launch_v1.approved(h,expected) THEN RETURN false;END IF;
  SELECT * INTO cl FROM gm_openai_claim_only_v1.binding z WHERE z.scope_sha=h;IF NOT FOUND THEN RETURN false;END IF;
- IF gm_openai_claim_only_v1.hmac32(cl.broker_key,convert_to('gm-actual-launch-admit-v1:'||h||':'||expected,'UTF8')) IS DISTINCT FROM proof
+ IF gm_openai_claim_only_v1.hmac32(cl.broker_key,convert_to('gm-actual-launch-admit-v1:'||h||':'||expected||':'||nonce_sha,'UTF8')) IS DISTINCT FROM proof
  OR a.lease_until<=extract(epoch FROM clock_timestamp()) THEN RETURN false;END IF;
- INSERT INTO gm_openai_actual_launch_v1.issued(scope_sha,candidate_sha,attempt_id,dispatch_sha,backend_start,request_sha,authority_sha,worker,issuer)
- VALUES(h,expected,a.attempt_id,encode(sha256(convert_to(a.dispatch_body::text,'UTF8')),'hex'),(SELECT backend_start FROM pg_stat_activity WHERE pid=pg_backend_pid()),a.request_sha,a.authority_sha,a.worker,session_user);
+ INSERT INTO gm_openai_actual_launch_v1.issued(scope_sha,candidate_sha,attempt_id,dispatch_sha,wire_nonce_sha,request_sha,authority_sha,worker,issuer)
+ VALUES(h,expected,a.attempt_id,encode(sha256(convert_to(a.dispatch_body::text,'UTF8')),'hex'),nonce_sha,a.request_sha,a.authority_sha,a.worker,session_user);
  UPDATE snapshot_v1.role_attempt SET state='PRESEND',presend_at=clock_timestamp() WHERE (tenant_id,subject,job_id,lease_generation,state)=(t,s,j,g,'CLAIMED');
  GET DIAGNOSTICS n=ROW_COUNT;IF n<>1 THEN RAISE EXCEPTION 'GM actual presend missing';END IF;
  PERFORM snapshot_v1.attempt_log(t,s,j,a.worker,g,'PRESEND','AUTHORIZED',a.request_sha,NULL,expected);
@@ -192,19 +192,19 @@ BEGIN
  GET DIAGNOSTICS n=ROW_COUNT;IF n<>1 OR a.lease_until<=extract(epoch FROM clock_timestamp()) THEN RAISE EXCEPTION 'GM actual launch no longer current';END IF;
  RETURN true;
 EXCEPTION WHEN lock_not_available OR deadlock_detected OR unique_violation OR data_exception THEN RETURN false;END;$f$;
-CREATE FUNCTION gm_openai_actual_launch_v1.begin_wire(t text,s text,j text,g bigint,h text,expected text,proof text)
+CREATE FUNCTION gm_openai_actual_launch_v1.begin_wire(t text,s text,j text,g bigint,h text,expected text,nonce_value text,proof text)
  RETURNS TABLE(candidate_sha text,lease_until bigint,attempt_id text,dispatch_body jsonb,payload_sha text,payload_device bigint,payload_inode bigint,payload_size bigint,payload_uid bigint,credential_ref text,input_rate bigint,output_rate bigint,model text)
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $f$
 DECLARE a record;i gm_openai_actual_launch_v1.issued%ROWTYPE;cl gm_openai_claim_only_v1.binding%ROWTYPE;d snapshot_v1.production_dispatch%ROWTYPE;
 BEGIN
- IF session_user<>'gm_hold_writer' OR coalesce(proof,'')!~'^[a-f0-9]{64}$' THEN RETURN;END IF;
+ IF session_user<>'gm_hold_writer' OR coalesce(proof,'')!~'^[a-f0-9]{64}$' OR coalesce(nonce_value,'')!~'^[a-f0-9]{64}$' THEN RETURN;END IF;
  PERFORM set_config('smarton.gm_actual_launch_scope',h,true);
- SELECT * INTO i FROM gm_openai_actual_launch_v1.issued x WHERE x.scope_sha=h AND x.backend_pid=pg_backend_pid() AND x.backend_start=(SELECT backend_start FROM pg_stat_activity WHERE pid=pg_backend_pid());
+ SELECT * INTO i FROM gm_openai_actual_launch_v1.issued x WHERE x.scope_sha=h AND x.backend_pid=pg_backend_pid() AND x.wire_nonce_sha=encode(sha256(decode(nonce_value,'hex')),'hex');
  IF NOT FOUND OR i.candidate_sha<>expected OR i.source_xid=pg_current_xact_id() OR EXISTS(SELECT FROM gm_openai_actual_launch_v1.wire_started x WHERE x.scope_sha=h) THEN RETURN;END IF;
  SELECT * INTO a FROM gm_openai_actual_launch_v1.current_dispatch(t,s,j,g,h,'PRESEND');
  IF NOT FOUND OR a.candidate_sha<>expected OR NOT gm_openai_actual_launch_v1.approved(h,expected) THEN RETURN;END IF;
  SELECT * INTO cl FROM gm_openai_claim_only_v1.binding z WHERE z.scope_sha=h;IF NOT FOUND THEN RETURN;END IF;
- IF gm_openai_claim_only_v1.hmac32(cl.broker_key,convert_to('gm-actual-launch-wire-v1:'||h||':'||expected,'UTF8')) IS DISTINCT FROM proof THEN RETURN;END IF;
+ IF gm_openai_claim_only_v1.hmac32(cl.broker_key,convert_to('gm-actual-launch-wire-v1:'||h||':'||expected||':'||nonce_value,'UTF8')) IS DISTINCT FROM proof THEN RETURN;END IF;
  SELECT * INTO d FROM snapshot_v1.production_dispatch x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j) FOR SHARE NOWAIT;
  IF NOT FOUND OR (to_jsonb(d)-'dispatched_at') IS DISTINCT FROM a.dispatch_body OR i.dispatch_sha<>encode(sha256(convert_to(a.dispatch_body::text,'UTF8')),'hex')
  OR a.lease_until<=extract(epoch FROM clock_timestamp()) THEN RETURN;END IF;
@@ -366,6 +366,6 @@ BEGIN
  THEN RAISE EXCEPTION 'managed OpenAI GM attempt separately disabled' USING ERRCODE='42501';END IF;RETURN NEW;
 END;$f$;
 GRANT USAGE ON SCHEMA gm_openai_actual_launch_v1 TO gm_hold_writer,gm_openai_actual_launch_reviewer;
-GRANT EXECUTE ON FUNCTION gm_openai_actual_launch_v1.candidate(text,text,text,bigint,text),gm_openai_actual_launch_v1.admit(text,text,text,bigint,text,text,text),gm_openai_actual_launch_v1.begin_wire(text,text,text,bigint,text,text,text) TO gm_hold_writer;
+GRANT EXECUTE ON FUNCTION gm_openai_actual_launch_v1.candidate(text,text,text,bigint,text),gm_openai_actual_launch_v1.admit(text,text,text,bigint,text,text,text,text),gm_openai_actual_launch_v1.begin_wire(text,text,text,bigint,text,text,text,text) TO gm_hold_writer;
 GRANT EXECUTE ON FUNCTION gm_openai_actual_launch_v1.decide(text,text,text) TO gm_openai_actual_launch_reviewer;
 COMMIT;

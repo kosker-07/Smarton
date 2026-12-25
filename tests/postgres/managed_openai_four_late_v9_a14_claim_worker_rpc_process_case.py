@@ -182,6 +182,36 @@ def run_one(root,app,python,inp,mode):
         return dict(broker_exit=bcode,worker_exit=wcode,broker_hold=False,result=result,diagnostic=diagnostic)
     return dict(broker_exit=bcode,worker_exit=wcode,broker_hold=True,result=result)
 
+def prepare_static(root):
+    app=root/'app';app.mkdir(mode=0o755)
+    original=Path(__file__).resolve().parents[2]/'internal'
+    shutil.copytree(original,app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copyfile(Path(__file__),app/'worker_fixture.py');os.chmod(app/'worker_fixture.py',0o644)
+    assert sys.prefix!=sys.base_prefix
+    runtime=root/'runtime';shutil.copytree(sys.prefix,runtime,symlinks=True)
+    for tree in (app,runtime):
+        for directory,dirs,files in os.walk(tree,followlinks=False):
+            os.chmod(directory,0o755)
+            for name in files:
+                file=Path(directory)/name
+                if not file.is_symlink():
+                    mode=file.stat().st_mode;os.chmod(file,0o755 if mode&0o111 else 0o644)
+    entry=Path('runtime/managed_openai_four_late_v9_a14_claim_worker_rpc.py')
+    assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes()
+    python=runtime/'bin'/'python';assert python.exists()
+    return app,python
+
+def use_static(root):
+    st=root.stat(follow_symlinks=False);assert root.parent==Path('/tmp') and root.name.startswith('smarton-a14-claim-static-') and st.st_uid==0 and (st.st_mode&0o777)==0o755 and not root.is_symlink()
+    app=root/'app';runtime=root/'runtime'
+    for d in (app,runtime):
+        st=d.stat(follow_symlinks=False);assert st.st_uid==0 and (st.st_mode&0o022)==0 and not d.is_symlink()
+    original=Path(__file__).resolve().parents[2]/'internal'
+    entry=Path('runtime/managed_openai_four_late_v9_a14_claim_worker_rpc.py')
+    assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes() and Path(__file__).read_bytes()==(app/'worker_fixture.py').read_bytes()
+    python=runtime/'bin'/'python';assert python.exists()
+    return app,python
+
 def execute(inp):
     assert os.getuid()==0 and inp['fixture']=='disposable-pg16-managed-openai-four-late-v9-a14-claim-worker-rpc'
     assert inp['host']=='127.0.0.1' and inp['database']=='smarton_w07_service' and inp['port']==55432 and not ROOT.exists()
@@ -195,22 +225,8 @@ def execute(inp):
         root_file(ROOT/DSN,dsn.encode(),0o440,BROKER)
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);os.chmod(root,0o755)
-            app=root/'app';app.mkdir(mode=0o755)
-            original=Path(__file__).resolve().parents[2]/'internal'
-            shutil.copytree(original,app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
-            shutil.copyfile(Path(__file__),app/'worker_fixture.py');os.chmod(app/'worker_fixture.py',0o644)
-            assert sys.prefix!=sys.base_prefix
-            runtime=root/'runtime';shutil.copytree(sys.prefix,runtime,symlinks=True)
-            for tree in (app,runtime):
-                for directory,dirs,files in os.walk(tree,followlinks=False):
-                    os.chmod(directory,0o755)
-                    for name in files:
-                        file=Path(directory)/name
-                        if not file.is_symlink():
-                            mode=file.stat().st_mode;os.chmod(file,0o755 if mode&0o111 else 0o644)
-            entry=Path('runtime/managed_openai_four_late_v9_a14_claim_worker_rpc.py')
-            assert (original/entry).read_bytes()==(app/'internal'/entry).read_bytes()
-            python=runtime/'bin'/'python';assert python.exists()
+            static=inp.get('static_dir')
+            app,python=use_static(Path(static)) if static else prepare_static(root)
             return {mode:run_one(root,app,python,inp,mode) for mode in inp['modes']}
     finally:
         for name in (DSN,CA):
@@ -222,6 +238,11 @@ if __name__=='__main__':
     try:
         if len(sys.argv)==4 and sys.argv[1]=='--worker':
             worker_entry(sys.argv[2],sys.argv[3])
+        elif sys.argv[1:]==['--stage-static']:
+            assert os.getuid()==0 and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+            root=Path(tempfile.mkdtemp(prefix='smarton-a14-claim-static-',dir='/tmp'));os.chmod(root,0o755)
+            try:prepare_static(root);print(str(root),flush=True)
+            except BaseException:shutil.rmtree(root,ignore_errors=True);raise
         else:
             raw=sys.stdin.buffer.read(65537);assert 0<len(raw)<=65536 and len(sys.argv)==1
             print(json.dumps(execute(json.loads(raw))),flush=True)

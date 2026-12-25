@@ -76,20 +76,25 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
         independent=c.execute("SELECT encode(sha256(convert_to(jsonb_build_array('gm-actual-launch-v1',%s::text,%s::text,%s::text,%s::text,%s::text,%s::text,%s::bigint,%s::jsonb)::text,'UTF8')),'hex')",(scope,ac,ps,aid,auth,worker,expiry,Jsonb(expected))).fetchone()[0]
         check('actual_GM_launch_independent_exact_digest',digest,independent)
         check('actual_GM_launch_no_direct_dispatch_insert',c.execute("SELECT NOT has_table_privilege('gm_hold_writer','snapshot_v1.production_dispatch','INSERT'),NOT has_schema_privilege('role_attempt_runtime','gm_openai_actual_launch_v1','USAGE')").fetchone(),(True,True))
-    stmt='SELECT gm_openai_actual_launch_v1.admit(%s,%s,%s,%s,%s,%s,%s)'
-    tag=hmac.new(broker_key,('gm-actual-launch-admit-v1:'+scope+':'+digest).encode('ascii'),sha256).hexdigest()
-    check('actual_GM_launch_default_off_before_binding',call('gm_hold_writer',stmt,args+(digest,tag)),[(False,)])
+    stmt='SELECT gm_openai_actual_launch_v1.admit(%s,%s,%s,%s,%s,%s,%s,%s)'
+    nonce='1'*64;nonce_sha=sha256(bytes.fromhex(nonce)).hexdigest()
+    tag=hmac.new(broker_key,('gm-actual-launch-admit-v1:'+scope+':'+digest+':'+nonce_sha).encode('ascii'),sha256).hexdigest()
+    check('actual_GM_launch_default_off_before_binding',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
     reviewer='gm_openai_actual_launch_reviewer';actor='fixture-independent-GM-launch'
     with admin() as c:c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_reviewer_A15',true)",(k.tenant,actor));c.commit()
     with db('snapshot_owner') as c:
         c.execute('INSERT INTO gm_openai_actual_launch_v1.binding VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(scope,reviewer,actor,k.tenant,k.subject,k.job_id,k.lease_generation,digest,lease));c.commit()
-    check('actual_GM_launch_binding_without_review_denied',call('gm_hold_writer',stmt,args+(digest,tag)),[(False,)])
+    check('actual_GM_launch_binding_without_review_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
     check('actual_GM_independent_exact_launch_approval',call(reviewer,"SELECT gm_openai_actual_launch_v1.decide(%s,%s,'approve')",(scope,digest)),[(True,)])
-    check('actual_GM_forged_launch_HMAC_denied',call('gm_hold_writer',stmt,args+(digest,'0'*64)),[(False,)])
+    check('actual_GM_forged_launch_HMAC_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,'0'*64)),[(False,)])
     request=dict(claim=dict(operation='launch',broker_key_hex=broker_key.hex(),binding=payload_binding,scope=scope,tenant=k.tenant,subject=k.subject,job=k.job_id,generation=k.lease_generation,expected=digest,wire_port=wire.port),
         password=pg.ROLES['gm_hold_writer'],ca=ca,wire_ca=wire.ca.read_text(),response_path=wire.response['path'],static_dir=os.getenv('SMARTON_GM_STATIC'))
     print(json.dumps({'actual_GM_before_launch_broker_lease_seconds':round(lease-time.time(),2)}),flush=True)
     result=supervisor('--claim-payload',request,timeout=30)
+    if result.get('ok') is not True:
+        with admin() as c:
+            state=c.execute("SELECT (SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM gm_openai_actual_launch_v1.issued WHERE scope_sha=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM gm_openai_actual_launch_v1.wire_started WHERE scope_sha=%s)",(k.job_id,scope,k.job_id,scope)).fetchone()
+        print(json.dumps({'actual_GM_launch_safe_diagnostic':{k:result.get(k) for k in ('ok','error','state','phase')},'canonical_state_counts':state}),flush=True)
     check('actual_GM_isolated_broker_local_TLS_response',(result.get('ok'),result.get('attempt_id'),result.get('wire_started'),result.get('external_provider_calls')),(True,attempt,True,0))
     out,err=wire.proc.communicate(timeout=15);assert not err and wire.proc.returncode==0
     observed=json.loads(out)
@@ -118,9 +123,9 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
          (SELECT count(*) FROM gm_openai_actual_launch_v1.wire_started WHERE scope_sha=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(k.job_id,k.job_id,scope,k.job_id)).fetchone(),('PRESEND',1,1,0))
         remain=float(c.execute("SELECT %s-extract(epoch FROM clock_timestamp())",(lease,)).fetchone()[0])
         check('actual_GM_local_wire_under_original_current_lease',remain>0,True)
-    check('actual_GM_launch_replay_denied',call('gm_hold_writer',stmt,args+(digest,tag)),[(False,)])
-    wire_tag=hmac.new(broker_key,('gm-actual-launch-wire-v1:'+scope+':'+digest).encode('ascii'),sha256).hexdigest()
-    check('actual_GM_wire_other_backend_replay_denied',call('gm_hold_writer','SELECT * FROM gm_openai_actual_launch_v1.begin_wire(%s,%s,%s,%s,%s,%s,%s)',args+(digest,wire_tag)),[])
+    check('actual_GM_launch_replay_denied',call('gm_hold_writer',stmt,args+(digest,nonce_sha,tag)),[(False,)])
+    wire_tag=hmac.new(broker_key,('gm-actual-launch-wire-v1:'+scope+':'+digest+':'+nonce).encode('ascii'),sha256).hexdigest()
+    check('actual_GM_wire_other_backend_and_unbound_nonce_denied',call('gm_hold_writer','SELECT * FROM gm_openai_actual_launch_v1.begin_wire(%s,%s,%s,%s,%s,%s,%s,%s)',args+(digest,nonce,wire_tag)),[])
     print(json.dumps(dict(actual_GM_protected_local_TLS_once=True,actual_GM_raw_response_custody=True,remaining_original_lease_seconds=round(remain,2),independent_strategy_v2_normalized=True,normalized_sha256=review['normalized_sha256'],canonical_receipt=False,independent_response_accepted=False,external_provider_calls=0)),flush=True)
 
 if __name__=='__main__':
