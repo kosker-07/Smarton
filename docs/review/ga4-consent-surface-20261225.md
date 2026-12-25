@@ -29,3 +29,14 @@ ingress and secure service supervisor, and same-profile proof. No real customer
 consent or Google credentials, no provider/runtime dispatch, no spending or
 production. Do not reuse generic customer sign-in or enable this fixture on a
 live host.
+
+Actual [hosted run 51805560903 / job 160158427420](https://github.com/kosker-07/Smarton/actions/runs/51805560903/job/160158427420)
+passed 73/73 unique checks, including 23 focused new surface checks, zero
+failure, actual PG16 and local consent-specific TLS synthetic token exchange.
+Exact tested source `f1c6b03c410adcf116cb82eb04a4f84374f2eae0`,
+tree `af6dd0718c952b65db5065748f7a659e4928337a`, CI-only
+`b2c87650fb4ddc88be222a96b87c0799c259c508`. Actual customer consent false,
+external/Google calls zero and execution authorization false. The production
+surface still needs an approved protected invitation/single-tenant entrypoint
+before any browser may reserve its one-shot ceremony; this fixture does not
+provide a native authenticated action mapper or actual browser/HTTPS service.
