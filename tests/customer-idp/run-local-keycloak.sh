@@ -27,6 +27,19 @@ sudo install -m 0440 -o 0 -g 101 "$D/issuer.pem" "$D/edge/issuer-ca.pem"
 sudo install -m 0440 -o 0 -g 101 "$D/front.pem" "$D/bad-edge/issuer-ca.pem"
 for f in front.pem front.key; do sudo install -m 0440 -o 0 -g 101 "$D/$f" "$D/front/$f"; done
 EDGE_SHA=$(sha256sum deploy/smarton/customer-idp-edge/activation-scope.txt); EDGE_SHA=${EDGE_SHA%% *}
+# Fixture-only sealed variables, in 0600 files. Do not print values.
+{
+  printf 'SMARTON_CUSTOMER_IDP_SECRET_SOURCE=railway-env\n'
+  for pair in 'SMARTON_CUSTOMER_IDP_SCOPE_B64:deploy/smarton/customer-idp/activation-scope.txt' "SMARTON_CUSTOMER_IDP_DB_PASSWORD_B64:$D/db-password" "SMARTON_CUSTOMER_IDP_DB_CA_B64:$D/db.pem" "SMARTON_CUSTOMER_IDP_TLS_CERT_B64:$D/issuer.pem" "SMARTON_CUSTOMER_IDP_TLS_KEY_B64:$D/issuer.key"; do
+    printf '%s=%s\n' "${pair%%:*}" "$(base64 -w0 "${pair#*:}")"
+  done
+} > "$D/idp.env"
+{
+  printf 'SMARTON_CUSTOMER_IDP_EDGE_SECRET_SOURCE=railway-env\n'
+  printf 'SMARTON_CUSTOMER_IDP_EDGE_SCOPE_B64=%s\n' "$(base64 -w0 deploy/smarton/customer-idp-edge/activation-scope.txt)"
+  printf 'SMARTON_CUSTOMER_IDP_EDGE_ISSUER_CA_B64=%s\n' "$(base64 -w0 "$D/issuer.pem")"
+} > "$D/edge.env"
+
 docker build -q --file deploy/smarton/customer-idp-edge/Dockerfile --tag "$EDGEIMG" deploy/smarton/customer-idp-edge
 [[ "$(docker image inspect "$EDGEIMG" --format '{{.Config.User}}')" == 101:101 ]]
 
@@ -36,7 +49,12 @@ held(){ local code=0; docker run --rm --network none "$@" >/dev/null 2>&1 || cod
 held "$EDGEIMG"
 held --user 0:0 -e SMARTON_CUSTOMER_IDP_EDGE_ENABLE=1 "$EDGEIMG"
 held -e SMARTON_CUSTOMER_IDP_EDGE_ENABLE=1 -e SMARTON_CUSTOMER_IDP_EDGE_APPROVAL_SHA256="$EDGE_SHA" "$EDGEIMG"
+held -e SMARTON_CUSTOMER_IDP_EDGE_ENABLE=1 -e SMARTON_CUSTOMER_IDP_EDGE_APPROVAL_SHA256="$EDGE_SHA" -e SMARTON_CUSTOMER_IDP_EDGE_SECRET_SOURCE=railway-env "$EDGEIMG"
+held -e SMARTON_CUSTOMER_IDP_EDGE_ENABLE=1 -e SMARTON_CUSTOMER_IDP_EDGE_APPROVAL_SHA256="$EDGE_SHA" -e SMARTON_CUSTOMER_IDP_EDGE_SCOPE_B64=AAAA --mount "type=bind,source=$D/edge,target=/run/smarton-customer-idp-edge,readonly" "$EDGEIMG"
+
 held "$IMG"
+held -e SMARTON_CUSTOMER_IDP_ENABLE=1 -e SMARTON_CUSTOMER_IDP_APPROVAL_SHA256="$SCOPE_SHA" -e SMARTON_CUSTOMER_IDP_SECRET_SOURCE=railway-env "$IMG"
+held -e SMARTON_CUSTOMER_IDP_ENABLE=1 -e SMARTON_CUSTOMER_IDP_APPROVAL_SHA256="$SCOPE_SHA" -e SMARTON_CUSTOMER_IDP_SCOPE_B64=AAAA --mount "type=bind,source=$D/runtime,target=/run/smarton-customer-idp,readonly" "$IMG"
 held --user 0:0 -e SMARTON_CUSTOMER_IDP_ENABLE=1 "$IMG"
 held -e SMARTON_CUSTOMER_IDP_ENABLE=1 -e SMARTON_CUSTOMER_IDP_APPROVAL_SHA256="$SCOPE_SHA" "$IMG"
 held -e SMARTON_CUSTOMER_IDP_ENABLE=1 -e SMARTON_CUSTOMER_IDP_APPROVAL_SHA256="$(printf '0%.0s' {1..64})" --mount "type=bind,source=$D/runtime,target=/run/smarton-customer-idp,readonly" "$IMG"
@@ -60,14 +78,26 @@ SQL
   docker restart "$DB" >/dev/null; pg_ready
 }
 start_idp(){
+  local source="$1"; shift; local config=()
+  case "$source" in
+    protected-mount) config=(--mount "type=bind,source=$D/runtime,target=/run/smarton-customer-idp,readonly");;
+    railway-env) config=(--env-file "$D/idp.env");;
+    *) return 1;;
+  esac
   docker run -d --name "$IDP" --network "$NET" --cap-drop ALL --security-opt no-new-privileges --network-alias smarton-customer-idp.railway.internal \
     -e SMARTON_CUSTOMER_IDP_ENABLE=1 -e SMARTON_CUSTOMER_IDP_APPROVAL_SHA256="$SCOPE_SHA" \
-    --mount "type=bind,source=$D/runtime,target=/run/smarton-customer-idp,readonly" "$@" "$IMG" >/dev/null
+    "${config[@]}" "$@" "$IMG" >/dev/null
 }
 start_edge(){
-  docker run -d --name "$EDGE" --network "$NET" --network-alias smarton-customer-idp-edge.fixture --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
+  local source="$1"; local config=()
+  case "$source" in
+    protected-mount) config=(--read-only --mount "type=bind,source=$D/edge,target=/run/smarton-customer-idp-edge,readonly");;
+    railway-env) config=(--read-only --tmpfs /run/smarton-customer-idp-edge:mode=0700,uid=101,gid=101 --env-file "$D/edge.env");;
+    *) return 1;;
+  esac
+  docker run -d --name "$EDGE" --network "$NET" --network-alias smarton-customer-idp-edge.fixture --tmpfs /tmp:mode=1777 --cap-drop ALL --security-opt no-new-privileges \
     -e SMARTON_CUSTOMER_IDP_EDGE_ENABLE=1 -e SMARTON_CUSTOMER_IDP_EDGE_APPROVAL_SHA256="$EDGE_SHA" \
-    --mount "type=bind,source=$D/edge,target=/run/smarton-customer-idp-edge,readonly" "$EDGEIMG" >/dev/null
+    "${config[@]}" "$EDGEIMG" >/dev/null
   # CI-only front connects to a normal network for the published loopback
   # port, and to the isolated backend. Actual issuer/DB never join front net.
   docker create --name "$FRONT" --network "$FRONTNET" --user 101:101 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:mode=1777 \
@@ -105,9 +135,9 @@ wait_status(){
   return 1
 }
 new_pg
-start_idp
+start_idp protected-mount
 wait_flags 'f|f'
-start_edge
+start_edge protected-mount
 # DB facts, not discovery availability, prove initial realm and client off.
 # Auth with the exact fixed client is additionally denied (no password form).
 disabled_code=''
@@ -122,11 +152,18 @@ printf '%s\n' 'actual Keycloak package starts on isolated PG16, base realm and c
 docker rm -f -v "$FRONT" "$EDGE" "$IDP" "$DB" >/dev/null
 new_pg
 # Separate fresh identity database with synthetic account and credentials only.
-start_idp --mount "type=bind,source=$D/runtime/fixture-realm.json,target=/opt/keycloak/data/import/smarton-customers-realm.json,readonly"
+start_idp railway-env --mount "type=bind,source=$D/runtime/fixture-realm.json,target=/opt/keycloak/data/import/smarton-customers-realm.json,readonly"
 wait_flags 't|t'
 [[ "$(docker inspect "$IDP" --format '{{json .HostConfig.PortBindings}}')" =~ ^(null|\{\})$ ]]
-start_edge
+start_edge railway-env
 wait_status 200
+for f in activation-scope.txt identity-db-password identity-db-ca.pem issuer-tls-cert.pem issuer-tls-key.pem; do
+  [[ "$(docker exec "$IDP" stat -c '%u:%g:%a:%h' "/run/smarton-customer-idp/$f")" == 1000:0:400:1 ]]
+done
+for f in activation-scope.txt issuer-ca.pem; do
+  [[ "$(docker exec "$EDGE" stat -c '%u:%g:%a:%h' "/run/smarton-customer-idp-edge/$f")" == 101:101:400:1 ]]
+done
+printf '%s\n' '{"actualRailwayStyleIdpAndEdgeSecretMaterialization":true,"actualIndependentPrivateFileInventory":true,"actualManagedService":false}'
 edge_status(){ curl -q --noproxy '*' --resolve identity.smarton.4you-tech.com:443:127.0.0.1 --cacert "$D/front.pem" -s --max-time 8 -o /dev/null -w '%{http_code}' "$@"; }
 public=https://identity.smarton.4you-tech.com
 [[ "$(edge_status "$public/admin/")" == 404 ]]
