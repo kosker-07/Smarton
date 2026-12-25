@@ -6,7 +6,7 @@ modify credential or budget. All actual provider calls remain disabled.
 """
 from pathlib import Path
 from hashlib import sha256
-import json,os
+import json,os,time,re
 from unittest.mock import patch
 import w07_service_harness as pg
 from customer_run_case import _logins
@@ -82,13 +82,54 @@ def invoke(ctx,wire_pins,a,p,claim,manifest,content,evidence,source_sha,owner,co
     check("actual_A06_presend_audit",repo.audit(AuditEvent("PRESEND","AUTHORIZED",p.request.request_sha256)))
     launch=BrokerLaunch(k,candidate.launch_sha256,candidate.epoch,candidate.owner_decision_sha256,a.scope_grant_id,p.request.request_sha256,p.payload_sha256,p.shape_sha256,
        "openai",MODEL,ref,candidate.credential_generation,candidate.configuration_sha256,candidate.expires_at)
+    phases=[]
+    class TraceConn:
+        def __init__(self,conn,label):self.conn=conn;self.label=label
+        def __getattr__(self,name):return getattr(self.conn,name)
+        def execute(self,stmt,*args,**kwargs):
+            # Report only static RPC identifier, timing and SQLSTATE. Never
+            # argument values, returned rows, credentials or raw responses.
+            match=re.search(r"snapshot_v1\.([a-z_]+)\(",stmt) if type(stmt) is str else None
+            rpc=match.group(1) if match else None
+            started=time.monotonic()
+            try:
+                result=self.conn.execute(stmt,*args,**kwargs)
+                if rpc:phases.append(dict(db=self.label,rpc=rpc,elapsed=round(time.monotonic()-started,3),ok=True))
+                return result
+            except Exception as exc:
+                phases.append(dict(db=self.label,rpc=rpc,elapsed=round(time.monotonic()-started,3),ok=False,error=type(exc).__name__,sqlstate=getattr(exc,"sqlstate",None)))
+                raise
+    def traced(role):return lambda:TraceConn(db(role),role)
     def gateway():
-        g=SpecialistCanonicalReviewGateway(factory("customer_strategy_specialist_broker"),factory("role_attempt_runtime"),k,lambda _:a.role_job,
+        g=SpecialistCanonicalReviewGateway(traced("customer_strategy_specialist_broker"),traced("role_attempt_runtime"),k,lambda _:a.role_job,
              evidence,manifest,content,launch,VaultCipher(lambda _:b"z"*32,"fixture-v1"),expected_database=pg.DB,enabled=True,profile=PROFILE)
         g.auth=a;g.plan=p
+        for name in ("authenticated_launch","current","audit","consume_exact","count_exact","resolve_synthetic_credential","consume_presend_after_tls","verify_usage","record_terminal"):
+            original=getattr(g,name)
+            def observed(*args,_original=original,_name=name,**kw):
+                started=time.monotonic()
+                try:
+                    value=_original(*args,**kw)
+                    phases.append(dict(method=_name,elapsed=round(time.monotonic()-started,3),result="NONE" if value is None else ("TRUE" if value is True else ("FALSE" if value is False else type(value).__name__))))
+                    return value
+                except Exception as exc:
+                    phases.append(dict(method=_name,elapsed=round(time.monotonic()-started,3),error=type(exc).__name__,sqlstate=getattr(exc,"sqlstate",None)))
+                    raise
+            setattr(g,name,observed)
         return g
     with TLSFixture(gateway(),fixture_key=KEY,response_id="resp_synthetic_actual_guarded_gm_a06") as wire:
         result=wire.execute()
+        if not (wire.calls==[True] and result.state=="REVIEW_PENDING" and result.production is False and result.execution_authorized is False):
+            with ad() as diag:
+                state=diag.execute("""SELECT
+                 (SELECT count(*) FROM snapshot_v1.specialist_broker_request WHERE job_id=%s),
+                 (SELECT state FROM snapshot_v1.specialist_broker_consumed WHERE job_id=%s),
+                 (SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),
+                 (SELECT count(*) FROM snapshot_v1.specialist_broker_observation WHERE job_id=%s),
+                 (SELECT state FROM snapshot_v1.role_attempt WHERE job_id=%s),
+                 (SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(k.job_id,)*6).fetchone()
+            print(json.dumps(dict(actual_A06_wire_safe_diagnostic=True,wire_calls=wire.calls,result_state=result.state,
+                  phases=phases,durable_request=state[0],durable_consume_state=state[1],dispatch=state[2],observation=state[3],attempt_state=state[4],usage=state[5])),flush=True)
         check("actual_A06_protected_canonical_TLS_once",wire.calls==[True] and result.state=="REVIEW_PENDING" and result.production is False and result.execution_authorized is False)
         check("actual_A06_exact_response_custody",type(result.raw_response) is bytes and sha256(result.raw_response).hexdigest()==result.response_sha256 and sha256(result.normalized).hexdigest()==result.normalized_sha256)
         replay=OpenAISpecialistSharedReview(gateway(),wire.wire,True).execute(manifest=manifest,content=content)
