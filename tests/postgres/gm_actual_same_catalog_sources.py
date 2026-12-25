@@ -7,15 +7,14 @@ actual accepted output. Missing sources, malformed identities, absent snapshots,
 wrong bytes or profile/bundle drift stop before enrollment. No send or grant.
 """
 from hashlib import sha256
-from pathlib import Path
-import os
+import os,stat,time
 from psycopg.types.json import Jsonb
 import w07_service_harness as pg
 import openai_actual_upstream_custody_case as custody
 
 KINDS={'A01':'A01_competitor_profile','A02':'A02_market_matrix',
        'A13':'A13_attribution_evidence','A14':'A14_performance_report'}
-def project(admin,t,s,root):
+def accepted_bytes(admin,t,s,root):
     assert os.getenv('GITHUB_ACTIONS')=='true'
     assert os.getenv('SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY')=='yes'
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
@@ -41,9 +40,24 @@ def project(admin,t,s,root):
     for role,j,g,digest,producer,reviewer in accepted:
         k,d,request,dev,ino=captured[role]
         if (k.tenant,k.subject,k.job_id,k.lease_generation,k.worker_actor,d,request)!=(t,s,j,g,producer,digest,root) or producer==reviewer:return None
-        name=store._name(k,digest);data=(Path(store.path)/name).read_bytes()
+        try:
+            fd=os.open(store._name(k,digest),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=store._dir)
+            try:
+                st=os.fstat(fd)
+                if (st.st_dev,st.st_ino,st.st_uid,stat.S_IMODE(st.st_mode),st.st_nlink)!=(dev,ino,os.geteuid(),0o600,1) or not stat.S_ISREG(st.st_mode) or not 0<st.st_size<=65536:return None
+                data=os.read(fd,65537)
+                after=os.fstat(fd)
+                if (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)!=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns) or len(data)!=st.st_size:return None
+            finally:os.close(fd)
+        except OSError:return None
         if sha256(data).hexdigest()!=digest:return None
         rows.append([KINDS[role],'draft-'+digest,digest,j,g,producer]);raw[KINDS[role]]=data
+    return rows,store,raw
+
+def project(admin,t,s,root):
+    out=accepted_bytes(admin,t,s,root)
+    if out is None:return None
+    rows,store,raw=out
     with admin() as c:
         # Root run must be bound to the actual canonical GM bundle with exactly
         # the same 4 accepted receipt identities (not a parallel historical run).
@@ -70,5 +84,68 @@ def project(admin,t,s,root):
         raw.update(versioned_brand_facts=br,approved_goals_caps=gc)
         rows.sort(key=lambda x:x[0])
         source=c.execute("SELECT encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex')",(Jsonb([r[:3] for r in rows]),)).fetchone()[0]
-    assert len(rows)==len(raw)==6
+    if len(rows)!=6 or len(raw)!=6:return None
     return rows,source,store,raw
+
+def enrollment_candidate(admin,t,s,root,authority,planned):
+    """Offline candidate metadata only; no INSERT, decision, hold or claim.
+
+    The caller must already have independently established the canonical
+    PLANNED GM proof and constructed the exact reviewed authority. The actual
+    four accepted bytes and both genuine profile snapshots must already be
+    present; no stand-in fixture artifact or lease extension is possible.
+    No output is a permit. Continue only through reviewed independent
+    enrollment, current source proofs, custody approvals, late owner
+    refinement, and the later raw/materialization/hold/claim boundaries.
+    """
+    from internal.skills.role_attempts import _digest
+    from internal.skills.role_execution import Authority
+    from internal.runtime.gm_preclaim import GMScopedProof
+    out=project(admin,t,s,root)
+    if out is None:return None
+    rows,source,store,raw=out
+    if type(authority) is not Authority:return None
+    k=authority.key
+    if (k.tenant,k.subject,k.job_id,authority.role,authority.provider,authority.route)!=(t,s,root,'GM','openai','gpt-primary') or k.lease_generation!=1:return None
+    if type(planned) is not GMScopedProof or (planned.key,planned.scope_grant_id,planned.phase,planned.source_tuple_sha256)!=(k,authority.scope_grant_id,'PLANNED',source):return None
+    inputs=sorted(authority.role_job.inputs,key=lambda x:x.kind)
+    if [(x.kind,x.id,x.digest,x.producer_id) for x in inputs]!=[(x[0],x[1],x[2],x[5]) for x in rows]:return None
+    role_rows={x[0]:x for x in rows}
+    a01,a02,a13,a14=[role_rows[KINDS[x]] for x in KINDS]
+    now=int(time.time())
+    # The caller's original lease cannot be shortened, replaced or extended
+    # to overcome expiring source, run, seal, key or reservation boundaries.
+    lease=authority.lease_until
+    if type(lease) is not int or lease<=now:return None
+    with admin() as c:
+        m=c.execute("""SELECT m.envelope->'GM',floor(extract(epoch FROM m.expires_at))::bigint,
+          encode(sha256(convert_to(jsonb_build_array('smarton-managed-late-source-v1',m.tenant_id,m.subject,m.request_key,'GM')::text,'UTF8')),'hex'),
+          floor(extract(epoch FROM q.deadline))::bigint,floor(extract(epoch FROM r.deadline))::bigint
+          FROM snapshot_v1.customer_strategy_manifest m
+          JOIN snapshot_v1.customer_strategy_run r USING(tenant_id,subject,request_key)
+          JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(m.tenant_id,m.subject,m.request_key)
+          WHERE (m.tenant_id,m.subject,m.request_key)=(%s,%s,%s) AND q.state='PLANNED' AND q.generation=0
+          AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_manifest_revoked z WHERE (z.tenant_id,z.subject,z.request_key)=(m.tenant_id,m.subject,m.request_key))
+          AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_end z WHERE (z.tenant_id,z.subject,z.request_key)=(m.tenant_id,m.subject,m.request_key))""",(t,s,root)).fetchone()
+        if m is None:return None
+        desc,manifest_until,marker,queue_until,run_until=m
+        if (desc.get('provider'),desc.get('model'),desc.get('source_version_sha'),desc.get('purpose'))!=('openai',authority.model,marker,'strategy-draft:GM') or not 0<authority.reserved_microusd<=desc['cap_micro']:return None
+        bounds=c.execute("""SELECT
+          (SELECT min(floor(extract(epoch FROM deadline))::bigint) FROM snapshot_v1.queue_job WHERE tenant_id=%s AND subject=%s AND request_key=ANY(%s::text[])),
+          (SELECT min(consent_until) FROM snapshot_v1.a01_public_approval WHERE (tenant_id,subject,job_id,generation)=(%s,%s,%s,%s)),
+          (SELECT min(consent_until) FROM snapshot_v1.a02_source_approval WHERE (tenant_id,subject,job_id,generation)=(%s,%s,%s,%s)),
+          (SELECT min(consent_until) FROM snapshot_v1.a13_provider_consent WHERE (tenant_id,subject,job_id,generation)=(%s,%s,%s,%s)),
+          (SELECT min(consent_until) FROM snapshot_v1.a14_history_approval WHERE (tenant_id,subject,job_id,generation)=(%s,%s,%s,%s)),
+          (SELECT min(expires_epoch) FROM snapshot_v1.a01_public_derived_consent WHERE (tenant_id,subject,target_job,target_generation)=(%s,%s,%s,%s)),
+          (SELECT min(floor(extract(epoch FROM expires_at))::bigint) FROM snapshot_v1.a14_aggregate_handoff WHERE (tenant_id,subject,target_job)=(%s,%s,%s))""",
+          (t,s,[a01[3],a02[3],a13[3],a14[3]],t,s,a01[3],a01[4],t,s,a02[3],a02[4],t,s,a13[3],a13[4],t,s,a14[3],a14[4],t,s,a02[3],a02[4],t,s,a14[3])).fetchone()
+        all_bounds=(planned.expires_at,manifest_until,queue_until,run_until,authority.grant_expires_at,authority.reservation_expires_at,*bounds)
+        if any(type(x) is not int or x<lease for x in all_bounds):return None
+    effective=dict(desc);effective['source_version_sha']=source
+    # Exact original lease is used verbatim. The independent owner may only
+    # refine source_version_sha; cap/config/model/key/purpose remain unchanged.
+    return dict(tenant=t,subject=s,job=root,worker=k.worker_actor,generation=k.lease_generation,
+                scope=authority.scope_grant_id,provider=authority.provider,model=authority.model,
+                seal=planned.seal_sha256,source_tuple=source,authority_sha=_digest(authority),
+                expiry=lease,sources=rows,gm_descriptor=effective,
+                source_access_authorized=False,storage_read_authorized=False,execution_authorized=False)

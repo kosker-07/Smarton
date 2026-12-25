@@ -142,21 +142,38 @@ def claim_child(config_fd,pw_fd,ca_path):
         allowed={'claim connection','claim login','claim TLS','claim authentication key','claim not approved','claim custody mismatch','claim not admitted','claim phase changed','payload custody binding','payload custody directory','payload custody digest','payload custody file','payload custody changed','payload custody changed during claim'}
         phase=str(ex) if type(ex) is ValueError and str(ex) in allowed else None
         print(json.dumps(dict(ok=False,error=type(ex).__name__,state=getattr(ex,'sqlstate',None),phase=phase)),flush=True)
+def prepare_gm_static(t):
+    app=t/'app';app.mkdir(mode=0o755)
+    shutil.copytree(Path(__file__).resolve().parents[2]/'internal',app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copyfile(__file__,app/'launch.py')
+    runtime=t/'runtime';assert sys.prefix!=sys.base_prefix;shutil.copytree(sys.prefix,runtime,symlinks=True)
+    for tree in (app,runtime):
+        for d,ds,fs in os.walk(tree,followlinks=False):
+            os.chmod(d,0o755)
+            for name in fs:
+                p=Path(d)/name
+                if not p.is_symlink():os.chmod(p,0o755 if p.stat().st_mode&0o111 else 0o644)
+    return app,runtime
+
+def use_gm_static(t):
+    assert t.parent==Path('/tmp') and t.name.startswith('smarton-gm-static-')
+    st=t.stat(follow_symlinks=False);assert st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o755 and not t.is_symlink()
+    app=t/'app';runtime=t/'runtime'
+    for d in (app,runtime):
+        st=d.stat(follow_symlinks=False);assert st.st_uid==0 and (stat.S_IMODE(st.st_mode)&0o022)==0 and not d.is_symlink()
+    assert (app/'launch.py').read_bytes()==Path(__file__).read_bytes()
+    src=Path(__file__).resolve().parents[2]/'internal'
+    for entry in ('runtime/gm_openai_materialize_review.py','runtime/gm_openai_claim_broker_review.py'):
+        assert (app/'internal'/entry).read_bytes()==(src/entry).read_bytes()
+    return app,runtime
+
 def claim_payload(x):
     assert os.geteuid()==0
     path=payload_validate(dict(binding=x['claim']['binding']))
     ca=x['ca'].encode('ascii')
     with tempfile.TemporaryDirectory(prefix='gm-claim-peer-') as td:
-        t=Path(td);os.chmod(t,0o755);app=t/'app';app.mkdir(mode=0o755)
-        shutil.copytree(Path(__file__).resolve().parents[2]/'internal',app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
-        shutil.copyfile(__file__,app/'launch.py')
-        runtime=t/'runtime';assert sys.prefix!=sys.base_prefix;shutil.copytree(sys.prefix,runtime,symlinks=True)
-        for tree in (app,runtime):
-            for d,ds,fs in os.walk(tree,followlinks=False):
-                os.chmod(d,0o755)
-                for name in fs:
-                    p=Path(d)/name
-                    if not p.is_symlink():os.chmod(p,0o755 if p.stat().st_mode&0o111 else 0o644)
+        t=Path(td);os.chmod(t,0o755)
+        static=x.get('static_dir');app,runtime=use_gm_static(Path(static)) if static else prepare_gm_static(t)
         ca_path=t/'ca.pem';ca_path.write_bytes(ca);os.chmod(ca_path,0o444)
         cf=root_file(t/'config',json.dumps(dict(claim=x['claim'],ca_sha256=sha256(ca).hexdigest()),separators=(',',':')).encode('ascii'))
         pw=root_file(t/'pw',x['password'].encode('ascii'))
@@ -177,17 +194,7 @@ def run(x):
     try:
         with tempfile.TemporaryDirectory(prefix='gm-openai-peer-') as td:
             t=Path(td);os.chmod(t,0o755)
-            app=t/'app';app.mkdir(mode=0o755)
-            source=Path(__file__).resolve().parents[2]/'internal'
-            shutil.copytree(source,app/'internal',symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
-            shutil.copyfile(__file__,app/'launch.py')
-            runtime=t/'runtime';assert sys.prefix!=sys.base_prefix;shutil.copytree(sys.prefix,runtime,symlinks=True)
-            for tree in (app,runtime):
-                for d,dirs,files in os.walk(tree,followlinks=False):
-                    os.chmod(d,0o755)
-                    for name in files:
-                        p=Path(d)/name
-                        if not p.is_symlink():os.chmod(p,0o755 if p.stat().st_mode&0o111 else 0o644)
+            static=x.get('static_dir');app,runtime=use_gm_static(Path(static)) if static else prepare_gm_static(t)
             ca_path=t/'ca.pem';ca_path.write_bytes(ca);os.chmod(ca_path,0o444)
             ep=t/'endpoint';ep.mkdir(mode=0o711);os.chown(ep,CUST_UID,CUST_UID);endpoint=str(ep/'sock')
             scope_fd=root_file(t/'scope',json.dumps(scope,separators=(',',':')).encode('ascii'))
@@ -219,7 +226,12 @@ def run(x):
                     if fd>=0:os.close(fd)
     finally:shutil.rmtree(scope['store_path'],ignore_errors=True)
 if __name__=='__main__':
-    if sys.argv[1]=='--child':
+    if sys.argv[1]=='--stage-static':
+        assert os.geteuid()==0 and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+        t=Path(tempfile.mkdtemp(prefix='smarton-gm-static-',dir='/tmp'));os.chmod(t,0o755)
+        try:prepare_gm_static(t);print(str(t),flush=True)
+        except BaseException:shutil.rmtree(t,ignore_errors=True);raise
+    elif sys.argv[1]=='--child':
         child(sys.argv[2],*map(int,sys.argv[3:7]),*sys.argv[7:])
     elif sys.argv[1]=='--claim-child':claim_child(int(sys.argv[2]),int(sys.argv[3]),sys.argv[4])
     elif sys.argv[1]=='--claim-payload':claim_payload(bounded_stdin())

@@ -75,6 +75,18 @@ os.execv(sys.executable,[sys.executable,'-B','-m','internal.runtime.provider_ope
     return app,runtime/'bin/python',wrapper
 
 
+def use_static(root):
+    assert root.parent==Path('/tmp') and root.name.startswith('smarton-a14-reviewer-static-')
+    st=root.stat(follow_symlinks=False);assert st.st_uid==0 and (st.st_mode&0o777)==0o755 and not root.is_symlink()
+    app=root/'app';runtime=root/'runtime';wrapper=app/'reviewer_start_fixture.py'
+    for d in (app,runtime):
+        a=d.stat(follow_symlinks=False);assert a.st_uid==0 and (a.st_mode&0o022)==0 and not d.is_symlink()
+    entry='internal/runtime/provider_openai_a14_composed_receipt_reviewer_process.py'
+    src=Path(__file__).resolve().parents[2]
+    assert (src/entry).read_bytes()==(app/entry).read_bytes()
+    a=wrapper.stat(follow_symlinks=False);assert a.st_uid==0 and (a.st_mode&0o022)==0 and not wrapper.is_symlink()
+    return app,runtime/'bin/python',wrapper
+
 def one(root,app,python,wrapper,packet,raw,kind):
     plan_path=root/('plan-'+kind);response_path=root/('response-'+kind)
     # Create the read-only inherited descriptor before fork; root writes plan
@@ -159,7 +171,13 @@ def execute(inp):
         write(DENIED/'worker-private-draft',b'synthetic-worker-private-canary',0,WORKER,0o440)
         with tempfile.TemporaryDirectory(prefix='managed-reviewer-custody-') as td:
             root=Path(td);os.chmod(root,0o755)
-            app,python,wrapper=staged_python(root)
+            static=os.getenv('SMARTON_A14_REVIEWER_STATIC')
+            app,python,wrapper=use_static(Path(static)) if static else staged_python(root)
+            if os.getenv('SMARTON_A14_REVIEWER_POSITIVE_ONLY')=='yes':
+                # A separate strict lane verifies all ten cases. In the
+                # same-catalog GM positive lane retain exactly one clean-exec
+                # independent reviewer with the same mounts/UID and guards.
+                return [one(root,app,python,wrapper,packet,raw,'positive')]
             results=[one(root,app,python,wrapper,packet,raw,k) for k in ('wrong_uid','wrong_raw','wrong_request','wrong_payload','wrong_policy','wrong_campaign_receipt','missing_unknown')]
             write(ROOT/'unexpected-fixture',b'unexpected-for-custody-test',0,0,0o400)
             try:results.append(one(root,app,python,wrapper,packet,raw,'extra_mount'))
@@ -174,6 +192,12 @@ def execute(inp):
 
 
 if __name__=='__main__':
+    if len(sys.argv)==2 and sys.argv[1]=='--stage-static':
+        exact_safety()
+        root=Path(tempfile.mkdtemp(prefix='smarton-a14-reviewer-static-',dir='/tmp'));os.chmod(root,0o755)
+        try:staged_python(root);print(str(root),flush=True)
+        except BaseException:shutil.rmtree(root,ignore_errors=True);raise
+        sys.exit(0)
     try:
         raw=sys.stdin.buffer.read(600001);assert 0<len(raw)<=600000
         print(json.dumps(execute(_parse(raw,600000)),sort_keys=True),flush=True)
