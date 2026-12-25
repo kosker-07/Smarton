@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import ssl
+import socket
 import sys
 import threading
 import time
@@ -155,7 +156,7 @@ def main():
     # Product operator refuses ambient libpq / provider values. Fixture
     # setup above used admin-only env; remove those before loading it.
     for k in tuple(os.environ):
-        if k.startswith("PG"):del os.environ[k]
+        if k.startswith(("PG","SSL_CERT")):del os.environ[k]
     os.environ["SMARTON_DATABASE"]=pg.DB
     os.environ["SMARTON_GA4_CONSENT_ENABLE"]="0"
     expect("operator_default_off",load_operator(),None)
@@ -172,6 +173,7 @@ def main():
             expect("independent_review_"+str(g),got,(True,))
         return configure(g)
     fixture=IdPFixture(key,secret)
+    expect("issuer_name_loopback_only",{a[4][0] for a in socket.getaddrinfo("identity.smarton.4you-tech.com",443,type=socket.SOCK_STREAM)},{"127.0.0.1"})
     server=http.server.ThreadingHTTPServer(("127.0.0.1",443),fixture.handler())
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(str(PEM/"idp.pem"),str(PEM/"idp.key"))
