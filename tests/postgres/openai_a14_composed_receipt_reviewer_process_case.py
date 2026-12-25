@@ -173,6 +173,11 @@ def execute(inp):
             root=Path(td);os.chmod(root,0o755)
             static=os.getenv('SMARTON_A14_REVIEWER_STATIC')
             app,python,wrapper=use_static(Path(static)) if static else staged_python(root)
+            if os.getenv('SMARTON_A14_REVIEWER_POSITIVE_ONLY')=='yes':
+                # A separate strict lane verifies all ten cases. In the
+                # same-catalog GM positive lane retain exactly one clean-exec
+                # independent reviewer with the same mounts/UID and guards.
+                return [one(root,app,python,wrapper,packet,raw,'positive')]
             results=[one(root,app,python,wrapper,packet,raw,k) for k in ('wrong_uid','wrong_raw','wrong_request','wrong_payload','wrong_policy','wrong_campaign_receipt','missing_unknown')]
             write(ROOT/'unexpected-fixture',b'unexpected-for-custody-test',0,0,0o400)
             try:results.append(one(root,app,python,wrapper,packet,raw,'extra_mount'))

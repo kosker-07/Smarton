@@ -50,31 +50,39 @@ def exercise(admin,a,req,policy,permit,raw,response,check,expect_positive=True):
             if not present:c.execute(sql.SQL('GRANT EXECUTE ON FUNCTION '+sig+' TO {}').format(sql.Identifier(ROLE)))
         for setting in settings:c.execute(sql.SQL('ALTER ROLE {} SET {}=0').format(sql.Identifier(ROLE),sql.Identifier(setting)))
         c.commit()
+    positive_only=os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+    assert not positive_only or expect_positive
     try:
         result=subprocess.run(['sudo','-n','env','GITHUB_ACTIONS=true','SMARTON_A14_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY=yes',
-             'SMARTON_A14_REVIEWER_STATIC='+os.getenv('SMARTON_A14_REVIEWER_STATIC',''),sys.executable,str(Path(__file__).with_name('openai_a14_composed_receipt_reviewer_process_case.py'))],
+             'SMARTON_A14_REVIEWER_STATIC='+os.getenv('SMARTON_A14_REVIEWER_STATIC',''),'SMARTON_A14_REVIEWER_POSITIVE_ONLY='+('yes' if positive_only else 'no'),sys.executable,str(Path(__file__).with_name('openai_a14_composed_receipt_reviewer_process_case.py'))],
             input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=35)
         check('stage_A14_reviewer_process_supervisor_exit',(result.returncode,result.stderr),(0,b''))
         replies=json.loads(result.stdout)
-        kinds=['wrong_uid','wrong_raw','wrong_request','wrong_payload','wrong_policy','wrong_campaign_receipt','missing_unknown','extra_mount','positive','replay']
-        check('stage_A14_reviewer_process_all_ten_actual_cases',[x['kind'] for x in replies],kinds)
-        check('stage_A14_reviewer_process_distinct_actual_pids',len({x['actual_pid'] for x in replies}),10)
-        check('stage_A14_reviewer_process_all_private_path_access_denied',[x['private_paths_denied'] for x in replies],[True]*10)
-        for item,stage in zip(replies[:8],('review','review','review','review','review','review','review','mount')):
-            check('stage_A14_reviewer_process_'+item['kind']+'_fail_closed',(item['code'],item['result']['status'],item['result']['stage']),(78,'HOLD',stage))
-        if not expect_positive:
-            check('stage_A14_reviewer_process_no_observation_confirm_denied',(replies[8]['code'],replies[8]['result']['status'],replies[8]['result']['stage']),(78,'HOLD','confirm'))
-            check('stage_A14_reviewer_process_no_observation_replay_denied',(replies[9]['code'],replies[9]['result']['status'],replies[9]['result']['stage']),(78,'HOLD','confirm'))
-            with admin() as c:
-                check('stage_A14_reviewer_process_no_false_confirmation_receipt',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_stage_a14_response_reviewed WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(a.key.job_id,a.key.job_id)).fetchone(),(0,0))
-            return exact
-        positive=replies[8];e=exact.evidence
+        if positive_only:
+            check('stage_A14_reviewer_process_single_actual_positive_case',[x['kind'] for x in replies],['positive'])
+            check('stage_A14_reviewer_process_distinct_actual_pids',len({x['actual_pid'] for x in replies}),1)
+            check('stage_A14_reviewer_process_all_private_path_access_denied',[x['private_paths_denied'] for x in replies],[True])
+            positive=replies[0];e=exact.evidence
+        else:
+            kinds=['wrong_uid','wrong_raw','wrong_request','wrong_payload','wrong_policy','wrong_campaign_receipt','missing_unknown','extra_mount','positive','replay']
+            check('stage_A14_reviewer_process_all_ten_actual_cases',[x['kind'] for x in replies],kinds)
+            check('stage_A14_reviewer_process_distinct_actual_pids',len({x['actual_pid'] for x in replies}),10)
+            check('stage_A14_reviewer_process_all_private_path_access_denied',[x['private_paths_denied'] for x in replies],[True]*10)
+            for item,stage in zip(replies[:8],('review','review','review','review','review','review','review','mount')):
+                check('stage_A14_reviewer_process_'+item['kind']+'_fail_closed',(item['code'],item['result']['status'],item['result']['stage']),(78,'HOLD',stage))
+            if not expect_positive:
+                check('stage_A14_reviewer_process_no_observation_confirm_denied',(replies[8]['code'],replies[8]['result']['status'],replies[8]['result']['stage']),(78,'HOLD','confirm'))
+                check('stage_A14_reviewer_process_no_observation_replay_denied',(replies[9]['code'],replies[9]['result']['status'],replies[9]['result']['stage']),(78,'HOLD','confirm'))
+                with admin() as c:
+                    check('stage_A14_reviewer_process_no_false_confirmation_receipt',c.execute("SELECT (SELECT count(*) FROM snapshot_v1.manifest_stage_a14_response_reviewed WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)",(a.key.job_id,a.key.job_id)).fetchone(),(0,0))
+                return exact
+            positive=replies[8];e=exact.evidence
         check('stage_A14_reviewer_process_actual_nonroot_receipt',(positive['code'],positive['result']),
             (0,{'status':'RECEIPT_COMMITTED','pid':positive['actual_pid'],'uid':REVIEWER_UID,
             'request_sha':e.request_sha256,'payload_sha':e.payload_sha256,'response_sha':e.response_sha256,
             'reply_sha':e.reply_sha256,'normalized_sha':exact.normalized_sha256,'usage':asdict(exact.usage),
             'exact_acl':True,'protected_mount':True}))
-        check('stage_A14_reviewer_process_fresh_replay_denied_before_receipt',(replies[9]['code'],replies[9]['result']['status'],replies[9]['result']['stage']),(78,'HOLD','confirm'))
+        if not positive_only:check('stage_A14_reviewer_process_fresh_replay_denied_before_receipt',(replies[9]['code'],replies[9]['result']['status'],replies[9]['result']['stage']),(78,'HOLD','confirm'))
         check('stage_A14_reviewer_process_no_raw_response_or_key_stdout',raw not in result.stdout and b'sk-synthetic-never-sent-a14' not in result.stdout and pg.ROLES[ROLE].encode() not in result.stdout,True)
         with admin() as c:
             check('stage_A14_reviewer_process_exact_durable_confirmation',c.execute("""SELECT normalized_output_sha,response_sha,reviewer_login FROM snapshot_v1.manifest_stage_a14_response_reviewed WHERE job_id=%s""",(a.key.job_id,)).fetchone(),

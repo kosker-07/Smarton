@@ -70,7 +70,12 @@ def run(factory,admin,t,s,j,ep,key,a,req,p,root,launch,plan,source,repo,attempt,
                 print(json.dumps({'A14_positive_before_broker_lease_seconds':max(0,int(a.lease_until-time.time()))}),flush=True)
                 packet=broker(True)
                 check('stage_A14_positive_single_actual_A14_TLS_POST',observed,[{'path':'/v1/responses','body_sha':payload,'exact_length':True,'credential_ok':True,'correlation':correlation,'tls':True}])
-                broker(False);check('stage_A14_positive_restart_no_second_A14_TLS_POST',len(observed),1)
+                if os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes':
+                    # The independent strict A14 lane already exercised a
+                    # fresh restart denial. Here spend the unchanged original
+                    # permit on the single positive wire + receipt only.
+                    check('stage_A14_positive_single_wire_for_same_catalog_GM',len(observed),1)
+                else:broker(False);check('stage_A14_positive_restart_no_second_A14_TLS_POST',len(observed),1)
         finally:fixturewire._TEST_KEY=old_key
         check('stage_A14_positive_protected_handoff_kind',packet['kind'],'managed-a14-response-review-v1')
         received=b64decode(packet['raw'],validate=True);check('stage_A14_positive_exact_received_raw',sha256(received).hexdigest(),sha256(raw).hexdigest())

@@ -34,33 +34,35 @@ def complete(factory,admin,t,s,key,a,req,repo,attempt,independent,plan,check):
     check('stage_A14_sources_current_before_finish',plan.all_current(key),True)
     bind=AttemptBinding(a,req.request_sha256)
     check('stage_A14_canonical_precommit',repo.audit(AuditEvent('PRECOMMIT','REVIEW_PENDING',req.request_sha256,digest)),True)
-    # Canonical 014 finish deliberately records UNKNOWN_EXTERNAL for
-    # mismatched receipt telemetry. This destructive negative is exercised
-    # in a separate rollback-only disposable transaction; a real committed
-    # UNKNOWN is never reverted, retried or treated as a positive attempt.
-    from internal.skills.role_attempts import _digest
-    with factory('role_attempt_runtime')() as c:
-        try:
-            c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
-            c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
-            result=c.execute("SELECT snapshot_v1.finish_role_attempt("+','.join(['%s']*15)+")",(t,s,j,key.worker_actor,key.lease_generation,attempt.attempt_id,attempt.reservation_id,_digest(a),req.request_sha256,'REVIEW_PENDING',digest,'0'*64,u.input_tokens,u.output_tokens,u.cost_microusd)).fetchone()
-            check('stage_A14_mismatched_reply_finish_unknown_rollback',result,('UNKNOWN_EXTERNAL',))
-        finally:c.rollback()
-    with admin() as c:
-        check('stage_A14_rollback_negative_preserves_original_PRESEND',c.execute("SELECT state,output_sha256 FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone(),('PRESEND',None))
-        check('stage_A14_rollback_negative_no_artifact',c.execute("SELECT count(*) FROM snapshot_v1.artifact_receipt WHERE job_key=%s",(j,)).fetchone(),(0,))
-        check('stage_A14_rollback_negative_money_unchanged',c.execute("""SELECT r.amount,b.held,b.settled,(SELECT count(*) FROM snapshot_v1.budget_receipt e WHERE e.tenant_id=r.tenant_id AND e.request_key=r.request_key) FROM snapshot_v1.reservation r JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency) WHERE r.tenant_id=%s AND r.request_key=%s""",(t,a.reservation_id)).fetchone(),money_before)
+    positive_only=os.getenv('SMARTON_GM_ACTUAL_SETUP_ONLY')=='yes'
+    if not positive_only:
+        # Canonical 014 finish deliberately records UNKNOWN_EXTERNAL for
+        # mismatched receipt telemetry. This destructive negative is exercised
+        # in a separate rollback-only disposable transaction; a real committed
+        # UNKNOWN is never reverted, retried or treated as a positive attempt.
+        from internal.skills.role_attempts import _digest
+        with factory('role_attempt_runtime')() as c:
+            try:
+                c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,key.worker_actor))
+                result=c.execute("SELECT snapshot_v1.finish_role_attempt("+','.join(['%s']*15)+")",(t,s,j,key.worker_actor,key.lease_generation,attempt.attempt_id,attempt.reservation_id,_digest(a),req.request_sha256,'REVIEW_PENDING',digest,'0'*64,u.input_tokens,u.output_tokens,u.cost_microusd)).fetchone()
+                check('stage_A14_mismatched_reply_finish_unknown_rollback',result,('UNKNOWN_EXTERNAL',))
+            finally:c.rollback()
+        with admin() as c:
+            check('stage_A14_rollback_negative_preserves_original_PRESEND',c.execute("SELECT state,output_sha256 FROM snapshot_v1.role_attempt WHERE job_id=%s",(j,)).fetchone(),('PRESEND',None))
+            check('stage_A14_rollback_negative_no_artifact',c.execute("SELECT count(*) FROM snapshot_v1.artifact_receipt WHERE job_key=%s",(j,)).fetchone(),(0,))
+            check('stage_A14_rollback_negative_money_unchanged',c.execute("""SELECT r.amount,b.held,b.settled,(SELECT count(*) FROM snapshot_v1.budget_receipt e WHERE e.tenant_id=r.tenant_id AND e.request_key=r.request_key) FROM snapshot_v1.reservation r JOIN snapshot_v1.budget b USING(tenant_id,kind,period_start,currency) WHERE r.tenant_id=%s AND r.request_key=%s""",(t,a.reservation_id)).fetchone(),money_before)
     completion=Completion(State.REVIEW_PENDING,req.request_sha256,digest,raw,e.reply_sha256,u)
     check('stage_A14_exact_canonical_review_pending',repo.finish(attempt,bind,completion),State.REVIEW_PENDING)
-    check('stage_A14_replay_finish_denied',repo.finish(attempt,bind,completion),None)
+    if not positive_only:check('stage_A14_replay_finish_denied',repo.finish(attempt,bind,completion),None)
     with TemporaryDirectory() as directory:
         store=PrivateDraftStore(directory)
         try:
             promoter=A14Promotion(factory('a14_promotion_writer'),expected_database=pg.DB,private_store=store,authority_current=plan.all_current)
-            check('stage_A14_missing_draft_denied',promoter.promote(key,digest),False)
+            if not positive_only:check('stage_A14_missing_draft_denied',promoter.promote(key,digest),False)
             check('stage_A14_private_exact_output',store.put(key,digest,raw),True)
             check('stage_A14_actual_promotion',promoter.promote(key,digest),True)
-            check('stage_A14_duplicate_promotion_denied',promoter.promote(key,digest),False)
+            if not positive_only:check('stage_A14_duplicate_promotion_denied',promoter.promote(key,digest),False)
             with admin() as c:
                 check('stage_A14_exact_queue_review_pending',c.execute("SELECT state,generation,producer,draft_sha256 FROM snapshot_v1.queue_job WHERE request_key=%s",(j,)).fetchone(),('REVIEW_PENDING',key.lease_generation,key.worker_actor,digest))
                 check('stage_A14_exact_artifact_receipt',c.execute("SELECT receipt_id,digest,actor_role,provenance,kind FROM snapshot_v1.artifact_receipt WHERE job_key=%s",(j,)).fetchone(),('draft-'+digest,digest,'A14','AGENT_ARTIFACT','A14_performance_report'))
