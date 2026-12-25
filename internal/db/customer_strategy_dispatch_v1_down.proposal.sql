@@ -18,6 +18,13 @@ DROP FUNCTION snapshot_v1.step_customer_strategy(text,text);
 DROP FUNCTION snapshot_v1.start_customer_strategy(text,text,integer);
 DROP FUNCTION snapshot_v1.set_customer_strategy_run_window(integer,timestamptz);
 DROP FUNCTION snapshot_v1.customer_strategy_run_guard();DROP FUNCTION snapshot_v1.customer_strategy_run_open(text,text,text);DROP FUNCTION snapshot_v1.customer_strategy_stage_key(text,text);
+DROP POLICY customer_unresolved_stage ON snapshot_v1.queue_job;
+DROP POLICY customer_unresolved_map ON snapshot_v1.customer_strategy_run_job;
+CREATE OR REPLACE FUNCTION snapshot_v1.customer_strategy_unresolved(t text,s text,k text) RETURNS boolean
+ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $f$
+ SELECT EXISTS(SELECT 1 FROM snapshot_v1.queue_job j WHERE j.tenant_id=t AND j.subject=s AND j.request_key=k AND j.state='UNKNOWN_EXTERNAL')
+$f$;
+REVOKE ALL ON FUNCTION snapshot_v1.customer_strategy_unresolved(text,text,text) FROM PUBLIC;
 DROP TABLE snapshot_v1.customer_strategy_run_job;DROP TABLE snapshot_v1.customer_strategy_run;DROP TABLE snapshot_v1.customer_strategy_run_policy;
 DROP POLICY customer_start_count ON snapshot_v1.queue_job;DROP POLICY customer_start_count ON snapshot_v1.customer_strategy_request;DROP POLICY customer_start_count ON snapshot_v1.customer_strategy_end;
 DROP POLICY customer_dispatch_lock ON snapshot_v1.membership;
