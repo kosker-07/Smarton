@@ -15,7 +15,7 @@ def cmd(*args,data=None,ok=True,timeout=240):
     if (r.returncode==0)!=ok:
         # Fixture-only bounded operator reasons; never print input or argv.
         for line in r.stderr.decode(errors="replace").splitlines():
-            if line.startswith(("OPENAI_PHASE_HOLD ","OPENAI_DIAGNOSTIC ","SMARTon prospective OpenAI V4 schema operator rejected","SMARTon prospective schema operator rejected")):
+            if line.startswith(( "OPENAI_FAULT_DIAGNOSTIC ","OPENAI_PHASE_HOLD ","OPENAI_DIAGNOSTIC ","SMARTon prospective OpenAI V4 schema operator rejected","SMARTon prospective schema operator rejected")):
                 print(line,flush=True)
         raise AssertionError("fixture command outcome "+str(args[:2])+" exit "+str(r.returncode))
     return r.stdout
@@ -84,7 +84,7 @@ def main():
             step=next(s for s in m.STEPS if s.name==phase);hba(step.actor)
             print("GROUP_START "+phase,flush=True)
             try:
-                if phase=="retire-a13-and-provision-strategy-roles":
+                if phase=="proposal-gm_commitment_enrollment_v1":
                     f=invoke(phase,fault=True);check("actual_v4_stage_launch_sql_rollback",f["rollbackOrDurableIntentVerified"])
                     cmd("docker","restart",db);wait_process();hba(step.actor)
                 x=invoke(phase)

@@ -9,7 +9,7 @@ class PlannedFault(RuntimeError):pass
 def main():
     assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SMARTON_V4_INSTALL_FAULT_FIXTURE_ONLY")=="yes"
     assert (os.getuid(),os.geteuid(),os.getgid(),os.getegid())==(70,70,70,70)
-    assert len(sys.argv)==2 and sys.argv[1] in ("canonical-018","retire-a13-and-provision-strategy-roles")
+    assert len(sys.argv)==2 and sys.argv[1] in ("canonical-018","proposal-gm_commitment_enrollment_v1")
     start=sys.argv[1];nonce,pw=m.parse(sys.stdin.buffer.read(16385));m.source_check()
     target="canonical-018" if start=="canonical-018" else "proposal-customer_strategy_manifest_openai_a02_stage_launch"
     i=next(i for i,s in enumerate(m.STEPS) if s.name==target);actor=m.STEPS[i].actor
@@ -45,4 +45,12 @@ def main():
                 assert pending is None and m.catalog(db)==complete[-1][5]
                 assert db.execute("SELECT to_regclass('snapshot_v1.manifest_stage_launch_binding') IS NULL").fetchone()==(True,)
         print(json.dumps({"actualPG16":True,"rollbackOrDurableIntentVerified":True,"production":False},sort_keys=True))
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:main()
+    except BaseException as exc:
+        import traceback
+        print("OPENAI_FAULT_DIAGNOSTIC "+type(exc).__name__+" "+str(getattr(exc,"sqlstate",None)),file=sys.stderr)
+        for frame in traceback.extract_tb(exc.__traceback__):
+            print("OPENAI_FAULT_DIAGNOSTIC "+Path(frame.filename).name+":"+str(frame.lineno)+" "+frame.name,file=sys.stderr)
+        if isinstance(exc,m.Rejected):print("OPENAI_FAULT_DIAGNOSTIC "+str(exc),file=sys.stderr)
+        raise SystemExit(1)
