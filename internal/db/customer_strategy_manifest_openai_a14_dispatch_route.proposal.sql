@@ -6,12 +6,14 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_dispatch_scope_current(t text,s 
 DECLARE ident text;plan snapshot_v1.customer_strategy_manifest_a02_plan%ROWTYPE;p13 snapshot_v1.customer_strategy_manifest_a13_plan%ROWTYPE;p14 snapshot_v1.customer_strategy_manifest_a14_plan%ROWTYPE;
 BEGIN
  ident:=snapshot_v1.manifest_transport_identity(t,s,j);
+ IF r IS NOT NULL AND p IS NOT NULL AND current_setting('smarton.a14_stage_broker_epoch',true) IS NOT NULL THEN RAISE NOTICE 'A14_SCOPE_DIAG_IDENT_%',coalesce(ident,'NULL');END IF;
  IF ident='A01_PREPARED' THEN RETURN snapshot_v1.broker_dispatch_scope_current(t,s,j,w,g,r,p,m);END IF;
  IF ident='A14_PLAN' THEN
-  IF r IS NULL OR p IS NULL OR snapshot_v1.stage_a14_dispatch_scope_current(t,s,j,w,g,r,p,m) IS DISTINCT FROM true THEN RETURN false;END IF;
+  IF r IS NULL OR p IS NULL OR snapshot_v1.stage_a14_dispatch_scope_current(t,s,j,w,g,r,p,m) IS DISTINCT FROM true THEN RAISE NOTICE 'A14_SCOPE_DIAG_STAGE_SCOPE_FALSE';RETURN false;END IF;
   SELECT * INTO p14 FROM snapshot_v1.customer_strategy_manifest_a14_plan x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j);
-  IF NOT FOUND THEN RETURN false;END IF;
+  IF NOT FOUND THEN RAISE NOTICE 'A14_SCOPE_DIAG_PLAN_NOT_FOUND';RETURN false;END IF;
   PERFORM set_config('smarton.manifest_a14_runtime_plan',p14.request_key,true);PERFORM set_config('smarton.manifest_a14_runtime_job',j,true);
+  RAISE NOTICE 'A14_SCOPE_DIAG_PREPARED_%_MAP_%',EXISTS(SELECT FROM snapshot_v1.customer_strategy_manifest_a14_prepared x WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha,x.execution_plan)=(t,s,p14.request_key,j,p14.execution_plan_sha,p14.execution_plan)),EXISTS(SELECT FROM snapshot_v1.customer_strategy_run_job y WHERE (y.tenant_id,y.subject,y.request_key,y.stage,y.job_key)=(t,s,p14.request_key,'A14',j));
   RETURN EXISTS(SELECT FROM snapshot_v1.customer_strategy_manifest_a14_prepared x JOIN snapshot_v1.customer_strategy_run_job y USING(tenant_id,subject,request_key) WHERE (x.tenant_id,x.subject,x.request_key,x.job_id,x.execution_plan_sha,x.execution_plan,y.stage,y.job_key)=(t,s,p14.request_key,j,p14.execution_plan_sha,p14.execution_plan,'A14',j));
  END IF;
  IF ident='A13_PLAN' THEN
@@ -175,7 +177,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_transport_catalog() RETURNS bool
  ('snapshot_v1.broker_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text)','8b699006fe2ed743a3bec91af4aec570a334b00bff9587b956dae349d2935a8d',true,'v'),
  ('snapshot_v1.broker_consumed_current(text,text,text,text,bigint,bigint,bytea,text,text,text)','99a92206d8f1e7703959b4a4a05d78312c4b6496346030d527788c527fcf05fb',true,'v')
 ,
- ('snapshot_v1.manifest_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','c62f46bff3cabb3f3af8dc8d06c19c3b011a18cb1add2d1a06d7cb71d7b4acfb',false,'v'),
+ ('snapshot_v1.manifest_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','f45d86e039f1375dbc365b19e9ea70fb6f0b1d2441ab5e63c780d3b9edfbf6bd',false,'v'),
  ('snapshot_v1.stage_a02_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','6ba19d5654fb763f3b8c32dbadae0fa7e598b07ba50211db8f4de8ccf197a880',false,'v')
 ,
  ('snapshot_v1.stage_a13_dispatch_scope_current(text,text,text,text,bigint,text,text,text)','4f5596e7e0477a6a44bd8e15f1bf1b67ebb613adb3eaa138224ba9a42db2d676',false,'v'),
@@ -315,7 +317,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.manifest_launch_prerequisites() RETURNS b
  FROM (VALUES ('snapshot_v1.manifest_a01_runtime_current(text,text,text,text,bigint,text)','065e5b2ad2d3089669850a4c433c3b75d8097a04ed1ad7d8e033a852750d729a',false,'v'),
 ('snapshot_v1.manifest_a02_runtime_current(text,text,text,text,bigint,text)','a3163367aab6669df63a1b16839a2d7740aaf941c8e891cb200eb0f9cb7fac67',false,'v'),
 ('snapshot_v1.manifest_a13_runtime_current(text,text,text,text,bigint,text)','ac93eb900c41c6be6cde48d643545b495bb14ae299d42140048ec9ee5f10d05f',false,'v'),
-('snapshot_v1.manifest_transport_catalog()','be814783fa39b66c6fbb407c0db485d6fc2e0e1354a16f08092d1bc14ce6944a',false,'s'),
+('snapshot_v1.manifest_transport_catalog()','b008690294f6ebe4bccb82c4bbd668d666eb210a7e53f6c2f68c753bb1dd517c',false,'s'),
 ('snapshot_v1.manifest_transport_deny()','84b42c7d3f401df31db5957f6aeb59f015673a3b4102711c63b0949d43b518b3',true,'v')) v(sig,digest,definer,volatility) JOIN pg_proc p ON p.oid=to_regprocedure(v.sig) JOIN pg_roles r ON r.oid=p.proowner
  $f$;
 CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $f$
@@ -323,7 +325,7 @@ CREATE OR REPLACE FUNCTION snapshot_v1.broker_metadata_prerequisites() RETURNS b
  AND snapshot_v1.manifest_launch_prerequisites()
  AND snapshot_v1.stage_launch_prereqs()
  AND EXISTS(SELECT 1 FROM pg_trigger x WHERE x.tgrelid='snapshot_v1.role_attempt'::regclass AND x.tgname='zz_manifest_launch_observe_presend' AND x.tgfoid=to_regprocedure('snapshot_v1.manifest_launch_observe_presend()') AND x.tgtype=17 AND x.tgenabled='O' AND NOT x.tgisinternal AND x.tgconstraint=0 AND x.tgqual IS NULL AND x.tgnargs=0 AND x.tgattr::text=(SELECT attnum::text FROM pg_attribute WHERE attrelid=x.tgrelid AND attname='state' AND NOT attisdropped))
- FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','4fc87c6d7efffbed52756b390d8f3df81e7f486b86d05c0aa9ccfba39c1a5a0c',false,'s',false),
+ FROM (VALUES ('snapshot_v1.manifest_launch_prerequisites()','1c527d1141d55c52a6d457cbc832a574816dab6c95f8055a0db06ddedac76afb',false,'s',false),
 ('snapshot_v1.manifest_launch_plan(text,text,text,text)','ffac07f0478a0b01f6e2450fe4489132c4fbd1c656cbc26204f89e5b910f0e8a',false,'v',false),
 ('snapshot_v1.manifest_launch_reviewer_acl()','7af978255c93950a806ab8971797efa76d5293fe33ea0a12503eec8fe242f38a',false,'s',false),
 ('snapshot_v1.approve_manifest_launch(text,text,text,timestamptz)','2df37586a513b4b178df68aa03f8889d676794aea86bfddb2ea77ac93f01d6fc',true,'v',true),

@@ -97,7 +97,7 @@ def run(factory,admin,t,s,root,key,a,req,p,repo,attempt,c_ref,check):
             marks='('+','.join(['%s']*10)+')'
             check('a14_wire_actual_one_shot_arm',c.execute(q+'arm_dispatch'+marks,args()).fetchone(),(True,))
             a8=(t,s,j,key.worker_actor,1,request,payload,model)
-            c.add_notice_handler(lambda diag: print(str(diag.message_primary),flush=True) if str(diag.message_primary).startswith('A14_DISPATCH_DIAG_') else None)
+            c.add_notice_handler(lambda diag: print(str(diag.message_primary),flush=True) if str(diag.message_primary).startswith(('A14_DISPATCH_DIAG_','A14_SCOPE_DIAG_')) else None)
             dispatch=c.execute("SELECT * FROM snapshot_v1.consume_production_dispatch(%s,%s,%s,%s,%s,%s,%s,%s)",a8).fetchall()
             print('A14_DISPATCH_DIAGNOSTIC_ROWS='+str(len(dispatch))+' exact='+str(len(dispatch)==1 and dispatch[0][0:2]==(ref,conf)),flush=True)
             check('a14_wire_actual_same_XID_dispatch_exact',len(dispatch)==1 and dispatch[0][0:2]==(ref,conf),True)
