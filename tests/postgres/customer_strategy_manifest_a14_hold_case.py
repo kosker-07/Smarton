@@ -88,6 +88,44 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
     check('exact_hold_approval_prepared',phase('prepare'),True)
     check('prepare_replay',phase('prepare'),False)
     check('only_hold_approval',counts(),(1,0,0,0,0,0))
+    def fixture_sql(stmt,args):
+        # Privileged disposable corruption/restoration only, not production paths.
+        with admin() as c:c.execute('SET session_replication_role=replica');c.execute(stmt,args);c.commit()
+    def actual_hold():
+        with factory('a14_hold_writer')() as c:
+            c.execute("SET LOCAL lock_timeout='3s'");c.execute("SET LOCAL statement_timeout='5s'")
+            r=c.execute("SELECT * FROM snapshot_v1.reserve_a14_operating(%s,%s,%s,%s,%s,%s,%s,%s)",plan._args()).fetchone();c.commit();return r
+    def hold_denied():
+        try:r=actual_hold()
+        except psycopg.errors.InsufficientPrivilege:return True
+        return r==('stopped',None)
+    with admin() as c:
+        c.execute("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1,key_ref=%s WHERE tenant_id=%s",('deepseek-ref-'+'b'*32,t));c.commit()
+    check('actual_new_reference_rotation_before_hold_denied',hold_denied(),True)
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s,key_ref=%s WHERE tenant_id=%s",(generation,vref,t))
+    # Canonical vault trigger prohibits same-ref generation rotation; deliberate corruption tests exact fence.
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=generation+1 WHERE tenant_id=%s",(t,))
+    try:actual_hold()
+    except psycopg.errors.InsufficientPrivilege as exc:check('same_reference_rotation_exact_hold_fence',exc.diag.message_primary,'manifest A14 hold credential generation changed')
+    else:raise AssertionError('rotation accepted')
+    fixture_sql("UPDATE snapshot_v1.deepseek_vault SET generation=%s WHERE tenant_id=%s",(generation,t))
+    with admin() as c:
+        queue_exp=c.execute("SELECT expires_at FROM snapshot_v1.queue_grant WHERE (tenant_id,subject)=(%s,%s)",(t,s)).fetchone()[0]
+        config_exp=c.execute("SELECT expires_at FROM snapshot_v1.deepseek_execution_configuration WHERE (tenant_id,configuration_sha256)=(%s,%s)",(t,config)).fetchone()[0]
+    fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,subject)=(%s,%s)",(t,s))
+    check('shortened_queue_grant_before_hold_denied',hold_denied(),True)
+    fixture_sql("UPDATE snapshot_v1.queue_grant SET expires_at=%s WHERE (tenant_id,subject)=(%s,%s)",(queue_exp,t,s))
+    fixture_sql("UPDATE snapshot_v1.deepseek_execution_configuration SET expires_at=clock_timestamp()+interval '5 seconds' WHERE (tenant_id,configuration_sha256)=(%s,%s)",(t,config))
+    check('shortened_config_before_hold_denied',hold_denied(),True)
+    fixture_sql("UPDATE snapshot_v1.deepseek_execution_configuration SET expires_at=%s WHERE (tenant_id,configuration_sha256)=(%s,%s)",(config_exp,t,config))
+    with admin() as c:
+        c.execute('SET session_replication_role=replica')
+        c.execute("CREATE TEMP TABLE kept_a14_mapping AS SELECT * FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j))
+        c.execute("DELETE FROM snapshot_v1.customer_strategy_run_job WHERE (tenant_id,subject,job_key)=(%s,%s,%s)",(t,s,j));c.commit()
+        check('missing_actual_stage_map_hold_denied',hold_denied(),True)
+        c.execute("INSERT INTO snapshot_v1.customer_strategy_run_job SELECT * FROM kept_a14_mapping");c.commit()
+    check('post_prepare_negatives_no_money',money(),(0,0))
+    check('post_prepare_negatives_no_A14_authority',counts(),(1,0,0,0,0,0))
     check('owner_revocation_after_prepare',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
     try:holder.reserve(plan,enabled=True)
     except StorageError:check('revoked_hold_rolled_back',True,True)
@@ -124,6 +162,15 @@ def run(factory,db,admin,t,s,key,job,plan,a,vals,config,vref,period,refs):
     result=holder.reserve(plan,enabled=True);check('canonical_A14_hold_replay',(result.reason,result.state),('replay','HELD'))
     check('no_A14_attempt_provider_or_dispatch',counts(),(1,1,0,0,0,0))
     check('one_A14_reservation_outbox',money(),(1,1))
+    def financial_evidence():
+        with admin() as c:return c.execute("SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.reservation x WHERE request_key=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.outbox x WHERE request_key=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.budget x WHERE tenant_id=%s),(SELECT jsonb_agg(to_jsonb(x)) FROM snapshot_v1.a14_hold_binding x WHERE job_id=%s)",(a.reservation_id,a.reservation_id,t,j)).fetchone()
+    check('owner_revocation_after_hold',call(owner,'SELECT snapshot_v1.revoke_customer_strategy_manifest(%s,%s)',(s,root)),True)
+    before=financial_evidence()
+    # Canonical replay is a read-only HELD report, not authority to execute.
+    replay=actual_hold()
+    check('revoked_existing_hold_replay_non_authorizing',replay in (('replay','HELD'),('stopped',None)),True)
+    check('revoked_replay_financial_evidence_unchanged',financial_evidence(),before)
+    check('revoked_replay_no_A14_attempt_provider_or_dispatch',counts(),(1,1,0,0,0,0))
     with admin() as c:
         check('exact_A14_current_held_amount_month',c.execute("SELECT r.amount,r.period_start,o.state FROM snapshot_v1.reservation r JOIN snapshot_v1.outbox o USING(tenant_id,request_key) WHERE r.request_key=%s",(a.reservation_id,)).fetchone(),(1,period,'HELD'))
         before=counts()
