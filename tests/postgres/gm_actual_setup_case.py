@@ -17,6 +17,7 @@ from internal.skills.role_execution import Authority,ExecutionKey,REVIEWED_MANIF
 from internal.skills.role_envelope import ArtifactInput,RoleJob
 from gm_actual_same_catalog_sources import accepted_bytes,project,enrollment_candidate
 PROFILES={}
+SESSION=None
 REVIEWER='fixture-gm-actual-config-reviewer'
 READER='customer_strategy_gm_openai_metadata_reader'
 SCOPE='fixture-gm-grant'
@@ -26,8 +27,10 @@ def safety():
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==('127.0.0.1',55432,'smarton_ci','smarton_w07_service')
 
 def profiles(factory,admin,expect,t,s,d):
+    global SESSION
     safety()
-    assert not PROFILES
+    assert not PROFILES and SESSION is None
+    SESSION=d
     profile=ProfileRepository(factory('profile_reader'),writer=factory('profile_writer'),approver=factory('profile_approver'),expected_database=pg.DB)
     # Exact established full_chain_055_harness.gm_fixture inputs, not a
     # substitute source receipt or arbitrary real customer facts.
@@ -109,6 +112,20 @@ def run(factory,admin,t,s,root,check):
         c.commit()
     with admin() as c:
         seal=c.execute("""SELECT encode(sha256(convert_to(jsonb_build_array('gm-seal-v1',b.tenant_id,b.subject,b.job_id,b.worker_actor,b.scope_grant_id,b.brand_version,b.brand_sha256,b.goal_version,b.goal_sha256,to_char(b.period_start,'YYYY-MM-DD'),b.owner_cap_minor,b.server_receipt_sha256,b.customer_cap_minor,extract(epoch FROM b.expires_at),(SELECT jsonb_agg(jsonb_build_array(x.kind,x.source_job,x.source_generation,x.receipt_id,x.output_sha256) ORDER BY x.kind) FROM snapshot_v1.gm_evidence_handoff x WHERE (x.tenant_id,x.subject,x.job_id)=(b.tenant_id,b.subject,b.job_id)))::text,'UTF8')),'hex') FROM snapshot_v1.gm_evidence_bundle b WHERE (b.tenant_id,b.subject,b.job_id)=(%s,%s,%s)""",(t,s,root)).fetchone()[0]
+    # Canonical customer readiness exposes only six fixed status labels,
+    # not bytes or source identifiers. Observe exact gate without relaxing it.
+    from internal.runtime.gm_readiness_repository import GMReadinessRepository
+    current=GMReadinessRepository(factory('gm_readiness_reader'),expected_database=pg.DB).latest(SESSION)
+    print(json.dumps({'actual_GM_six_source_readiness_status':current.status,'inputs':current.body.get('inputs',{}),'generationAuthorized':current.body.get('generationAuthorized')}),flush=True)
+    with admin() as c:
+        lineage=c.execute("""SELECT h.kind,
+          EXISTS(SELECT FROM snapshot_v1.role_attempt_grant g WHERE (g.tenant_id,g.subject,g.job_id,g.lease_generation,g.active,g.fixture_only,g.kill_switch_clear)=(h.tenant_id,h.subject,h.source_job,h.source_generation,true,false,true)),
+          EXISTS(SELECT FROM snapshot_v1.production_provider_approval p WHERE (p.tenant_id,p.subject,p.job_id,p.lease_generation,p.active)=(h.tenant_id,h.subject,h.source_job,h.source_generation,true)),
+          EXISTS(SELECT FROM snapshot_v1.role_attempt a WHERE (a.tenant_id,a.subject,a.job_id,a.lease_generation,a.state,a.output_sha256)=(h.tenant_id,h.subject,h.source_job,h.source_generation,'REVIEW_PENDING',h.output_sha256)),
+          EXISTS(SELECT FROM snapshot_v1.role_attempt_audit a WHERE (a.tenant_id,a.subject,a.job_id,a.lease_generation,a.stage,a.state,a.output_sha256)=(h.tenant_id,h.subject,h.source_job,h.source_generation,'PRECOMMIT','REVIEW_PENDING',h.output_sha256)),
+          EXISTS(SELECT FROM snapshot_v1.role_attempt_audit a WHERE (a.tenant_id,a.subject,a.job_id,a.lease_generation,a.stage,a.state,a.output_sha256)=(h.tenant_id,h.subject,h.source_job,h.source_generation,'FINISH','REVIEW_PENDING',h.output_sha256))
+          FROM snapshot_v1.gm_evidence_handoff h WHERE (h.tenant_id,h.subject,h.job_id)=(%s,%s,%s) ORDER BY h.kind""",(t,s,root)).fetchall()
+        print(json.dumps({'actual_GM_exact_predecessor_grant_provider_attempt_precommit_finish':lineage}),flush=True)
     with factory('gm_evidence_approver')() as c:
         pg.bind(c,t);c.execute("SELECT set_config('smarton.gm_subject',%s,true)",(s,))
         check('actual_GM_independent_exact_bundle_seal',c.execute("SELECT snapshot_v1.seal_gm_evidence(%s,%s,%s,%s)",(t,s,root,seal)).fetchone(),(True,));c.commit()
