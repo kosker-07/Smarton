@@ -108,7 +108,9 @@ def run(admin,db,expect,pg):
     for t in LAUNCH:
         with admin() as c:col=c.execute("SELECT attname FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 1",('snapshot_v1.'+t,)).fetchone()[0]
         rel=sql.SQL('snapshot_v1.{}').format(sql.Identifier(t));field=sql.Identifier(col)
-        truncate=sql.SQL('TRUNCATE {}, snapshot_v1.manifest_launch_revoked, snapshot_v1.manifest_launch_observed').format(rel) if t=='manifest_launch_approval' else sql.SQL('TRUNCATE {}').format(rel)
+        children=['manifest_launch_revoked','manifest_launch_observed'] if t=='manifest_launch_approval' else []
+        if broker_metadata and t in ('manifest_launch_approval','manifest_launch_observed'):children+=['manifest_broker_request','manifest_broker_consumed','manifest_broker_unknown']
+        truncate=sql.SQL('TRUNCATE {}').format(sql.SQL(',').join(sql.SQL('snapshot_v1.{}').format(sql.Identifier(x)) for x in [t,*children]))
         for op,stmt in (
             ('insert',sql.SQL('INSERT INTO {} SELECT * FROM {} WHERE false').format(rel,rel)),
             ('update',sql.SQL('UPDATE {} SET {}={} WHERE false').format(rel,field,field)),
