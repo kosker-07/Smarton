@@ -362,7 +362,13 @@ def main():
                     name=create('source',uid)
                     docker('start',name)
                     got=docker('wait',name,timeout=45).stdout.strip().decode()
-                    expect('source_fixed_exit_'+str(len(CHECKS)),got,'0' if want=='COLLECTED' else '2')
+                    wanted='0' if want=='COLLECTED' else '2'
+                    if got!=wanted:
+                        # Disposable fixture-only bounded diagnostics: no role
+                        # secrets, identifiers, raw provider bytes or exception text.
+                        states={n.split('-')[2]:{'running':status(n)['State']['Running'],'exit':status(n)['State']['ExitCode']} for n in names}
+                        print('REDacted launcher diagnostic '+json.dumps({'want':want,'exit':got,'phases':admin("SELECT phase,count(*) FROM snapshot_v1.ga4_core_execution_run GROUP BY phase"),'wire_hosts':[q[0] for q in google.calls],'processes':states,'completed':len(CHECKS)},sort_keys=True),flush=True)
+                    expect('source_fixed_exit_'+str(len(CHECKS)),got,wanted)
                     r=docker('logs',name)
                     expect('source_fixed_status_'+str(len(CHECKS)),r.stdout.strip(),want.encode())
                     if r.stderr:raise AssertionError('unexpected source runtime diagnostics')
