@@ -52,15 +52,10 @@ def main():
         check("approved_registry_matches_original_fact_offer",tuple((x.kind,x.digest) for x in p.job.inputs)==tuple((x.kind,x.digest) for x in pre["policy"].job.inputs))
         ad=f["admin"];cn=f["connect"];factory=lambda r:lambda:cn(r)
         def current():
-            with cn('queue_runtime') as source:
+            with cn("queue_runtime") as source:
                 source.execute("SELECT set_config('smarton.tenant',%s,true)",(k.tenant,))
-                if source.execute("SELECT snapshot_v1.specialist_job_claim_source_current(%s,%s,%s,'A06',%s)",(k.tenant,k.subject,k.job_id,k.worker_actor)).fetchone()!=(True,):return None
-            with ad() as c:
-                row=c.execute("""SELECT x.digest,x.review_id,v.digest,q.producer FROM snapshot_v1.specialist_accepted(%s,%s,%s,'A06','A06_copy_reference_plan') x
-                   JOIN snapshot_v1.artifact_receipt v ON v.tenant_id=%s AND v.receipt_id=x.review_id
-                   JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(%s,%s,%s)
-                   WHERE x.digest=%s AND v.digest=%s""",(k.tenant,k.subject,k.job_id,k.tenant,k.tenant,k.subject,k.job_id,target.digest,review_digest)).fetchone()
-            if not row:return None
+                row=source.execute("SELECT * FROM snapshot_v1.read_specialist_copy_plan_current(%s,%s,%s,%s)",(k.tenant,k.subject,k.job_id,k.worker_actor)).fetchone()
+            if not row or row[0]!=target.digest or row[2]!=review_digest:return None
             return AcceptedCopyPlan(k.tenant,k.subject,k.job_id,row[3],row[0],row[2],row[1])
         proof=current();check("actual_accepted_plan_and_review_exact",proof is not None)
         args=dict(policy=p,stored=stored,proof=proof,current=current,authority=pre["registry"],campaign="copy-fixture")
@@ -77,9 +72,12 @@ def main():
         # Distinct deterministic child queue; parent remains immutable.
         child="copy1-"+k.job_id
         qa=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
-        check("actual_copy_child_submit",qa.submit(Context(k.tenant,k.subject,True,True),child,predecessor=k.job_id)==Submission.COMMITTED)
+        with cn("customer_strategy_specialist_planner") as planner:
+            check("actual_copy_child_scoped_planner",planner.execute("SELECT snapshot_v1.plan_specialist_copy_child(%s,%s)",(k.subject,f["request"])).fetchone()==("PLANNED",))
+        with cn("customer_strategy_specialist_planner") as planner:
+            check("copy_child_planner_replay_no_duplicate",planner.execute("SELECT snapshot_v1.plan_specialist_copy_child(%s,%s)",(k.subject,f["request"])).fetchone()==("ALREADY",))
         with ad() as c:
-            check("child_bound_original_window",c.execute("""SELECT child.predecessor=parent.request_key AND child.deadline<=parent.deadline
+            check("child_bound_original_window",c.execute("""SELECT child.predecessor=parent.request_key AND child.deadline=parent.deadline AND child.created_at=parent.created_at-interval '1 microsecond'
                FROM snapshot_v1.queue_job child JOIN snapshot_v1.queue_job parent ON (child.tenant_id,child.subject,child.predecessor)=(parent.tenant_id,parent.subject,parent.request_key)
                WHERE (child.tenant_id,child.subject,child.request_key)=(%s,%s,%s)""",(k.tenant,k.subject,child)).fetchone()==(True,))
         lease=qa.claim(k.tenant,k.subject,child,k.worker_actor,seconds=60)
