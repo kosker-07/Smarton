@@ -11,6 +11,7 @@ CHECKS=[]
 def check(n,v):
     if not v or n in CHECKS:raise AssertionError(n)
     CHECKS.append(n)
+    print("STACK_BROWSER_CHECK "+n,file=__import__("sys").stderr,flush=True)
 def otp(secret,counter):
     digest=hmac.new(secret.encode(),struct.pack(">Q",counter),sha1).digest();i=digest[-1]&15
     return f"{(int.from_bytes(digest[i:i+4],'big')&0x7fffffff)%1000000:06d}"
