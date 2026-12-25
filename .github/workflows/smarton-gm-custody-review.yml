@@ -1,0 +1,34 @@
+name: Isolated GM owner-local custody review
+on:
+  push:
+    branches: ['review/roky-gm-custody-1220']
+    paths: ['internal/runtime/gm_private_store_custody_proposal.py','tests/gm_private_store_custody_test.py','.github/workflows/smarton-gm-custody-review.yml']
+permissions: {}
+jobs:
+  custody:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --depth=1 --no-tags https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" != 0
+          test "$(git hash-object internal/runtime/gm_commitment_broker_proposal.py)" = a1623357648b562e4bbde72341f1b22339f3ab5c
+          test "$(git hash-object internal/runtime/worker_authority.py)" = ee40133beae32620ff25f3881aa86723bc53dc6b
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Actual owner-local disposable files only
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/custody"
+          "$RUNNER_TEMP/custody/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
+          "$RUNNER_TEMP/custody/bin/python" -B tests/gm_private_store_custody_test.py 2>&1 | tee "$RUNNER_TEMP/custody.txt"
+          grep -E '^Ran 23 tests in [0-9.]+s$' "$RUNNER_TEMP/custody.txt"
+          grep -Fx 'OK' "$RUNNER_TEMP/custody.txt"
