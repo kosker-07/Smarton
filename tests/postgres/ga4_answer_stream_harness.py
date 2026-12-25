@@ -179,7 +179,7 @@ def main():
     expect("one_proof",len(line),1);q=line[0]
     want=["ga4-stream-proven-1","Lale","Okur","acct",1,1,b.inventory.fingerprint.hex(),"222","333","Android",q[0].hex(),q[1].hex(),q[2],q[3],21,sha256(b"fixture").hexdigest(),6,q[4].hex(),q[5].hex(),q[6],"OK"]
     expect("receipt_binds_the_proof",sha256(json.dumps(want,ensure_ascii=False).encode()).digest(),proven);expect("proof_is_of_the_answer",q[5],sha256(json.dumps(stream_answer).encode()).digest())
-    expect("a13_reads_proven_receipt",(read(proven) or {}).get("sessions"),21);expect("older_receipts_unchanged",admin(rows)[:len(kept2)],kept2)
+    expect("a13_reads_proven_receipt",(read(proven) or {}).get("sessions"),21);expect("a13_receipts_without_proof_closed",(read(first),read(receipt)),(None,None));expect("older_receipts_unchanged",admin(rows)[:len(kept2)],kept2)
     # The approval is withdrawn while Google answers the stream check: no report is asked for and nothing is stored.
     reports=len(posts);after[0]=lambda:approve(7,active=False);expect("withdrawn_between_check_and_report",(whole().decision,len(posts),count()),(Decision.UNAVAILABLE,reports,n+1));after[0]=None
     refused("proof_way_back_refused_with_receipt",lambda:run("ga4_setup_proof_v1_down"),"P0001")

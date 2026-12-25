@@ -24,7 +24,7 @@ def project(value):
 class GMCustomerDraftRepository:
     def __init__(self,factory,*,expected_database,accepted_display=False):
         if type(accepted_display) is not bool:raise ValueError('draft reader configuration')
-        self._factory=factory;self._db=expected_database;self._sig=_ACCEPTED_SIG if accepted_display else _SIG
+        self.accepted_display=accepted_display;self._factory=factory;self._db=expected_database;self._sig=_ACCEPTED_SIG if accepted_display else _SIG
     def _call(self,digest=None):
         with closing(self._factory()) as db:
             if db.autocommit is not False or db.info.transaction_status.name!='IDLE':raise ValueError()

@@ -7,6 +7,11 @@ from internal.runtime.gm_final_review import GMFinalReview
 def read(name):return (pg.ROOT/'internal/db'/name).read_text()
 def install(shared,key,parent,case):
     factory,admin,expect,tenant,subject=(shared[k] for k in ('factory','admin','expect','tenant','subject'))
+    import customer_run_case
+    if customer_run_case.ON:
+        # Installed before the first job of this run.
+        with admin() as c:c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,'gm-final-probe','artifact_evidence',true)",(tenant,));c.commit()
+        expect('final_sources_of_the_run',len(GMFinalReview(factory('gm_final_review_writer'),expected_database=pg.DB).sources(key,parent,'gm-final-probe')),6);shared['final_installed']=True;return
     with admin() as c:
         for role in ('gm_final_review_writer','gm_final_status_reader','gm_final_source_reader','gm_customer_draft_writer','gm_customer_draft_reader'):
             pg.ROLES[role]='fixture_'+secrets.token_hex(24)
@@ -62,5 +67,7 @@ def run(shared,key,parent,private_read,case):
     import role_provider_055 as a13
     a13.downstream(shared['db'],shared['admin'],expect,'a13_result_final_review',lambda:review.accepted_current(key,parent,actor),False)
     if a13.EARLY:expect('final_review_open_again',review.accepted_current(key,parent,actor),True)
+    import customer_run_case
+    customer_run_case.accepted()
     run_draft_browser(shared,key=key,parent=parent,reviewer=actor,private_read=private_read,revoke=shared['revoke_a02'])
     expect('final_stale_after_source_revoked',review.accepted_current(key,parent,actor),False)

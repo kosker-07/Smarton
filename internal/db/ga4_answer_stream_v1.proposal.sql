@@ -3,6 +3,8 @@
 -- Receipts of form 1 are kept byte for byte and stay readable until their 48 hours end; a new one
 -- cannot be made, because the writer loses the old function.
 BEGIN;
+-- Everything here belongs to the schema owner, whoever installs it.
+SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
 -- Which credential reference may read which stream. Append only: a new generation replaces the
 -- older ones, and one with active=false takes the approval back.

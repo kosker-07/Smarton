@@ -51,7 +51,7 @@ export function renderStrategy(content,{t,state,enabled,onSubmit,narrow=false,re
  function update({state,enabled,request=null,reading=false,readable=false}){
    if(narrow){last.textContent=t(reading?"state.loading":"strategy.request_state."+(request??"UNREAD"));last.dataset.strategyRequestState=request??"";again.disabled=!readable||reading;}
    button.disabled=!enabled||state!=="IDLE";section.setAttribute("aria-busy",String(state==="PENDING"||reading));
-   status.textContent=t("strategy.state."+state);
+   const said=t("strategy.state."+state);if(status.textContent!==said)status.textContent=said;
  }
  update({state,enabled,request,reading,readable});return {update};
 }

@@ -63,7 +63,8 @@ def produce_a13_a14(shared):
         shared[k] for k in ('db','factory','admin','expect','checks','tenant','subject','d','foreign','other',
                            'ctx','queue','budget','period','vcipher','vref'))
     scenario='linked';a14_flow='success';review_scenario='success'
-    worker='fixture-a13';jobid='fixture-a13-draft'
+    import customer_run_case as run
+    worker='fixture-a13';jobid=run.job('A13','fixture-a13-draft')
     for t in (tenant,'Çam'):
         with db('snapshot_seed') as c:
             pg.bind(c,t);c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,%s,'artifact_producer_A13',true)",(t,worker))
@@ -98,7 +99,7 @@ def produce_a13_a14(shared):
     def ga4_current(k,receipt=ga4_sha):
         value=ga4_reader.read(k.tenant,k.subject,k.job_id,k.worker_actor,k.lease_generation,account,receipt)
         return type(value) is dict and _json(value)==_json(ga4_expected)
-    expect('queue_admission',queue.submit(ctx,jobid),Submission.COMMITTED)
+    expect('queue_admission',run.submit(queue,ctx,jobid),Submission.COMMITTED)
     key=ExecutionKey(tenant,subject,jobid,worker,1)
     expect('preclaim_ga4_lease_denied',ga4_current(key),False)
     if not rp.EARLY:expect('synthetic_operating_hold',budget.reserve(ctx,Request('fixture-a13-hold','operating',period,'USD',1),enabled=True).reason,'reserved')
@@ -214,8 +215,8 @@ def produce_a13_a14(shared):
             # test evidence and verdict; no fabricated A01/A02/A14 rows.
             with db('snapshot_seed') as c:
                 pg.bind(c,tenant);c.execute("INSERT INTO snapshot_v1.membership VALUES (%s,'a14-worker','artifact_producer_A14',true),(%s,'gm-evidence','artifact_evidence',true),(%s,'gm-review','artifact_reviewer_A15',true)",(tenant,tenant,tenant))
-            ajob='fixture-a14-draft'
-            expect('actual_a14_queue_admission',queue.submit(ctx,ajob,predecessor=jobid),Submission.COMMITTED)
+            ajob=run.job('A14','fixture-a14-draft')
+            expect('actual_a14_queue_admission',run.submit(queue,ctx,ajob,predecessor=jobid),Submission.COMMITTED)
             until=datetime.now(timezone.utc).replace(microsecond=0)+timedelta(minutes=15)
             args=(tenant,subject,ajob,'a14-worker',jobid,1,until)
             def approve(values=args):

@@ -201,4 +201,19 @@ class ReadOnlyPage(unittest.TestCase):
     def test_an_unknown_page_is_not_shown_unmarked(self):
         self.assertEqual(self.ask(b"<div id=other></div>"),("503 Service Unavailable",0,b""))
 
+class FinalStatusSaysWhatIsShown(unittest.TestCase):
+    def test_only_an_approved_display_changes_the_word(self):
+        from types import SimpleNamespace as N
+        from internal.contracts.service import Response
+        from internal.runtime.gm_final_status_repository import with_display,project_gm_final_status
+        body=lambda state:{"kind":"GM_FINAL_STATUS","state":state,"generationAuthorized":False,"executionAuthorized":False};asked=[]
+        def drafts(status,display=True):return N(accepted_display=display,latest=lambda d:asked.append(d) or Response(status,{}))
+        for state in ("ACCEPTED_STALE","NOT_AVAILABLE"):
+            self.assertEqual(with_display(Response(200,body(state)),drafts(200),b"d"),Response(200,body("ACCEPTED_SHOWN")))
+            for d in (drafts(404),drafts(401),drafts(503),drafts(200,False),None):self.assertEqual(with_display(Response(200,body(state)),d,b"d"),Response(200,body(state)))
+        asked.clear()
+        for state in ("REQUEST_PENDING","REVIEW_REQUIRED","ACCEPTED_CURRENT"):self.assertEqual(with_display(Response(200,body(state)),drafts(200),b"d"),Response(200,body(state)))
+        for code in (401,403,503):self.assertEqual(with_display(Response(code,{}),drafts(200),b"d"),Response(code,{}))
+        self.assertEqual(asked,[]);self.assertIsNone(project_gm_final_status(body("ACCEPTED_SHOWN"))) # the database itself never says it
+
 if __name__=="__main__":unittest.main()

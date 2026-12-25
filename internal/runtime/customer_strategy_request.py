@@ -10,7 +10,7 @@ PATH="/v1/customer/strategy/request"
 _ROLE="customer_strategy_requester"
 # The reviewed text of both functions; another body, or a right for anybody else, closes this door.
 _BODIES={"snapshot_v1.request_customer_strategy(bytea,text)":"5d43286004e576454005cac0a21b410b4b704bf8fa136ca21451a485843c59e6",
-    "snapshot_v1.read_customer_strategy_request(bytea)":"b54fc05b2721b432bc4a100ad16f84e3b826293a4c8a8f8c3fcca9e08f7db46b"}
+    "snapshot_v1.read_customer_strategy_request(bytea)":"2fe11a8905c8caf9cb864e46dbf7a4a81596c24255b5e1404673a5281e224fe2"}
 _STATES=frozenset(("NONE","QUEUED","WORKING","REVIEW","READY","EXPIRED","RIGHT_ENDED","FAILED","UNKNOWN"))
 _KEY=re.compile(r"[a-f0-9]{48}")
 class CustomerStrategyRequest:

@@ -3,6 +3,8 @@
 -- credential reference and Google's own confirmation of exactly this app stream, taken within the two minutes before the
 -- report ended. Earlier receipts are kept byte for byte; the function without proof is closed for the writer.
 BEGIN;
+-- Everything here belongs to the schema owner, whoever installs it.
+SET LOCAL ROLE snapshot_owner;
 SET LOCAL search_path=pg_catalog,snapshot_v1;
 CREATE TABLE snapshot_v1.ga4_report_setup_proof (
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,receipt_sha256 bytea NOT NULL,

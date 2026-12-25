@@ -107,8 +107,9 @@ def gm_fixture(shared,second,accepted,store):
             if os.getenv('GM_CASE','').endswith(('first','fresh')):expect('GM_union_before_the_role_jobs',c.execute("SELECT to_regclass('snapshot_v1.deepseek_vault') IS NOT NULL").fetchone(),(True,))
             else:apply_gm_union(c,db,expect)
             expect('strict_overlay_keeps_canonical_ledger',c.execute('SELECT * FROM snapshot_v1.schema_migrations ORDER BY version').fetchall(),shared['ledger'])
-    gm_job='fixture-gm-draft'
-    expect('actual_gm_queue_admission',queue.submit(ctx,gm_job),Submission.COMMITTED)
+    import customer_run_case as run
+    run.later_than_five_minutes();gm_job=run.job('GM','fixture-gm-draft')
+    expect('actual_gm_queue_admission',run.submit(queue,ctx,gm_job),Submission.COMMITTED)
     repo=GMReadinessRepository(factory('gm_readiness_reader'),expected_database=pg.DB)
     keys=('versioned_brand_facts','approved_goals_caps','A01_competitor_profile','A02_market_matrix','A13_attribution_evidence','A14_performance_report')
     missing={k:'MISSING' for k in keys}
@@ -359,7 +360,7 @@ def gm_fixture(shared,second,accepted,store):
             pg.bind(c,tenant);c.execute("SET LOCAL lock_timeout='10s'")
             c.execute("SET LOCAL application_name='gm-hold-contender-revoker'")
             hold_started.set()
-            changed=c.execute("UPDATE snapshot_v1.production_provider_approval SET active=false WHERE tenant_id=%s AND subject=%s AND job_id='fixture-a02-consuming-job' AND lease_generation=1",(tenant,subject)).rowcount
+            changed=c.execute("UPDATE snapshot_v1.production_provider_approval SET active=false WHERE tenant_id=%s AND subject=%s AND job_id='"+accepted['A02_market_matrix'][0]+"' AND lease_generation=1",(tenant,subject)).rowcount
             c.rollback()
             return changed
     with ThreadPoolExecutor(max_workers=1) as ex:
