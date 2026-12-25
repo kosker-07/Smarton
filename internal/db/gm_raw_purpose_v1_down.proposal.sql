@@ -9,7 +9,7 @@ DO $f$ BEGIN
  IF EXISTS(SELECT 1 FROM gm_raw_purpose_v1.enrollment) OR EXISTS(SELECT 1 FROM gm_raw_purpose_v1.decision) THEN RAISE EXCEPTION 'nonempty independent raw purpose history'; END IF;
 END;$f$;
 DO $p$ DECLARE t text; BEGIN
- FOREACH t IN ARRAY ARRAY['customer_strategy_principal','membership','queue_grant','queue_job','customer_strategy_limit','customer_strategy_run_policy','customer_strategy_run','customer_strategy_run_job','deepseek_vault','customer_api_vault'] LOOP
+ FOREACH t IN ARRAY ARRAY['customer_strategy_principal','membership','queue_grant','queue_job','customer_strategy_limit','customer_strategy_run_policy','customer_strategy_run','customer_strategy_run_job','deepseek_vault','deepseek_execution_configuration'] LOOP
  EXECUTE format('DROP POLICY gm_raw_current_read ON snapshot_v1.%I',t);
  END LOOP;
 END;$p$;
