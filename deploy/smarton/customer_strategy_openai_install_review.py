@@ -130,16 +130,26 @@ PRIVATE_RPCS=(
  "snapshot_v1.broker_observe_openai_a01_response(text,text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,text,bigint,bigint,bigint)",
  "snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)",
 )
+def diagnostic(label):
+    if os.environ.get("SMARTON_OPENAI_SCHEMA_DIAGNOSTIC_FIXTURE_ONLY")=="yes":
+        print("OPENAI_DIAGNOSTIC "+label,file=sys.stderr,flush=True)
 def terminal(db,pw):
     _original_terminal(db,pw)
+    diagnostic("base-terminal-pass")
     for guard in GUARDS:
-        core.need(db.execute("SELECT "+guard).fetchone()==(True,),"alternate terminal guard "+guard)
+        result=db.execute("SELECT "+guard).fetchone()==(True,)
+        diagnostic(guard+"="+str(result))
+        core.need(result,"alternate terminal guard "+guard)
+    diagnostic("all-guard-functions-pass")
     core.need(db.execute("""SELECT encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')
          FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.role_attempt_current(text,text,text,text,bigint)')""").fetchone()==
          ("fec8107d8f6126218e15a7680400b78cc6f149025f74c4b87f7b7e60b921f3b2",),"four-stage exact current body")
+    diagnostic("four-stage-body-pass")
     for sig in PRIVATE_RPCS:
+        diagnostic("private "+sig)
         core.need(db.execute("""SELECT p.oid IS NOT NULL AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)
             FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(sig,)).fetchone()==(True,),"private broker/receipt RPC ungranted")
+    diagnostic("private-rpcs-pass")
     core.need(db.execute("""SELECT count(*) FROM pg_authid WHERE rolname=ANY(%s) AND rolpassword IS NULL
        AND NOT has_database_privilege(oid,'smarton','CONNECT')""",(sorted(NEW_ROLES),)).fetchone()==(len(NEW_ROLES),),"alternate authorities all dormant")
     # Metadata existence never becomes provider/output/customer authority.
@@ -149,6 +159,7 @@ def terminal(db,pw):
         "snapshot_v1.manifest_broker_wire_admission","snapshot_v1.manifest_broker_response_observed",
         "snapshot_v1.manifest_broker_response_reviewed","gm_commitment_v1.enrollment","snapshot_v1.manifest_a02_late_source")
     for rel in relations:
+        diagnostic("empty "+rel)
         core.need(db.execute("SELECT count(*) FROM "+rel).fetchone()==(0,),"empty alternate authority")
 core.terminal=terminal
 
@@ -158,6 +169,11 @@ def tracked_execute(db,i,nonce,pw):
     except BaseException as exc:
         # Bounded redacted phase identity only, no SQL/credentials/raw rows.
         print("OPENAI_PHASE_HOLD "+core.STEPS[i].name, file=sys.stderr,flush=True)
+        diagnostic("exception "+type(exc).__name__+" SQLSTATE="+str(getattr(exc,"sqlstate",None)))
+        if isinstance(exc,core.Rejected):diagnostic("rejected "+str(exc))
+        primary=getattr(getattr(exc,"diag",None),"message_primary",None)
+        if type(primary) is str and re.fullmatch(r"[a-zA-Z0-9 _().,:-]{1,160}",primary) and any(x in primary.lower() for x in ("does not exist","column","function","relation","prerequisite","exact","permission denied")):
+            diagnostic("sql "+primary)
         raise
 core.execute_step=tracked_execute
 

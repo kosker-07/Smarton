@@ -15,7 +15,7 @@ def cmd(*args,data=None,ok=True,timeout=240):
     if (r.returncode==0)!=ok:
         # Fixture-only bounded operator reasons; never print input or argv.
         for line in r.stderr.decode(errors="replace").splitlines():
-            if line.startswith(("OPENAI_PHASE_HOLD ","SMARTon prospective OpenAI schema operator rejected","SMARTon prospective schema operator rejected")):
+            if line.startswith(("OPENAI_PHASE_HOLD ","OPENAI_DIAGNOSTIC ","SMARTon prospective OpenAI schema operator rejected","SMARTon prospective schema operator rejected")):
                 print(line,flush=True)
         raise AssertionError("fixture command outcome "+str(args[:2])+" exit "+str(r.returncode))
     return r.stdout
@@ -60,7 +60,7 @@ def main():
         def invoke(phase,value=creds,ok=True,user="70:70",base_profile=False):
             args=["docker","run","--rm","-i","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
                 "--user",user,"-v",sock+":/var/run/postgresql","-v",str(ROOT)+":/review:ro",
-                "-e",("SMARTON_PROSPECTIVE_SCHEMA_REVIEW_APPROVED=1" if base_profile else "SMARTON_OPENAI_PROSPECTIVE_SCHEMA_REVIEW_APPROVED=1"),"--entrypoint","/usr/bin/python3"]
+                "-e",("SMARTON_PROSPECTIVE_SCHEMA_REVIEW_APPROVED=1" if base_profile else "SMARTON_OPENAI_PROSPECTIVE_SCHEMA_REVIEW_APPROVED=1"),"-e","SMARTON_OPENAI_SCHEMA_DIAGNOSTIC_FIXTURE_ONLY=yes","--entrypoint","/usr/bin/python3"]
             args+=[image,"-I","/review/deploy/smarton/customer_strategy_ga4_install_review.py" if base_profile else "/review/deploy/smarton/customer_strategy_openai_install_review.py",phase]
             out=cmd(*args,data=encode(value),ok=ok)
             return json.loads(out) if ok else None
@@ -83,6 +83,11 @@ def main():
             try:x=invoke(phase)
             except Exception:
                 print("OPENAI_ACTUAL_PREFIX "+sql(step.actor,"SELECT count(*) FROM smarton_openai_prospective_boundary.journal WHERE event='complete'"),flush=True)
+                if step.actor==m.ADMIN:
+                    for g in profile.GUARDS:
+                        try:value=sql(m.ADMIN,"SELECT "+g)
+                        except Exception:value="query failed"
+                        print("OPENAI_GUARD_PROBE "+g+"="+value,flush=True)
                 raise
             check("actual_group_"+phase,x["completed"]>0 and not x["production"])
             check("group_replay_"+phase,invoke(phase)["alreadyComplete"] is True)
