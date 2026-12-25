@@ -14,7 +14,9 @@ CREATE TABLE snapshot_v1.manifest_broker_response_observed(
  input_tokens bigint NOT NULL CHECK(input_tokens BETWEEN 1 AND 100000),output_tokens bigint NOT NULL CHECK(output_tokens BETWEEN 1 AND 100000),
  cost_microusd bigint NOT NULL CHECK(cost_microusd BETWEEN 1 AND 1000000000000),
  observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(tenant_id,subject,job_id), UNIQUE(response_id_sha),
- FOREIGN KEY(tenant_id,subject,job_id) REFERENCES snapshot_v1.manifest_broker_wire_admission(tenant_id,subject,job_id)
+ -- FK to existing canonical dispatch, not to the fingerprint-pinned wire
+ -- table. The private witness independently checks the actual wire row.
+ FOREIGN KEY(tenant_id,subject,job_id,request_sha,payload_sha,configuration_sha) REFERENCES snapshot_v1.production_dispatch(tenant_id,subject,job_id,request_sha256,payload_sha256,configuration_sha256)
 );
 ALTER TABLE snapshot_v1.manifest_broker_response_observed ENABLE ROW LEVEL SECURITY;
 ALTER TABLE snapshot_v1.manifest_broker_response_observed FORCE ROW LEVEL SECURITY;
