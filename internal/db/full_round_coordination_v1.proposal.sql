@@ -38,6 +38,9 @@ BEGIN
   q:=CASE tab WHEN 'membership' THEN ts WHEN 'artifact_receipt' THEN ts||' AND job_subject=nullif(current_setting(''smarton.full_round_subject'',true),'''')' ELSE ss END;
   EXECUTE format('CREATE POLICY full_round_scope_read ON snapshot_v1.%I FOR SELECT TO snapshot_owner USING(%s)',tab,q);
  END LOOP;
+ IF to_regclass('snapshot_v1.customer_strategy_media_job') IS NOT NULL THEN
+  EXECUTE format('CREATE POLICY full_round_scope_read ON snapshot_v1.customer_strategy_media_job FOR SELECT TO snapshot_owner USING(%s)',ss);
+ END IF;
 END $policy$;
 CREATE FUNCTION snapshot_v1.full_round_revoke_lock() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 BEGIN
@@ -49,7 +52,7 @@ CREATE TRIGGER full_round_revoke_lock BEFORE INSERT ON snapshot_v1.full_round_re
 CREATE FUNCTION snapshot_v1.full_round_role_rules() RETURNS TABLE(role text,kind text,dependency text)
  LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $f$
  VALUES ('A01','A01_competitor_profile','INITIAL'),('A02','A02_market_matrix','A01'),('A03','A03_social_calendar','A06_MATERIALIZED'),
- ('A04',NULL,'A06'),('A05',NULL,'A04+A06'),('A06','A06_copy_reference_plan','GM'),('A07','A07_seo_audit','GM'),
+ ('A04','A04_approved_image_artifact','A06'),('A05','A05_approved_video_artifact','A04+A06'),('A06','A06_copy_reference_plan','GM'),('A07','A07_seo_audit','GM'),
  ('A08','A08_aso_audit','GM'),('A09','A09_geo_audit','GM'),('A10','A10_referral_proposal','GM'),
  ('A11','draft_apple_ads_media_plan','GM+A13'),('A12','draft_adult_facing_partnership_shortlist','GM'),
  ('A13','A13_attribution_evidence','INITIAL'),('A14','A14_performance_report','A13'),('GM','GM_strategy','A01+A02+A13+A14'),('A15',NULL,'PER_ARTIFACT')
@@ -69,14 +72,19 @@ BEGIN
   j:=NULL;verdict:=NULL;
   IF rr.role IN ('GM','A01','A02','A13','A14') THEN
    SELECT x.job_key INTO j FROM snapshot_v1.customer_strategy_run_job x WHERE (x.tenant_id,x.subject,x.request_key,x.stage)=(b.tenant_id,b.subject,b.request_key,rr.role);
-  ELSIF rr.role NOT IN ('A04','A05') THEN
+  ELSIF rr.role IN ('A04','A05') THEN
+   IF to_regclass('snapshot_v1.customer_strategy_media_job') IS NOT NULL AND EXISTS(SELECT FROM pg_policy WHERE polrelid=to_regclass('snapshot_v1.customer_strategy_media_job') AND polname='full_round_scope_read') THEN
+    EXECUTE 'SELECT job_key FROM snapshot_v1.customer_strategy_media_job WHERE (tenant_id,subject,request_key,role)=($1,$2,$3,$4)' INTO j USING b.tenant_id,b.subject,b.request_key,rr.role;
+   END IF;
+  ELSE
    SELECT x.job_key INTO j FROM snapshot_v1.customer_strategy_specialist_job x WHERE (x.tenant_id,x.subject,x.request_key,x.role)=(b.tenant_id,b.subject,b.request_key,rr.role);
   END IF;
-  IF rr.role IN ('A04','A05') THEN st:='MEDIA_ADMISSION_HOLD';
+  IF rr.role IN ('A04','A05') AND j IS NULL THEN st:='MEDIA_ADMISSION_HOLD';
   ELSIF j IS NULL THEN st:='WAIT_CANONICAL_ADMISSION';
   ELSE
    SELECT * INTO q FROM snapshot_v1.queue_job x WHERE (x.tenant_id,x.subject,x.request_key)=(b.tenant_id,b.subject,j);
    IF NOT FOUND THEN st:='MAPPING_INVALID';
+   ELSIF q.state='ACCEPTED' AND rr.role IN ('A04','A05') THEN st:='MEDIA_CUSTODY_HOLD';
    ELSIF q.state='ACCEPTED' THEN
     SELECT v.receipt_id INTO verdict FROM snapshot_v1.artifact_receipt a
     JOIN snapshot_v1.artifact_receipt v ON (v.tenant_id,v.job_subject,v.job_key,v.generation)=(a.tenant_id,a.job_subject,a.job_key,a.generation)
