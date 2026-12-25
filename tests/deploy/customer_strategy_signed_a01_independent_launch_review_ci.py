@@ -186,7 +186,22 @@ def claim_actual(panel,key,envelope):
     check("claim_negatives_leave_original_planned",count_state(),[("PLANNED",0,0,0,0)])
     claimant=holder()
     check("claim_canonical_worker_ready",claimant.ready())
-    claim=claimant.claim()
+    try:claim=claimant.claim()
+    except AttemptUnavailable:
+        # Scratch diagnostics only; never repeat an uncertain committed claim.
+        state=count_state()
+        print("SIGNED_A01_CLAIM_REDACTED",state,"lease_remaining_seconds",a.lease_until-int(time.time()),flush=True)
+        if state==[("PLANNED",0,0,0,0)]:
+            with db() as c:
+                c.execute("SET LOCAL lock_timeout='3s'");c.execute("SET LOCAL statement_timeout='5s'")
+                c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(t,k.worker_actor))
+                try:
+                    result=c.execute("SELECT snapshot_v1.claim_preapproved_a01(%s,%s,%s,%s,%s,%s,%s)",(t,s,j,k.worker_actor,a.scope_grant_id,w["credential_ref"],w["config_sha"])).fetchone()
+                    print("SIGNED_A01_CLAIM_ROLLBACK_DIAGNOSTIC_GENERATION",result,flush=True)
+                except psycopg.Error as exc:
+                    print("SIGNED_A01_CLAIM_ROLLBACK_DIAGNOSTIC_SQLSTATE",exc.sqlstate,exc.diag.message_primary,flush=True)
+                finally:c.rollback()
+        raise
     check("claim_actual_lease_generation",claim.generation,1)
     check("claim_original_lease_unchanged",panel.admin("SELECT state,generation,lease_owner,floor(extract(epoch FROM lease_until))::bigint FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j)),[("RUNNING",1,k.worker_actor,a.lease_until)])
     repo=RoleAttemptRepository(db,k,lambda _:a.role_job,expected_database="smarton",production_mode=True,provider_mode="openai")
