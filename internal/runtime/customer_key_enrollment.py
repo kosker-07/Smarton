@@ -310,8 +310,13 @@ class PrivateHandler(WSGIRequestHandler):
         return True
     def get_environ(self):
         env=super().get_environ()
-        env[PEER_MARK]=True # set only by PrivateServer, verified client certificate
-        env["wsgi.url_scheme"]="https"
+        # Wsgiref reconstructs wsgi.url_scheme from HTTPS CGI metadata.
+        # Derive it only from the actual already-authenticated private socket,
+        # not arbitrary HTTP/forwarded headers.
+        if (type(self.server) is PrivateServer and isinstance(self.connection,ssl.SSLSocket)
+            and hmac.compare_digest(hashlib.sha256(self.connection.getpeercert(binary_form=True)).hexdigest(),self.server.scope.gateway_sha)):
+            env[PEER_MARK]=True
+            env["HTTPS"]="on"
         return env
 
 def main():
