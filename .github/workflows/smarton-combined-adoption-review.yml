@@ -2,7 +2,7 @@ name: Isolated combined PostgreSQL migration rehearsal
 on:
   push:
     branches: ['review/roky-broker-metadata-recovery-ci']
-    paths: ['tests/postgres/combined_adoption_harness.py','.github/workflows/smarton-combined-adoption-review.yml']
+    paths: ['tests/postgres/combined_adoption_harness.py','tests/postgres/gm_metadata_recovery_gate_case.py','.github/workflows/smarton-combined-adoption-review.yml']
 permissions: {}
 jobs:
   combined-adoption:
