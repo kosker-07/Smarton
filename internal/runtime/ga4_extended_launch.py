@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+from contextlib import contextmanager
 
 from internal.connectors.ga4_admin_stream import GA4AdminStreamVerifier
 from internal.connectors.ga4_extended import CATALOG, ReportClient
@@ -85,6 +86,37 @@ def _dsn(role, dbname, parse):
     return d
 
 
+class _StrictGrantReader(PostgresReadBroker):
+    """Same canonical connector reader contract, with no audit identity."""
+    @contextmanager
+    def _transaction(self,role,context):
+        if role!="connector_reader":_deny()
+        with super()._transaction(role,context) as db:
+            if db.execute("""SELECT has_schema_privilege(current_user,'snapshot_v1','USAGE')
+                AND NOT has_schema_privilege(current_user,'snapshot_v1','CREATE')
+                AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege(current_user,p.oid,'EXECUTE'))""").fetchone()!=(True,):_deny()
+            rows=db.execute("""SELECT n.nspname,c.relname,a.attname,c.relrowsecurity,c.relforcerowsecurity,row_security_active(c.oid),
+                has_column_privilege(current_user,c.oid,a.attnum,'SELECT'),has_column_privilege(current_user,c.oid,a.attnum,'INSERT'),
+                has_column_privilege(current_user,c.oid,a.attnum,'UPDATE'),has_column_privilege(current_user,c.oid,a.attnum,'REFERENCES'),
+                has_table_privilege(current_user,c.oid,'DELETE'),has_table_privilege(current_user,c.oid,'TRUNCATE'),has_table_privilege(current_user,c.oid,'TRIGGER')
+                FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+                WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f')""").fetchall()
+            selected=set()
+            for schema,table,col,rls,forced,active,read,*write in rows:
+                if any(write):_deny()
+                if read:
+                    if schema!="snapshot_v1" or (rls,forced,active)!=(True,True,True):_deny()
+                    selected.add((table,col))
+            expected={(table,col) for table,cols in {
+                "membership":("tenant_id","subject","active"),
+                "connector_grant":("tenant_id","subject","source","account","scope","generation","active","expires_at"),
+                "connector_aggregate":("tenant_id","source","account","metric","day","as_of","total")
+            }.items() for col in cols}
+            if selected!=expected:_deny()
+            yield db
+
+
 class Collector:
     def __init__(self, reports, context):
         self._reports=reports;self._context=context
@@ -125,7 +157,7 @@ def create_collector():
         def factory(role):
             return lambda:psycopg.connect(**dsns[role],autocommit=False,application_name="smarton-ga4-extended-"+role)
         # No connector-audit credential required for this fixed internal reader.
-        broker=PostgresReadBroker(factory("connector_reader"),_deny,expected_database=dbname)
+        broker=_StrictGrantReader(factory("connector_reader"),_deny,expected_database=dbname)
         authority=PostgresObservationWriter(factory("ga4_observation_writer"),expected_database=dbname)
         def scope(ctx):
             if ctx!=context:_deny()
@@ -141,7 +173,7 @@ def create_collector():
         tokens=GoogleServiceAccountTokens(credential)
         reports=ExtendedReports(factory("ga4_report_writer"),expected_database=dbname,
             current_scope=scope,client=ReportClient(tokens,enabled=True),
-            setup_verifier=GA4AdminStreamVerifier(tokens,authority.authorize,enabled=True))
+            setup_verifier=GA4AdminStreamVerifier(tokens,authority.authorize,enabled=True),strict_definition=True)
         return Collector(reports,context)
     except Exception:_deny()
 

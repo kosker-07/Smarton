@@ -217,6 +217,29 @@ def main():
         for kind in CATALOG:
             expect('report_'+kind,shown(kind),200)
         last=list(CATALOG)[-1];had=reports()
+        # Same-transaction exact writer body and no PUBLIC/extra ACL,
+        # plus connector_reader-only scope attestation without audit identity.
+        def admin_sql(sqltext):
+            with pg.admin_connect(pg.DB) as c:c.execute(sqltext)
+        authority_sig='snapshot_v1.ga4_ext_authority(text,text,text,text)'
+        append_sig='snapshot_v1.ga4_ext_append_proven(text,text,text,text,bigint,bigint,date,bytea[],bytea[],bytea,bytea,bytea,bigint,bytea,bytea,bigint)'
+        for sig,label in ((authority_sig,'authority'),(append_sig,'append')):
+            original=rows('SELECT pg_get_functiondef(%s::regprocedure)',(sig,))[0][0]
+            changed=original.replace('$function$','$function$\n -- fixture-only body drift',1)
+            assert changed!=original
+            try:
+                admin_sql(changed)
+                expect('report_rejects_'+label+'_body_drift',went(lambda:collect(last))[:2],(None,[]))
+            finally:admin_sql(original)
+        try:
+            admin_sql('GRANT EXECUTE ON FUNCTION '+authority_sig+' TO PUBLIC')
+            expect('report_rejects_public_execute',went(lambda:collect(last))[:2],(None,[]))
+        finally:admin_sql('REVOKE EXECUTE ON FUNCTION '+authority_sig+' FROM PUBLIC')
+        try:
+            admin_sql('GRANT SELECT ON snapshot_v1.ga4_report_receipt TO connector_reader')
+            expect('report_rejects_reader_extra_table_acl',went(lambda:collect(last))[:2],(None,[]))
+        finally:admin_sql('REVOKE SELECT ON snapshot_v1.ga4_report_receipt FROM connector_reader')
+        expect('report_acl_negatives_stored_nothing',reports(),had)
         secretfile=SECRETS/'smarton-ga4-service-account.json'
         try:
             secretfile.chmod(0o644)
