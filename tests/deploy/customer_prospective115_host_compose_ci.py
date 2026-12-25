@@ -37,7 +37,8 @@ def main():
         encoded=json.dumps(creds,separators=(",",":")).encode()
         try:
             cfg=json.loads(dc("--profile","*","config","--format","json"))
-            check("actual_default_profile_empty",not dc("config","--services").decode().split())
+            default=subprocess.run(["docker","compose","-p",project,"-f",str(SPEC),"config","--services"],env=env,capture_output=True,timeout=30)
+            check("actual_default_profile_empty",(default.returncode==0 and not default.stdout.strip()) or (default.returncode!=0 and b"no service selected" in default.stderr.lower()))
             check("only_two_disjoint_current_peer_services",set(cfg["services"])=={DB,OP})
             check("all_profiles_explicit_default_off",all(v.get("profiles") for v in cfg["services"].values()))
             check("no_network_or_public_ports",all(v["network_mode"]=="none" and not v.get("ports") for v in cfg["services"].values()))
