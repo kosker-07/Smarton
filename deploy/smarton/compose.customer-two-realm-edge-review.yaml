@@ -1,0 +1,31 @@
+# Explicit default-off prospective identity HTTPS edge. Only the two
+# independently isolated issuer networks, no admin surface and no host ports.
+# Real DNS and 443 routing are separate authorized owner operations.
+name: smarton-customer-two-realm-edge-review
+services:
+  two-realm-identity-edge:
+    profiles: [two-realm-identity-review]
+    image: smarton-two-realm-edge:review
+    user: "101:101"
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777"]
+    environment:
+      SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE: "${SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE:-0}"
+      SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256: "${SMARTON_TWO_REALM_EDGE_APPROVAL_SHA256:-}"
+    volumes:
+      - type: bind
+        source: ${SMARTON_TWO_REALM_EDGE_ROOT:?protected independent edge inventory required}
+        target: /run/smarton-two-realm-edge
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [customer-issuer-private, consent-issuer-private]
+networks:
+  customer-issuer-private:
+    external: true
+    name: ${SMARTON_CUSTOMER_ISSUER_PRIVATE_NETWORK:?dedicated customer identity network required}
+  consent-issuer-private:
+    external: true
+    name: ${SMARTON_CONSENT_ISSUER_PRIVATE_NETWORK:?dedicated consent identity network required}
