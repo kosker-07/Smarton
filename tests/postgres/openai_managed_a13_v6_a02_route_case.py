@@ -20,7 +20,7 @@ def current_probe(admin,key,a,req,check):
     safety();stage=a.role;assert stage in ('A02','A13')
     settings=('log_parameter_max_length','log_parameter_max_length_on_error');role='role_attempt_runtime'
     with admin() as c:
-        pins={sig:c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone()[0] for sig,_,_,_ in pin_specs(stage)}
+        pins={sig:c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(sig,)).fetchone()[0] for sig,_,_,_,_ in pin_specs(stage)}
         before=dict(x.split('=',1) for x in (c.execute("SELECT rolconfig FROM pg_roles WHERE rolname=%s",(role,)).fetchone()[0] or []))
         for setting in settings:c.execute(sql.SQL('ALTER ROLE {} SET {}=0').format(sql.Identifier(role),sql.Identifier(setting)))
         c.commit()
@@ -65,8 +65,10 @@ def finish_a13(factory,admin,t,s,root,key,a,req,p,repo,attempt,check):
     with admin() as c:
         c.execute((Path(__file__).resolve().parents[2]/'internal/db/managed_openai_four_late_v6_a02_route_current_repin.proposal.sql').read_text(),prepare=False);c.commit()
         check('v6_compose_exact_common_helper_repin',c.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.managed_rpc_stage_current(text,text,text,text,bigint,text,text)')").fetchone(),('246515941cf25c955d019561b309e35f0b02e59c909875a1d8eff1e6a5c930c1',))
-    current_probe(admin,key,a,req,check)
-    direct_denies(factory,admin,t,s,key,a,req,p,check)
+    def deferred_a13_current():
+        current_probe(admin,key,a,req,check)
+        direct_denies(factory,admin,t,s,key,a,req,p,check)
+    return deferred_a13_current
 
 def post_check(factory,admin,t,s,root,key,a,req,p,check):
     safety()
@@ -102,6 +104,6 @@ def install():
     marker="    continue_a13(factory,admin,t,s,root,check)"
     assert text.count(marker)==1;text=text.replace(marker,"    finish_a13=continue_a13(factory,admin,t,s,root,check)",1)
     marker="    post_check(factory,admin,t,s,root,key,a,req,p,check)"
-    extra="\n    finish_a13()\n    from openai_managed_a13_v6_a02_route_case import post_check as post_v6\n    post_v6(factory,admin,t,s,root,key,a,req,p,check)"
+    extra="\n    finish_a13_current=finish_a13()\n    from openai_managed_a13_v6_a02_route_case import post_check as post_v6\n    post_v6(factory,admin,t,s,root,key,a,req,p,check)\n    finish_a13_current()"
     assert text.count(marker)==1;stage.write_text(text.replace(marker,marker+extra,1))
 if __name__=='__main__':install()
