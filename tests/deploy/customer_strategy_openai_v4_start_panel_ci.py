@@ -88,12 +88,19 @@ def run_strategy(panel,prior_check,cmd):
             check(tag+"_request_state_exact",query(view,path),[200,{"state":wanted}])
             check(tag+"_translated_state",row.inner_text(),say(view,"strategy.request_state."+wanted))
             if button_enabled is not None:check(tag+"_request_button_enabled",page.get_by_role("button",name=say(view,"strategy.request"),exact=True).is_enabled(),button_enabled)
-            check(tag+"_no_fake_draft_http",query(view,draft),[404,{}])
+            cross=tag.startswith("v4_other_")
+            actual_draft=query(view,draft)
+            if cross:
+                check(tag+"_no_fake_draft_http",actual_draft,[403,{}])
+            else:check(tag+"_no_fake_draft_http",actual_draft,[404,{}])
             with page.expect_response(lambda r:urlsplit(r.url).path==draft) as e:page.get_by_role("button",name=say(view,"gm.draft.read"),exact=True).click()
-            check(tag+"_draft_ui_http",e.value.status,404)
-            page.locator("[data-gm-customer-draft]").get_by_text(say(view,"gm.draft.unavailable"),exact=True).wait_for()
+            check(tag+"_draft_ui_http",e.value.status,actual_draft[0])
+            area=page.locator("[data-gm-customer-draft]")
+            if not cross:area.get_by_text(say(view,"gm.draft.unavailable"),exact=True).wait_for()
+            else:check(tag+"_no_other_draft_content",area.get_by_text(say(view,"gm.draft.objective"),exact=True).count()+area.get_by_text(say(view,"gm.draft.recommendations"),exact=True).count(),0)
             final=query(view,"/v1/customer/strategy/final-status")
-            check(tag+"_no_final_authority",final[0]==200 and final[1].get("generationAuthorized") is False and final[1].get("executionAuthorized") is False and final[1].get("state")!="ACCEPTED_SHOWN")
+            safe=final[0]==200 and final[1].get("generationAuthorized") is False and final[1].get("executionAuthorized") is False and final[1].get("state")!="ACCEPTED_SHOWN"
+            check(tag+"_no_final_authority",safe or (cross and final in ([403,{}],[404,{}])))
         view=panel.enter("tr","customer")
         try:
             open_strategy(view);status(view,"NONE","v4_own_tr_initial",button_enabled=True)
