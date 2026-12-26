@@ -26,8 +26,8 @@ class Cases(unittest.TestCase):
         host_diag={"stage":"host_ipam","category":"value_error","peer":None}
         relay_diag={"stage":"gate","category":"value_error"}
         marker=b"PRODUCT_TEST_PRIVATE_RELAY_HOLD gate value_error\n"
-        parser=lambda raw:relay_diag if raw==marker or raw==marker+b"\nprivate raw log\n" else None
-        with patch.object(phase,"consume_live_host_diagnostic",return_value=host_diag,create=True),patch.object(phase,"validate_live_host_diagnostic",side_effect=lambda v:v==host_diag,create=True),patch.object(relay,"parse_relay_hold",side_effect=parser,create=True),patch.object(d.subprocess,"run",return_value=SimpleNamespace(returncode=0,stdout=marker,stderr=b"private raw log\n")) as call:
+        self.assertEqual(relay.parse_relay_hold(marker),relay_diag)
+        with patch.object(phase,"consume_live_host_diagnostic",return_value=host_diag),patch.object(d.subprocess,"run",return_value=SimpleNamespace(returncode=0,stdout=b"",stderr=marker)) as call:
             d.reset_setup_live_host_observation();d.capture_setup_live_host_observation(s,signed,10**12);v=d.consume_setup_live_host_observation()
             self.assertEqual(v["host"],host_diag);self.assertEqual(v["peers"]["start"]["state"],"running");self.assertEqual(v["peers"]["a01"]["exit"],78)
             self.assertEqual(v["peers"]["start"]["relay"],relay_diag);self.assertTrue(d.validate_setup_live_host_observation(v));self.assertIsNone(d.consume_setup_live_host_observation())
@@ -36,6 +36,21 @@ class Cases(unittest.TestCase):
             bad=signed|{"start":signed["start"]|{"container_id":"d"*64}}
             d.capture_setup_live_host_observation(s,bad,10**12);v=d.consume_setup_live_host_observation()
             self.assertEqual(v["peers"]["start"]["state"],"unknown")
+    def test_real_strict_relay_parser_only_exact_stderr_stream(self):
+        prefix="smarton-product-business-synthetic";name=prefix+"-start-client"
+        signed={"name":name,"container_id":"a"*64,"image_id":"sha256:"+"b"*64}
+        actual={"Id":signed["container_id"],"Image":signed["image_id"],"State":{"Status":"exited","ExitCode":78,"OOMKilled":False}}
+        s=SimpleNamespace(prefix=prefix,owned=lambda kind,value:actual)
+        marker=b"PRODUCT_TEST_PRIVATE_RELAY_HOLD projection_policy value_error\n"
+        expected={"stage":"projection_policy","category":"value_error"}
+        self.assertEqual(relay.parse_relay_hold(marker),expected)
+        cases=[(b"",marker,expected),(marker,b"",None),(b"raw stdout\n",marker,None),
+            (marker,marker,None),(b"",b"\n"+marker,None),(b"",marker+b"raw stderr\n",None),
+            (b"",marker.rstrip(b"\n"),None),(b"",b"raw secret\n",None)]
+        for stdout,stderr,want in cases:
+            with self.subTest(case=cases.index((stdout,stderr,want))),patch.object(d.subprocess,"run",return_value=SimpleNamespace(returncode=0,stdout=stdout,stderr=stderr)):
+                result=d._owned_peer(s,"start",signed)
+                self.assertEqual(result["relay"],want);self.assertNotIn("secret",json.dumps(result))
     def test_default_closed_setup_no_precleanup_observation(self):
         class Trap:
             def __getattribute__(self,k):raise AssertionError("must not access actual scratch")
