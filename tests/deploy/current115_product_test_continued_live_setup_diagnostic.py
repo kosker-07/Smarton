@@ -1,7 +1,6 @@
 """Bounded precleanup live-host/relay observation; no authorization effect."""
 from contextvars import ContextVar
 import re,subprocess,time
-from tests.deploy.current115_product_test_continued_diagnostic import STAGES
 _STATES=frozenset(("created","running","paused","restarting","removing","exited","dead","unknown"))
 _EXPIRY=frozenset(("expired","under5","5to15","over15","unknown"))
 _LAST=ContextVar("setup_live_host_observation",default=None)
@@ -47,8 +46,11 @@ def _owned_peer(s,phase,signed):
         try:
             from tests.deploy.current115_product_test_private_phase_relay import parse_relay_hold
             p=subprocess.run(["docker","logs","--tail","20",cid],capture_output=True,timeout=3)
-            if p.returncode==0 and len(p.stdout)+len(p.stderr)<=65536:
-                marker=parse_relay_hold(p.stdout+b"\n"+p.stderr)
+            # The reviewed relay emits its sole exact marker to stderr.
+            # Do not concatenate or strip either stream; unexpected output
+            # only suppresses the diagnostic, never the original guard.
+            if p.returncode==0 and p.stdout==b"" and type(p.stderr) is bytes and 0<len(p.stderr)<=160:
+                marker=parse_relay_hold(p.stderr)
                 if _relay_valid(marker):observed["relay"]=marker
         except Exception:pass
     except Exception:pass
