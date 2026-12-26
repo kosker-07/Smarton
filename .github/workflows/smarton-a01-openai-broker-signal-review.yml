@@ -1,0 +1,20 @@
+name: SMARTon managed OpenAI A01 hash-only signal review
+on:
+  push:
+    branches: ['review/roky-a01-openai-broker-signal-ci']
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Pure no-I/O signal compatibility tests
+        run: PYTHONPATH=. python3 -B -m unittest discover -s tests/unit -p 'test_a01_openai_broker_signal_review.py' -v
