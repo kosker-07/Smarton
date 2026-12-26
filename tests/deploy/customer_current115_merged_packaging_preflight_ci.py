@@ -167,7 +167,16 @@ def compose_config(review,base,prefix):
     imgs={"customer-business-runtime":"smarton-prospective115-runtime:review","stack-reader":"smarton-host-customer-reader:review","stack-customer-https":"smarton-stack-customer-https:review","stack-identity-edge":"smarton-two-realm-edge-optimized:review","stack-customer-identity-db":PG,"stack-consent-identity-db":PG,"stack-customer-issuer":"smarton-customer-idp-optimized:review","stack-consent-issuer":"smarton-ga4-consent-idp-optimized:review"}
     check("optimized_exact_eight_services_and_fixed_images",{k:v["image"] for k,v in svc.items()}==imgs)
     check("optimized_all_services_explicit_review_profiles_no_port_or_restart",all(v.get("profiles") and not v.get("ports") and v.get("restart")=="no" for v in svc.values()))
-    check("optimized_all_protected_bind_mounts_readonly_no_implicit_creation",all(v.get("read_only") is True and v.get("bind",{}).get("create_host_path") is False for service in svc.values() for v in service.get("volumes",[]) if v["type"]=="bind"))
+    binds=[v for service in svc.values() for v in service.get("volumes",[]) if v["type"]=="bind"]
+    # Compose canonical JSON omits optional false settings. Check both exact
+    # long-form source flags for every bind and absence of true in rendered
+    # config; no short-form host-path creation fallback is accepted.
+    texts=[(dep/n).read_text() for n in (runtime,optimized)]
+    declared=sum(len(re.findall(r"(?m)^\s+- type: bind\s*$",t)) for t in texts)
+    no_create=sum(len(re.findall(r"(?m)^\s+bind: \{create_host_path: false\}\s*$",t)) for t in texts)
+    protected=sum(len(re.findall(r"(?m)^\s+read_only: true\s*$",t)) for t in texts)
+    print(json.dumps({"protected_bind_config":{"count":len(binds),"declared":declared,"no_create_source":no_create,"readonly_rendered":sum(v.get("read_only") is True for v in binds),"explicit_true_rendered":sum(v.get("bind",{}).get("create_host_path") is True for v in binds)}}),flush=True)
+    check("optimized_all_protected_bind_mounts_readonly_no_implicit_creation",len(binds)==declared==no_create and protected>=declared and all(v.get("read_only") is True and v.get("bind",{}).get("create_host_path",False) is False for v in binds))
     check("optimized_no_issuer_entry_override_and_distinct_database_volume",all(not svc["stack-"+kind+"-issuer"].get("entrypoint") and not svc["stack-"+kind+"-issuer"].get("command") and svc["stack-"+kind+"-identity-db"]["volumes"][0]["source"]=="stack-"+kind+"-identity-data" for kind in ("customer","consent")))
     check("optimized_exact_three_stores_private_networks",set(cfg["volumes"])=={"current115-installed","stack-customer-identity-data","stack-consent-identity-data"} and cfg["volumes"]["current115-installed"]["external"] is True and all(net.get("internal") is True for name,net in cfg["networks"].items() if name!="current115-private") and cfg["networks"]["current115-private"]["external"] is True)
     check("optimized_runtime_and_edge_enable_flags_default_off",svc["customer-business-runtime"]["environment"]["SMARTON_PROSPECTIVE115_RUNTIME_REVIEW_ENABLE"]=="0" and svc["stack-identity-edge"]["environment"]["SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE"]=="0" and svc["stack-customer-https"]["environment"]["SMARTON_CUSTOMER_STACK_HTTPS_REVIEW_ENABLE"]=="0")
