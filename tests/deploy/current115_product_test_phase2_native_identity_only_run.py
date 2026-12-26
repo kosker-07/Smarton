@@ -257,75 +257,135 @@ def _retire_browser(browser):
         for stream in (browser.stdin,browser.stdout):
             if stream is not None:stream.close()
 
+_STRICT40_DIAGNOSTIC_STAGES=frozenset(("entry_gate","entry_shape","original_current","native_startup","locator_publication","before_instruction","child_instruction","public_instruction","reviewer_reserve","stopped_observation","child_scope","sealed_public_scope","stopped_scope_current","scope_mount","reviewer_start","live_observation","scope_metadata","browser_launch","browser_event","mfa_observation","sealed_repeat","child_reap","browser_retire","native_retire","custody_retire","cleanup_original"))
+
+def _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc):
+    """Bounded stage/clock/category only; never emit exception text or IDs."""
+    try:
+        if stage not in _STRICT40_DIAGNOSTIC_STAGES:return
+        elapsed=max(0,min(900,(time.monotonic_ns()-started_ns)//1000000000))
+        remaining=-1 if type(deadline_us) is not int else max(0,min(900,(deadline_us-time.time_ns()//1000)//1000000))
+        from internal.runtime.current115_product_test_native_identity import Hold
+        categories=((Hold,"guard_hold"),(TimeoutError,"timeout"),(ValueError,"value_error"),(TypeError,"type_error"),(KeyError,"key_error"),(OSError,"os_error"),(AssertionError,"assertion"))
+        category=next((name for cls,name in categories if isinstance(exc,cls)),"other")
+        print("STRICT40_NATIVE_PARENT_HOLD "+stage+" elapsed_seconds="+str(elapsed)+" remaining_seconds="+str(remaining)+" category="+category,flush=True)
+    except Exception:
+        # Diagnostics must not replace or suppress the original refusal.
+        pass
+
 def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd,controller,check):
     """Fixed future caller only; returns no reusable identity or token."""
-    gate(intent_fds=(intent_fd,intent_pin_fd))
-    from tests.deploy.current115_product_test_phase2_preliminary_observer import PreliminaryObserverController,retire_preliminary_child,verify_preliminary_child_absent
-    need(type(controller) is PreliminaryObserverController)
-    need(type(context) is RetiredIdentityOnlyContext and context.execution_authorized is False and type(prepared) is host.PreparedImages and callable(check))
+    started_ns=time.monotonic_ns();deadline_us=None;stage="entry_gate"
+    try:
+        gate(intent_fds=(intent_fd,intent_pin_fd))
+        from tests.deploy.current115_product_test_phase2_preliminary_observer import PreliminaryObserverController,retire_preliminary_child,verify_preliminary_child_absent
+        stage="entry_shape"
+        need(type(controller) is PreliminaryObserverController)
+        need(type(context) is RetiredIdentityOnlyContext and context.execution_authorized is False and type(prepared) is host.PreparedImages and callable(check))
+        deadline_us=context.phase1.phase1.deadline_us
+    except Exception as exc:
+        _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
     browser=None;custody_attempted=False;last=None;evidence=None;native=None
     try:
+        stage="original_current"
         need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==context.phase1.phase1)
         # Separate strict40 startup preserves partial ownership until the
         # controller is reaped; strict37/full host source unchanged.
+        stage="native_startup"
         native=startup.fresh_native_after_preliminary_retirement(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared)
+        stage="locator_publication"
         first=publish_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
         need(type(first) is DualTopologyObservation and first.execution_authorized is False)
+        stage="before_instruction"
         before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
         need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
         check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)
         custody_attempted=True
+        stage="child_instruction"
         _independent_instruction(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        stage="public_instruction"
         instruction,public_material=_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=False)
         need(type(instruction) is ops.PreliminaryInstructionPublication and instruction.execution_authorized is False)
         check("actual_phase2_preliminary_identity_instruction_signature",True)
+        stage="reviewer_reserve"
         item,dir,state=reviewer_startup.reserve_stopped_reviewer(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,
             native=native,before=before,publication=instruction,public_material=public_material)
+        stage="stopped_observation"
         stopped=observe_dual_stopped_reviewer(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             identity_public_sha=instruction.identity_public_sha,identity_instruction_sha=instruction.identity_instruction_sha)
         need(type(stopped.native) is observer.StoppedReviewerObservation and stopped.native.execution_authorized is False and stopped.native.app_id==item["Id"] and stopped.native.issuer==first.native)
+        stage="child_scope"
         _independent_scope(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state)
+        stage="sealed_public_scope"
         scope,sealed=_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=True)
         need(type(scope) is ops.PreliminaryScopePublication and scope.execution_authorized is False and
             (scope.identity_instruction_sha,scope.identity_public_sha)==(instruction.identity_instruction_sha,instruction.identity_public_sha))
         need(all(sealed[k]==v for k,v in public_material.items()))
         # Native mount is fixed; before scope copy it must still be exactly
         # the independently observed stopped stage, but signer key now absent.
+        stage="stopped_scope_current"
         need(observer._dirs(native,dir,state)==(stopped.native.material_inode,stopped.native.state_inode) and not any(state.iterdir()))
         need(_owned_reviewer(native,dir,state,scope.identity_public_sha,scope.identity_instruction_sha,running=False)["Id"]==item["Id"])
         need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==context.phase1.phase1)
+        stage="scope_mount"
         for name in ("scope.json","scope.sig"):write(dir/name,sealed[name],gid=65534,mode=0o440)
         check("actual_phase2_preliminary_stopped_scope_signature_private_retired",True)
+        stage="reviewer_start"
         _start_exact_reserved(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,native=native,
             dir=dir,state=state,publication=scope,expected_app_id=item["Id"])
+        stage="live_observation"
         last=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             identity_public_sha=scope.identity_public_sha,identity_instruction_sha=scope.identity_instruction_sha,expected_app_id=item["Id"])
         need(type(last.native) is observer.LiveReviewerTransportObservation and last.native.execution_authorized is False and last.native.scope_sha==scope.identity_scope_sha)
+        stage="scope_metadata"
         _,v,_=_scope_metadata(native,dir,state,scope,item["Id"])
+        stage="browser_launch"
         browser,uid,gid,plan,pin,launch_origin=_launch_browser(native,v,controller=controller,work=s.work)
+        stage="browser_event"
         remaining=v["expires_at"]-time.time();need(remaining>0 and bool(select.select([browser.stdout],[],[],remaining)[0]))
         event=browser.stdout.readline(256);need(event.startswith(EVENT) and len(event)==len(EVENT)+65 and event.endswith(b"\n"))
         session_sha=event[len(EVENT):-1].decode("ascii");need(re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
+        stage="mfa_observation"
         evidence,after=_observed_mfa(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             publication=scope,expected_app_id=item["Id"],browser=browser,uid=uid,gid=gid,plan=plan,pin=pin,session_sha=session_sha,launch_origin=launch_origin)
         need(type(evidence) is IdentityOnlyEvidence and evidence.execution_authorized is False and after==last)
+        stage="sealed_repeat"
         need(_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=True)==(scope,sealed))
         check("actual_phase2_identity_only_dual_topology_and_native_mfa_nonce_session",True)
+    except Exception as exc:
+        _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
     finally:
         # No native removal/clearing while the independent child is uncertain.
-        retire_preliminary_child(controller)
-        need(controller.process.poll() is not None and verify_preliminary_child_absent(s.work) is True)
+        stage="child_reap"
         try:
+            retire_preliminary_child(controller)
+            need(controller.process.poll() is not None and verify_preliminary_child_absent(s.work) is True)
+        except Exception as exc:
+            _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
+        try:
+            stage="browser_retire"
             _retire_browser(browser if browser is not None else prepared.resource.browser)
+        except Exception as exc:
+            _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
         finally:
             try:
+                stage="native_retire"
                 need(native_resources.retire_prepared_images(prepared,work=s.work) is True)
+            except Exception as exc:
+                _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
             finally:
                 try:
+                    stage="custody_retire"
                     if custody_attempted:_independent_custody_retire(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
+                except Exception as exc:
+                    _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
                 finally:
                     if type(native) is dict:native.clear()
-    need(type(evidence) is IdentityOnlyEvidence and evidence.execution_authorized is False and type(last) is DualTopologyObservation and last.execution_authorized is False)
-    need(observe_after_identity_cleanup(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,last=last)==context.phase1.phase1)
-    check("actual_phase2_identity_only_fresh_custody_and_native_cleanup",True)
-    del evidence
+    try:
+        stage="cleanup_original"
+        need(type(evidence) is IdentityOnlyEvidence and evidence.execution_authorized is False and type(last) is DualTopologyObservation and last.execution_authorized is False)
+        need(observe_after_identity_cleanup(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,last=last)==context.phase1.phase1)
+        check("actual_phase2_identity_only_fresh_custody_and_native_cleanup",True)
+        del evidence
+    except Exception as exc:
+        _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise

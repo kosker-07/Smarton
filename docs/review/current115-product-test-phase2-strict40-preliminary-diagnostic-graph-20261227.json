@@ -1,0 +1,39 @@
+{
+  "purpose": "SMARTON_STRICT40_BOUNDED_DIAGNOSTIC_FIXTURE_GRAPH",
+  "state": "UNPUSHED_INDEPENDENT_REVIEW_REQUIRED",
+  "prior_graph": "cde671fd0ff7c266cba107a3165aa41b6d773b5c",
+  "dormant_source": "890cef9a0f45d3f2da70498cfc6e9d8d42efc550",
+  "failed_actual_run": 52009939136,
+  "failed_job": 160809699574,
+  "failed_category": "browser_terminal/value_error",
+  "change_scope": "fixed diagnostic labels, relative times and bounded nonzero refusal code only",
+  "deadline_renewal": false,
+  "provider_authorized": false,
+  "production_authorized": false,
+  "role_authorized": false,
+  "a01_authorized": false,
+  "identity_only": true,
+  "recipe_sha": "fbecc7cfc2b6b0a80ab19b4d23036110fbd2ed0775469e0d1d3302dc43294d20",
+  "changes": {
+    "tests/deploy/current115_product_test_phase2_native_identity_only_run.py": {
+      "old": "ee2120644b10ff6cd88f09e4865c24a8e9e767da",
+      "new": "5d44fae2ad7b37f923532e7633703e6f02df8492"
+    },
+    "tests/deploy/current115_product_test_phase2_preliminary_observer.py": {
+      "old": "22cc1c97c71f22864bdd9006152dbabe9c96a339",
+      "new": "3c7d1f9106c97c52fc52adae91a5d14569c46eed"
+    },
+    "tests/deploy/current115_product_test_continued_signer_setup.py": {
+      "old": "5f55b917b4768abea4620885c8e060a6c7cff2c9",
+      "new": "66de68d6bd1cfc01310490041636cb5ea7ec261c"
+    },
+    "tests/deploy/current115_product_test_continued_supervisor.py": {
+      "old": "7abb4e0110a3bfc7b876ba3bc0816f65bb547b77",
+      "new": "27004d715c2648983a16a3b3e5718177cc941358"
+    },
+    "tests/deploy/current115_product_test_continued_fixture_launcher.py": {
+      "old": "bc453cc6f87a4a31e30a16a5535ddd52743d7a7a",
+      "new": "f8b7dfb8dd499e2967b6e80bacf43f5a8f4ea20c"
+    }
+  }
+}

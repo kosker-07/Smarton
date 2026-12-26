@@ -51,7 +51,7 @@ REVIEWED_SETUP_PINS=(
     ("tests/deploy/current115_product_test_continued_live_setup_diagnostic.py","2fbf75d3044a3fec9524ce45464fee768474e827"),
     ("tests/deploy/current115_product_test_business_entitlement.py","72fc3d293979da08df0d374de9e6f705c9afcf49"),
     ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","22cc1c97c71f22864bdd9006152dbabe9c96a339"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","3c7d1f9106c97c52fc52adae91a5d14569c46eed"),
 )
 AUTHORIZER="tests/deploy/current115_product_test_continued_authorizer.py"
 SIGNER="tests/deploy/current115_product_test_owner_current_signer.py"

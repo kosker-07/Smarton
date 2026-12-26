@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.serialization import load_der_public_key
 import base64
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_CONTINUED_SUPERVISOR_PINS=(
-    ("tests/deploy/current115_product_test_continued_signer_setup.py","5f55b917b4768abea4620885c8e060a6c7cff2c9"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","66de68d6bd1cfc01310490041636cb5ea7ec261c"),
     ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
     ("tests/deploy/current115_product_test_continued_authorizer.py","d38f20c9a9b15d362a94d5cba31e105f2e2e4c8f"),
     ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
@@ -77,9 +77,9 @@ REVIEWED_CONTINUED_SUPERVISOR_PINS=(
     ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
     ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
     ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","22cc1c97c71f22864bdd9006152dbabe9c96a339"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","3c7d1f9106c97c52fc52adae91a5d14569c46eed"),
     ("tests/deploy/current115_product_test_phase2_preliminary_installer.py","cae58db42fb2c5c6225832f6e04fab3da4b96d15"),
-    ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","ee2120644b10ff6cd88f09e4865c24a8e9e767da"),
+    ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","5d44fae2ad7b37f923532e7633703e6f02df8492"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_resources.py","13cde599c93ec54251032cc370f308d3ba8c3896"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_startup.py","924e06f2fa2eb7ee640c8eb2bcd81ca791f4d099"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","991c0d557e0486579b5f97ee2ce48f19779a21d8"),
@@ -277,6 +277,24 @@ def continued_check_adapter(installer_check):
         if actual!=expected:raise AssertionError(name)
         installer_check(name,True)
     return check
+_STRICT40_PARENT_CHECKPOINTS=frozenset(["before_child_started","after_child_started","before_role_retirement","before_old_browser_retirement","after_old_browser_retirement","before_phase1_handoff","after_phase1_handoff","before_old_identity_retirement","after_old_identity_retirement","before_child_retired","after_child_retired","before_identity_only_wrapper","after_identity_only_wrapper"])
+
+def _strict40_clock():
+    try:return time.monotonic()
+    except Exception:return None
+
+def _strict40_checkpoint(enabled,label,started,old_until=None,original=None):
+    # Best-effort fixed synthetic diagnostics must never interrupt cleanup.
+    if enabled is not True:return
+    try:
+        if label not in _STRICT40_PARENT_CHECKPOINTS:return
+        elapsed=max(0,min(900000,int((time.monotonic()-started)*1000))) if type(started) in (int,float) else -1
+        row={"strict40_parent_checkpoint":label,"elapsed_ms":elapsed,"production":False}
+        if type(old_until) is int:row["old_clock_remaining_s"]=max(0,min(900,int(old_until-time.time())))
+        if type(original) is int:row["original_remaining_s"]=max(0,min(900,int(original/1000000-time.time())))
+        print(json.dumps(row,sort_keys=True),flush=True)
+    except Exception:pass
+
 def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
@@ -297,6 +315,10 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     from tests.deploy.current115_product_test_live_owner_current_continuation import continue_new_product_test_queued,continue_new_product_test_start_only
     from ipaddress import IPv4Network
+    diagnostic_start=_strict40_clock()
+    def trace(label):
+        try:_strict40_checkpoint(identity_preliminary,label,diagnostic_start,until,getattr(phase1_before,"deadline_us",None))
+        except Exception:pass
     panel=None;host=None;browser=None;live=None;phase1_before=None;old_key_fingerprints=None;old_identity_binding=None;old_public=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
     need(not browser_dir.exists())
     try:
@@ -361,7 +383,9 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 check("actual_phase2_evidence_child_start_current",True)
             elif identity_preliminary:
                 from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_started
+                trace("before_child_started")
                 advance_preliminary_started(s.preliminary_controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
+                trace("after_child_started")
         else:
             capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
             need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
@@ -374,6 +398,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
             if evidence_only:result["fresh_evidence_checkpoint"]=evidence_checkpoint
         print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
+        trace("before_role_retirement")
         try:
             if panel is not None:
                 panel.retire_product_test_owner_current_roles();need(panel.verify_product_test_owner_current_retirement() is True);check("actual_continued_owner_current_roles_and_peer_retirement",True)
@@ -381,6 +406,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 # No panel role activation occurred; restore only exact phase.
                 need(host.restore_customer_only_phase() is True and host.verify_retirement() is True)
         finally:
+            trace("before_old_browser_retirement")
             try:
                 if browser is not None and browser.poll() is None:
                     browser.stdin.write(b"RETIRE_ONLY\n");browser.stdin.flush()
@@ -392,9 +418,12 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                         if stream is not None:stream.close()
                 if browser_dir.exists():need(browser_dir.is_dir() and not browser_dir.is_symlink() and browser_dir.name==s.prefix+"-reviewer-browser");shutil.rmtree(browser_dir)
                 if live is not None:os.close(live.lock_fd)
+        trace("after_old_browser_retirement")
     if phase1_only:
         from tests.deploy.current115_product_test_phase1_handoff import finish_phase1_handoff
+        trace("before_phase1_handoff")
         result=finish_phase1_handoff(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,browser=browser,browser_dir=browser_dir,phase1_before=phase1_before)
+        trace("after_phase1_handoff")
         need(result.execution_authorized is False)
         check("actual_phase1_same_live_retired_handoff_no_A01",True)
         if retired_revalidation:
@@ -403,7 +432,9 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 context=retire_identity_for_evidence(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
             elif identity_preliminary:
                 from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_for_preliminary
+                trace("before_old_identity_retirement")
                 context=retire_identity_for_preliminary(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
+                trace("after_old_identity_retirement")
             else:
                 from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_revalidate_only
                 need(retire_identity_revalidate_only(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public) is None)
@@ -417,7 +448,9 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 check("actual_phase2_evidence_child_retired_current",True)
             elif identity_preliminary:
                 from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_retired
+                trace("before_child_retired")
                 advance_preliminary_retired(s.preliminary_controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context)
+                trace("after_child_retired")
         # No persistent handoff or positive phase2. Normal caller now performs
         # original archive integrity verification and owned scratch teardown.
         del result
@@ -444,7 +477,10 @@ def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,s
     # material into the new fixed preliminary host entry.
     del native,session_digest,creds,exact_pins,approved_native,braw,rca,rcert,rkey
     need(type(s.identity_intent_fds) is tuple and len(s.identity_intent_fds)==2)
+    diagnostic_start=_strict40_clock()
+    _strict40_checkpoint(True,"before_identity_only_wrapper",diagnostic_start)
     need(run_preliminary_identity_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_identity_images,intent_fd=s.identity_intent_fds[0],intent_pin_fd=s.identity_intent_fds[1],controller=s.preliminary_controller,check=check) is None)
+    _strict40_checkpoint(True,"after_identity_only_wrapper",diagnostic_start)
     del context
 
 def continue_fresh_issuer_evidence(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):

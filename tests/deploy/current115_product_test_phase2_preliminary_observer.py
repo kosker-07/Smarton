@@ -531,6 +531,7 @@ def _make_pipes(entry):
 def _finish_registry(entry):
     # Work descriptor can be closed only after exact reaping proof.
     _exact_reaped(entry)
+    _report_child_hold(entry.process)
     need(set(entry.owned)<=({entry.work_fd} if entry.work_fd is not None else set()))
     if entry.work_fd is not None:_close_tracked(entry,entry.work_fd)
     need(not entry.owned and entry.work_fd is None and entry.fd_uncertain is False)
@@ -584,6 +585,60 @@ def start_preliminary_child(*,work_fd,intent_fd,intent_pin_fd):
 def _parent_scope(c,s):
     entry=_controller_entry(c);work,inode=common._scope_fd(c.work_fd);need(entry.state=="RUNNING" and work==s.work==entry.work and inode==entry.inode)
 
+# Fixed diagnostic labels only; no exception text, identifier, nonce, hash,
+# approval value or IPC payload. Every mapped nonzero child exit is refusal.
+_CHILD_STAGES=("entry","boot","history","wait_started","start_read","start_clip","old_live","old_policy","started_ack","wait_retired","retired_read","retired_ack","wait_instruction","instruction","instruction_ack","wait_stopped","stopped_scope","scope_ack","final_receipt","failure_cleanup","descriptor_cleanup")
+_CATEGORIES=("value_error","os_error","timeout","other")
+_CHILD_STAGE="entry"
+_PARENT_LABELS=frozenset(("started_send","started_ack","retired_send","retired_ack","instruction_send","instruction_ack","scope_send","scope_ack","started_current","started_recheck","retired_current","retired_recheck","instruction_current","instruction_recheck","scope_current","scope_recheck","final_release","final_receipt"))
+
+def _category(exc):
+    if isinstance(exc,(TimeoutError,subprocess.TimeoutExpired)):return "timeout"
+    if isinstance(exc,OSError):return "os_error"
+    if isinstance(exc,ValueError):return "value_error"
+    return "other"
+
+def _mark_child(stage):
+    global _CHILD_STAGE
+    need(stage in _CHILD_STAGES);_CHILD_STAGE=stage
+
+def _child_exit(stage,category):
+    need(stage in _CHILD_STAGES and category in _CATEGORIES)
+    return 80+4*_CHILD_STAGES.index(stage)+_CATEGORIES.index(category)
+
+def _decode_child_exit(code):
+    if type(code) is not int or not 80<=code<80+4*len(_CHILD_STAGES):return None
+    stage,cat=divmod(code-80,4)
+    return _CHILD_STAGES[stage],_CATEGORIES[cat]
+
+def _report_child_hold(process):
+    # Caller establishes actual exact reaped ownership first. Unknown exit
+    # remains unclassified, never converted to success or raw output.
+    try:
+        decoded=_decode_child_exit(process.poll())
+        if decoded is not None:
+            print(json.dumps(dict(preliminary_child_hold=True,stage=decoded[0],category=decoded[1]),sort_keys=True),flush=True)
+    except Exception:pass
+
+def _report_parent_hold(label,budget,started,exc):
+    try:
+        if label not in _PARENT_LABELS:return
+        wall,mono=common._clock()
+        elapsed=max(0,min(900000,(mono-started)//1000000)) if type(started) is int else None
+        remaining=None
+        if type(budget) is common.ObserverBudget:
+            remaining=max(0,min(900000,(budget.wall_limit_us-wall)//1000,(budget.mono_limit_ns-mono)//1000000))
+        print(json.dumps(dict(preliminary_parent_hold=True,stage=label,category=_category(exc),elapsed_ms=elapsed,outer_remaining_ms=remaining),sort_keys=True),flush=True)
+    except Exception:pass
+
+@contextmanager
+def _diagnostic_boundary(label,budget):
+    try:started=time.monotonic_ns()
+    except Exception:started=None
+    try:yield
+    except Exception as exc:
+        _report_parent_hold(label,budget,started,exc);raise
+
 def _parent_stage(c,stage):
     # Parent has no independently retained earliest signed old-public cap.
     # The child enforces its exact observed old cap on stage1 transfer and
@@ -591,34 +646,39 @@ def _parent_stage(c,stage):
     need(type(c) is PreliminaryObserverController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
     need(_controller_entry(c).state=="RUNNING")
     deadline=common._stage_deadline(c.budget)
-    _exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
-    _exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
+    label={1:"started",2:"retired",3:"instruction",4:"scope"}[stage]
+    with _diagnostic_boundary(label+"_send",c.budget):_exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
+    with _diagnostic_boundary(label+"_ack",c.budget):_exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
     c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
 
 def advance_preliminary_started(controller,*,s,binding,scratch,runtime):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==1 and controller.phase1 is None)
     from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
-    _parent_scope(controller,s)
-    actual=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime);controller.phase1=actual
-    controller.budget=common._clip_started(controller.budget,actual,*common._clock())
+    with _diagnostic_boundary("started_current",controller.budget):
+        _parent_scope(controller,s)
+        actual=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime);controller.phase1=actual
+        controller.budget=common._clip_started(controller.budget,actual,*common._clock())
     _parent_stage(controller,1)
-    need(observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)==actual)
-    common._same_started(controller.budget,actual,*common._clock())
+    with _diagnostic_boundary("started_recheck",controller.budget):
+        need(observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)==actual)
+        common._same_started(controller.budget,actual,*common._clock())
 
 def advance_preliminary_retired(controller,*,s,binding,scratch,runtime,context):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==2)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
-    _parent_scope(controller,s)
-    actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
+    with _diagnostic_boundary("retired_current",controller.budget):
+        _parent_scope(controller,s)
+        actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
     common._same_started(controller.budget,actual,*common._clock());_parent_stage(controller,2)
-    need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==actual)
-    common._same_started(controller.budget,actual,*common._clock())
+    with _diagnostic_boundary("retired_recheck",controller.budget):
+        need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==actual)
+        common._same_started(controller.budget,actual,*common._clock())
 
 def _finish(c):
     need(c.stage==len(WHEN));entry=_controller_entry(c);need(entry.state=="RUNNING")
     deadline=common._stage_deadline(c.budget)
-    _exchange_frame(c.peer,c.write_fd,FINAL_RELEASE,c.budget,deadline,True)
-    _exchange_frame(c.peer,c.read_fd,FINAL_RECEIVED,c.budget,deadline,False)
+    with _diagnostic_boundary("final_release",c.budget):_exchange_frame(c.peer,c.write_fd,FINAL_RELEASE,c.budget,deadline,True)
+    with _diagnostic_boundary("final_receipt",c.budget):_exchange_frame(c.peer,c.read_fd,FINAL_RECEIVED,c.budget,deadline,False)
     common._stage_check(c.budget,deadline);entry.state="HOLD";_close_tracked(entry,c.write_fd);c.write_fd=-1
     need(c.process.wait(timeout=min(5,common._remaining(deadline)))==0)
     common._stage_check(c.budget,deadline);_exact_reaped(entry)
@@ -635,28 +695,32 @@ def verify_preliminary_retired_current(controller,*,s,binding,scratch,runtime,co
 
 def advance_preliminary_instruction(controller,*,s,binding,scratch,runtime,context,prepared,native):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==3)
-    need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
-    intent_fd,pin_fd=controller.peer.fds[:2]
-    before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)
+    with _diagnostic_boundary("instruction_current",controller.budget):
+        need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+        intent_fd,pin_fd=controller.peer.fds[:2]
+        before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)
     _parent_stage(controller,3)
-    need(provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)==before)
-    need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
-    # Publication must be independently read under actual parent operation
-    # lock; no hashes returned by child or this controller.
+    with _diagnostic_boundary("instruction_recheck",controller.budget):
+        need(provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)==before)
+        need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+        # Publication must be independently read under actual parent operation
+        # lock; no hashes returned by child or this controller.
 
 def advance_preliminary_stopped_scope(controller,*,s,binding,scratch,runtime,context,prepared,native,dir,state):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==4)
     from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_stopped_reviewer
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
-    need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
-    intent_fd,pin_fd=controller.peer.fds[:2]
-    before=provenance.observe_stopped_before_scope(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,dir=dir,state=state,intent_fd=intent_fd,intent_pin_fd=pin_fd)
+    with _diagnostic_boundary("scope_current",controller.budget):
+        need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+        intent_fd,pin_fd=controller.peer.fds[:2]
+        before=provenance.observe_stopped_before_scope(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,dir=dir,state=state,intent_fd=intent_fd,intent_pin_fd=pin_fd)
     _parent_stage(controller,4)
-    actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
-    need(observe_stopped_reviewer(native,dir,state,before.identity_public_sha,before.identity_instruction_sha)==before.stopped)
-    common._same_started(controller.budget,actual,*common._clock())
-    _finish(controller)
-    need(verify_preliminary_signer_absent(controller,s.work) is True)
+    with _diagnostic_boundary("scope_recheck",controller.budget):
+        actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
+        need(observe_stopped_reviewer(native,dir,state,before.identity_public_sha,before.identity_instruction_sha)==before.stopped)
+        common._same_started(controller.budget,actual,*common._clock())
+        _finish(controller)
+        need(verify_preliminary_signer_absent(controller,s.work) is True)
 
 def _queued_pipe_bytes(fd):
     # Read-only Linux pipe queue observation; no read/write or command data.
@@ -818,6 +882,7 @@ def retire_preliminary_child(controller):
 
 def run_preliminary_child(fds):
     global _CHILD_ORIGIN_STATE,_CHILD_ORIGIN
+    _mark_child("entry")
     gate();need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5 and _CHILD_ORIGIN_STATE=="UNUSED" and _CHILD_ORIGIN is None)
     role,actual,_,_=_self_profile();need(role=="child" and actual==fds);_CHILD_ORIGIN_STATE="STARTING"
     intent_fd,pin_fd,work_fd,read_fd,write_fd=fds;retired=None;finished=False
@@ -827,36 +892,54 @@ def run_preliminary_child(fds):
         from tests.deploy import current115_product_test_phase2_preliminary_child_custody as child_custody
         parent=_peer(os.getppid(),"parent",fds[:2]);work,inode=_local_child(parent,fds)
         budget=_budget(read_preliminary_intent_fds(intent_fd,pin_fd));deadline=common._stage_deadline(budget)
+        _mark_child("boot")
         _child_boot(parent,fds,budget,deadline);_bind_child_origin(parent,fds,work,inode,budget,deadline)
+        _mark_child("history")
         history=child_read.observe_preliminary_old_public(work_fd)
         need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
         _bind_historical_wait_cap(history)
         need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[0],budget,deadline,True)
+        _mark_child("wait_started")
         deadline=_child_when(1)
+        _mark_child("start_read")
         pre=child_read.observe_preliminary_start_current(work_fd,history);need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
+        _mark_child("start_clip")
         budget=_clip_child_started(pre.phase1)
+        _mark_child("old_live")
         old_live=child_read.observe_preliminary_old_native_live(work_fd,history)
         need(old_live.execution_authorized is False and old_live.old_secret_material_equality_proved is False and old_live.work_inode==pre.native_inode and old_live.resources==pre.native_resources)
+        _mark_child("old_policy")
         old=child_custody.capture_old_public_policy(work_fd,history,old_live)
+        _mark_child("started_ack")
         old_transfer=_old_transfer_budget(_reobserve_child_origin())
         need(_local_child(parent,fds)==(work,inode));common._stage_check(old_transfer,deadline);_exchange_frame(parent,write_fd,ACK[1],old_transfer,min(deadline,common._stage_deadline(old_transfer)),True)
+        _mark_child("wait_retired")
         deadline=_child_when(2)
+        _mark_child("retired_read")
         retired=child_read.verify_preliminary_child_retired_current(work_fd,pre)
         need(retired.execution_authorized is False and child_read.verify_preliminary_child_current_again(work_fd,retired)==retired)
+        _mark_child("retired_ack")
         common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode));_exchange_frame(parent,write_fd,ACK[2],budget,deadline,True)
+        _mark_child("wait_instruction")
         deadline=_child_when(3)
+        _mark_child("instruction")
         publication=child_custody.prepare_and_issue_child_instruction(work_fd,retired,old,intent_fd,pin_fd)
         need(type(publication) is operations.PreliminaryInstructionPublication and publication.execution_authorized is False)
         need(child_read.verify_preliminary_child_current_again(work_fd,retired)==retired)
         common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
         # Only fixed event; actual public inventory read by parent under lock.
+        _mark_child("instruction_ack")
         _exchange_frame(parent,write_fd,ACK[3],budget,deadline,True)
+        _mark_child("wait_stopped")
         deadline=_child_when(4)
+        _mark_child("stopped_scope")
         scope=child_custody.issue_child_stopped_scope(work_fd,retired,old,intent_fd,pin_fd)
         need(type(scope) is operations.PreliminaryScopePublication and scope.execution_authorized is False and (scope.identity_instruction_sha,scope.identity_public_sha)==(publication.identity_instruction_sha,publication.identity_public_sha))
         need(not os.path.lexists(custody.CUSTODY/operations.PRIVATE) and child_read.verify_preliminary_child_current_again(work_fd,retired)==retired)
         common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
+        _mark_child("scope_ack")
         _exchange_frame(parent,write_fd,ACK[4],budget,deadline,True)
+        _mark_child("final_receipt")
         deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,FINAL_RELEASE,budget,deadline,False)
         _exchange_frame(parent,write_fd,FINAL_RECEIVED,budget,deadline,True);_final_eof(parent,read_fd,budget,deadline)
         finished=True
@@ -866,13 +949,16 @@ def run_preliminary_child(fds):
                 # Exact expiry-independent child retirement. If it fails,
                 # parent still requires reaped child and separate actual
                 # custody retirement; process death alone proves nothing.
-                child_custody.retire_child_owned_custody(work_fd,retired)
+                try:child_custody.retire_child_owned_custody(work_fd,retired)
+                except Exception:_mark_child("failure_cleanup");raise
         finally:
-            _CHILD_ORIGIN_STATE="BURNED";_CHILD_ORIGIN=None;common._close_exact(fds)
+            _CHILD_ORIGIN_STATE="BURNED";_CHILD_ORIGIN=None
+            try:common._close_exact(fds)
+            except Exception:_mark_child("descriptor_cleanup");raise
 
 def _canonical_child_main():
     try:run_preliminary_child(common.exact_fd_args(sys.argv))
-    except Exception:raise SystemExit(78) from None
+    except Exception as exc:raise SystemExit(_child_exit(_CHILD_STAGE,_category(exc))) from None
 
 if __name__=="__main__":
     # Sibling adapters import canonical module, never a second origin state.
