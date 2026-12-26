@@ -12,8 +12,8 @@ class Cases(unittest.TestCase):
         self.assertNotIn("requester","\n".join(h))
         with self.assertRaises(ValueError):m._render_hba("10.20.30.4/24")
     def test_actual_paths_hard_hold(self):
-        with self.assertRaises(ValueError):m.install_fresh_auth_only_host(s=None,binding=None,scratch=None,runtime=None,facts=None,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,work_fd=None,lock_fd=None,approval_fd=None,signature_fd=None,public_fd=None,expected_sha=None,expected_public_sha=None)
-        with self.assertRaises(ValueError):m.restore_fresh_auth_only_host(s=None,binding=None,scratch=None,runtime=None,facts=None,installed=None,work_fd=None,lock_fd=None)
+        with self.assertRaises(ValueError):m.install_fresh_auth_only_host(s=None,binding=None,scratch=None,runtime=None,facts=None,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,work_fd=None,lock_fd=None,approval_fd=None,signature_fd=None,public_fd=None,expected_sha=None,expected_public_sha=None,preseed_custody=None,preseed_key=None)
+        with self.assertRaises(ValueError):m.restore_fresh_auth_only_host(s=None,binding=None,scratch=None,runtime=None,facts=None,installed=None,work_fd=None,lock_fd=None,preseed_custody=None,preseed_key=None)
         with self.assertRaises(ValueError):m.observe_fresh_auth_only_material(s=None,binding=None,scratch=None,runtime=None,facts=None,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,approval_fd=None,signature_fd=None,public_fd=None,expected_sha=None,expected_public_sha=None)
         with self.assertRaises(ValueError):m.observe_old_native_tls_before_retirement(pre=None,history=None,binding=None,old_identity=None)
         with self.assertRaises(ValueError):m.observe_fresh_auth_restoration(s=None,binding=None,scratch=None,runtime=None,facts=None,projection=None)

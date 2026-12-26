@@ -114,7 +114,29 @@ class Cases(unittest.TestCase):
                     with self.assertRaises(ValueError):m._seed_marker(Path("/synthetic"),"a"*64,custody)
                 self.assertEqual(op.call_args.kwargs["dir_fd"],7)
                 self.assertTrue(op.call_args.args[1]&m.os.O_EXCL)
+    def test_runtime_transition_and_restore_only_preseed_custody_mock(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        p=projection()
+        with patch.object(m.secrets,"token_urlsafe",side_effect=[chr(65+i)*64 for i in range(4)]),patch.object(m.secrets,"token_bytes",side_effect=[bytes([i+1])*16 for i in range(4)]+[b"k"*32,b"n"*12]):
+            setup,custody,key=m.prepare_synthetic_preseed_fixture(scratch_token="123456abcdef")
+        old=baseline(p,{r:v for r,pw,v in setup.roles});new_values=fake_verifiers(8);fresh=baseline(p,new_values)
+        context={"s":SimpleNamespace(token="123456abcdef"),"projection":p}
+        with patch.object(m,"gate"),patch.object(m,"_runtime_role_guard",return_value="a"*64),patch.object(m,"_runtime_role_readback",side_effect=[old,fresh]),patch.object(m,"_fresh_generated_values",return_value=new_values),patch.object(m,"_runtime_role_apply",return_value=True) as apply:
+            result=m.install_fresh_auth_role_credentials(context=context,preseed_custody=custody,preseed_key=key)
+            self.assertEqual(result,(old,fresh,fresh.target_verifier_hashes));self.assertEqual(apply.call_args.kwargs["expected_before"],old.target_verifier_hashes)
+        with patch.object(m,"gate"),patch.object(m,"_require_exact_fresh_auth_cleanup"),patch.object(m,"_runtime_role_guard",return_value="a"*64),patch.object(m,"_runtime_role_readback",side_effect=[fresh,old]),patch.object(m,"_runtime_role_apply",return_value=True) as apply:
+            self.assertEqual(m.restore_fresh_auth_role_credentials(context=context,preseed_custody=custody,preseed_key=key,original=old,fresh_target_hashes=fresh.target_verifier_hashes),old)
+            self.assertEqual(m._exact_verifier_hashes(apply.call_args.kwargs["values"]),old.target_verifier_hashes)
+    def test_restore_cleanup_gate_precedes_any_runtime_observation_or_write(self):
+        from unittest.mock import patch
+        # Even if future transaction gate were reviewed, the independent
+        # exact reaped browser/app revocation proof must still precede I/O.
+        with patch.object(m,"gate"),patch.object(m,"_runtime_role_guard") as guard,patch.object(m,"_runtime_role_readback") as read,patch.object(m,"_runtime_role_apply") as write,patch.object(m,"verify_preseeded_original") as custody:
+            with self.assertRaisesRegex(ValueError,"exact cleanup proof HOLD"):
+                m.restore_fresh_auth_role_credentials(context=None,preseed_custody=None,preseed_key=None,original=None,fresh_target_hashes=None)
+            guard.assert_not_called();read.assert_not_called();write.assert_not_called();custody.assert_not_called()
     def test_actual_paths_hold(self):
-        with self.assertRaises(ValueError):m.install_fresh_auth_role_credentials(work_fd=None,lock_fd=None,approval_fd=None,signature_fd=None,public_fd=None)
-        with self.assertRaises(ValueError):m.restore_fresh_auth_role_credentials(work_fd=None,lock_fd=None)
+        with self.assertRaises(ValueError):m.install_fresh_auth_role_credentials(context=None,preseed_custody=None,preseed_key=None)
+        with self.assertRaises(ValueError):m.restore_fresh_auth_role_credentials(context=None,preseed_custody=None,preseed_key=None,original=None,fresh_target_hashes=None)
 if __name__=="__main__":unittest.main()

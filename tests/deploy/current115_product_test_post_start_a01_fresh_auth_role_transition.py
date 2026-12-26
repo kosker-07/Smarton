@@ -306,19 +306,108 @@ def seed_original_synthetic_auth_roles(*,s,root,project,db,creds):
         return custody,key
     except BaseException:raise RuntimeError("fresh auth original seed HOLD; retire whole disposable source and do not archive") from None
 
-def install_fresh_auth_role_credentials(*,work_fd,lock_fd,approval_fd,signature_fd,public_fd):
-    # HOLD before actual transition. Never capture raw DB verifiers; use
-    # original preseed ciphertext plus exact independent hash-only match.
-    # Existing old-panel peer admin
-    # is retired and argv SQL bridge cannot carry credentials. Require a
-    # separately reviewed root-only fixed stdin transaction + no server logs,
-    # fixed lock, exact same-live baseline, atomic four-password-only update,
-    # private one-shot sealed custody and readback. No role/SQL input accepted.
-    gate()
+# Same fixed quiet predicates on the original isolated business runtime.
+# Runtime may listen on its private address; no actual network client or
+# second local admin connection is permitted during credential transition.
+_RUNTIME_PREDICATE=_SEED_PREDICATE.replace(" AND current_setting('listen_addresses')=''","").replace(" AND (SELECT count(*) FROM snapshot_v1.role_attempt_grant)=0","")
 
-def restore_fresh_auth_role_credentials(*,work_fd,lock_fd):
-    # HOLD before actual restore. Exact reaped peer/app session revoked,
-    # zero network clients, same original runtime, private custody, exactly
-    # old four verifier bytes, all other role/ACL commitments unchanged.
-    # Failed proof means retire entire isolated scratch, never report restored.
+def _runtime_role_guard(*,s,binding,scratch,runtime,projection,approval_sha,work_fd,lock_fd):
+    from tests.deploy.current115_product_test_post_start_a01_fresh_auth_host import _fresh_lock,_assert_owned_no_peer
+    from tests.deploy.current115_product_test_business_scratch import read_only,literal
     gate()
+    lock=_fresh_lock(s=s,work_fd=work_fd,lock_fd=lock_fd,binding=binding,approval_sha=approval_sha);need(type(lock) is tuple and len(lock)==2)
+    need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=projection) is True)
+    need(type(projection) is AuthOnlyProjection and projection.execution_authorized is False and projection.binding_sha==binding.digest)
+    b=binding.record();q="SELECT count(*) FROM snapshot_v1.customer_session WHERE tenant_id="+literal(b["tenant"])+" AND subject="+literal(b["actors"]["customer_subject"])+" AND revoked_at IS NULL"
+    need(read_only(runtime,q)=="0")
+    return scratch["target_container_id"]
+
+def _runtime_role_readback(*,context):
+    gate()
+    from tests.deploy.current115_product_test_continued_host import catalogue_query
+    db=_runtime_role_guard(**context);p=context["projection"]
+    query="BEGIN READ ONLY; SELECT json_build_object('quiet',("+_RUNTIME_PREDICATE+"),'count',(SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL),'target',(SELECT json_agg(json_build_array(rolname,encode(sha256(convert_to(rolpassword,'UTF8')),'hex')) ORDER BY rolname) FROM pg_authid WHERE rolname IN ("+_SEED_NAMES+")),'others',(SELECT encode(sha256(convert_to(string_agg(rolname||'|'||coalesce(encode(sha256(convert_to(rolpassword,'UTF8')),'hex'),'-'),E'\\n' ORDER BY rolname),'UTF8')),'hex') FROM pg_authid WHERE rolname NOT IN ("+_SEED_NAMES+")),'flags',(SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(a.rolname,a.rolsuper,a.rolinherit,a.rolcreaterole,a.rolcreatedb,a.rolcanlogin,a.rolreplication,a.rolbypassrls,a.rolconnlimit,a.rolvaliduntil,r.rolconfig) ORDER BY a.rolname)::text,'UTF8')),'hex') FROM pg_authid a JOIN pg_roles r ON r.oid=a.oid),'catalogue',("+catalogue_query()+")); ROLLBACK;\n"
+    result=subprocess.run(_seed_psql_args(db),input=query.encode("ascii"),capture_output=True,timeout=8)
+    need(result.returncode==0 and len(result.stdout)<=4096)
+    try:v=json.loads(result.stdout.decode("ascii"))
+    except Exception:raise ValueError("fresh auth runtime role readback HOLD") from None
+    need(type(v) is dict and set(v)=={"quiet","count","target","others","flags","catalogue"} and v["quiet"] is True and v["count"]==19 and type(v["target"]) is list)
+    target=tuple(tuple(x) for x in v["target"])
+    return accept_baseline(p,RoleCredentialBaseline(_scope(p),v["flags"],v["catalogue"],v["others"],target,19,0))
+
+def _runtime_role_apply(*,context,values,expected_before,expected_after):
+    # Private fixed transaction; only generated fresh verifier strings or
+    # authenticated original synthetic preseed ciphertext may reach this.
+    gate();db=_runtime_role_guard(**context)
+    need(_exact_verifier_hashes(values)==expected_after)
+    need(_runtime_role_readback(context=context).target_verifier_hashes==expected_before)
+    checks=lambda hashes:" AND ".join("(SELECT encode(sha256(convert_to(rolpassword,'UTF8')),'hex') FROM pg_authid WHERE rolname='"+r+"')='"+h+"'" for r,h in hashes)
+    need(tuple(r for r,_ in expected_before)==ROLES and all(hex64(h) for _,h in expected_before))
+    statements=tuple("ALTER ROLE "+r+" PASSWORD '"+_scram_verifier(values[r])+"';" for r in ROLES)
+    script="BEGIN; DO $$ BEGIN IF NOT ("+_RUNTIME_PREDICATE+" AND "+checks(expected_before)+") THEN RAISE EXCEPTION 'fixture role HOLD'; END IF; END $$;\n"+"\n".join(statements)+"\nDO $$ BEGIN IF NOT ("+_RUNTIME_PREDICATE+" AND "+checks(expected_after)+") THEN RAISE EXCEPTION 'fixture role readback HOLD'; END IF; END $$; COMMIT; SELECT 'ROLE_OK';\n"
+    r=subprocess.run(_seed_psql_args(db),input=script.encode("ascii"),capture_output=True,timeout=8)
+    need(r.returncode==0 and r.stdout==b"ROLE_OK\n")
+    return True
+
+def _fresh_generated_values(*,context):
+    from tests.deploy.current115_product_test_post_start_a01_fresh_auth_host import _protected_dir,_stable_material_file,_inventory
+    gate();_runtime_role_guard(**context)
+    p=context["projection"];root=context["s"].work/"fresh-customer-auth"
+    fd=_protected_dir(root,0,65534,0o750)
+    try:
+        names={"role-material.json","db-ca.pem"}|{r+suffix for r in ROLES for suffix in (".crt",".key",".password")}
+        before=_inventory(fd,root,0,65534,0o750,names)
+        raw=_stable_material_file(fd,"role-material.json",16384,0,65534,0o440)
+        need(digest(raw)==p.material_sha)
+        m=json.loads(raw.decode("ascii"));need(canonical(m)==raw and set(m["roles"])==AUTH_ROLES)
+        values={};salts=set()
+        for role in ROLES:
+            password=_stable_material_file(fd,role+".password",120,65534,65534,0o400)
+            need(digest(password)==m["roles"][role]["password_sha"] and re.fullmatch(rb"[A-Za-z0-9_-]{64}",password) is not None)
+            salt=secrets.token_bytes(16);need(salt not in salts);salts.add(salt)
+            values[role]=_generated_scram(password.decode("ascii"),salt)
+            del password
+        need(_inventory(fd,root,0,65534,0o750,names)==before)
+        return values
+    finally:os.close(fd)
+
+def install_fresh_auth_role_credentials(*,context,preseed_custody,preseed_key):
+    """Future exact expanded parent only; no existing verifier extraction."""
+    gate();_runtime_role_guard(**context);p=context["projection"]
+    old=_runtime_role_readback(context=context)
+    need(verify_preseeded_original(scratch_token=context["s"].token,custody=preseed_custody,key=preseed_key,actual_target_hashes=old.target_verifier_hashes) is True)
+    values=_fresh_generated_values(context=context);fresh=_exact_verifier_hashes(values)
+    need(len({h for _,h in fresh})==4 and {h for _,h in fresh}.isdisjoint(h for _,h in old.target_verifier_hashes))
+    try:
+        need(_runtime_role_apply(context=context,values=values,expected_before=old.target_verifier_hashes,expected_after=fresh) is True)
+        observed=_runtime_role_readback(context=context)
+        need(verify_transition(p,old,observed,fresh_target_hashes=fresh,restored=False) is True)
+        return old,observed,fresh
+    except BaseException:raise RuntimeError("fresh auth role transition HOLD; retire whole isolated scratch") from None
+    finally:del values
+
+def _require_exact_fresh_auth_cleanup(*,context):
+    """Separate future independent reaped-browser/app revocation proof.
+    No caller boolean, typed metadata, zero clients or absent peer alone
+    establishes this. Until exact private browser child/identity/session
+    retirement observer is reviewed, no runtime read/write/restore may occur.
+    Early install failure therefore retires whole disposable scratch.
+    """
+    raise ValueError("fresh auth exact cleanup proof HOLD")
+
+def restore_fresh_auth_role_credentials(*,context,preseed_custody,preseed_key,original,fresh_target_hashes):
+    """Only generated pre-archive synthetic verifier custody, never DB raw."""
+    gate();_require_exact_fresh_auth_cleanup(context=context)
+    _runtime_role_guard(**context);p=context["projection"]
+    current=_runtime_role_readback(context=context)
+    need(verify_transition(p,original,current,fresh_target_hashes=fresh_target_hashes,restored=False) is True)
+    need(verify_preseeded_original(scratch_token=context["s"].token,custody=preseed_custody,key=preseed_key,actual_target_hashes=original.target_verifier_hashes) is True)
+    raw=AESGCM(preseed_key).decrypt(preseed_custody.nonce,preseed_custody.ciphertext,_seed_aad(context["s"].token,original.target_verifier_hashes))
+    values=json.loads(raw.decode("ascii"));need(canonical(values)==raw and _exact_verifier_hashes(values)==original.target_verifier_hashes)
+    try:
+        need(_runtime_role_apply(context=context,values=values,expected_before=fresh_target_hashes,expected_after=original.target_verifier_hashes) is True)
+        restored=_runtime_role_readback(context=context)
+        need(verify_transition(p,original,restored,fresh_target_hashes=fresh_target_hashes,restored=True) is True)
+        return restored
+    except BaseException:raise RuntimeError("fresh auth role restoration HOLD; retire whole isolated scratch") from None
+    finally:del raw,values

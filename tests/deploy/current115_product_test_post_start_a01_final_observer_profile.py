@@ -129,6 +129,8 @@ RECIPE_SOURCES=frozenset((
     "internal/skills/role_rules.py",
     "tests/deploy/current115_product_test_post_start_a01_final_source_publisher.py",
     "tests/deploy/current115_product_test_post_start_a01_final_recipe_compiler.py",
+    "tests/deploy/current115_product_test_post_start_a01_final_signer_scope_proof.py",
+    "tests/deploy/current115_product_test_post_start_a01_source_publisher_process.py",
 ))
 
 @dataclass(frozen=True,slots=True,repr=False)
