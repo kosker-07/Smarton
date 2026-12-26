@@ -8,7 +8,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from hashlib import sha256
 from ipaddress import IPv4Address,IPv4Network
-import re,time
+import json,re,time
 from internal.runtime.current115_a01_metadata_review_intent import prepare_review_intent
 from internal.runtime.current115_metadata_reviewer_identity import (
     ReviewChallenge,ReviewAction,ReviewIdentityEvidence,verify_and_record,
@@ -26,6 +26,10 @@ ENROLL_SQL="""SELECT CASE WHEN EXISTS(SELECT FROM pg_stat_ssl s WHERE s.pid=pg_b
  AND host(inet_server_addr())=%s AND inet_client_addr() IS NOT NULL
  AND current_setting('log_parameter_max_length')='0' AND current_setting('log_parameter_max_length_on_error')='0'
  THEN current115_metadata_admission_v1.enroll(%s,%s,%s,%s,%s,%s,%s) ELSE NULL END"""
+COLLECT_SQL="""SELECT CASE WHEN EXISTS(SELECT FROM pg_stat_ssl s WHERE s.pid=pg_backend_pid() AND s.ssl AND s.client_dn=%s AND s.issuer_dn=%s)
+ AND host(inet_server_addr())=%s AND inet_client_addr() IS NOT NULL
+ AND current_setting('log_parameter_max_length')='0' AND current_setting('log_parameter_max_length_on_error')='0'
+ THEN current115_metadata_admission_v1.collect_current_context(%s,%s,%s,%s,%s,%s,%s) ELSE NULL END"""
 
 def _sha(raw):return sha256(raw).hexdigest()
 def _hex(v,n):return type(v) is str and re.fullmatch("[a-f0-9]{"+str(n)+"}",v) is not None
@@ -54,6 +58,25 @@ class MetadataAllocationResult:
     metadata_only:bool=True
     execution_authorized:bool=False
     legacy_binding_authorized:bool=False
+
+@dataclass(frozen=True,slots=True,repr=False)
+class MetadataCurrentContext:
+    canonical_record:bytes
+    status:str="CURRENT_CONTEXT_FOR_REVIEW_ONLY"
+    execution_authorized:bool=False
+
+def review_intent_from_context(context,*,proposed_reviewer,proposed_broker,native_approval_sha,native_approval_purpose,native_approval_until,scratch_sha,requested_until,now):
+    """Combine actual read-only context with independently proposed review
+    scope. Pure intent remains HOLD; no caller-supplied hold/ref digest.
+    """
+    _need(type(context) is MetadataCurrentContext and context.execution_authorized is False)
+    v=json.loads(context.canonical_record.decode("ascii"))
+    _need(type(v) is dict and v["hold_commitment_version"]=="smarton-a01-metadata-hold-v2" and v["reference_commitment_version"]=="smarton-a01-metadata-ref-v2")
+    _need(proposed_reviewer!=v["configuration_reviewer_actor"] and proposed_broker!=v["configuration_reviewer_actor"])
+    v.update(proposed_metadata_reviewer_actor=proposed_reviewer,proposed_broker_actor=proposed_broker,
+        native_approval_sha=native_approval_sha,native_approval_purpose=native_approval_purpose,native_approval_until=native_approval_until,
+        scratch_identity_commitment_sha=scratch_sha,requested_review_until=requested_until,review_profile="current115-a01-owner-only-review")
+    return prepare_review_intent(v,now=now)
 
 def _review_identity(db,expected_server,client_dn,issuer_dn):
     row=db.execute("""SELECT current_database(),current_user,session_user,
@@ -204,6 +227,28 @@ class MetadataAllocationRepository(RoleAttemptRepository):
         # non-fixture row semantics; this method is separate metadata-only.
         super().__init__(connections,key,role_job_loader,expected_database=expected_database,production_mode=metadata_enabled)
         self._metadata_enabled=metadata_enabled;self._metadata_server=expected_server;self._metadata_client_dn=client_dn;self._metadata_issuer_dn=issuer_dn
+
+    def collect_context(self,*,authority,native_request,request_sha):
+        """Actual original-session current hold/ref context only; never epoch."""
+        if not self._metadata_enabled:return None
+        try:
+            if (type(authority) is not Authority or authority.key!=self._key or authority.role!="A01"
+                or authority.provider!="openai" or authority.model!="gpt-approved-test" or authority.key.lease_generation!=1
+                or authority.lease_until<=time.time() or not _hex(native_request,48) or not _hex(request_sha,64)):return None
+            key=authority.key
+            if key.job_id!=_sha(("customer-strategy-stage-1|"+native_request+"|A01").encode("ascii"))[:48] or self.current(key)!=authority:return None
+            rows=self._run(COLLECT_SQL,(self._metadata_client_dn,self._metadata_issuer_dn,str(self._metadata_server),key.tenant,key.subject,native_request,key.job_id,key.worker_actor,key.lease_generation,request_sha))
+            if len(rows)!=1 or len(rows[0])!=1 or type(rows[0][0]) is not dict:return None
+            v=rows[0][0]
+            if ((v["tenant_id"],v["subject"],v["request_key"],v["job_id"],v["worker_actor"],v["generation"],v["request_sha"],v["reservation_id"],v["reservation_generation"])
+                !=(key.tenant,key.subject,native_request,key.job_id,key.worker_actor,key.lease_generation,request_sha,authority.reservation_id,authority.reservation_generation)
+                or type(v["held_amount_minor"]) is not int or v["held_amount_minor"]*10000!=v["reserved_microusd"] or v["reserved_microusd"]!=authority.reserved_microusd
+                or v["budget_state"]!="HELD" or v["attempt_state"]!="PRESEND" or v["lease_until"]!=authority.lease_until
+                or v["hold_until"]!=authority.reservation_expires_at or v["broker_binding_present"] is not False or v["actual_broker_epoch"] is not None
+                or v["launch_observed"] is not True or not _hex(v["hold_commitment_sha"],64) or not _hex(v["credential_ref_commitment_sha"],64)):return None
+            raw=json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+            return MetadataCurrentContext(raw)
+        except (AttemptUnavailable,ValueError,TypeError,KeyError,AttributeError):return None
 
     def allocate(self,*,authority,native_request,request_sha,review):
         if not self._metadata_enabled:return MetadataAllocationResult("HOLD_DISABLED")

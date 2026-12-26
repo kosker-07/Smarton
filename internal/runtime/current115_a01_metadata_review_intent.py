@@ -17,9 +17,9 @@ FIELDS=frozenset((
     "tenant_id","subject","request_key","job_id","stage","worker_actor",
     "generation","attempt_id","attempt_state","manifest_sha","launch_sha","plan_sha",
     "source_sha","request_sha","payload_sha","configuration_sha","owner_actor",
-    "operator_actor","launch_reviewer_actor","proposed_metadata_reviewer_actor",
+    "operator_actor","launch_reviewer_actor","configuration_reviewer_actor","proposed_metadata_reviewer_actor",
     "proposed_broker_actor","reservation_id","reservation_generation",
-    "hold_commitment_sha","credential_ref_commitment_sha","credential_generation",
+    "hold_commitment_sha","credential_ref_commitment_sha","credential_generation","held_amount_minor","reserved_microusd","hold_commitment_version","reference_commitment_version",
     "owner_review_until","launch_review_until","lease_until","hold_until","requested_review_until",
     "profile_scope","profile_plan_sha","profile_journal_sha","profile_cluster_identifier",
     "native_request_sha","native_approval_sha","native_approval_purpose","native_approval_until",
@@ -30,7 +30,7 @@ DIGESTS=frozenset(("manifest_sha","launch_sha","plan_sha","source_sha","request_
     "payload_sha","configuration_sha","hold_commitment_sha","credential_ref_commitment_sha",
     "profile_plan_sha","profile_journal_sha","native_request_sha","native_approval_sha","scratch_identity_commitment_sha"))
 LABELS=frozenset(("tenant_id","subject","worker_actor","owner_actor","operator_actor",
-    "launch_reviewer_actor","proposed_metadata_reviewer_actor","proposed_broker_actor","reservation_id"))
+    "launch_reviewer_actor","configuration_reviewer_actor","proposed_metadata_reviewer_actor","proposed_broker_actor","reservation_id"))
 TIMES=frozenset(("owner_review_until","launch_review_until","lease_until","hold_until","requested_review_until","native_approval_until"))
 NATIVE_PURPOSE="SMARTON_CURRENT115_NATIVE_A01_METADATA_REVIEW_DISPOSABLE_V1"
 SCOPE="SMARTON_FRESH_OPENAI_A14_CORRECTED_DORMANT_STRATEGY_GA4_SCHEMA_REVIEW_V1"
@@ -69,10 +69,12 @@ def prepare_review_intent(record,*,now):
     _need(v["job_id"]==stage_key)
     _need(type(v["generation"]) is int and v["generation"]==1 and type(v["reservation_generation"]) is int and v["reservation_generation"]==1)
     _need(type(v["credential_generation"]) is int and 1<=v["credential_generation"]<=999999999999)
+    _need(type(v["held_amount_minor"]) is int and 1<=v["held_amount_minor"]<=100000000 and type(v["reserved_microusd"]) is int and v["reserved_microusd"]==v["held_amount_minor"]*10000)
+    _need(v["hold_commitment_version"]=="smarton-a01-metadata-hold-v2" and v["reference_commitment_version"]=="smarton-a01-metadata-ref-v2")
     _need(v["attempt_state"]=="PRESEND" and v["launch_observed"] is True and v["budget_state"]=="HELD")
     _need(v["broker_binding_present"] is False and v["actual_broker_epoch"] is None and v["fixture_only"] is True)
     _need(type(v["profile_cluster_identifier"]) is str and re.fullmatch(r"[0-9]{19,20}",v["profile_cluster_identifier"]) is not None)
-    actors=("subject","worker_actor","owner_actor","operator_actor","launch_reviewer_actor",
+    actors=("subject","worker_actor","owner_actor","operator_actor","launch_reviewer_actor","configuration_reviewer_actor",
             "proposed_metadata_reviewer_actor","proposed_broker_actor")
     _need(len({v[k] for k in actors})==len(actors))
     _need(all(type(v[k]) is int and 1<=v[k]<=999999999999 for k in TIMES))
