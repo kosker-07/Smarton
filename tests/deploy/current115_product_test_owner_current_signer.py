@@ -117,6 +117,8 @@ def _browser_witness(work,auth,now):
     proc=Path("/proc")/str(v["browser_pid"])
     status=(proc/"status").read_text();uid=re.search(r"^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$",status,re.M)
     need(uid is not None and tuple(map(int,uid.groups()))==(v["browser_uid"],)*4)
+    gid=re.search(r"^Gid:\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)$",status,re.M)
+    parent=plan.parent.lstat();need(gid is not None and tuple(map(int,gid.groups()))==(pa.st_gid,)*4 and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode))==(0,pa.st_gid,0o750))
     ticks=(proc/"stat").read_text().rsplit(")",1)[1].split()[19];need(int(ticks)==v["browser_start_ticks"])
     argv=(proc/"cmdline").read_bytes().rstrip(b"\0").split(b"\0")
     # Exact future independently reviewed browser child source only; never
@@ -293,8 +295,8 @@ def sign_actual_reserved_host(*,work,decision_fd,decision_signature_fd,approval_
     raw=_actual_host_descriptor(work,auth,binding,scratch,permission,material,runtime)
     _write_once(work/"owner-current-host-sign-once",auth.sha.encode("ascii"))
     key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));need(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)==signer)
-    sig=key.sign(__import__("tests.deploy.current115_product_test_continued_phase_host",fromlist=["DOMAIN"]).DOMAIN+raw)
-    from tests.deploy.current115_product_test_continued_phase_host import verify_host_approval
+    from tests.deploy.current115_product_test_continued_phase_host import DOMAIN as HOST_DOMAIN,verify_host_approval
+    sig=key.sign(HOST_DOMAIN+raw)
     candidate=verify_host_approval(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
         binding=binding,scratch=scratch,expected_permission_sha=permission.approval_sha,expected_authorizer=a["independent_authorizer_actor"],client_policy=a["client_policy"],now=int(time.time()))
     _write_once(work/"continued-host-approval.json",raw);_write_once(work/"continued-host-approval.sig",sig)
