@@ -68,14 +68,14 @@ def prepare_review_intent(record,*,now):
     stage_key=sha256(("customer-strategy-stage-1|"+v["request_key"]+"|A01").encode("ascii")).hexdigest()[:48]
     _need(v["job_id"]==stage_key)
     _need(type(v["generation"]) is int and v["generation"]==1 and type(v["reservation_generation"]) is int and v["reservation_generation"]==1)
-    _need(type(v["credential_generation"]) is int and v["credential_generation"]>=1)
+    _need(type(v["credential_generation"]) is int and 1<=v["credential_generation"]<=999999999999)
     _need(v["attempt_state"]=="PRESEND" and v["launch_observed"] is True and v["budget_state"]=="HELD")
     _need(v["broker_binding_present"] is False and v["actual_broker_epoch"] is None and v["fixture_only"] is True)
     _need(type(v["profile_cluster_identifier"]) is str and re.fullmatch(r"[0-9]{19,20}",v["profile_cluster_identifier"]) is not None)
     actors=("subject","worker_actor","owner_actor","operator_actor","launch_reviewer_actor",
             "proposed_metadata_reviewer_actor","proposed_broker_actor")
     _need(len({v[k] for k in actors})==len(actors))
-    _need(all(type(v[k]) is int for k in TIMES))
+    _need(all(type(v[k]) is int and 1<=v[k]<=999999999999 for k in TIMES))
     _need(now<v["requested_review_until"]<=min(v["owner_review_until"],v["launch_review_until"],v["lease_until"],v["hold_until"],v["native_approval_until"]))
     raw=json.dumps({"purpose":PURPOSE,"intent":v},sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
     return MetadataReviewIntent(sha256(raw).hexdigest(),raw)

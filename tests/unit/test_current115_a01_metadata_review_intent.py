@@ -59,6 +59,11 @@ class MetadataReviewIntentTests(unittest.TestCase):
                     ("proposed_broker_actor","proposed_metadata_reviewer_actor")):
             with self.subTest(a=a,b=b),self.assertRaises(ValueError):
                 prepare_review_intent(dict(v,**{a:v[b]}),now=NOW)
+    def test_exact_json_scalar_types_match_sql(self):
+        for field,value in (("request_key",123456789012345678901234567890123456789012345678),("job_id",123456789012345678901234567890123456789012345678),
+            ("attempt_id",12345678901234567890123456789012),("profile_cluster_identifier",12345678901234567890),
+            ("credential_generation",10**12),("owner_review_until",10**12)):
+            with self.subTest(field=field),self.assertRaises(ValueError):prepare_review_intent(dict(fixture(),**{field:value}),now=NOW)
     def test_scope_mapping_and_current_bounds(self):
         v=fixture()
         for key,val in (("request_key","c"*48),("job_id","c"*48),("native_request_sha","d"*64),

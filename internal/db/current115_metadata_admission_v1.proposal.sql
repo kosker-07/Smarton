@@ -139,7 +139,8 @@ BEGIN
  FOREACH field IN ARRAY (ARRAY['owner_review_until','launch_review_until','lease_until','hold_until','requested_review_until','native_approval_until']||ARRAY['generation','reservation_generation','credential_generation']) LOOP
   IF jsonb_typeof(v->field) IS DISTINCT FROM 'number' OR (v->>field~'^[1-9][0-9]{0,11}$') IS DISTINCT FROM true THEN RETURN NULL;END IF;
  END LOOP;
- IF (v->>'request_key'~'^[a-f0-9]{48}$' AND v->>'job_id'~'^[a-f0-9]{48}$' AND v->>'attempt_id'~'^[a-f0-9]{32}$'
+ IF EXISTS(SELECT FROM unnest(ARRAY['request_key','job_id','attempt_id','profile_cluster_identifier']) z WHERE jsonb_typeof(v->z) IS DISTINCT FROM 'string')
+ OR (v->>'request_key'~'^[a-f0-9]{48}$' AND v->>'job_id'~'^[a-f0-9]{48}$' AND v->>'attempt_id'~'^[a-f0-9]{32}$'
      AND v->>'profile_cluster_identifier'~'^[0-9]{19,20}$') IS DISTINCT FROM true
  OR v->>'job_id' IS DISTINCT FROM snapshot_v1.customer_strategy_stage_key(v->>'request_key','A01')
  OR v->>'native_request_sha' IS DISTINCT FROM encode(sha256(convert_to(v->>'request_key','UTF8')),'hex')
