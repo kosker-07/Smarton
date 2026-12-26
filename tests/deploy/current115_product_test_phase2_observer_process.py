@@ -14,7 +14,10 @@ PARENT=ROOT/"tests/deploy/current115_product_test_phase2_identity_preliminary_en
 CHILD=ROOT/"tests/deploy/current115_product_test_phase2_observer_process.py"
 FLAGS=("--intent-fd","--intent-pin-fd","--work-fd","--when-read-fd","--when-write-fd")
 ACK=(WHEN[0],b"STARTED_OBSERVED\n",b"RETIRED_OBSERVED\n",b"FRESH_ISSUER_OBSERVED\n",b"STOPPED_OBSERVED\n")
-ALL_FRAMES=frozenset(WHEN+ACK)
+BOOT_READY=b"OBSERVER_BOOT_READY\n"
+FINAL_RELEASE=b"OBSERVER_FINAL_RELEASE\n"
+FINAL_RECEIVED=b"OBSERVER_FINAL_RECEIVED\n"
+ALL_FRAMES=frozenset(WHEN+ACK+(BOOT_READY,FINAL_RELEASE,FINAL_RECEIVED))
 
 def gate():
     need(False)
@@ -101,23 +104,34 @@ def _peer_pipe(peer,local_fd,direction):
     _current(peer);need(_pipe_metadata(local_fd,direction)==ident)
     return ident
 
-def _validate_child_fds(fds,parent):
+def _validate_child_local_fds(fds,parent):
     gate()
-    # The future parent passes only these five descriptors. pass_fds may
-    # clear CLOEXEC across exec; restore it immediately after validation.
+    # Validate local endpoints before boot. Parent may still have inherited
+    # duplicate ends until it closes them; do NOT inspect complementary
+    # endpoints until the exact single boot frame has been received.
     need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5 and os.geteuid()==os.getegid()==0)
     need(parent.role=="parent" and parent.pid==os.getppid())
+    _current(parent)
     for fd in fds[:3]:
         s=os.fstat(fd);need((fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)==os.O_RDONLY and s.st_uid==s.st_gid==0)
         if fd==fds[2]:need(stat.S_ISDIR(s.st_mode) and stat.S_IMODE(s.st_mode)==0o700)
         else:need(stat.S_ISREG(s.st_mode) and stat.S_IMODE(s.st_mode)==0o400 and s.st_nlink==1)
-    first=_peer_pipe(parent,fds[3],os.O_RDONLY);second=_peer_pipe(parent,fds[4],os.O_WRONLY)
-    need(first!=second)
+    first=_pipe_metadata(fds[3],os.O_RDONLY);second=_pipe_metadata(fds[4],os.O_WRONLY);need(first!=second)
     for fd in fds:
         fcntl.fcntl(fd,fcntl.F_SETFD,fcntl.fcntl(fd,fcntl.F_GETFD)|fcntl.FD_CLOEXEC)
         need(fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)
     _current(parent)
-    need(_peer_pipe(parent,fds[3],os.O_RDONLY)==first and _peer_pipe(parent,fds[4],os.O_WRONLY)==second)
+    need(_pipe_metadata(fds[3],os.O_RDONLY)==first and _pipe_metadata(fds[4],os.O_WRONLY)==second)
+    return first,second
+
+def _child_boot(parent,fds,local,budget,deadline):
+    gate();_stage_check(budget,deadline);_current(parent)
+    need((_pipe_metadata(fds[3],os.O_RDONLY),_pipe_metadata(fds[4],os.O_WRONLY))==local)
+    _read_frame(fds[3],BOOT_READY,deadline,budget)
+    _current(parent)
+    # The parent writes BOOT only after closing its duplicate child ends.
+    need((_peer_pipe(parent,fds[3],os.O_RDONLY),_peer_pipe(parent,fds[4],os.O_WRONLY))==local)
+    _stage_check(budget,deadline)
 
 def _new_pipes():
     gate()
@@ -142,34 +156,46 @@ def _remaining(deadline):
     remaining=deadline-time.monotonic();need(0<remaining<=900)
     return remaining
 
-def _ready(fd,event,deadline):
+def _ready(fd,event,deadline,budget):
+    _stage_check(budget,deadline)
     remaining=_remaining(deadline);need(remaining>0)
     p=select.poll();p.register(fd,event)
     got=p.poll(max(1,int(remaining*1000)))
-    need(got==[(fd,event)] and time.monotonic()<deadline)
+    _stage_check(budget,deadline);need(got==[(fd,event)])
 
-def _read_frame(fd,expected,deadline):
+def _read_frame(fd,expected,deadline,budget):
     need(expected in ALL_FRAMES)
-    _ready(fd,select.POLLIN,deadline)
+    _stage_check(budget,deadline);_ready(fd,select.POLLIN,deadline,budget);_stage_check(budget,deadline)
     # One atomic writer, one read. EOF, partial frame, more than one frame,
     # malformed/replayed/out-of-order frame all fail closed, no retry.
     got=os.read(fd,max(map(len,ALL_FRAMES))+1)
-    need(got==expected and time.monotonic()<deadline)
+    _stage_check(budget,deadline);need(got==expected)
 
-def _write_frame(fd,frame,deadline):
+def _write_frame(fd,frame,deadline,budget):
     need(frame in ALL_FRAMES)
-    _ready(fd,select.POLLOUT,deadline)
-    need(os.write(fd,frame)==len(frame) and time.monotonic()<deadline)
+    _stage_check(budget,deadline);_ready(fd,select.POLLOUT,deadline,budget);_stage_check(budget,deadline)
+    written=os.write(fd,frame)
+    _stage_check(budget,deadline);need(written==len(frame))
 
-def _send(peer,fd,frame,deadline):
-    gate();before=_peer_pipe(peer,fd,os.O_WRONLY)
-    _write_frame(fd,frame,deadline)
-    need(_peer_pipe(peer,fd,os.O_WRONLY)==before)
+def _send(peer,fd,frame,deadline,budget):
+    gate();_stage_check(budget,deadline);before=_peer_pipe(peer,fd,os.O_WRONLY)
+    _stage_check(budget,deadline);_write_frame(fd,frame,deadline,budget)
+    need(_peer_pipe(peer,fd,os.O_WRONLY)==before);_stage_check(budget,deadline)
 
-def _receive(peer,fd,expected,deadline):
-    gate();before=_peer_pipe(peer,fd,os.O_RDONLY)
-    _read_frame(fd,expected,deadline)
-    need(_peer_pipe(peer,fd,os.O_RDONLY)==before)
+def _receive(peer,fd,expected,deadline,budget):
+    gate();_stage_check(budget,deadline);before=_peer_pipe(peer,fd,os.O_RDONLY)
+    _stage_check(budget,deadline);_read_frame(fd,expected,deadline,budget)
+    need(_peer_pipe(peer,fd,os.O_RDONLY)==before);_stage_check(budget,deadline)
+
+def _receive_final_eof(parent,fd,budget,deadline):
+    gate();_stage_check(budget,deadline);_current(parent)
+    ident=_pipe_metadata(fd,os.O_RDONLY)
+    p=select.poll();p.register(fd,select.POLLIN|select.POLLHUP)
+    remaining=_remaining(deadline);need(remaining>0)
+    got=p.poll(max(1,int(remaining*1000)));_stage_check(budget,deadline)
+    need(got in ([(fd,select.POLLHUP)],[(fd,select.POLLIN|select.POLLHUP)]))
+    _stage_check(budget,deadline);need(os.read(fd,1)==b"")
+    _stage_check(budget,deadline);_current(parent);need(_pipe_metadata(fd,os.O_RDONLY)==ident)
 
 def exact_exchange(stage,request,ack):
     """Pure frame contract only; does not acknowledge any real observation."""
@@ -284,10 +310,12 @@ def run_parent_observer(*,intent_fd,intent_pin_fd,work_fd):
         argv=[os.fsdecode(x) for x in _expected_argv("child",pass_only)]
         env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY":"yes"}
         process=subprocess.Popen(argv,pass_fds=pass_only,close_fds=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,env=env)
-        peer=_read_peer(process.pid,"child",pass_only);_current(peer)
         for fd in (child_read,child_write):
             owned.remove(fd);os.close(fd)
-        _receive(peer,parent_read,ACK[0],deadline);_stage_check(budget,deadline)
+        peer=_read_peer(process.pid,"child",pass_only);_current(peer)
+        need(_peer_pipe(peer,parent_write,os.O_WRONLY)!=_peer_pipe(peer,parent_read,os.O_RDONLY))
+        _send(peer,parent_write,BOOT_READY,deadline,budget)
+        _receive(peer,parent_read,ACK[0],deadline,budget);_stage_check(budget,deadline)
         handle=ParentObserver(process,peer,parent_read,parent_write,work_fd,budget)
         owned.clear();return handle
     except BaseException:
@@ -305,9 +333,25 @@ def advance_parent_observer(handle):
     # and clip/check original deadline before sending WHEN. Integration absent.
     gate();need(False)
 
+def _finish_parent_observer(handle):
+    # Called only after independently verified STOPPED exchange. The child
+    # remains live until release receipt is checked and write EOF delivered.
+    gate();need(type(handle) is ParentObserver and handle.stage==len(WHEN))
+    deadline=_stage_deadline(handle.budget)
+    _send(handle.peer,handle.write_fd,FINAL_RELEASE,deadline,handle.budget)
+    _receive(handle.peer,handle.read_fd,FINAL_RECEIVED,deadline,handle.budget)
+    _stage_check(handle.budget,deadline)
+    fd=handle.write_fd;handle.write_fd=-1;os.close(fd)
+    timeout=min(5,_remaining(deadline));need(timeout>0)
+    need(handle.process.wait(timeout=timeout)==0)
+    _stage_check(handle.budget,deadline)
+    fd=handle.read_fd;handle.read_fd=-1;os.close(fd)
+    # Read-only process termination is not proof of any custody retirement.
+
 def retire_parent_observer(handle):
     gate();need(type(handle) is ParentObserver)
-    try:_close_exact((handle.read_fd,handle.write_fd))
+    try:
+        fds=tuple(x for x in (handle.read_fd,handle.write_fd) if x>=3);handle.read_fd=handle.write_fd=-1;_close_exact(fds)
     finally:_retire_owned_child(handle.process,handle.peer)
 
 def _require_old_native_live(work_fd,pre):
@@ -326,38 +370,42 @@ def run_child_observer(fds):
         from tests.deploy.current115_product_test_phase2_public_history import _capture,PublicHistory
         from tests.deploy.current115_product_test_phase2_child_runtime_locator import _resolve_work,_observe_start_before_retirement,verify_child_retired_current,verify_child_current_again
         from tests.deploy.current115_product_test_post_start_a01_native_locator import observe_independent_issuer,observe_independent_stopped_reviewer
-        parent=_read_peer(os.getppid(),"parent",fds[:2]);_validate_child_fds(fds,parent)
+        parent=_read_peer(os.getppid(),"parent",fds[:2]);local=_validate_child_local_fds(fds,parent)
         work,inode=_peer_scope_fds(parent,fds)
         intent=read_reviewed_intent_fds(intent_fd,pin_fd);budget=_initial_budget(intent,*_clock())
         deadline=_stage_deadline(budget)
+        _child_boot(parent,fds,local,budget,deadline)
         located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
         history=_capture(work)
         need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
         need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
-        _send(parent,write_fd,ACK[0],deadline)
-        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[1],deadline)
+        _send(parent,write_fd,ACK[0],deadline,budget)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[1],deadline,budget)
         pre=_observe_start_before_retirement(work_fd,history)
         need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
         budget=_clip_started(budget,pre.phase1,*_clock())
         _require_old_native_live(work_fd,pre)
         need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
-        _send(parent,write_fd,ACK[1],min(deadline,_stage_deadline(budget)))
-        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[2],deadline)
+        _send(parent,write_fd,ACK[1],min(deadline,_stage_deadline(budget)),budget)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[2],deadline,budget)
         retired=verify_child_retired_current(work_fd,pre);need(retired.execution_authorized is False)
         _same_started(budget,retired.phase1,*_clock());need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
-        _send(parent,write_fd,ACK[2],deadline)
-        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[3],deadline)
+        _send(parent,write_fd,ACK[2],deadline,budget)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[3],deadline,budget)
         need(verify_child_current_again(work_fd,retired)==retired)
         fresh=observe_independent_issuer(work_fd,retired);need(fresh.execution_authorized is False)
         need(verify_child_current_again(work_fd,retired)==retired)
         _same_started(budget,retired.phase1,*_clock());need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
-        _send(parent,write_fd,ACK[3],deadline)
-        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[4],deadline)
+        _send(parent,write_fd,ACK[3],deadline,budget)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[4],deadline,budget)
         need(verify_child_current_again(work_fd,retired)==retired)
         stopped=observe_independent_stopped_reviewer(work_fd,retired);need(stopped.execution_authorized is False and stopped.issuer==fresh)
         need(verify_child_current_again(work_fd,retired)==retired)
         _same_started(budget,retired.phase1,*_clock());need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
-        _send(parent,write_fd,ACK[4],deadline)
+        _send(parent,write_fd,ACK[4],deadline,budget)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,FINAL_RELEASE,deadline,budget)
+        _send(parent,write_fd,FINAL_RECEIVED,deadline,budget)
+        _receive_final_eof(parent,read_fd,budget,deadline)
     finally:_close_exact(fds)
 
 if __name__=="__main__":
