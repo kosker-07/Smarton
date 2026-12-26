@@ -95,48 +95,98 @@ def _protected_relay_projection(mount,expected_sha):
         raw=os.pread(fd,4097,0);b=os.fstat(fd);ident=lambda q:(q.st_dev,q.st_ino,q.st_uid,q.st_gid,q.st_mode,q.st_nlink,q.st_size,q.st_mtime_ns,q.st_ctime_ns)
         need(ident(a)==ident(b) and len(raw)==a.st_size and digest(raw)==expected_sha)
     finally:os.close(fd)
+LIVE_HOST_STAGES=frozenset(("host_gate","host_archive","host_runtime","host_network_attachment","host_volume","host_original_source","host_runtime_mount","host_socket","host_approval","host_network","host_ipam","host_peer","host_customer","host_relay_identity","host_relay_mount","host_relay_projection","host_relay_running","host_relay_readback","host_membership","host_catalogue"))
+LIVE_HOST_CATEGORIES=frozenset(("value_error","os_error","timeout","other"))
+_LIVE_HOST_STAGE="host_gate"
+_LIVE_HOST_PEER=None
+_LIVE_HOST_FAILURE=None
+def _live_host_mark(stage):
+    global _LIVE_HOST_STAGE
+    _LIVE_HOST_STAGE=stage
+def _live_host_peer(peer):
+    global _LIVE_HOST_PEER
+    _LIVE_HOST_PEER=peer
+def validate_live_host_diagnostic(value):
+    return type(value) is dict and set(value)=={"stage","category","peer"} and type(value["stage"]) is str and value["stage"] in LIVE_HOST_STAGES and type(value["category"]) is str and value["category"] in LIVE_HOST_CATEGORIES and (value["peer"] is None or type(value["peer"]) is str and value["peer"] in ("customer","start","a01"))
+def consume_live_host_diagnostic():
+    global _LIVE_HOST_FAILURE
+    value=_LIVE_HOST_FAILURE;_LIVE_HOST_FAILURE=None
+    return value if validate_live_host_diagnostic(value) else None
+def _live_host_category(exc):
+    if isinstance(exc,(TimeoutError,subprocess.TimeoutExpired)):return "timeout"
+    if isinstance(exc,ValueError):return "value_error"
+    if isinstance(exc,OSError):return "os_error"
+    return "other"
 def _relay_peer(peer,p,network,*,retirement):
     """Operational relay proof for admission; strictly ownership only when
     restoring restrictive config after expiry. Never start/restart a peer.
     """
+    _live_host_mark("host_relay_identity")
     need(peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"])
     no_ports(peer);nets=peer["NetworkSettings"]["Networks"];need(set(nets)=={network})
     ep=nets[network];running=peer["State"]["Running"] is True
     need(peer["Config"]["User"]=="65534:65534" and peer["HostConfig"]["ReadonlyRootfs"] is True and peer["Config"]["Entrypoint"]==["/usr/bin/python3","-I","/app/tests/deploy/current115_product_test_private_phase_relay.py"] and peer["Config"]["Cmd"]==[p["projection_sha"]])
+    _live_host_mark("host_relay_mount")
     pm=peer["Mounts"];need(len(pm)==1 and pm[0]["Type"]=="bind" and pm[0]["RW"] is False and pm[0]["Destination"]=="/run/smarton-product-test-private-phase-relay")
+    _live_host_mark("host_relay_projection")
     _protected_relay_projection(pm[0],p["projection_sha"])
+    _live_host_mark("host_relay_running")
     if running:
         need(ep["IPAddress"]==p["ip"])
+        _live_host_mark("host_relay_readback")
         proof=_run("docker","exec","-u","65534:65534",p["container_id"],"sha256sum","/run/smarton-product-test-private-phase-relay/projection.json").decode("ascii").split();need(len(proof)==2 and proof[0]==p["projection_sha"])
     else:
         need(retirement is True and peer["State"]["Status"] in ("exited","created") and peer["State"]["Restarting"] is False and (ep.get("IPAMConfig") or {}).get("IPv4Address")==p["ip"] and ep.get("IPAddress") in ("",p["ip"]))
     return running
 def verify_live_host(approval,binding,scratch,source_archive,*,retirement=False):
     """Actual fixed isolated topology, no network creation or mutable authority."""
+    global _LIVE_HOST_FAILURE
+    _LIVE_HOST_FAILURE=None;_live_host_peer(None);_live_host_mark("host_gate")
+    try:return _verify_live_host(approval,binding,scratch,source_archive,retirement=retirement)
+    except Exception as exc:
+        result={"stage":_LIVE_HOST_STAGE,"category":_live_host_category(exc),"peer":_LIVE_HOST_PEER}
+        _LIVE_HOST_FAILURE=result if validate_live_host_diagnostic(result) else None
+        raise
+def _verify_live_host(approval,binding,scratch,source_archive,*,retirement):
     gate();need(type(approval) is HostApproval and type(binding) is ProductTestCanonicalBinding and type(scratch) is dict and type(retirement) is bool)
     a=approval.record();token=a["scratch_token"];runtime="smarton-product-business-"+token+"-runtime"
+    _live_host_mark("host_archive")
     need(digest(canonical(scratch)[:-1])==a["scratch_sha"] and _hash_file(source_archive)==a["source_archive_sha"])
+    _live_host_mark("host_runtime")
     r=inspect_resource("container",runtime);need(r is not None and r["Id"]==a["runtime_id"] and r["Image"]==a["runtime_image"] and r["State"]["Running"] is True and r["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(r)
+    _live_host_mark("host_network_attachment")
     need(set(r["NetworkSettings"]["Networks"])=={a["network_name"]} and r["NetworkSettings"]["Networks"][a["network_name"]]["IPAddress"]==scratch["db_ip"])
+    _live_host_mark("host_volume")
     vols=[x for x in r["Mounts"] if x["Type"]=="volume" and x["Destination"]=="/var/lib/postgresql/data"];need(len(vols)==1 and vols[0]["Name"]==scratch["target_volume"])
+    _live_host_mark("host_original_source")
     need(verify_original_source_by_id(scratch) is True)
+    _live_host_mark("host_runtime_mount")
     mounts=[x for x in r["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["RW"] is False)
+    _live_host_mark("host_socket")
     socket_plan=a["socket_mount"];socket_path=Path(socket_plan["path"]);ss=socket_path.lstat();parent=socket_path.parent.lstat()
     need(socket_path.resolve()==socket_path and stat.S_ISDIR(ss.st_mode) and (ss.st_uid,ss.st_gid,stat.S_IMODE(ss.st_mode),ss.st_dev,ss.st_ino)==(70,70,0o700,socket_plan["device"],socket_plan["inode"]) and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode),parent.st_dev,parent.st_ino)==(0,0,0o700,socket_plan["parent_device"],socket_plan["parent_inode"]))
     sockets=[x for x in r["Mounts"] if x["Destination"]=="/var/run/postgresql"];need(len(sockets)==1 and sockets[0]["Type"]=="bind" and sockets[0]["RW"] is True and sockets[0]["Source"]==str(socket_path))
+    _live_host_mark("host_approval")
     actual=_docker_exec(a["runtime_id"],"0","sha256sum","/run/smarton-product-test-business-runtime/approval.txt").decode("ascii").split()
     need(len(actual)==2 and actual[0]==scratch["approval_mount_sha"])
+    _live_host_mark("host_network")
     n=inspect_resource("network",a["network_name"]);need(n is not None and n["Id"]==a["network_id"] and n["Internal"] is True and n["Labels"].get(BUSINESS_LABEL)==token)
+    _live_host_mark("host_ipam")
     need(n["IPAM"]["Config"]==[{"Subnet":scratch["private_cidr"],"Gateway":str(IPv4Network(scratch["private_cidr"]).network_address+1)}])
     want={runtime:scratch["db_ip"]};optional={}
     for k,p in a["peers"].items():
+        _live_host_peer(k);_live_host_mark("host_peer")
         peer=inspect_resource("container",p["name"]);need(peer is not None and peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"] and peer["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(peer)
         if k=="customer":
+            _live_host_mark("host_customer")
             nets=peer["NetworkSettings"]["Networks"];need(peer["State"]["Running"] is True and a["network_name"] in nets and nets[a["network_name"]]["IPAddress"]==p["ip"]);want[p["name"]]=p["ip"]
         elif _relay_peer(peer,p,a["network_name"],retirement=retirement):want[p["name"]]=p["ip"]
         else:optional[p["name"]]=p["ip"]
+    _live_host_peer(None);_live_host_mark("host_membership")
     actual={p["Name"]:p["IPv4Address"].split("/")[0] for p in (n.get("Containers") or {}).values()}
-    need((actual==want if retirement is False else all(actual.get(k)==v for k,v in want.items()) and set(actual)<=set(want)|set(optional) and all((want|optional)[k]==v for k,v in actual.items())) and business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
+    need(actual==want if retirement is False else all(actual.get(k)==v for k,v in want.items()) and set(actual)<=set(want)|set(optional) and all((want|optional)[k]==v for k,v in actual.items()))
+    _live_host_mark("host_catalogue")
+    need(business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
     return runtime
 def temporary_role_state(runtime):
     """Read-only exact role flags/CONNECT/membership/session counts. No secret
