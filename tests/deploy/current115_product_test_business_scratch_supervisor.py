@@ -112,13 +112,20 @@ def failure_diagnostic(s,local,exc):
     print(json.dumps(out,sort_keys=True),flush=True)
 def parse_customer_app_hold(raw):
     from internal.runtime.current115_product_test_canonical_customer import APP_START_STAGES,APP_START_ERRORS,APP_START_ERRNOS
+    from internal.runtime.current115_product_test_business_roles import ROLE_SESSION_STAGES
     prefix=b"PRODUCT_TEST_CUSTOMER_APP_START_HOLD "
     if type(raw) is not bytes or len(raw)>65536:return None
     lines=[x for x in raw.splitlines() if x.startswith(prefix)]
-    if len(lines)!=1 or len(lines[0])>256:return None
+    if len(lines)!=1 or len(lines[0])>512:return None
     try:
         value=json.loads(lines[0][len(prefix):])
-        need(type(value) is dict and set(value)=={"stage","category","errno"} and value["stage"] in APP_START_STAGES and value["category"] in APP_START_ERRORS and value["errno"] in APP_START_ERRNOS)
+        need(type(value) is dict and value["stage"] in APP_START_STAGES and value["category"] in APP_START_ERRORS and value["errno"] in APP_START_ERRNOS)
+        if value["stage"]=="rpc_readiness":
+            need(set(value)=={"stage","category","errno","readiness","role_session"})
+            read=value["readiness"];need(type(read) is dict and set(read)=={"challenge","request"} and all(v in ("true","false","raised","uncalled") for v in read.values()) and (read["challenge"]=="true" or read["request"]=="uncalled"))
+            proof=value["role_session"];need(type(proof) is dict and set(proof)=={"role","stage","match"} and proof["role"] in ROLES|{None} and proof["stage"] in ROLE_SESSION_STAGES)
+            m=proof["match"];need(m is None or (type(m) is dict and set(m)=={"server","ssl","issuer","serial"} and all(type(v) is bool for v in m.values())))
+        else:need(set(value)=={"stage","category","errno"})
         return value
     except Exception:return None
 def parse_browser_diagnostic(line):

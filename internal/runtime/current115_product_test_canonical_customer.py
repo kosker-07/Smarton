@@ -21,7 +21,7 @@ from internal.runtime.customer_strategy_request import CustomerStrategyRequest
 from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE,CUSTOMER_ORIGIN
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,CUSTOMER_AUDIENCE,CUSTOMER_CALLBACK,need,canonical,digest
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,ROLES,gate
-from internal.runtime.current115_product_test_business_roles import role_factories,role_start_stage,ROLE_START_STAGES
+from internal.runtime.current115_product_test_business_roles import role_factories,role_start_stage,ROLE_START_STAGES,role_session_diagnostic,reset_role_session_diagnostic
 
 APP_START_STAGES=frozenset(("entry_arity","application_gate","application_mount","application_directory","native_approval","identity_approval","canonical_binding","public_keys","ui_certificate","request_marker_and_app","app_guard","app_identity","app_key_policy","role_factories","session_authority","rpc_readiness","code_exchange","authorization_coordinator","ui_tls","listener_bind","listener_tls","serve"))|ROLE_START_STAGES
 APP_START_ERRORS=frozenset(("guard_hold","os_error","value_error","type_error","import_error","other"))
@@ -30,6 +30,20 @@ _start_stage="entry_arity"
 def _trace_start(stage):
     global _start_stage
     if stage in APP_START_STAGES:_start_stage=stage
+_readiness={"challenge":"uncalled","request":"uncalled"}
+def _readiness_result(challenge,request):
+    """Same two actual calls and exact True identity; retain short circuit."""
+    global _readiness
+    _readiness={"challenge":"raised","request":"uncalled"}
+    reset_role_session_diagnostic()
+    first=challenge.ready()
+    _readiness["challenge"]="true" if first is True else "false"
+    if first is not True:return False
+    _readiness["request"]="raised"
+    reset_role_session_diagnostic()
+    second=request.ready()
+    _readiness["request"]="true" if second is True else "false"
+    return second is True
 def startup_failure(exc):
     from internal.runtime.current115_product_test_native_identity import Hold
     stage=role_start_stage() if _start_stage=="role_factories" else _start_stage
@@ -38,7 +52,9 @@ def startup_failure(exc):
     return (stage,category,err if err in APP_START_ERRNOS else "other")
 def startup_hold_line(exc):
     stage,category,err=startup_failure(exc)
-    return "PRODUCT_TEST_CUSTOMER_APP_START_HOLD "+json.dumps({"stage":stage,"category":category,"errno":err},sort_keys=True,separators=(",",":"))
+    result={"stage":stage,"category":category,"errno":err}
+    if stage=="rpc_readiness":result.update(readiness=dict(_readiness),role_session=role_session_diagnostic())
+    return "PRODUCT_TEST_CUSTOMER_APP_START_HOLD "+json.dumps(result,sort_keys=True,separators=(",",":"))
 AUTH=ISSUER+"/protocol/openid-connect/auth"
 TOKEN_PATH=urlsplit(ISSUER).path+"/protocol/openid-connect/token"
 FORM="/request/strategy";STATUS="/request/status"
@@ -159,7 +175,7 @@ class CanonicalCustomerRequestApp:
         challenge=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database="smarton")
         self._request=CustomerStrategyRequest(factory("customer_strategy_requester"),expected_database="smarton")
         _trace_start("rpc_readiness")
-        need(challenge.ready() is True and self._request.ready() is True)
+        need(_readiness_result(challenge,self._request))
         self._v=v;self._request_gate=request_gate
         _trace_start("code_exchange")
         exchange=CustomerCodeExchange(identity,native_policy_sha=v["native_key_policy_sha"],ca_pem=issuer_ca,cert_pem=issuer_cert,client_secret=customer_client_secret)
