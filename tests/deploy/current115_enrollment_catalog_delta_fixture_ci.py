@@ -59,13 +59,17 @@ def after_install(root,project,db,sql,dc,creds,profile,check):
       """+query+""";
       SELECT 'candidate_no_access|'||(SELECT (NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)::text FROM pg_roles WHERE rolname='current115_fixture_enrollment_candidate')||'|'||
       (NOT has_table_privilege('current115_fixture_enrollment_candidate','snapshot_v1.manifest_broker_send_enable','INSERT'))::text||'|'||
-      (NOT has_table_privilege('current115_fixture_enrollment_candidate','snapshot_v1.current115_fixture_enrollment_decision','INSERT'))::text;
+      (NOT has_table_privilege('current115_fixture_enrollment_candidate','snapshot_v1.current115_fixture_enrollment_decision','INSERT'))::text||'|'||
+      (NOT has_table_privilege('current115_fixture_enrollment_candidate','snapshot_v1.manifest_broker_binding','INSERT'))::text||'|'||
+      (NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=to_regrole('current115_fixture_enrollment_candidate') OR roleid=to_regrole('current115_fixture_enrollment_candidate')))::text||'|'||
+      (NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='snapshot_v1' AND c.relkind IN ('r','p','v','m','f')
+      AND (has_any_column_privilege('current115_fixture_enrollment_candidate',c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege('current115_fixture_enrollment_candidate',c.oid,'DELETE,TRUNCATE,TRIGGER'))))::text;
       ROLLBACK;""")
     after_rows=[l for l in result.splitlines() if l.count("|")==4]
     check("enrollment_catalog_actual_delta_result",len(after_rows)==1)
     delta=after_rows[0].split("|")
     check("enrollment_catalog_existing_wire_and_response_fail_closed",len(delta)==5 and delta[0]!=pieces[0] and delta[1:3]==["false","false"] and delta[3:]==pieces[3:])
-    check("enrollment_catalog_candidate_no_access","candidate_no_access|true|true|true" in result.splitlines())
+    check("enrollment_catalog_candidate_no_access","candidate_no_access|true|true|true|true|true|true" in result.splitlines())
     check("enrollment_catalog_rollback_exact_old_pins",sql(m.ADMIN,query)==before)
     check("enrollment_catalog_rollback_no_candidate",sql(m.ADMIN,"SELECT (to_regrole('current115_fixture_enrollment_candidate') IS NULL AND to_regclass('snapshot_v1.current115_fixture_enrollment_decision') IS NULL)::text")=="true")
     check("enrollment_catalog_rollback_zero_broker_dispatch_usage",sql(m.ADMIN,"SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding)||'|'||(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable)||'|'||(SELECT count(*) FROM snapshot_v1.production_dispatch)||'|'||(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0|0|0|0")
