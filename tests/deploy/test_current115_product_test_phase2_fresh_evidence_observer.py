@@ -7,6 +7,30 @@ class FreshEvidenceObserverTest(unittest.TestCase):
     def _intent(self,**changes):
         value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,observer_actor=m.INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha="a"*64,expires_at=900,fixture_only=True,read_only_evidence_only=True,**{k:False for k in m.FALSE_FIELDS})
         value.update(changes);return m.canonical(value)
+    def test_failure_diagnostic_only_fixed_code_and_bounded_seconds(self):
+        with patch("builtins.print") as out:
+            m._diagnostic_child_failure(88)
+            out.assert_called_once_with("FRESH_EVIDENCE_CHILD_HOLD started_old_native",flush=True)
+            out.reset_mock()
+            for code in (-15,78,1000,True,"raw exception"):
+                m._diagnostic_child_failure(code)
+            self.assertEqual(out.call_count,5)
+            self.assertTrue(all(c.args==("FRESH_EVIDENCE_CHILD_HOLD unclassified",) for c in out.call_args_list))
+            out.reset_mock();m._diagnostic_child_failure(0);out.assert_not_called()
+            with patch.object(m.common,"_clock",return_value=(1000000,1000000000)):
+                m._diagnostic_parent_failure("started_ack",m.common.ObserverBudget(2000000000,2000000000000))
+                m._diagnostic_parent_failure("started_send",m.common.ObserverBudget(1,1))
+                m._diagnostic_parent_failure("raw exception",None)
+            self.assertEqual([c.args[0] for c in out.call_args_list],["FRESH_EVIDENCE_PARENT_HOLD started_ack remaining_seconds=900","FRESH_EVIDENCE_PARENT_HOLD started_send remaining_seconds=0"])
+
+    def test_child_main_maps_only_fixed_nonzero_code_no_exception_text(self):
+        with patch.object(m.common,"exact_fd_args",return_value=(3,4,5,6,7)),patch.object(m,"run_fresh_evidence_child",side_effect=ValueError("DO NOT LOG RAW FAILURE")) as run,patch("builtins.print") as out:
+            for saved,want in ((88,88),(78,78),(999,78),(True,78)):
+                with patch.object(m,"_CHILD_HOLD_CODE",saved):
+                    with self.assertRaises(SystemExit) as terminal:m._canonical_child_main()
+                    self.assertEqual(terminal.exception.code,want)
+            out.assert_not_called();self.assertEqual(run.call_count,4)
+
     def test_child_boot_cloexec_real_local_descriptors_only(self):
         import os,fcntl
         a,b=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC);c,d=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC);extras=[os.dup(a) for _ in range(3)]

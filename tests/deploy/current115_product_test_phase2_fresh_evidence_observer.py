@@ -69,6 +69,44 @@ def _budget(intent):
     need(type(intent.expires_at) is int and 0<remaining<=900000000)
     return common.ObserverBudget(expiry,mono+remaining*1000)
 
+# Diagnostic only: fixed locally selected failure checkpoints. A return
+# code is not provenance, authority, a cleanup barrier, or a success fact.
+_CHILD_HOLD_CODES={
+    80:"boot",81:"history",82:"wait_started",83:"started_scope",
+    84:"started_runtime",85:"started_config",86:"started_roles",
+    87:"started_business_inventory",88:"started_old_native",
+    89:"started_browser",90:"started_lock",91:"started_phase_projection",
+    92:"started_clock_clip",93:"old_live_public",94:"started_ack",
+    95:"wait_retired",96:"retired_current",97:"retired_ack",
+    98:"wait_fresh_issuer",99:"fresh_issuer_current",100:"fresh_issuer_ack",
+    101:"terminal_receipt",
+}
+_CHILD_HOLD_CODE=78
+def _set_child_hold_checkpoint(code):
+    global _CHILD_HOLD_CODE
+    if type(code) is int and code in _CHILD_HOLD_CODES:_CHILD_HOLD_CODE=code
+def _child_hold_label(code):
+    if type(code) is int and code in _CHILD_HOLD_CODES:return _CHILD_HOLD_CODES[code]
+    return "unclassified"
+
+def _diagnostic_child_failure(code):
+    # Called only following independently verified exact child reaping.
+    # Never echo a raw exception, raw exit number, path or output.
+    if code==0:return
+    try:print("FRESH_EVIDENCE_CHILD_HOLD "+_child_hold_label(code),flush=True)
+    except (OSError,ValueError):pass
+
+_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_send","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack"))
+def _diagnostic_parent_failure(label,budget):
+    if label not in _PARENT_HOLD_LABELS:return
+    try:
+        remaining="unknown"
+        if type(budget) is common.ObserverBudget:
+            wall,mono=common._clock()
+            remaining=str(max(0,min(900,(budget.wall_limit_us-wall)//1000000,(budget.mono_limit_ns-mono)//1000000000)))
+        print("FRESH_EVIDENCE_PARENT_HOLD "+label+" remaining_seconds="+remaining,flush=True)
+    except (OSError,ValueError,TypeError,AttributeError):pass
+
 FLAGS=common.FLAGS
 BOOT=b"FRESH_ONLY_BOOT\n"
 WHEN=(b"FRESH_ONLY_OLD_CAPTURED\n",b"FRESH_ONLY_OBSERVE_STARTED\n",b"FRESH_ONLY_OBSERVE_RETIRED\n",b"FRESH_ONLY_OBSERVE_ISSUER\n")
@@ -460,6 +498,7 @@ def _failed_launch(entry):
             if entry.peer is None:entry.process.wait(timeout=5)
             else:_retire_process(entry.process,entry.peer)
             _finish_registry(entry)
+            _diagnostic_child_failure(entry.process.poll())
         else:
             need(entry.process is None and not (set(entry.owned)-{entry.work_fd}))
             if entry.work_fd is not None:_close_tracked(entry,entry.work_fd)
@@ -498,20 +537,37 @@ def _parent_scope(c,s):
 def _parent_stage(c,stage):
     need(type(c) is FreshEvidenceController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
     need(_controller_entry(c).state=="RUNNING")
-    deadline=common._stage_deadline(c.budget)
-    _exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
-    _exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
-    c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
+    phase={1:"started",2:"retired",3:"fresh"}[stage]
+    label=phase+"_send"
+    try:
+        deadline=common._stage_deadline(c.budget)
+        _exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
+        label=phase+"_ack"
+        _exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
+        c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
+    except Exception:
+        _diagnostic_parent_failure(label,c.budget);raise
 
 def advance_fresh_evidence_started(controller,*,s,binding,scratch,runtime):
-    gate();need(type(controller) is FreshEvidenceController and controller.stage==1 and controller.phase1 is None)
+    try:gate();need(type(controller) is FreshEvidenceController and controller.stage==1 and controller.phase1 is None)
+    except Exception:
+        _diagnostic_parent_failure("started_entry",controller.budget if type(controller) is FreshEvidenceController else None);raise
     from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
-    _parent_scope(controller,s)
-    actual=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime);controller.phase1=actual
-    controller.budget=common._clip_started(controller.budget,actual,*common._clock())
+    label="started_scope"
+    try:
+        _parent_scope(controller,s)
+        label="started_parent_read"
+        actual=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime);controller.phase1=actual
+        label="started_clip"
+        controller.budget=common._clip_started(controller.budget,actual,*common._clock())
+    except Exception:
+        _diagnostic_parent_failure(label,controller.budget);raise
     _parent_stage(controller,1)
-    need(observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)==actual)
-    common._same_started(controller.budget,actual,*common._clock())
+    try:
+        need(observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)==actual)
+        common._same_started(controller.budget,actual,*common._clock())
+    except Exception:
+        _diagnostic_parent_failure("started_recheck",controller.budget);raise
 
 def advance_fresh_evidence_retired(controller,*,s,binding,scratch,runtime,context):
     gate();need(type(controller) is FreshEvidenceController and controller.stage==2)
@@ -554,6 +610,7 @@ def retire_fresh_evidence_child(controller):
 
 def run_fresh_evidence_child(fds):
     global _CHILD_ORIGIN_STATE,_CHILD_ORIGIN
+    _set_child_hold_checkpoint(80)
     gate();need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5 and _CHILD_ORIGIN_STATE=="UNUSED" and _CHILD_ORIGIN is None)
     role,actual,_,_=_self_profile();need(role=="child" and actual==fds)
     _CHILD_ORIGIN_STATE="STARTING"
@@ -567,32 +624,49 @@ def run_fresh_evidence_child(fds):
         budget=_budget(read_fresh_evidence_intent_fds(intent_fd,pin_fd));deadline=common._stage_deadline(budget)
         _child_boot(parent,fds,budget,deadline);_bind_child_origin(parent,fds,work,inode,budget,deadline)
         located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
+        _set_child_hold_checkpoint(81)
         history=_capture(work);need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
         need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[0],budget,deadline,True)
+        _set_child_hold_checkpoint(82)
         deadline=_child_when(1)
         pre=observe_child_start_current(work_fd,history);need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
+        _set_child_hold_checkpoint(92)
         budget=_clip_child_started(pre.phase1)
+        _set_child_hold_checkpoint(93)
         old_live=observe_old_native_live(work_fd,history);need(old_live.execution_authorized is False and old_live.old_secret_material_equality_proved is False)
         need(pre.native_root==Path("/tmp")/("smarton-product-native-"+history.native_locator[0]) and old_live.work_inode==pre.native_inode and old_live.resources==pre.native_resources)
         need((old_live.approval_sha,old_live.dual_policy_sha,old_live.public_map_sha,old_live.public_spki)==(history.native_public.approval_sha,history.native_public.dual_policy_sha,history.native_public.public_map_sha,history.native_public.public_spki))
         need((old_live.issuer_id,old_live.issuer_image_id,old_live.ui_network_id)==(history.native_locator[2],history.native_locator[3],history.native_locator[1]))
+        _set_child_hold_checkpoint(94)
         need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[1],budget,min(deadline,common._stage_deadline(budget)),True)
+        _set_child_hold_checkpoint(95)
         deadline=_child_when(2)
+        _set_child_hold_checkpoint(96)
         retired=verify_child_retired_current(work_fd,pre);need(retired.execution_authorized is False and verify_child_current_again(work_fd,retired)==retired)
+        _set_child_hold_checkpoint(97)
         common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode));_exchange_frame(parent,write_fd,ACK[2],budget,deadline,True)
+        _set_child_hold_checkpoint(98)
         deadline=_child_when(3)
+        _set_child_hold_checkpoint(99)
         need(verify_child_current_again(work_fd,retired)==retired)
         fresh=observe_fresh_issuer_only_independently(work_fd,retired,old_live);need(fresh.execution_authorized is False)
         need(verify_child_current_again(work_fd,retired)==retired);common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
+        _set_child_hold_checkpoint(100)
         _exchange_frame(parent,write_fd,ACK[3],budget,deadline,True)
+        _set_child_hold_checkpoint(101)
         deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,FINAL_RELEASE,budget,deadline,False)
         _exchange_frame(parent,write_fd,FINAL_RECEIVED,budget,deadline,True);_final_eof(parent,read_fd,budget,deadline)
     finally:
         _CHILD_ORIGIN_STATE="BURNED";_CHILD_ORIGIN=None
         common._close_exact(fds)
 
+def _canonical_child_main():
+    try:run_fresh_evidence_child(common.exact_fd_args(sys.argv))
+    except Exception:
+        code=_CHILD_HOLD_CODE
+        raise SystemExit(code if type(code) is int and code in _CHILD_HOLD_CODES else 78) from None
+
 if __name__=="__main__":
     # All guarded sibling modules import this canonical module, not __main__.
-    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import run_fresh_evidence_child as _canonical_child
-    try:_canonical_child(common.exact_fd_args(sys.argv))
-    except Exception:raise SystemExit(78)
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import _canonical_child_main
+    _canonical_child_main()

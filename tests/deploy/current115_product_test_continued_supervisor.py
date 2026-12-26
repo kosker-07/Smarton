@@ -271,13 +271,15 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
             old_identity_binding=capture_old_identity_binding(live,binding,scratch,session_digest,permission)
         continued_check=continued_check_adapter(check)
         panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
-        stage="owner_current";reset_owner_host_diagnostic()
+        stage="owner_current";evidence_checkpoint="start_prefix";reset_owner_host_diagnostic()
         if phase1_only:
             from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
             continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
+            evidence_checkpoint="parent_projection"
             phase1_before=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)
             check("actual_phase1_canonical_readonly_projection",True)
             if evidence_only:
+                evidence_checkpoint="child_started"
                 from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import advance_fresh_evidence_started
                 advance_fresh_evidence_started(s.fresh_evidence_controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
                 check("actual_phase2_evidence_child_start_current",True)
@@ -288,7 +290,9 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         from tests.deploy.current115_product_test_business_scratch import failure_category
         category,err=failure_category(exc);result={"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False}
         if stage=="independent_owner_host_signatures":result.update(setup_diagnostic=consume_exact_setup_diagnostic(),setup_live_host_before_cleanup=consume_exact_setup_live_host_observation(),setup_observation=setup_failure_observation(s))
-        if stage=="owner_current":result.update(owner_current_diagnostic=consume_exact_owner_current_diagnostic(),owner_host_diagnostic=consume_exact_owner_host_diagnostic(),owner_current_readonly_counts=owner_current_readonly_counts(s,binding,scratch,runtime))
+        if stage=="owner_current":
+            result.update(owner_current_diagnostic=consume_exact_owner_current_diagnostic(),owner_host_diagnostic=consume_exact_owner_host_diagnostic(),owner_current_readonly_counts=owner_current_readonly_counts(s,binding,scratch,runtime))
+            if evidence_only:result["fresh_evidence_checkpoint"]=evidence_checkpoint
         print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
         try:

@@ -291,18 +291,29 @@ class PreRetirementObservation:
 
 def _observe_start_before_retirement(work_fd,history):
     """Fixed trusted child internal use only, after actual START and round."""
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin,_set_child_hold_checkpoint
+    _set_child_hold_checkpoint(83)
     gate()
-    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
     require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
     work=_resolve_work(work_fd);b,sc,h,a=_verified_scope(work,history)
+    _set_child_hold_checkpoint(84)
     runtime=_runtime(work,sc,h,retired=False);_socket(work,h)
-    need(_ident(sc["target_container_id"])==ROOT_MAP);_verify_start_config(work,sc,h,a);_before_start_roles(runtime)
+    _set_child_hold_checkpoint(85)
+    need(_ident(sc["target_container_id"])==ROOT_MAP);_verify_start_config(work,sc,h,a)
+    _set_child_hold_checkpoint(86)
+    _before_start_roles(runtime)
+    _set_child_hold_checkpoint(87)
     old=tuple(sorted((p["name"],p["container_id"]) for p in h["peers"].values()))+((work.path.name+"-reviewer",a["reviewer_container_id"]),)
     need(_business_containers(h["scratch_token"])=={runtime}|{n for n,_ in old})
-    root,inode,resources=_old_native(work,b,a,history);browser=_browser_public(work,a,history)
+    _set_child_hold_checkpoint(88)
+    root,inode,resources=_old_native(work,b,a,history)
+    _set_child_hold_checkpoint(89)
+    browser=_browser_public(work,a,history)
+    _set_child_hold_checkpoint(90)
     lock=work.path/"phase.lock";st=lock.lstat();needle=(h["lock_dev"],h["lock_ino"])
     need((st.st_dev,st.st_ino)==needle and _read_fixed(work,"phase.lock")==("SMARTON_CURRENT115_PRODUCT_TEST_PHASE_LOCK_V1\n"+history.public.binding_sha+"\n"+h["scratch_token"]+"\n").encode("ascii"))
     held=_lock_present(*needle)
+    _set_child_hold_checkpoint(91)
     phase=_phase1(runtime,b,history.public.binding_sha)
     return PreRetirementObservation(work,history,phase,root,inode,resources,old,browser,needle,held)
 
