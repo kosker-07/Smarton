@@ -60,10 +60,8 @@ class IndependentAuthorization:
     sha:str
     raw:bytes
     def record(self):return json.loads(self.raw)
-def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_public_sha,expected_signer_public_sha,binding,scratch,session_digest,now):
-    """Separate preapproved protected root actor decision, not a signer-created
-    approval. Actual current proof is independently re-read before signing.
-    """
+def _validate_actor_decision_scope(*,raw,expected_sha,expected_public_sha,expected_signer_public_sha,binding,scratch,session_digest,now):
+    """Internal exact shape/scope validation only; no authorization or signature."""
     need(type(binding) is ProductTestCanonicalBinding)
     v=parse(raw,expected_sha,FIELDS);b=binding.record()
     need(type(session_digest) is bytes and len(session_digest)==32 and type(scratch) is dict and set(scratch)==SCRATCH_FIELDS)
@@ -71,7 +69,7 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     need((v["binding_sha"],v["scratch_sha"],v["native_approval_sha"],v["identity_policy_sha"],v["request_key"],v["actor_map"],v["session_commitment_sha"])==
         (binding.digest,b["scratch_identity_commitment_sha"],b["native_approval_sha"],b["product_identity_policy_sha"],b["request_key"],b["actors"],digest(session_digest)))
     need(sha_scratch(scratch)==v["scratch_sha"] and scratch["approval_mount_sha"]==v["native_approval_sha"])
-    need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64 and digest(public)==expected_public_sha==v["approval_public_sha"])
+    need(hexn(expected_public_sha,64) and expected_public_sha==v["approval_public_sha"])
     need(hexn(expected_signer_public_sha,64) and v["signer_public_sha"]==expected_signer_public_sha!=expected_public_sha)
     actor=v["independent_authorizer_actor"];need(type(actor) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,96}",actor) is not None and actor not in b["actors"].values())
     need(type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=b["expires_at"] and type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000)
@@ -87,9 +85,14 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     need(hexn(v["native_identity_token"],12) and hexn(v["native_ui_network_id"],64) and hexn(v["native_issuer_container_id"],64) and type(v["native_issuer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["native_issuer_image_id"]) is not None)
     need(len({v["approval_public_sha"],v["signer_public_sha"],v["customer_only_public_sha"]})==3)
     need(type(v["reviewer_state_dev"]) is int and v["reviewer_state_dev"]>=0 and type(v["reviewer_state_ino"]) is int and v["reviewer_state_ino"]>0)
+    return IndependentAuthorization(expected_sha,raw)
+def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_public_sha,expected_signer_public_sha,binding,scratch,session_digest,now):
+    """Separate actual protected actor approval, not signer-created."""
+    candidate=_validate_actor_decision_scope(raw=raw,expected_sha=expected_sha,expected_public_sha=expected_public_sha,expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session_digest,now=now)
+    need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64 and digest(public)==expected_public_sha)
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,AUTH_DOMAIN+raw)
     except Exception:raise ValueError("independent product-test owner/current signer HOLD") from None
-    return IndependentAuthorization(expected_sha,raw)
+    return candidate
 def _group_file(path,limit=16384):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
     try:
