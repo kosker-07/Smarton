@@ -6,6 +6,7 @@
 !deploy/smarton/railway-customer-mtls-entry.py
 !internal/
 !internal/auth/
+internal/auth/**
 !internal/auth/*.py
 !internal/budget/
 !internal/budget/report.py
@@ -13,6 +14,7 @@
 !internal/vault/
 !internal/vault/customer_keys.py
 !internal/contracts/
+internal/contracts/**
 !internal/contracts/*.py
 !internal/connectors/
 !internal/connectors/postgres.py
@@ -21,6 +23,7 @@
 !internal/connectors/marketing_reports.py
 !internal/connectors/ga4_extended_contract.py
 !internal/queue/
+internal/queue/**
 !internal/queue/*.py
 !internal/runtime/
 !internal/runtime/customer.py
@@ -51,6 +54,7 @@
 !internal/runtime/railway_customer_mtls_main.py
 !web/
 !web/customer/
+web/customer/**
 !web/customer/index.html
 !web/customer/*.css
 !web/customer/*.mjs
