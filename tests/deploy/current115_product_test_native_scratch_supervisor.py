@@ -75,6 +75,30 @@ def browser_failure_diagnostic(process,line,phase,path,actors,db=None,otp_hashes
         except Exception:pass
     print(json.dumps(report,sort_keys=True),flush=True)
 
+def app_callback_diagnostic(app,label):
+    """Read only exact owned app logs; emit at most one finite record."""
+    from internal.runtime.current115_product_test_native_app import CALLBACK_PHASES,EXCHANGE_PHASES,TOKEN_CONTRACT_FIELDS,callback_diagnostic
+    report={"product_test_native_callback_diagnostic":True,"observed":False,"record":None,"production":False,"productConsentReceipt":False}
+    try:
+        owned("container",app,label)
+        q=subprocess.run(["docker","logs","--tail","40",app],capture_output=True,timeout=3)
+        prefix=b"PRODUCT_TEST_NATIVE_CALLBACK_DIAGNOSTIC ";matches=[]
+        if q.returncode==0 and len(q.stdout)+len(q.stderr)<=65536:
+            for line in (q.stdout+b"\n"+q.stderr).splitlines():
+                if not line.startswith(prefix) or len(line)>8192:continue
+                try:d=json.loads(line[len(prefix):])
+                except Exception:continue
+                if type(d) is not dict or set(d)!=set(callback_diagnostic()):continue
+                if d["phase"] not in CALLBACK_PHASES or d["exchange_phase"] not in EXCHANGE_PHASES or not (d["http_status"] is None or type(d["http_status"]) is int and 100<=d["http_status"]<=599):continue
+                if not all(type(d[k]) is bool for k in ("tls_peer_verified","leaf_pin_verified","json_content_type","bounded_body","id_token_shape","token_type_bearer","verified","redeem_attempted","redeemed")):continue
+                claims=d["claim_contract"]
+                if claims is not None and not (type(claims) is dict and set(claims)==TOKEN_CONTRACT_FIELDS and all(type(x) is bool for x in claims.values())):continue
+                matches.append(d)
+        if len(matches)==1:report.update(observed=True,record=matches[0])
+        elif len(matches)>1:report["ambiguous"]=True
+    except Exception:pass
+    print(json.dumps(report,sort_keys=True),flush=True)
+
 def identity_db_login_diagnostic(db,otp_hashes):
     """Existing separate synthetic identity cluster only; read-only fixed counts.
     No page text, individual credential/event details or stored OTP returned.
@@ -180,6 +204,7 @@ class Supervisor:
         try:self._browser_test()
         except Exception:
             browser_failure_diagnostic(self.browser,self.browser_last_line,self.browser_expected_phase,self.state/"precursor.sqlite",self.actors,self.db_name,(digest(self.customer.otp.encode("ascii")),digest(self.reviewer.otp.encode("ascii"))))
+            app_callback_diagnostic(self.app,self.token)
             raise
     def _browser_test(self):
         pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,65534))
