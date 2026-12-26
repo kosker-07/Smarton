@@ -65,7 +65,7 @@ def compile_continued_sources(identity_preliminary=False):
     customer=swap(customer,'        # Customer-only positive ends here. No owner/START/claim or reuse in\n        # another scratch; session digest never logged or exported.','        # Fresh exact same-live continuation requires separate independent owner scope.\n        # Session digest remains private in this root process, never reused across scratch.')
     customer=swap(customer,'        del session_digest\n        s.stage="original_integrity"','        continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=pubsha,until=until,check=check)\n        del session_digest\n        s.stage="original_integrity"')
     if identity_preliminary:
-        customer=swap(customer,'self.prepared_owner_current_code=None','self.prepared_owner_current_code=None;self.prepared_identity_images=None')
+        customer=swap(customer,'self.prepared_owner_current_code=None','self.prepared_owner_current_code=None;self.prepared_identity_images=None;self.identity_intent_fds=(preliminary_intent_fd,preliminary_intent_pin_fd)')
         customer=swap(customer,'        s.prepared_owner_current_code=prepare_owner_current_code()','        s.prepared_owner_current_code=prepare_owner_current_code()\n        s.prepared_identity_images=prepare_identity_images_before_clock()')
         customer=swap(customer,'        if self.operator_stage is not None:', '        if self.prepared_identity_images is not None:\n            try:retire_prepared_identity_images(self.prepared_identity_images)\n            except Exception:failed=True\n        if self.operator_stage is not None:')
     return identity,customer
@@ -332,10 +332,11 @@ def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,s
     # The completed old frame is gone. Do not pass its session/credential
     # material into the new fixed preliminary host entry.
     del native,session_digest,creds,exact_pins,approved_native,braw,rca,rcert,rkey
-    run_preliminary_identity_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_identity_images)
+    need(type(s.identity_intent_fds) is tuple and len(s.identity_intent_fds)==2)
+    run_preliminary_identity_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_identity_images,intent_fd=s.identity_intent_fds[0],intent_pin_fd=s.identity_intent_fds[1])
     need(False)
 
-def _main(phase1_only,retired_revalidation=False,identity_preliminary=False):
+def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None):
     gate();need(type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
     require_mode(phase1_only)
@@ -343,13 +344,18 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False):
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    if identity_preliminary:
+        from tests.deploy.current115_product_test_post_start_a01_identity_provenance import read_reviewed_intent_fds
+        need(type(intent_fd) is int and type(intent_pin_fd) is int and intent_fd>=3 and intent_pin_fd>=3 and intent_fd!=intent_pin_fd)
+        need(read_reviewed_intent_fds(intent_fd,intent_pin_fd).execution_authorized is False)
+    else:need(intent_fd is None and intent_pin_fd is None)
     identity,customer=compile_continued_sources(identity_preliminary=identity_preliminary)
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
     c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_identity_preliminary if identity_preliminary else continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     if identity_preliminary:
         from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import prepare_identity_images_before_clock,retire_prepared_identity_images
-        c["prepare_identity_images_before_clock"]=prepare_identity_images_before_clock;c["retire_prepared_identity_images"]=retire_prepared_identity_images
+        c["prepare_identity_images_before_clock"]=prepare_identity_images_before_clock;c["retire_prepared_identity_images"]=retire_prepared_identity_images;c["preliminary_intent_fd"]=intent_fd;c["preliminary_intent_pin_fd"]=intent_pin_fd
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 def main():return _main(False)
@@ -364,11 +370,11 @@ def main_two_phase_revalidation():
     revalidation_gate()
     return _main(True,retired_revalidation=True)
 
-def main_identity_preliminary():
+def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None):
     """Dormant distinct same-live preliminary identity-only route; HOLD."""
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate
     preliminary_gate()
-    return _main(True,retired_revalidation=True,identity_preliminary=True)
+    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
 
 if __name__=="__main__":
     try:main()

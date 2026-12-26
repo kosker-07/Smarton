@@ -112,8 +112,11 @@ def verify_after_fresh_identity_retirement(s,binding,scratch,runtime,context,pre
     need(all(inspect_resource(k,name) is None for k,name in names))
     return verify_retired_identity_only_current(s,binding,scratch,runtime,context)
 
-def run_preliminary_identity_only(*,s,binding,scratch,runtime,context,prepared):
+def run_preliminary_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd):
     gate()
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import read_reviewed_intent_fds
+    need(type(intent_fd) is int and type(intent_pin_fd) is int and intent_fd>=3 and intent_pin_fd>=3 and intent_fd!=intent_pin_fd)
+    need(read_reviewed_intent_fds(intent_fd,intent_pin_fd).execution_authorized is False)
     n=_prepared_identity_inventory(prepared)
     need(n.work_created is True and set(n.reserved)=={("image",prepared.issuer_image),("image",prepared.reviewer_image)} and len(n.reserved)==2)
     a=n.work.lstat();need(n.work.resolve()==n.work and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700) and not list(n.work.iterdir()))
