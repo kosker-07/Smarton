@@ -106,6 +106,14 @@ def ready_event(witness):
 def _timeout(until):
     remaining=until-time.time();need(remaining>0);return min(10000,max(1,int(remaining*1000)))
 
+def route_allowed(url,method):
+    u=urlsplit(url);issuer=urlsplit(ISSUER);customer=urlsplit(CUSTOMER_ORIGIN)
+    if u.scheme!="https" or u.fragment:return False
+    if u.netloc==issuer.netloc:return method in ("GET","POST")
+    if u.netloc!=customer.netloc or method!="GET":return False
+    if u.path==urlsplit(CUSTOMER_CALLBACK).path:return bool(u.query)
+    return u.path in ("/login",CURRENT) and not u.query
+
 @contextmanager
 def fresh_customer_browser(plan,check):
     gate();need(type(plan) is FreshCustomerBrowserPlan and callable(check) and time.time()<plan.expires_at)
@@ -113,8 +121,7 @@ def fresh_customer_browser(plan,check):
     hosts=(urlsplit(ISSUER).hostname,urlsplit(CUSTOMER_ORIGIN).hostname)
     blocked=[]
     def allowed(route):
-        u=urlsplit(route.request.url)
-        if u.scheme=="https" and u.netloc in hosts:route.continue_()
+        if route_allowed(route.request.url,route.request.method):route.continue_()
         else:blocked.append(True);route.abort()
     rules="MAP "+hosts[0]+" "+plan.issuer_ip+", MAP "+hosts[1]+" "+plan.customer_ip+", MAP * ~NOTFOUND"
     with sync_playwright() as pw:

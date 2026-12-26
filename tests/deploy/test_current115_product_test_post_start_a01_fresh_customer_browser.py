@@ -30,6 +30,11 @@ class Case(unittest.TestCase):
         self.assertEqual(event,m.EVENT+(" ".join((p.scope_sha,p.issuer_policy_sha,sha,nonce_sha,*challenge))+"\n").encode())
         for raw in (token,state,nonce,pkce,binding):self.assertNotIn(raw.encode(),event)
         with self.assertRaises((ValueError,RuntimeError)):m.ready_event(None)
+    def test_exact_route_allowlist(self):
+        for url,method in ((m.CUSTOMER_ORIGIN+"/login","GET"),(m.CUSTOMER_ORIGIN+m.CURRENT,"GET"),(m.CUSTOMER_CALLBACK+"?code=synthetic","GET"),(m.AUTH+"?synthetic","GET"),(m.ISSUER+"/login-actions/authenticate","POST")):
+            self.assertTrue(m.route_allowed(url,method))
+        for url,method in ((m.CUSTOMER_ORIGIN+"/strategy","GET"),(m.CUSTOMER_ORIGIN+m.CURRENT,"POST"),(m.CUSTOMER_ORIGIN+"/login?extra=1","GET"),(m.CUSTOMER_CALLBACK,"GET"),("https://example.invalid/","GET"),(m.AUTH+"#fragment","GET")):
+            self.assertFalse(m.route_allowed(url,method))
     def test_dormant_gate_before_io(self):
         with patch.object(m.os,"open") as op,patch.object(m,"fresh_customer_browser") as browser:
             with self.assertRaises(Exception):m.read_plan("/tmp/fresh-customer-plan.json","a"*64)
