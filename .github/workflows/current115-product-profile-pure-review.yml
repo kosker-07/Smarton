@@ -1,0 +1,20 @@
+name: Current115 product profile pure contract review
+on:
+  push:
+    branches: [review/roky-current115-product-profile-contract]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and isolated tests
+        run: |
+          test "$(git rev-parse HEAD^)" = 1b260a9342578492fb478152488016fd739a87f2
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_metadata_profile tests.unit.test_current115_a01_metadata_review_intent tests.unit.test_current115_metadata_application_repository
+          echo 'product_profile_contract_only=true actual_authority=false enrollment=false provider=false production=false'
