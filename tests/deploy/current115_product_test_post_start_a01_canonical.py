@@ -24,6 +24,7 @@ def _remaining(plan,authority=None):
     if authority is not None:
         need(now<authority.lease_until*1000000<=plan.requested_until_us)
         need(authority.deadline*1000000<=plan.original_deadline_us)
+        need(all(now<v*1000000<=plan.requested_until_us for v in (authority.grant_expires_at,authority.reservation_expires_at)))
     return now
 
 def import_fixture_profiles(panel,plan,session_digest):
@@ -101,7 +102,7 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     from internal.runtime.worker import WorkerScope
     from internal.skills.role_attempts import RoleAttemptRepository,_digest
     from internal.skills.role_execution import Authority,AttemptBinding,AuditEvent,TransportRequest
-        need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and type(decision) is PhaseTwoReviewedMetadata and type(prepared) is PreparedCanonicalA01 and prepared.execution_authorized is False)
+    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and type(decision) is PhaseTwoReviewedMetadata and type(prepared) is PreparedCanonicalA01 and prepared.execution_authorized is False)
     a=prepared.authority;source=prepared.source_plan;request=prepared.request;p=prepared.execution;envelope=prepared.envelope
     need(type(a) is Authority and type(source) is A01SourcePlan and type(request) is TransportRequest)
     _remaining(plan,a)
