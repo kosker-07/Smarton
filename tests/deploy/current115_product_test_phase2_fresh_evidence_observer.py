@@ -72,6 +72,7 @@ def _budget(intent):
 # Diagnostic only: fixed locally selected failure checkpoints. A return
 # code is not provenance, authority, a cleanup barrier, or a success fact.
 _CHILD_HOLD_CODES={
+    40:"old_live_after_initial_locator",41:"old_live_policy",42:"old_live_approval",43:"old_live_public_certs",44:"old_live_mount_first",45:"old_live_config_first",46:"old_live_db_first",47:"old_live_tls_before",48:"old_live_oidc_discovery",49:"old_live_jwks",50:"old_live_tls_after",51:"old_live_mount_repeat",52:"old_live_config_repeat",53:"old_live_db_repeat",54:"old_live_public_repeat",55:"old_live_scope_repeat",56:"old_live_locator_repeat",57:"old_live_after_locator_repeat",58:"old_live_terminal",59:"old_native_readback_complete",
     80:"boot",81:"history",82:"wait_started",83:"started_scope",
     84:"started_runtime",85:"started_config",86:"started_roles",
     87:"started_business_inventory",88:"started_old_native",
@@ -100,7 +101,7 @@ def _diagnostic_child_failure(code):
 
 _PARENT_SEND_LABELS=frozenset(("started_send","started_send_pre_peer","started_send_poll","started_send_write","started_send_post_peer"))
 _PARENT_STARTED_SEND_CHECKPOINT="started_send"
-_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack"))|_PARENT_SEND_LABELS
+_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack","started_ack_stage_elapsed","started_ack_budget_elapsed","started_ack_near_stage_boundary"))|_PARENT_SEND_LABELS
 def _diagnostic_parent_failure(label,budget,ack0_monotonic_ns=None):
     if label not in _PARENT_HOLD_LABELS:return
     try:
@@ -109,7 +110,7 @@ def _diagnostic_parent_failure(label,budget,ack0_monotonic_ns=None):
             wall,mono=common._clock()
             remaining=str(max(0,min(900,(budget.wall_limit_us-wall)//1000000,(budget.mono_limit_ns-mono)//1000000000)))
         elapsed=""
-        if label in (_PARENT_SEND_LABELS|{"started_ack"}) and type(ack0_monotonic_ns) is int and ack0_monotonic_ns>0:
+        if label in (_PARENT_SEND_LABELS|{"started_ack","started_ack_stage_elapsed","started_ack_budget_elapsed","started_ack_near_stage_boundary"}) and type(ack0_monotonic_ns) is int and ack0_monotonic_ns>0:
             elapsed=" ack0_elapsed_seconds="+str(max(0,min(900,(time.monotonic_ns()-ack0_monotonic_ns)//1000000000)))
         print("FRESH_EVIDENCE_PARENT_HOLD "+label+" remaining_seconds="+remaining+elapsed,flush=True)
     except (OSError,ValueError,TypeError,AttributeError):pass
@@ -618,6 +619,17 @@ def start_fresh_evidence_child(*,work_fd,intent_fd,intent_pin_fd):
 def _parent_scope(c,s):
     entry=_controller_entry(c);work,inode=common._scope_fd(c.work_fd);need(entry.state=="RUNNING" and work==s.work==entry.work and inode==entry.inode)
 
+def _classify_started_ack_failure(budget,deadline):
+    # Fixed diagnostic only: distinguish an observed window expiry from
+    # transport or peer rejection. Never extend a deadline or accept an ACK.
+    try:
+        wall,mono=common._clock()
+        if mono>=budget.mono_limit_ns or wall>=budget.wall_limit_us:return "started_ack_budget_elapsed"
+        if mono/1000000000>=deadline:return "started_ack_stage_elapsed"
+        if 0<deadline-mono/1000000000<=0.002:return "started_ack_near_stage_boundary"
+    except (ValueError,TypeError,AttributeError,OSError):pass
+    return "started_ack"
+
 def _parent_stage(c,stage):
     global _PARENT_STARTED_SEND_CHECKPOINT
     need(type(c) is FreshEvidenceController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
@@ -633,6 +645,7 @@ def _parent_stage(c,stage):
         c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
     except Exception:
         if label=="started_send" and _PARENT_STARTED_SEND_CHECKPOINT in _PARENT_SEND_LABELS:label=_PARENT_STARTED_SEND_CHECKPOINT
+        if label=="started_ack":label=_classify_started_ack_failure(c.budget,deadline)
         _diagnostic_parent_failure(label,c.budget,c.ack0_monotonic_ns);raise
 
 def advance_fresh_evidence_started(controller,*,s,binding,scratch,runtime):

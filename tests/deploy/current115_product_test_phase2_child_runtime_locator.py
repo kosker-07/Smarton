@@ -243,6 +243,7 @@ def _old_native(work,b,a,h,history):
         _set_child_hold_checkpoint(120)
         need(_read_fixed(native,"approved-precursor.json",NATIVE_PUBLIC_NAMES)==approval_raw and _read_fixed(native,"approved-public-keys.json",NATIVE_PUBLIC_NAMES)==public_raw)
         _directory(fd,root,native.inode)
+        _set_child_hold_checkpoint(59)
         return root,native.inode,resources
     finally:os.close(fd)
 

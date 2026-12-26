@@ -72,6 +72,25 @@ class FreshEvidenceObserverTest(unittest.TestCase):
             m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,108)
             self.assertEqual(budget.wall_limit_us,1000000000)
 
+    def test_started_ack_classification_only_observes_existing_limits(self):
+        budget=m.common.ObserverBudget(1000000000,1000000000000)
+        for wall,mono,want in ((1000000,1000000000,"started_ack"),(1000000,39999000000,"started_ack_near_stage_boundary"),(1000000,40000000000,"started_ack_stage_elapsed"),(1000000000,40000000000,"started_ack_budget_elapsed")):
+            with self.subTest(want=want),patch.object(m.common,"_clock",return_value=(wall,mono)):
+                self.assertEqual(m._classify_started_ack_failure(budget,40.0),want)
+                self.assertIn(want,m._PARENT_HOLD_LABELS)
+        self.assertEqual((budget.wall_limit_us,budget.mono_limit_ns),(1000000000,1000000000000))
+
+    def test_old_live_nested_checkpoint_explicitly_restores_public_stage(self):
+        import inspect
+        from tests.deploy import current115_product_test_phase2_old_native_live_observer as old
+        from tests.deploy import current115_product_test_phase2_child_runtime_locator as loc
+        self.assertEqual(tuple(m._child_hold_label(i) for i in (40,57,58,59)),("old_live_after_initial_locator","old_live_after_locator_repeat","old_live_terminal","old_native_readback_complete"))
+        source=inspect.getsource(old.observe_old_native_live)
+        self.assertLess(source.index("release._old_native(work"),source.index("_set_child_hold_checkpoint(40)"))
+        self.assertLess(source.index("release._old_native(after"),source.index("_set_child_hold_checkpoint(57)"))
+        self.assertLess(source.index("_set_child_hold_checkpoint(57)"),source.index("_set_child_hold_checkpoint(58)"))
+        self.assertLess(inspect.getsource(loc._old_native).index("_set_child_hold_checkpoint(120)"),inspect.getsource(loc._old_native).index("_set_child_hold_checkpoint(59)"))
+
     def test_parent_ack0_elapsed_is_observation_only(self):
         with patch("builtins.print") as out,patch.object(m.common,"_clock",return_value=(1000000,1000000000)),patch.object(m.time,"monotonic_ns",return_value=42000000000):
             m._diagnostic_parent_failure("started_send",m.common.ObserverBudget(1000000000,1000000000000),1000000000)
