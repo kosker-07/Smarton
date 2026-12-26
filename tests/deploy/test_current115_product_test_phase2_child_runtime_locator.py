@@ -5,6 +5,28 @@ from pathlib import Path
 from tests.deploy import current115_product_test_phase2_child_runtime_locator as m
 from tests.deploy import current115_product_test_post_start_a01 as post
 class Cases(unittest.TestCase):
+    def test_exact_inherited_native_labels_signed_business_union(self):
+        work=m.OwnedWork(-1,m.Path("/tmp/smarton-prospective115-"+"c"*12+"-abcdefgh")/("smarton-product-business-"+"b"*12),(1,2))
+        prefix=work.path.name;token="a"*12;image="sha256:"+"f"*64
+        h={"scratch_token":"b"*12,"peers":{role:{"name":prefix+suffix,"container_id":str(i)*64,"image_id":image} for i,(role,suffix) in enumerate((("customer","-customer"),("start","-start-client"),("a01","-a01-client")),1)}}
+        a={"customer_container_id":"1"*64,"customer_image_id":image,"reviewer_container_id":"4"*64,"reviewer_image_id":image}
+        expected,business=m._expected_old_native_resources(work,token,a,h)
+        self.assertIsInstance(expected,frozenset);self.assertEqual(len(expected),15)
+        self.assertEqual(set(business),{prefix+x for x in ("-customer","-start-client","-a01-client","-reviewer")})
+        self.assertEqual({n for k,n in expected if k=="container"},set(business)|{"smarton-product-native-"+token+"-db","smarton-product-native-"+token+"-issuer"})
+        items={("container",name):{"Name":"/"+name,"Id":cid,"Image":img,"Config":{"Labels":{m.LABEL:token,m.BUSINESS_LABEL:"b"*12}}} for name,(cid,img) in business.items()}
+        self.assertIs(m._verify_inherited_business_resources(items,business,token,"b"*12),True)
+        import copy
+        for key,value in (("Name","/foreign"),("Id","9"*64),("Image","sha256:"+"9"*64),("Config",{"Labels":{m.LABEL:"c"*12,m.BUSINESS_LABEL:"b"*12}}),("Config",{"Labels":{m.LABEL:token,m.BUSINESS_LABEL:"c"*12}})):
+            changed=copy.deepcopy(items);changed[("container",prefix+"-reviewer")][key]=value
+            with self.assertRaises(ValueError):m._verify_inherited_business_resources(changed,business,token,"b"*12)
+        wrong=copy.deepcopy(h);wrong["peers"]["start"]["name"]=prefix+"-unknown"
+        with self.assertRaises(ValueError):m._expected_old_native_resources(work,token,a,wrong)
+        wrong=copy.deepcopy(h);wrong["peers"]["extra"]={}
+        with self.assertRaises(ValueError):m._expected_old_native_resources(work,token,a,wrong)
+        wrong_a=dict(a,customer_container_id="9"*64)
+        with self.assertRaises(ValueError):m._expected_old_native_resources(work,token,wrong_a,h)
+
     def test_archived_login_null_connect_exact_signed_start_baseline(self):
         names=sorted(m.START_ROLES|m.A01_ROLES)
         original=[[name,True,name!="browser_session_runtime",name=="browser_session_runtime"]+[False]*6+[0,0] for name in names]

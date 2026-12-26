@@ -92,7 +92,7 @@ def observe_old_native_live(work_fd,history):
     need(type(history) is PublicHistory and history.execution_authorized is False and type(history.native_public) is NativePublicHistory
         and history.native_public.execution_authorized is False)
     old=history.native_public;work=release._resolve_work(work_fd);b,sc,h,actor=release._verified_scope(work,history)
-    root,inode,resources=release._old_native(work,b,actor,history)
+    root,inode,resources=release._old_native(work,b,actor,h,history)
     token,ui_id,issuer_id,issuer_image=history.native_locator;prefix="smarton-product-native-"+token
     deadline=min(history.original_binding_expiry,b["expires_at"],actor["expires_at"],h["expires_at"])
     need(history.capture_time<=int(time.time())<deadline and root==Path("/tmp")/prefix and inode==old.work_inode)
@@ -135,7 +135,7 @@ def observe_old_native_live(work_fd,history):
         protected_read(root/"pki/issuer/ca.pem")==ca and protected_read(root/"pki/issuer/server.pem")==leaf and
         protected_read(root/"pki/db/ca.pem")==dbca and protected_read(root/"pki/ui/ca.pem")==uica and protected_read(root/"pki/ui/server.pem")==uileaf)
     after=release._resolve_work(work_fd);nb,nsc,nh,na=release._verified_scope(after,history)
-    need(after==work and (nb,nsc,nh,na)==(b,sc,h,actor) and release._old_native(after,nb,na,history)==(root,inode,resources))
+    need(after==work and (nb,nsc,nh,na)==(b,sc,h,actor) and release._old_native(after,nb,na,nh,history)==(root,inode,resources))
     current_root();need(int(time.time())<min(deadline,a["expires_at"]))
     return OldNativeLivePublicObservation(approval.digest,old.dual_policy_sha,old.public_map_sha,spki,inode,resources,issuer_id,issuer_image,
         ui_id,a["identity_db_cluster"],a["issuer_ca_sha"],a["issuer_cert_sha"],policy_read_sha)

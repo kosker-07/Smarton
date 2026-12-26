@@ -142,7 +142,39 @@ def _business_containers(token):
     names=raw.splitlines();need(len(names)==len(set(names)) and all(re.fullmatch(r"[a-z0-9][a-z0-9_.-]{1,127}",n) is not None for n in names))
     return set(names)
 
-def _old_native(work,b,a,history):
+def _expected_old_native_resources(work,token,a,h):
+    # Docker container creation inherits the exact native image label;
+    # the business create path additionally sets the separate business
+    # label. Include only the four independently signed business peers
+    # already verified by the same child, not arbitrary inherited names.
+    need(type(work) is OwnedWork and type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None)
+    need(re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",work.path.name) is not None)
+    business_token=work.path.name.rsplit("-",1)[1]
+    need(type(h) is dict and h["scratch_token"]==business_token and type(h["peers"]) is dict and set(h["peers"])=={"customer","start","a01"})
+    peers=h["peers"];business={}
+    for role,suffix in (("customer","-customer"),("start","-start-client"),("a01","-a01-client")):
+        peer=peers[role];name=work.path.name+suffix
+        need(peer["name"]==name)
+        business[name]=(peer["container_id"],peer["image_id"])
+    need(business[work.path.name+"-customer"]==(a["customer_container_id"],a["customer_image_id"]))
+    business[work.path.name+"-reviewer"]=(a["reviewer_container_id"],a["reviewer_image_id"])
+    need(len(business)==4 and len({cid for cid,_ in business.values()})==4 and all(
+        type(cid) is str and re.fullmatch(r"[a-f0-9]{64}",cid) is not None and type(image) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",image) is not None for cid,image in business.values()))
+    prefix="smarton-product-native-"+token
+    expected={("image",prefix+x+":review") for x in ("-reader","-issuer","-app-base","-app","-reviewer-app","-phase-relay")}
+    expected|={("container",prefix+x) for x in ("-db","-issuer")}|{("network",prefix+x) for x in ("-dbnet","-uinet")}|{("volume",prefix+"-identity")}
+    expected|={("container",name) for name in business}
+    return frozenset(expected),business
+
+def _verify_inherited_business_resources(items,business,native_token,business_token):
+    for name,(cid,image) in business.items():
+        item=items[("container",name)]
+        need((item["Name"],item["Id"],item["Image"])==("/"+name,cid,image))
+        labels=item["Config"]["Labels"]
+        need(type(labels) is dict and labels.get(LABEL)==native_token and labels.get(BUSINESS_LABEL)==business_token)
+    return True
+
+def _old_native(work,b,a,h,history):
     from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import _set_child_hold_checkpoint
     _set_child_hold_checkpoint(111)
     token,ui_id,issuer_id,issuer_image=history.native_locator;prefix="smarton-product-native-"+token
@@ -172,19 +204,19 @@ def _old_native(work,b,a,history):
         need(all(policy[k]==approval[k] for k in ("tenant","actors","customer_external_sub","reviewer_external_sub","db_cidr","ui_cidr","db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip")))
         need((approval["tenant"],approval["actors"],approval["customer_external_sub"],approval["reviewer_external_sub"])==(b["tenant"],b["actors"],b["customer_external_sub"],b["reviewer_external_sub"]))
         _set_child_hold_checkpoint(113)
-        expected={("image",prefix+x+":review") for x in ("-reader","-issuer","-app-base","-app","-reviewer-app","-phase-relay")}
-        expected|={("container",prefix+x) for x in ("-db","-issuer")}|{("network",prefix+x) for x in ("-dbnet","-uinet")}|{("volume",prefix+"-identity")}
+        expected,business=_expected_old_native_resources(work,token,a,h)
         actual_inventory=_label_inventory(token)
         if actual_inventory!=expected:
             # Fixed inventory class only; never publish synthetic labels,
             # paths, IDs or actual names. Equality remains fail-closed.
-            if type(actual_inventory) is set:
+            if type(actual_inventory) is frozenset:
                 for kind,code in (("image",124),("container",125),("network",126),("volume",127)):
                     if {x for x in actual_inventory if x[0]==kind}!={x for x in expected if x[0]==kind}:
                         _set_child_hold_checkpoint(code);break
         need(actual_inventory==expected)
         _set_child_hold_checkpoint(70)
         items={(k,n):owned(k,n,token) for k,n in expected}
+        need(_verify_inherited_business_resources(items,business,token,h["scratch_token"]) is True)
         _set_child_hold_checkpoint(114)
         issuer=items[("container",prefix+"-issuer")];no_ports(issuer)
         need((issuer["Id"],issuer["Image"],issuer["State"]["Running"])==(issuer_id,issuer_image,True) and set(issuer["NetworkSettings"]["Networks"])=={prefix+"-dbnet",prefix+"-uinet"})
@@ -351,7 +383,7 @@ def _observe_start_before_retirement(work_fd,history):
     old=tuple(sorted((p["name"],p["container_id"]) for p in h["peers"].values()))+((work.path.name+"-reviewer",a["reviewer_container_id"]),)
     need(_business_containers(h["scratch_token"])=={runtime}|{n for n,_ in old})
     _set_child_hold_checkpoint(88)
-    root,inode,resources=_old_native(work,b,a,history)
+    root,inode,resources=_old_native(work,b,a,h,history)
     _set_child_hold_checkpoint(89)
     browser=_browser_public(work,a,history)
     _set_child_hold_checkpoint(90)
