@@ -1,0 +1,22 @@
+name: SMARTon dormant fresh issuer evidence source checks
+on:
+  push:
+    branches: [review/roky-fresh-evidence-source-1612]
+    paths: [.github/workflows/roky-fresh-evidence-source-1612.yml]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact dormant mock tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 53ecd357a86b67ce926d50338ddc9f2ab50bbdf7
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD" /usr/bin/python3 -m unittest -v tests.deploy.test_current115_product_test_phase2_fresh_issuer_only_run tests.deploy.test_current115_product_test_phase2_fresh_evidence_observer tests.deploy.test_current115_product_test_phase2_fresh_evidence_parent
