@@ -51,15 +51,17 @@ def main():
             form=urlsplit(cancel.evaluate("e=>e.form.action"))
             action_path="/realms/smarton-ga4-consent/login-actions/consent"
             check(label+"_optimized_consent_actual_form_action_fixed_realm_client",form.scheme=="https" and form.netloc==IDP and form.path==action_path and parse_qs(form.query).get("client_id")==[CLIENT] and not form.fragment)
+            # Use the exact rendered native cancel form in the same Chromium
+            # page/cookie context. Manual redirect is essential: the real
+            # customer consent callback is deliberately not provisioned here.
             with page.expect_response(lambda r:urlsplit(r.url).path==action_path and r.request.method=="POST") as action_event:
-                cancel.click(no_wait_after=True)
+                manual=cancel.evaluate("""async e=>{const f=e.form,fields=new FormData(f,e);if(!fields.has('cancel')||fields.has('accept'))throw Error('fixture cancel submitter');const body=new URLSearchParams();for(const [k,v] of fields){if(typeof v!=='string')throw Error('fixture form field');body.append(k,v)}const r=await fetch(f.action,{method:'POST',body,credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'manual'});return {type:r.type,status:r.status,redirected:r.redirected}}""")
             response=action_event.value
             location=response.header_value("location") or ""
             target=urlsplit(location);params=parse_qs(target.query)
             check(label+"_optimized_consent_actual_POST_decline_redirect",response.status in (302,303) and target._replace(query="").geturl()==REDIRECT and not target.fragment and params.get("state")==[state] and params.get("iss")==[ISSUER] and params.get("error")==["access_denied"] and "code" not in params)
-            deadline=time.time()+5
-            while not observed and time.time()<deadline:page.wait_for_timeout(100)
-            check(label+"_optimized_consent_native_decline_no_code_no_callback_wire",observed=={"exact":True,"state":True,"issuer":True,"denied":True,"no_code":True})
+            page.wait_for_timeout(250)
+            check(label+"_optimized_consent_native_decline_no_code_no_callback_wire",manual=={"type":"opaqueredirect","status":0,"redirected":False} and not observed and urlsplit(page.url).netloc==IDP)
             ctx.close()
         finally:chrome.close()
     print(json.dumps({"actual_optimized_native_consent_decline":True,"label":label,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"collection_authorized":False,"external":0,"production":False}),flush=True)
