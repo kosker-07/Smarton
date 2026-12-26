@@ -54,12 +54,22 @@ class Cases(unittest.TestCase):
                 cmd("docker","build","-q","--pull=false","--label",LABEL+"="+token,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE=smarton-host-customer-reader:review","-f",str(root/DOCKERFILE),"-t",image,str(root),timeout=120)
                 self.assertIsNone(inspect_resource("network",net));reserved.append(("network",net))
                 cidr,_=network_pairs();gw=str(cidr.network_address+1);db=str(cidr.network_address+2);ip=str(cidr.network_address+3)
-                cmd("docker","network","create","--internal","--subnet",str(cidr),"--label",LABEL+"="+token,net)
+                cmd("docker","network","create","--internal","--subnet",str(cidr),"--gateway",gw,"--label",LABEL+"="+token,net)
                 n=inspect_resource("network",net);self.assertTrue(n["Internal"]);self.assertEqual(n["Labels"][LABEL],token)
-                cfg=n["IPAM"]["Config"];self.assertTrue(type(cfg) is list and len(cfg)==1 and cfg[0]["Subnet"]==str(cidr) and cfg[0]["Gateway"]==gw)
+                cfg=n["IPAM"]["Config"];shape=type(cfg) is list and len(cfg)==1 and type(cfg[0]) is dict
+                self.assertTrue(shape)
                 exact=cfg==[{"Subnet":str(cidr),"Gateway":gw}]
-                optional=set(cfg[0])-{"Subnet","Gateway"};self.assertTrue(optional<= {"IPRange","AuxiliaryAddresses"})
-                print(json.dumps({"actual_isolated_relay_network_ipam":True,"exact_two_fields":exact,"has_optional_iprange":"IPRange" in optional,"has_optional_aux":"AuxiliaryAddresses" in optional},sort_keys=True),flush=True)
+                optional=set(cfg[0])-{"Subnet","Gateway"}
+                print(json.dumps({"actual_isolated_relay_network_ipam":True,"exact_two_fields":exact,"has_gateway":"Gateway" in cfg[0],"gateway_match":cfg[0].get("Gateway")==gw,"has_optional_iprange":"IPRange" in optional,"has_optional_aux":"AuxiliaryAddresses" in optional},sort_keys=True),flush=True)
+                self.assertTrue(exact)
+                self.assertEqual(n["Driver"],"bridge")
+                self.assertTrue(re.fullmatch(r"[a-f0-9]{64}",n["Id"]) is not None and not (n.get("Options") or {}).get("com.docker.network.bridge.name"))
+                bridge="br-"+n["Id"][:12]
+                addresses=json.loads(cmd("ip","-j","address","show","dev",bridge))
+                self.assertTrue(type(addresses) is list and len(addresses)==1 and addresses[0]["ifname"]==bridge)
+                v4=[(v.get("local"),v.get("prefixlen")) for v in addresses[0].get("addr_info",[]) if v.get("family")=="inet"]
+                self.assertEqual(v4,[(gw,cidr.prefixlen)])
+                print("ACTUAL_PRIVATE_RELAY_EXPLICIT_GATEWAY_AND_HOST_BRIDGE_MATCH",flush=True)
                 def launch(name,until,*,bad=False,rw=False):
                     directory=mkdir(root/name,0o750,0,65534)
                     v=dict(purpose=relay.PURPOSE,phase="START",scratch_token=token,binding_sha="1"*64,scratch_sha="2"*64,native_approval_sha="3"*64,owner_permission_sha="4"*64,network_cidr=str(cidr),peer_ip=ip,db_ip=db,gateway_ip=gw,client_ca_sha="5"*64,server_ca_sha="6"*64,expires_at=until,port=5432,fixture_only=True,admin_authorized=False,provider_authorized=False,receipt_authorized=False,transport_authorized=False)
@@ -96,5 +106,5 @@ class Cases(unittest.TestCase):
             finally:
                 for kind,name in reversed(reserved):remove_labeled(cmd,kind,name,LABEL,token)
                 self.assertTrue(all(inspect_resource(kind,name) is None for kind,name in reserved))
-        print("ACTUAL_PRIVATE_RELAY_PACKAGE_OWNED_CLEANUP",flush=True)
+                print("ACTUAL_PRIVATE_RELAY_PACKAGE_OWNED_CLEANUP",flush=True)
 if __name__=="__main__":unittest.main(verbosity=2)
