@@ -7,6 +7,7 @@ independent native reviewer. No grant, provider, receipt or epoch here.
 from dataclasses import dataclass
 from hashlib import sha1,sha256
 from pathlib import Path
+from ipaddress import IPv4Address,IPv4Network
 import json,os,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from internal.runtime.current115_metadata_review_scope import _read_fd
@@ -27,7 +28,7 @@ REVIEWED_CONTINUATION_PINS=()
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha",
     "identity_policy_sha","request_key","session_commitment_sha",
     "owner_actor","operator_actor","independent_authorizer_actor","public_sha",
-    "expires_at","owner_cap_micro","start_roles","a01_roles","owner_current_only",
+    "expires_at","owner_cap_micro","client_policy","start_roles","a01_roles","owner_current_only",
     "provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def need(ok):
     if ok is not True:raise ValueError("fresh product-test current continuation HOLD")
@@ -44,7 +45,7 @@ def role_sets(v):
     return v["start_roles"]==sorted(START_ROLES) and v["a01_roles"]==sorted(A01_ROLES)
 
 def verify_owner_current_permission(*,raw,expected_sha,signature,public,expected_public_sha,
-        binding,scratch,session_digest,expected_authorizer,now):
+        binding,scratch,session_digest,expected_authorizer,expected_client_policy,now):
     """Verify separate protected scope; not evidence of actual current or activation.
 
     Trusted actual host independently checks binding, session, key provenance
@@ -67,6 +68,15 @@ def verify_owner_current_permission(*,raw,expected_sha,signature,public,expected
     need(v["owner_actor"]==actors["owner_actor"] and v["operator_actor"]==actors["operator_actor"])
     auth=v["independent_authorizer_actor"]
     need(type(auth) is str and 1<=len(auth)<=96 and auth==expected_authorizer and auth not in actors.values() and all(c.isascii() and (c.isalnum() or c in "_-") for c in auth))
+    need(type(expected_client_policy) is dict and v["client_policy"]==expected_client_policy)
+    cp=expected_client_policy
+    need(set(cp)=={"start_client_ip","a01_client_ip","server_ca_sha","start_client_ca_sha","a01_client_ca_sha"})
+    net=IPv4Network(b["business_cidr"],strict=True)
+    addresses=[IPv4Address(cp[k]) for k in ("start_client_ip","a01_client_ip")]
+    unavailable={IPv4Address(scratch[k]) for k in ("db_ip","customer_business_ip","reviewer_business_ip")}
+    need(all(x in net and x not in unavailable|{net.network_address,net.broadcast_address} for x in addresses) and len(set(addresses))==2)
+    ca=[cp[k] for k in ("server_ca_sha","start_client_ca_sha","a01_client_ca_sha")]
+    need(all(hexn(x,64) for x in ca) and len(set(ca))==3)
     need(type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=b["expires_at"])
     need(type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000 and role_sets(v))
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,DOMAIN+raw)
