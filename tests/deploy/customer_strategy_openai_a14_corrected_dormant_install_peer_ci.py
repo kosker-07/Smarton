@@ -190,6 +190,9 @@ def main():
                     raise AssertionError("wrapper proposal installation failed")
                 return result.stdout
             current115_a01_wrapper_dormant_probe.inspect(sql,m.ADMIN,check,wrapper_sql,profile)
+            if os.environ.get("SMARTON_CURRENT115_A01_WRAPPER_NEGATIVE_PROBE_ONLY")=="yes":
+                from tests.deploy import current115_a01_wrapper_gate_negative_case
+                current115_a01_wrapper_gate_negative_case.inspect(sql,hba,m.ADMIN,check,profile,cmd,db,ROOT)
         if os.environ.get("SMARTON_SPECIALIST_115_ADDITIVE_ONLY")=="yes":
             from tests.deploy import specialist_115_additive_probe
             def apply_sql(path):
