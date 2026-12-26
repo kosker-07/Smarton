@@ -1,7 +1,7 @@
 """Dormant host-only phase2 native identity fixture recipe. No execution.
 
-The actual release runtime-only proof, independently issued root instruction/
-scope, post-start issuer/app/browser observer and current same-live admission
+The actual release runtime-only proof, independent preliminary identity-only
+instruction/scope, post-start issuer/app/browser observer and current same-live admission
 are separately missing. Hard HOLD is unconditional. No old phase1 authority.
 """
 from dataclasses import dataclass,asdict
@@ -125,10 +125,10 @@ def _fresh_native(prepared,binding,retired):
     except Exception:
         _retire_resource(s);raise
 
-def reserve_reviewer(*,native,expected_public_sha,expected_instruction_sha):
+def reserve_reviewer(*,native,expected_identity_public_sha,expected_identity_instruction_sha):
     """Stopped reviewer only; independently signed scope must precede start."""
     gate()
-    # Missing independent current root instruction/public-key custody resolver.
+    # Missing independent identity-only instruction/public-key custody resolver. Final A01 approval is post-MFA only.
     # Never accept caller hashes as host provenance.
     need(False)
     s=native["prepared"].resource;dir=mkdir(s.work/"phase2-reviewer",0o750,0,65534);state=mkdir(s.work/"phase2-reviewer-state",0o700,65534,65534)
@@ -136,23 +136,23 @@ def reserve_reviewer(*,native,expected_public_sha,expected_instruction_sha):
         ("issuer-ca.pem",native["issuer_ca"].read_bytes()),("issuer-cert.pem",native["issuer_cert"].read_bytes()),
         ("reviewer-client-secret",native["reviewer_secret"].encode("ascii")),("ui-ca.pem",native["reviewer_ca"].read_bytes()),("ui-cert.pem",native["reviewer_cert"].read_bytes()),("ui-key.pem",native["reviewer_key"].read_bytes())):
         write(dir/name,raw,gid=65534,mode=0o440)
-    # Missing scope/instruction signatures and trusted public-key pin are
+    # Missing identity-only scope/instruction signatures and trusted preliminary public-key pin are
     # independently written after stopped app identity observation; do not start.
     app=s.prefix+"-reviewer";s.reserve("container",app)
     cmd("docker","create","--name",app,"--label",LABEL+"="+s.token,"--network",native["ui_network"],"--ip",native["reviewer_ip"],
         "--network-alias","product-review.smarton.invalid","--cap-drop","ALL","--security-opt","no-new-privileges:true","--sysctl","net.ipv4.ip_unprivileged_port_start=0",
         "--read-only","--tmpfs","/tmp:mode=1777","--user","65534:65534","-e","GITHUB_ACTIONS=true","-e","GITHUB_REPOSITORY=kosker-07/Smarton",
         "-e","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes","-e","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE=1",
-        "--mount",mount(dir,str(MATERIAL)),"--mount",mount(state,str(STATE.parent),False),native["prepared"].reviewer_image,expected_public_sha,expected_instruction_sha)
-    item=_owned_reviewer(native,dir,state,expected_public_sha,expected_instruction_sha,running=False)
+        "--mount",mount(dir,str(MATERIAL)),"--mount",mount(state,str(STATE.parent),False),native["prepared"].reviewer_image,expected_identity_public_sha,expected_identity_instruction_sha)
+    item=_owned_reviewer(native,dir,state,expected_identity_public_sha,expected_identity_instruction_sha,running=False)
     return item,dir,state
 
-def _owned_reviewer(native,dir,state,public_sha,instruction_sha,*,running):
+def _owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,*,running):
     """Actual exact owned image/container and mount/network observation only."""
     gate();s=native["prepared"].resource;app=s.prefix+"-reviewer";item=owned("container",app,s.token);no_ports(item)
     config=item["Config"];host=item["HostConfig"];need(type(running) is bool and item["State"]["Running"] is running
         and item["Image"]==native["prepared"].reviewer_image_id and config["User"]=="65534:65534"
-        and config["Cmd"]==[public_sha,instruction_sha] and host["NetworkMode"]==native["ui_network"]
+        and config["Cmd"]==[identity_public_sha,identity_instruction_sha] and host["NetworkMode"]==native["ui_network"]
         and host["ReadonlyRootfs"] is True and host["CapDrop"]==["ALL"] and not host.get("CapAdd")
         and host["SecurityOpt"]==["no-new-privileges:true"])
     mounts=item["Mounts"];need(type(mounts) is list and len(mounts)==2 and all(m["Type"]=="bind" for m in mounts)
@@ -162,9 +162,9 @@ def _owned_reviewer(native,dir,state,public_sha,instruction_sha,*,running):
         exact_network(native["ui_network"],native["ui_network_id"],s.token,native["ui_cidr"],{s.prefix+"-issuer":native["issuer_ip"],app:native["reviewer_ip"]})
     return item
 
-def _reviewer_transport(native,dir,state,public_sha,instruction_sha,expected_app_id):
+def _reviewer_transport(native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id):
     """Actual TLS peer identity check, no browser login/decision."""
-    gate();item=_owned_reviewer(native,dir,state,public_sha,instruction_sha,running=True);need(item["Id"]==expected_app_id)
+    gate();item=_owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,running=True);need(item["Id"]==expected_app_id)
     now=int(time.time());host=urlsplit(REVIEW_ORIGIN).hostname;ca=native["reviewer_ca"].read_bytes();leaf=native["reviewer_cert"].read_bytes()
     need(tls_material(ca,leaf,native["reviewer_key"].read_bytes(),host,now,native["until"])==native["reviewer_pin"])
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);ctx.load_verify_locations(cadata=ca.decode("ascii"));need(ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED)
@@ -178,7 +178,7 @@ def _reviewer_transport(native,dir,state,public_sha,instruction_sha,expected_app
 
 def observe_live_reviewer(*,native,retired,scope):
     gate()
-    # Missing independently verified stopped scope signing, exact owned live
+    # Missing independently verified preliminary stopped scope signing, exact owned live
     # app config/mounts and issuer TLS/JWKS re-read; never start before proof.
     # Reobserve same phase1 in actual runtime, then verify actual live browser
     # PID/UID/start ticks/plan/event and one fresh initial.sqlite inode using

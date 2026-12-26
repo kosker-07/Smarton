@@ -38,34 +38,62 @@ class Cases(unittest.TestCase):
         fresh=json.loads(f.new_raw);fresh.update(issuer_ca_sha=p.h(issuer_ca),issuer_cert_sha=p.h(issuer_cert));new_raw=p.canonical(fresh);new_sha=p.h(new_raw)
         policy=p.fresh_policy(binding=f.binding,phase1=f.phase,old_identity=f.old,new_identity_raw=new_raw,
             expected_new_identity_sha=new_sha,keys=f.keys,old_public_spki=f.old_keys,now=now)
-        ins=dict(f.record,fresh_identity_approval_sha=new_sha,fresh_reviewer_policy_sha=policy.commitment);ins_raw=p.canonical(ins)
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.preliminary_key=Ed25519PrivateKey.generate();self.preliminary_public=self.preliminary_key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
         identity=child.parse_approval(new_raw,expected_sha=new_sha,now=now)
-        scope=dict(old.record,root_instruction_sha=p.h(ins_raw),fresh_identity_approval_sha=new_sha,
+        scope=dict(old.record,purpose=child.PURPOSE,public_sha=p.h(self.preliminary_public),
+            independent_authorizer_actor="independent-synthetic-identity-only",fresh_identity_approval_sha=new_sha,
             fresh_native_key_policy_sha=child.native_key_policy(identity,f.keys),fresh_reviewer_policy_sha=policy.commitment,
             reviewer_ui_ca_sha=p.h(reviewer_ca),reviewer_ui_cert_sha=p.h(reviewer_cert))
+        del scope["root_instruction_sha"]
+        ins={k:scope[k] for k in child.INSTRUCTION_FIELDS if k not in ("purpose","action","expires_at")}
+        ins.update(purpose=child.INSTRUCTION_PURPOSE,action=child.INSTRUCTION_ACTION,expires_at=now+60)
+        ins_raw=p.canonical(ins);scope["identity_instruction_sha"]=p.h(ins_raw)
         import base64
         keys=p.canonical({k:base64.b64encode(v.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).decode("ascii") for k,v in f.keys.items()})
-        self.scope=scope;self.material={"scope.json":p.canonical(scope),"scope.sig":f.root.sign(child.DOMAIN+p.canonical(scope)),
-            "instruction.json":ins_raw,"instruction.sig":f.root.sign(child.INSTRUCTION_DOMAIN+ins_raw),"root-public.key":f.public,
+        self.instruction=ins;self.scope=scope;self.material={"scope.json":p.canonical(scope),"scope.sig":self.preliminary_key.sign(child.DOMAIN+p.canonical(scope)),
+            "identity-instruction.json":ins_raw,"identity-instruction.sig":self.preliminary_key.sign(child.INSTRUCTION_DOMAIN+ins_raw),"identity-public.key":self.preliminary_public,
             "identity-approval.json":new_raw,"keys.json":keys,"issuer-ca.pem":issuer_ca,"issuer-cert.pem":issuer_cert,"reviewer-client-secret":b"x"*60,
             "ui-ca.pem":reviewer_ca,"ui-cert.pem":reviewer_cert,"ui-key.pem":reviewer_key}
-        self.expected=dict(expected_public_sha=p.h(f.public),expected_instruction_sha=p.h(ins_raw),now=now)
+        self.expected=dict(expected_identity_public_sha=p.h(self.preliminary_public),expected_identity_instruction_sha=p.h(ins_raw),now=now)
     def verify(self,material=None,**kw):
         return child.verify_child_metadata(self.material if material is None else material,**(self.expected|kw))
     def test_metadata_pairing_and_exact_child_pin(self):
         out=self.verify();self.assertFalse(out.execution_authorized)
         self.assertEqual(out.scope_sha,p.h(self.material["scope.json"]))
-        self.assertEqual(child.FIELDS,host_meta.FIELDS);self.assertEqual(child.MOUNTS,host_meta.MOUNTS)
-        self.assertEqual(child.DOMAIN,host_meta.DOMAIN);self.assertEqual(child.INSTRUCTION_FIELDS,p.FIELDS)
-        self.assertEqual(child.INSTRUCTION_ROLES,tuple(sorted(p.PHASE2_ROLES)))
-        for bad in ({"expected_public_sha":"0"*64},{"expected_instruction_sha":"0"*64},{"now":self.f.now+90}):
+        self.assertEqual(child.FIELDS,(host_meta.FIELDS-{"root_instruction_sha"})|{"identity_instruction_sha","independent_authorizer_actor"})
+        self.assertEqual(child.MOUNTS,(host_meta.MOUNTS-{"instruction.json","instruction.sig","root-public.key"})|{"identity-instruction.json","identity-instruction.sig","identity-public.key"})
+        self.assertNotEqual(child.DOMAIN,host_meta.DOMAIN);self.assertNotEqual(child.INSTRUCTION_DOMAIN,p.DOMAIN)
+        self.assertNotEqual(self.preliminary_public,self.f.public)
+        self.assertFalse({"roles","owner_cap_micro","funding","claim","decision"}&child.INSTRUCTION_FIELDS)
+        for bad in ({"expected_identity_public_sha":"0"*64},{"expected_identity_instruction_sha":"0"*64},{"now":self.f.now+90}):
             with self.assertRaises(Exception):self.verify(**bad)
         for extra in ("customer-client-secret","business-role","old-binding.json","pg-dsn"):
             with self.assertRaises(Exception):self.verify(self.material|{extra:b"not-allowed"})
         _,_,wrong_key=pem_pair("product-review.smarton.invalid",self.f.now,self.f.now+90)
         with self.assertRaises(Exception):self.verify(self.material|{"ui-key.pem":wrong_key})
         altered=self.scope|{"reviewer_consent":True};raw=p.canonical(altered)
-        with self.assertRaises(Exception):self.verify(self.material|{"scope.json":raw,"scope.sig":self.f.root.sign(child.DOMAIN+raw)})
+        with self.assertRaises(Exception):self.verify(self.material|{"scope.json":raw,"scope.sig":self.preliminary_key.sign(child.DOMAIN+raw)})
+    def test_final_general_A01_instruction_and_extra_capability_rejected_before_login(self):
+        def signed(ins,domain,scope=None):
+            raw=p.canonical(ins);v=(self.scope if scope is None else scope)|{"identity_instruction_sha":p.h(raw)};scope_raw=p.canonical(v)
+            material=self.material|{"identity-instruction.json":raw,"identity-instruction.sig":self.preliminary_key.sign(domain+raw),
+                "scope.json":scope_raw,"scope.sig":self.preliminary_key.sign(child.DOMAIN+scope_raw)}
+            return self.verify(material,expected_identity_instruction_sha=p.h(raw))
+        # Reject old post-MFA contract even if the preliminary key signed it
+        # under the preliminary domain (schema/purpose and ordering).
+        with self.assertRaises(Exception):signed(self.f.record,child.INSTRUCTION_DOMAIN)
+        # Reject a signature from the final instruction signing domain.
+        with self.assertRaises(Exception):signed(self.instruction,p.DOMAIN)
+        for extra,value in (("roles",["role_attempt_runtime"]),("owner_cap_micro",50000),("funding",True),("claim",True),("decision",True)):
+            with self.subTest(extra=extra):
+                with self.assertRaises(Exception):signed(self.instruction|{extra:value},child.INSTRUCTION_DOMAIN)
+        same_actor={"independent_authorizer_actor":self.scope["reviewer_actor"]}
+        with self.assertRaises(Exception):signed(self.instruction|same_actor,child.INSTRUCTION_DOMAIN,self.scope|same_actor)
+        with self.assertRaises(Exception):signed(self.instruction|{"identity_only":False},child.INSTRUCTION_DOMAIN)
+        for extra,value in (("roles",["role_attempt_runtime"]),("owner_cap_micro",50000),("claim",True)):
+            with self.assertRaises(Exception):signed(self.instruction,child.INSTRUCTION_DOMAIN,self.scope|{extra:value})
+        with self.assertRaises(Exception):self.verify(self.material|{"final-a01-instruction.json":b"not-allowed"})
     def test_complete_san_and_validity_pure(self):
         now=self.f.now;host_name="product-review.smarton.invalid";ca,leaf,key=pem_pair(host_name,now,now+90)
         self.assertTrue(child.tls_material(ca,leaf,key,host_name,now,now+90))
@@ -108,9 +136,9 @@ class Cases(unittest.TestCase):
     def test_operational_gates_stay_closed(self):
         for callback in (child.gate,child._read_material,host.gate,host.prepare_images):
             with self.assertRaises(Exception):callback()
-        with self.assertRaises(Exception):child.load_reviewer(expected_public_sha="0"*64,expected_instruction_sha="0"*64)
+        with self.assertRaises(Exception):child.load_reviewer(expected_identity_public_sha="0"*64,expected_identity_instruction_sha="0"*64)
         with self.assertRaises(Exception):host.fresh_native_after_retirement(prepared=None,s=None,binding=None,scratch=None,runtime=None,retired=None)
-        with self.assertRaises(Exception):host.reserve_reviewer(native=None,expected_public_sha="0"*64,expected_instruction_sha="0"*64)
+        with self.assertRaises(Exception):host.reserve_reviewer(native=None,expected_identity_public_sha="0"*64,expected_identity_instruction_sha="0"*64)
         with self.assertRaises(Exception):host.observe_live_reviewer(native=None,retired=None,scope=None)
         self.assertFalse(child.REVIEWED_PHASE2_NATIVE_CHILD_PINS);self.assertFalse(host.REVIEWED_PHASE2_NATIVE_HOST_PINS)
 if __name__=="__main__":unittest.main(verbosity=2)

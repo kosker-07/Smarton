@@ -1,6 +1,8 @@
 """Reviewer-only post-START synthetic child: default HOLD.
 
 No host business/PG modules, old binding, customer role or request action.
+This child accepts only the distinct preliminary identity-only instruction;
+the older general A01 metadata verifier stays dormant and is not imported.
 Signed metadata checks are not actual independent custody or identity.
 """
 from dataclasses import dataclass
@@ -21,35 +23,35 @@ from internal.runtime.current115_product_test_native_identity import NativePrecu
 from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,InitialReviewerStore,ReviewerExchange,ReviewerInitialApp,AUTH,INITIAL_PAGE
 
-PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_STARTED_A01_REVIEWER_IDENTITY_SCOPE_V1"
-DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_STARTED_A01_REVIEWER_IDENTITY_SCOPE_SIGNATURE_V1\0"
+PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_POST_START_A01_IDENTITY_ONLY_REVIEWER_SCOPE_V1"
+DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_POST_START_A01_IDENTITY_ONLY_REVIEWER_SCOPE_SIGNATURE_V1\0"
 ROOT=Path("/run/smarton-product-test-post-start-a01-reviewer")
 STATE=Path("/run/smarton-product-test-post-start-a01-reviewer-state/initial.sqlite")
-MOUNTS=frozenset(("scope.json","scope.sig","instruction.json","instruction.sig","root-public.key",
+MOUNTS=frozenset(("scope.json","scope.sig","identity-instruction.json","identity-instruction.sig","identity-public.key",
     "identity-approval.json","keys.json","issuer-ca.pem","issuer-cert.pem","reviewer-client-secret",
     "ui-ca.pem","ui-cert.pem","ui-key.pem"))
 REVIEWED_PHASE2_NATIVE_CHILD_PINS=()
-FIELDS=frozenset(("purpose","root_instruction_sha","public_sha","binding_sha","scratch_sha","phase1_commitment",
+FIELDS=frozenset(("purpose","identity_instruction_sha","public_sha","binding_sha","scratch_sha","phase1_commitment",
     "retirement_sha","phase1_permit_sha","original_deadline_us","a01_job","generation","tenant","actor_map",
     "reviewer_actor","external_sub","fresh_identity_approval_sha","fresh_native_key_policy_sha",
-    "fresh_reviewer_policy_sha","issuer","audience","ui_network_id","ui_cidr","reviewer_ip","reviewer_app_id",
+    "fresh_reviewer_policy_sha","issuer","audience","independent_authorizer_actor","ui_network_id","ui_cidr","reviewer_ip","reviewer_app_id",
     "reviewer_image_id","reviewer_ui_ca_sha","reviewer_ui_cert_sha","expires_at","fixture_only","identity_only",
     "reviewer_consent","product_owner_authenticated","request_resubmission","start_authorized","provider_authorized",
     "receipt_authorized","enrollment_authorized","transport_authorized","execution_authorized"))
 
-INSTRUCTION_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_STARTED_A01_ROOT_INSTRUCTION_V1"
-INSTRUCTION_ACTION="APPROVE_ONE_STARTED_A01_SYNTHETIC"
-INSTRUCTION_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_STARTED_A01_ROOT_INSTRUCTION_SIGNATURE_V1\0"
+INSTRUCTION_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_POST_START_A01_IDENTITY_ONLY_INSTRUCTION_V1"
+INSTRUCTION_ACTION="OPEN_ONE_NATIVE_REVIEWER_IDENTITY_ONLY"
+INSTRUCTION_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_POST_START_A01_IDENTITY_ONLY_INSTRUCTION_SIGNATURE_V1\0"
 IDENTITY_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_STARTED_A01_FRESH_REVIEWER_POLICY_V1"
-INSTRUCTION_FIELDS=frozenset(("purpose","action","binding_sha","scratch_sha","phase1_commitment","a01_job","generation","original_deadline_us",
- "actor_map","fresh_identity_approval_sha","fresh_reviewer_policy_sha","retired_phase1_permit_sha","independent_authorizer_actor",
- "public_sha","expires_at","owner_cap_micro","roles","fixture_only","product_owner_authenticated","reviewer_consent",
- "start_authorized","request_resubmission","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
-
-# Signed outer instruction inventory only; this child receives no role material.
-INSTRUCTION_ROLES=tuple(sorted(("a01_source_approver","a01_source_importer","a01_plan_reader","a01_source_reader","a01_hold_writer",
-    "vault_admin_issuer","vault_writer","owner_spend_approver","role_attempt_runtime","customer_strategy_manifest_gate",
-    "profile_writer","profile_approver","customer_strategy_launch_reviewer","browser_session_runtime","customer_strategy_limit_admin")))
+# Preliminary identity-only instruction has no role inventory, budget, cap,
+# funding, claim or decision. Final A01 instruction is a distinct post-MFA
+# contract with different custody/domain and is not accepted by this child.
+INSTRUCTION_FIELDS=frozenset(("purpose","action","public_sha","binding_sha","scratch_sha","phase1_commitment",
+    "retirement_sha","phase1_permit_sha","original_deadline_us","a01_job","generation","tenant","actor_map",
+    "reviewer_actor","external_sub","fresh_identity_approval_sha","fresh_native_key_policy_sha",
+    "fresh_reviewer_policy_sha","issuer","audience","independent_authorizer_actor","expires_at","fixture_only","identity_only",
+    "reviewer_consent","product_owner_authenticated","request_resubmission","execution_authorized","start_authorized",
+    "provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def h(raw):return sha256(raw).hexdigest()
 def hexn(v,n):return type(v) is str and re.fullmatch(r"[a-f0-9]{"+str(n)+r"}",v) is not None
 def pairs(items):
@@ -99,34 +101,34 @@ class ChildMetadata:
     scope_sha:str
     execution_authorized:bool=False
 
-def verify_child_metadata(material,*,expected_public_sha,expected_instruction_sha,now):
+def verify_child_metadata(material,*,expected_identity_public_sha,expected_identity_instruction_sha,now):
     """Only metadata matching; expected independent pins are not live proof."""
     need(type(material) is dict and set(material)==MOUNTS and all(type(x) is bytes for x in material.values()) and
-        hexn(expected_public_sha,64) and hexn(expected_instruction_sha,64) and type(now) is int)
-    pub=material["root-public.key"];instruction_raw=material["instruction.json"];scope_raw=material["scope.json"]
-    need(len(pub)==32 and h(pub)==expected_public_sha and h(instruction_raw)==expected_instruction_sha and
-        len(material["instruction.sig"])==64 and len(material["scope.sig"])==64)
+        hexn(expected_identity_public_sha,64) and hexn(expected_identity_instruction_sha,64) and type(now) is int)
+    pub=material["identity-public.key"];instruction_raw=material["identity-instruction.json"];scope_raw=material["scope.json"]
+    need(len(pub)==32 and h(pub)==expected_identity_public_sha and h(instruction_raw)==expected_identity_instruction_sha and
+        len(material["identity-instruction.sig"])==64 and len(material["scope.sig"])==64)
     root=Ed25519PublicKey.from_public_bytes(pub)
-    root.verify(material["instruction.sig"],INSTRUCTION_DOMAIN+instruction_raw);root.verify(material["scope.sig"],DOMAIN+scope_raw)
+    root.verify(material["identity-instruction.sig"],INSTRUCTION_DOMAIN+instruction_raw);root.verify(material["scope.sig"],DOMAIN+scope_raw)
     ins=_record(instruction_raw,INSTRUCTION_FIELDS);v=_record(scope_raw,FIELDS)
-    need((ins["purpose"],ins["action"],v["purpose"],v["root_instruction_sha"],v["public_sha"],ins["public_sha"])==
-        (INSTRUCTION_PURPOSE,INSTRUCTION_ACTION,PURPOSE,expected_instruction_sha,expected_public_sha,expected_public_sha))
-    common=("binding_sha","scratch_sha","phase1_commitment","a01_job","generation","original_deadline_us","actor_map",
-        "fresh_identity_approval_sha","fresh_reviewer_policy_sha")
-    need(all(v[k]==ins[k] for k in common) and v["phase1_permit_sha"]==ins["retired_phase1_permit_sha"])
+    need((ins["purpose"],ins["action"],v["purpose"],v["identity_instruction_sha"],v["public_sha"],ins["public_sha"])==
+        (INSTRUCTION_PURPOSE,INSTRUCTION_ACTION,PURPOSE,expected_identity_instruction_sha,expected_identity_public_sha,expected_identity_public_sha))
+    common=("binding_sha","scratch_sha","phase1_commitment","retirement_sha","phase1_permit_sha","a01_job","generation","original_deadline_us",
+        "tenant","actor_map","reviewer_actor","external_sub","fresh_identity_approval_sha","fresh_native_key_policy_sha",
+        "fresh_reviewer_policy_sha","issuer","audience","independent_authorizer_actor")
+    need(all(v[k]==ins[k] for k in common) and type(v["actor_map"]) is dict and type(v["independent_authorizer_actor"]) is str
+        and bool(v["independent_authorizer_actor"]) and v["independent_authorizer_actor"] not in set(v["actor_map"].values())|{v["tenant"]})
     need(all(hexn(v[k],64) for k in ("binding_sha","scratch_sha","phase1_commitment","retirement_sha","phase1_permit_sha",
         "fresh_identity_approval_sha","fresh_native_key_policy_sha","fresh_reviewer_policy_sha","reviewer_ui_ca_sha","reviewer_ui_cert_sha",
-        "ui_network_id","reviewer_app_id")) and type(v["generation"]) is int and v["generation"]==0 and
-        type(v["a01_job"]) is str and bool(v["a01_job"]) and type(v["original_deadline_us"]) is int and
+        "ui_network_id","reviewer_app_id")) and type(v["generation"]) is int and type(ins["generation"]) is int and v["generation"]==0 and
+        type(v["a01_job"]) is str and bool(v["a01_job"]) and type(v["original_deadline_us"]) is int and type(ins["original_deadline_us"]) is int and
         type(v["reviewer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["reviewer_image_id"]) is not None)
     need(type(v["expires_at"]) is int and type(ins["expires_at"]) is int and now<v["expires_at"]<=min(now+120,ins["expires_at"]) and
         v["expires_at"]*1000000<=v["original_deadline_us"] and ins["expires_at"]*1000000<=v["original_deadline_us"])
-    need(v["fixture_only"] is True and v["identity_only"] is True and ins["fixture_only"] is True and
-        all(v[k] is False for k in ("reviewer_consent","product_owner_authenticated","request_resubmission","start_authorized","provider_authorized",
-            "receipt_authorized","enrollment_authorized","transport_authorized","execution_authorized")) and
-        all(ins[k] is False for k in ("reviewer_consent","product_owner_authenticated","request_resubmission","start_authorized","provider_authorized",
-            "receipt_authorized","enrollment_authorized","transport_authorized")) and
-        ins["roles"]==list(INSTRUCTION_ROLES) and type(ins["owner_cap_micro"]) is int and ins["owner_cap_micro"]==50000)
+    need(all(x["fixture_only"] is True and x["identity_only"] is True and
+        all(x[k] is False for k in ("reviewer_consent","product_owner_authenticated","request_resubmission","start_authorized",
+            "provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","execution_authorized"))
+        for x in (v,ins)))
     identity=parse_approval(material["identity-approval.json"],expected_sha=v["fresh_identity_approval_sha"],now=now)
     rec=identity.record();keys=_keys(material["keys.json"]);public=_public(keys)
     need((rec["tenant"],rec["actors"],rec["reviewer_external_sub"])==(v["tenant"],v["actor_map"],v["external_sub"]) and
@@ -160,7 +162,7 @@ def _read_material():
     d=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         a=os.fstat(d);need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,os.getegid(),0o750) and set(os.listdir(d))==MOUNTS)
-        out={};limits={"scope.json":8192,"scope.sig":64,"instruction.json":8192,"instruction.sig":64,"root-public.key":32,"identity-approval.json":16384,"keys.json":16384,"reviewer-client-secret":120}
+        out={};limits={"scope.json":8192,"scope.sig":64,"identity-instruction.json":8192,"identity-instruction.sig":64,"identity-public.key":32,"identity-approval.json":16384,"keys.json":16384,"reviewer-client-secret":120}
         for name in sorted(MOUNTS):
             fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=d)
             try:
@@ -173,10 +175,10 @@ def _read_material():
         return out
     finally:os.close(d)
 
-def load_reviewer(*,expected_public_sha,expected_instruction_sha):
+def load_reviewer(*,expected_identity_public_sha,expected_identity_instruction_sha):
     gate()
     material=_read_material();now=int(time.time())
-    scope=verify_child_metadata(material,expected_public_sha=expected_public_sha,expected_instruction_sha=expected_instruction_sha,now=now)
+    scope=verify_child_metadata(material,expected_identity_public_sha=expected_identity_public_sha,expected_identity_instruction_sha=expected_identity_instruction_sha,now=now)
     need(type(scope) is ChildMetadata and scope.execution_authorized is False)
     v=json.loads(scope.scope);approval=parse_approval(material["identity-approval.json"],expected_sha=v["fresh_identity_approval_sha"],now=now)
     keys=_keys(material["keys.json"]);policy=ReviewerPolicy(scope.scope_sha,v["fresh_reviewer_policy_sha"],v["tenant"],v["reviewer_actor"],v["external_sub"],v["expires_at"],MappingProxyType(keys))
@@ -186,10 +188,10 @@ def load_reviewer(*,expected_public_sha,expected_instruction_sha):
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(ROOT/"ui-cert.pem",ROOT/"ui-key.pem")
     return ReviewerInitialApp(store,exchange),ctx,v["reviewer_ip"]
 
-def serve_private(*,expected_public_sha,expected_instruction_sha):
+def serve_private(*,expected_identity_public_sha,expected_identity_instruction_sha):
     gate()
     from http.server import BaseHTTPRequestHandler,HTTPServer
-    app,ctx,ip=load_reviewer(expected_public_sha=expected_public_sha,expected_instruction_sha=expected_instruction_sha)
+    app,ctx,ip=load_reviewer(expected_identity_public_sha=expected_identity_public_sha,expected_identity_instruction_sha=expected_identity_instruction_sha)
     class Handler(BaseHTTPRequestHandler):
         protocol_version="HTTP/1.1"
         def setup(self):self.request.settimeout(8);super().setup()
