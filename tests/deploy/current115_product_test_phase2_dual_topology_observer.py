@@ -128,6 +128,7 @@ def _finish(s,binding,scratch,runtime,context,prepared,native,stage,first,initia
     _exact_native_topology(scratch,context,prepared,native,stage,observation,inventory)
     after=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
     need(after==first and after.execution_authorized is False and _prepared_inventory(prepared,native,stage)==inventory)
+    _exact_native_topology(scratch,context,prepared,native,stage,observation,inventory)
     return DualTopologyObservation(stage,after,observation,prepared.resource.token,inventory)
 
 def observe_dual_issuer_only(*,s,binding,scratch,runtime,context,prepared,native):
