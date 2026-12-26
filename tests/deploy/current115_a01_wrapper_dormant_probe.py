@@ -27,7 +27,7 @@ def inspect(sql,admin,check,apply_sql,profile):
     source_bodies={}
     for name,body in re.findall(r"CREATE FUNCTION current115_a01_review_v1\.([a-z_]+)\([^\n]*\).*?AS \$f\$(.*?)\$f\$;",proposal,re.S):
         source_bodies[name]=hashlib.sha256(body.encode()).hexdigest()
-    check("a01_wrapper_nine_exact_installed_source_bodies",len(installed)==len(source_bodies)==9 and all(d[0]==source_bodies[s.split(".")[-1].split("(")[0]] and d[3]=="snapshot_owner" and d[4]==["search_path=pg_catalog, pg_temp"] and d[5] for s,d in installed.items()))
+    check("a01_wrapper_nine_exact_installed_source_bodies",len(installed)==len(source_bodies)==9 and all(d[0]==source_bodies[s.split("(",1)[0].split(".")[-1]] and d[3]=="snapshot_owner" and d[4]==["search_path=pg_catalog, pg_temp"] and d[5] for s,d in installed.items()))
     print("CURRENT115_A01_WRAPPER_VERIFIED_SOURCE_PINS "+json.dumps(installed,separators=(",",":")),flush=True)
     check("a01_wrapper_no_historical_function_or_acl_change",json.loads(sql(admin,query))==before)
     check("a01_wrapper_original_guards_unchanged",sql(admin,"SELECT snapshot_v1.manifest_launch_prerequisites() AND snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.broker_wire_prereqs() AND snapshot_v1.managed_a01_response_prereqs()")=="t")
