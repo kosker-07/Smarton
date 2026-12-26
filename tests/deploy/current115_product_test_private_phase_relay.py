@@ -34,11 +34,29 @@ def reviewed_profile():
     expected={"purpose":"SMARTON_CURRENT115_PRODUCT_TEST_PRIVATE_PHASE_TLS_RELAY_REVIEWED_PROFILE_V1","fixture_only":True,"phases":["START","A01"],"listen_port":5432,"target_port":5432,"target":"exact separately approved private business database IP","source":"exact private bridge gateway IP only","max_active":8,"max_accepted":128,"max_bytes_per_direction":16777216,"expires":"original independently approved expiry","opaque_tls":True,"generic_forwarding":False,"admin_authorized":False,"provider_authorized":False,"receipt_authorized":False,"transport_authorized":False,"production_authorized":False}
     need(v==expected and raw==canonical(v) and (v["listen_port"],v["target_port"],v["max_active"],v["max_accepted"],v["max_bytes_per_direction"])==(PORT,PORT,MAX_ACTIVE,MAX_ACCEPTED,MAX_BYTES))
     return v
+RELAY_HOLD_STAGES=frozenset(("entry_args","gate","profile","mount_readonly","mount_directory","projection_file","projection_integrity","projection_policy","serve_gate","serve_policy","listener_bind","serve_loop","shutdown"))
+RELAY_HOLD_CATEGORIES=frozenset(("value_error","os_error","timeout","other"))
+_RELAY_STAGE="entry_args"
+def _relay_mark(stage):
+    global _RELAY_STAGE
+    _RELAY_STAGE=stage
+def _relay_category(exc):
+    if isinstance(exc,TimeoutError):return "timeout"
+    if isinstance(exc,ValueError):return "value_error"
+    if isinstance(exc,OSError):return "os_error"
+    return "other"
+def parse_relay_hold(raw):
+    if type(raw) is not bytes or not 0<len(raw)<=160:return None
+    m=re.fullmatch(rb"PRODUCT_TEST_PRIVATE_RELAY_HOLD ([a-z_]+) ([a-z_]+)\n",raw)
+    if m is None:return None
+    stage,category=(x.decode("ascii") for x in m.groups())
+    return {"stage":stage,"category":category} if stage in RELAY_HOLD_STAGES and category in RELAY_HOLD_CATEGORIES else None
 def gate():
+    _relay_mark("gate")
     need(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_PRIVATE_RELAY_PINS) and MANIFEST_PATH in {path for path,_ in REVIEWED_PRIVATE_RELAY_PINS})
     for path,want in REVIEWED_PRIVATE_RELAY_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
-    reviewed_profile()
+    _relay_mark("profile");reviewed_profile()
 @dataclass(frozen=True,slots=True,repr=False)
 class RelayPolicy:
     raw:bytes
@@ -70,20 +88,25 @@ def prepare_projection(*,phase,token,binding,scratch,client_policy,owner_approva
     raw=canonical(v);return parse_projection(raw,expected_sha=sha(raw),now=now)
 def read_protected(expected_sha):
     gate();need(os.geteuid()!=0)
+    _relay_mark("mount_readonly")
     root=Path("/run/smarton-product-test-private-phase-relay");matches=[]
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         f=line.split(" ");need(len(f)>=10 and "-" in f and f.index("-")>=6 and len(f)==f.index("-")+4)
         if f[4]==str(root):matches.append(f[5].split(","))
     need(len(matches)==1 and matches[0].count("ro")==1 and "rw" not in matches[0])
+    _relay_mark("mount_directory")
     d=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         a=os.fstat(d);need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,os.getegid(),0o750) and set(os.listdir(d))=={"projection.json"})
+        _relay_mark("projection_file")
         fd=os.open("projection.json",os.O_RDONLY|os.O_NOFOLLOW,dir_fd=d)
         try:
             a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,os.getegid(),0o440,1) and 0<a.st_size<=4096)
+            _relay_mark("projection_integrity")
             raw=os.pread(fd,4097,0);b=os.fstat(fd)
             ident=lambda q:(q.st_dev,q.st_ino,q.st_uid,q.st_gid,q.st_mode,q.st_nlink,q.st_size,q.st_mtime_ns,q.st_ctime_ns)
             need(len(raw)==a.st_size and ident(a)==ident(b))
+            _relay_mark("projection_policy")
             return parse_projection(raw,expected_sha=expected_sha,now=int(time.time()))
         finally:os.close(fd)
     finally:os.close(d)
@@ -114,8 +137,10 @@ def _pump(left,right,*,until):
             try:side.close()
             except OSError:pass
 def serve(policy):
-    gate();need(type(policy) is RelayPolicy and os.geteuid()!=0)
+    gate();_relay_mark("serve_gate");need(type(policy) is RelayPolicy and os.geteuid()!=0)
+    _relay_mark("serve_policy")
     record=policy.record();policy=parse_projection(policy.raw,expected_sha=policy.sha,now=int(time.time()));until=record["expires_at"]
+    _relay_mark("listener_bind")
     listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM);active=set();jobs=[];lock=threading.Lock();slots=threading.BoundedSemaphore(MAX_ACTIVE);accepted=0
     def worker(inbound):
         outbound=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
@@ -138,6 +163,7 @@ def serve(policy):
     try:
         listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         listener.bind((record["peer_ip"],PORT));listener.listen(MAX_ACTIVE);listener.settimeout(.2)
+        _relay_mark("serve_loop")
         while time.time()<until and accepted<MAX_ACCEPTED:
             try:conn,address=listener.accept()
             except socket.timeout:continue
@@ -157,9 +183,13 @@ def serve(policy):
                 try:s.close()
                 except OSError:pass
         for t in jobs:t.join(timeout=4)
-        need(not any(t.is_alive() for t in jobs))
+        retired=not any(t.is_alive() for t in jobs)
+        if not retired:_relay_mark("shutdown")
+        need(retired)
 if __name__=="__main__":
     import sys
     try:
         need(len(sys.argv)==2 and hexn(sys.argv[1],64));serve(read_protected(sys.argv[1]))
-    except Exception:raise SystemExit(78)
+    except Exception as exc:
+        print("PRODUCT_TEST_PRIVATE_RELAY_HOLD "+_RELAY_STAGE+" "+_relay_category(exc),file=sys.stderr,flush=True)
+        raise SystemExit(78)
