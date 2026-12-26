@@ -1,0 +1,508 @@
+{
+  "name": "smarton-current115-hostinger-hold",
+  "x-release-state": "HOLD-only. Not a runnable production release. No public ports or actual credentials; all eight entrypoints unconditionally exit 78.",
+  "services": {
+    "customer-business-runtime": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "${SMARTON_HOSTINGER_BUSINESS_IMAGE:?independent immutable release evidence required}",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "customer-business-runtime"
+      },
+      "environment": {
+        "PGDATA": "/var/lib/postgresql/data/pgdata",
+        "SMARTON_PROSPECTIVE115_RUNTIME_REVIEW_ENABLE": "0"
+      },
+      "tmpfs": [
+        "/run/smarton-prospective115-volatile:uid=0,gid=70,mode=0710,noexec,nosuid,nodev,size=1048576"
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "current115-installed",
+          "target": "/var/lib/postgresql/data",
+          "volume": {
+            "nocopy": true
+          },
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/business-runtime",
+          "target": "/run/smarton-prospective115-runtime",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "current115-private": {
+          "aliases": [
+            "smarton-customer-db.railway.internal"
+          ]
+        }
+      }
+    },
+    "stack-reader": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "${SMARTON_HOSTINGER_READER_IMAGE:?independent immutable release evidence required}",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-reader"
+      },
+      "environment": {
+        "SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE": "0",
+        "SMARTON_CUSTOMER_KEY_GATEWAY_ENABLE": "0"
+      },
+      "tmpfs": [
+        "/run/secrets:uid=65534,gid=65534,mode=0700",
+        "/tmp:mode=1777"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/public-identity-ca.pem",
+          "target": "/etc/ssl/certs/ca-certificates.crt",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "x-protected-reader-env-reference": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/reader/reader.env",
+      "networks": {
+        "current115-private": {},
+        "stack-identity-client": {},
+        "stack-reader-ingress": {
+          "aliases": [
+            "customer-reader"
+          ]
+        }
+      }
+    },
+    "stack-customer-https": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "${SMARTON_HOSTINGER_CUSTOMER_HTTPS_IMAGE:?independent immutable release evidence required}",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-customer-https"
+      },
+      "environment": {
+        "SMARTON_CUSTOMER_STACK_HTTPS_REVIEW_ENABLE": "0"
+      },
+      "depends_on": {
+        "stack-reader": {
+          "condition": "service_started"
+        }
+      },
+      "tmpfs": [
+        "/tmp:mode=1777"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/customer-https",
+          "target": "/run/smarton-stack-https",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "stack-reader-ingress": {}
+      }
+    },
+    "stack-identity-edge": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "${SMARTON_HOSTINGER_IDENTITY_EDGE_IMAGE:?independent immutable release evidence required}",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-identity-edge"
+      },
+      "environment": {
+        "SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE": "0"
+      },
+      "depends_on": {
+        "stack-customer-issuer": {
+          "condition": "service_started"
+        },
+        "stack-consent-issuer": {
+          "condition": "service_started"
+        }
+      },
+      "tmpfs": [
+        "/tmp:mode=1777"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/identity-edge",
+          "target": "/run/smarton-two-realm-edge",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "stack-customer-issuer": {},
+        "stack-consent-issuer": {},
+        "stack-identity-client": {
+          "aliases": [
+            "identity.smarton.4you-tech.com"
+          ]
+        }
+      }
+    },
+    "stack-customer-identity-db": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-customer-identity-db"
+      },
+      "environment": {
+        "PGDATA": "/var/lib/postgresql/data/pgdata"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "exit 1"
+        ]
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "stack-customer-identity-data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {
+            "nocopy": true
+          },
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/customer-identity-db",
+          "target": "/run/smarton-customer-identity-db",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "stack-customer-identity-db": {
+          "aliases": [
+            "smarton-customer-idp-db.railway.internal"
+          ]
+        }
+      }
+    },
+    "stack-consent-identity-db": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-consent-identity-db"
+      },
+      "environment": {
+        "PGDATA": "/var/lib/postgresql/data/pgdata"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "exit 1"
+        ]
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "stack-consent-identity-data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {
+            "nocopy": true
+          },
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/consent-identity-db",
+          "target": "/run/smarton-consent-identity-db",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "stack-consent-identity-db": {
+          "aliases": [
+            "smarton-ga4-consent-idp-db.railway.internal"
+          ]
+        }
+      }
+    },
+    "stack-customer-issuer": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "${SMARTON_HOSTINGER_CUSTOMER_ISSUER_IMAGE:?independent immutable release evidence required}",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-customer-issuer"
+      },
+      "environment": {
+        "SMARTON_CUSTOMER_IDP_ENABLE": "0"
+      },
+      "depends_on": {
+        "stack-customer-identity-db": {
+          "condition": "service_healthy"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/customer-issuer",
+          "target": "/run/smarton-customer-idp",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/approved-realms/customer-realm.json",
+          "target": "/opt/keycloak/data/import/smarton-customers-realm.json",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "stack-customer-issuer": {
+          "aliases": [
+            "smarton-customer-idp"
+          ]
+        },
+        "stack-customer-identity-db": {}
+      }
+    },
+    "stack-consent-issuer": {
+      "profiles": [
+        "current115-hostinger-hold"
+      ],
+      "image": "${SMARTON_HOSTINGER_CONSENT_ISSUER_IMAGE:?independent immutable release evidence required}",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "printf '%s\\n' 'SMARTon current115 Hostinger production profile HOLD' >&2; exit 78"
+      ],
+      "command": [],
+      "restart": "no",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "smarton.release.state": "HOLD",
+        "smarton.release.slot": "stack-consent-issuer"
+      },
+      "environment": {
+        "SMARTON_GA4_CONSENT_IDP_ENABLE": "0"
+      },
+      "depends_on": {
+        "stack-consent-identity-db": {
+          "condition": "service_healthy"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/consent-issuer",
+          "target": "/run/smarton-ga4-consent-idp",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "${SMARTON_HOSTINGER_CURRENT115_ROOT:?protected operator root required}/approved-realms/consent-realm.json",
+          "target": "/opt/keycloak/data/import/smarton-ga4-consent-realm.json",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "stack-consent-issuer": {
+          "aliases": [
+            "smarton-ga4-consent-idp"
+          ]
+        },
+        "stack-consent-identity-db": {}
+      }
+    }
+  },
+  "volumes": {
+    "current115-installed": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_BUSINESS_VOLUME:?independent immutable release evidence required}"
+    },
+    "stack-customer-identity-data": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_CUSTOMER_IDENTITY_VOLUME:?independent immutable release evidence required}"
+    },
+    "stack-consent-identity-data": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_CONSENT_IDENTITY_VOLUME:?independent immutable release evidence required}"
+    }
+  },
+  "networks": {
+    "current115-private": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_BUSINESS_NETWORK:?independent immutable release evidence required}"
+    },
+    "stack-identity-client": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_IDENTITY_CLIENT_NETWORK:?independent immutable release evidence required}"
+    },
+    "stack-reader-ingress": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_READER_INGRESS_NETWORK:?independent immutable release evidence required}"
+    },
+    "stack-customer-issuer": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_CUSTOMER_ISSUER_NETWORK:?independent immutable release evidence required}"
+    },
+    "stack-consent-issuer": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_CONSENT_ISSUER_NETWORK:?independent immutable release evidence required}"
+    },
+    "stack-customer-identity-db": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_CUSTOMER_IDENTITY_DB_NETWORK:?independent immutable release evidence required}"
+    },
+    "stack-consent-identity-db": {
+      "external": true,
+      "name": "${SMARTON_HOSTINGER_CONSENT_IDENTITY_DB_NETWORK:?independent immutable release evidence required}"
+    }
+  }
+}
