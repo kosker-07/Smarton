@@ -22,6 +22,7 @@ class ProductTestCurrentProofCompilerTests(unittest.TestCase):
         self.assertIn("snapshot_v1.recovery_is_open()",source)
         self.assertIn("encode(sha256(v.content)",source)
         self.assertIn("a.consent_until<=n",source)
+        self.assertIn("snapshot_v1.role_job_provider('A01',t,s,j,g)",source)
         self.assertIn("managed_openai_review_config_revoked",source)
         self.assertIn("FOR SHARE NOWAIT",source)
         self.assertIn("FOR SHARE OF m,u,n,prepared,q,a,g,p,l,observed,h,b,rv,ob,cb NOWAIT",source)

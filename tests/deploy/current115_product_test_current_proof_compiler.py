@@ -18,7 +18,7 @@ S=TEST_SCOPE_SCHEMA
 ARCHIVE_FILES={
  "internal/db/customer_strategy_manifest_a01_openai_runtime.proposal.sql":"0984564d9f869abf3be99b28437ce89723d65948",
  "internal/db/customer_strategy_manifest_a01_openai_derivation.proposal.sql":"12694b1963f5f4877ef27075b60994f685a07789",
- "internal/db/030_a01_source_fenced_worker.proposal.sql":"ebbf5ff1cdffb9c71be9f5cbb9f69965c15dd0f1",
+ "internal/db/role_deepseek_v1.proposal.sql":"7b32ef7e91f8dea50d3c2ebefeb9ba25fe12a104",
 }
 HOST_PATH="tests/deploy/current115_metadata_review_scope_host.py"
 HOST_BLOB="e93a8b52049350b7856a910dedc3e0e48d2a0fa9"
@@ -29,18 +29,20 @@ def exact(root,path,digest):
     need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==digest)
     return raw.decode("utf-8")
 def extract(source,name,delimiter):
-    start="CREATE FUNCTION snapshot_v1."+name+"("
-    need(source.count(start)==1)
+    starts=("CREATE FUNCTION snapshot_v1."+name+"(","CREATE OR REPLACE FUNCTION snapshot_v1."+name+"(")
+    need(sum(source.count(start) for start in starts)==1)
+    start=next(start for start in starts if source.count(start)==1)
     a=source.index(start);end="END;"+delimiter+";";b=source.index(end,a)+len(end)
     return source[a:b]
 
 def _sources(source):
     v=extract(source,"a01_sources_current","$fn$")
-    v=replace(v,"CREATE FUNCTION snapshot_v1.a01_sources_current(", "CREATE FUNCTION "+S+".proof_sources_current(")
-    v=replace(v,"IF session_user NOT IN ('a01_plan_reader','role_attempt_runtime','a01_promotion_writer')",
+    v=replace(v,"CREATE OR REPLACE FUNCTION snapshot_v1.a01_sources_current(", "CREATE FUNCTION "+S+".proof_sources_current(")
+    v=replace(v,"IF session_user NOT IN ('a01_plan_reader','role_attempt_runtime','a01_promotion_writer','a01_hold_writer')",
         "IF "+S+".proof_scope_current(t,s,j,w,g,"+S+".proof_scope()->>'request_sha') IS DISTINCT FROM true")
     v=replace(v,"\n OR (session_user IN ('role_attempt_runtime','a01_promotion_writer') AND\n    (t IS DISTINCT FROM nullif(current_setting('smarton.tenant',true),'') OR w IS DISTINCT FROM nullif(current_setting('smarton.attempt_worker',true),'')))","")
     v=replace(v," PERFORM set_config('smarton.tenant',t,true);PERFORM set_config('smarton.a01_subject',s,true);"," -- Explicit protected proof scope replaces old role-specific RLS GUC.")
+    need("snapshot_v1.role_job_provider('A01',t,s,j,g)" in v)
     return v
 
 def _config(source):
