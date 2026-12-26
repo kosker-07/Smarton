@@ -17,7 +17,16 @@ from tests.deploy.current115_product_test_business_entitlement import sign_busin
 ROOT=Path(__file__).resolve().parents[2]
 ORIGINAL="tests/deploy/current115_product_test_business_operator.py"
 ORIGINAL_BLOB="0aa2e4a87f83c2b17266a58270b8413ec3be9b26"
-REVIEWED_CONTINUED_CUSTOMER_OPERATOR_PINS=()
+REVIEWED_CONTINUED_CUSTOMER_OPERATOR_PINS=(
+    ("tests/deploy/current115_product_test_business_operator.py","0aa2e4a87f83c2b17266a58270b8413ec3be9b26"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("deploy/smarton/customer-current115-product-test-continued-runtime/phase-profile.json","c905c1a743ba1d81c3a57202690266444116471f"),
+    ("deploy/smarton/customer-current115-product-test-business-runtime/entry.sh","b8f393f36089beaa20aae3c0fbc30a8d9c2a7ff8"),
+    ("tests/deploy/current115_product_test_short_socket_path.py","50092e5da23932b5349b5de46e1dad619741e5dc"),
+    ("tests/deploy/current115_product_test_business_entitlement.py","72fc3d293979da08df0d374de9e6f705c9afcf49"),
+)
 OLD_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1"
 CONTINUED_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1"
 CONTINUED_IMAGE_LABEL="smarton.product-test.continued-runtime"

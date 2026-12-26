@@ -19,7 +19,14 @@ INTENT_ACTION="OBSERVE_ONE_FRESH_ISSUER_ONLY"
 INTENT_ACTOR="synthetic-independent-fresh-issuer-evidence-observer"
 FALSE_FIELDS=("execution_authorized","identity_authorized","signing_authorized","issuance_authorized","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","role_authorized","reviewer_authorized","consent_authorized")
 INTENT_FIELDS=frozenset(("purpose","action","observer_actor","tenant","reviewed_recipe_manifest_sha","expires_at","fixture_only","read_only_evidence_only",*FALSE_FIELDS))
-REVIEWED_FRESH_EVIDENCE_RECIPE_PINS=()
+REVIEWED_FRESH_EVIDENCE_RECIPE_PINS=(
+    ("tests/deploy/current115_product_test_phase2_public_history.py","7eb23a0b516bcf2f9b81c0efddbbcee72076b907"),
+    ("tests/deploy/current115_product_test_phase2_observer_process.py","723a3de86e826025047e63996e3f6b23ce85c183"),
+    ("tests/deploy/current115_product_test_phase2_child_runtime_locator.py","322eb9cab1f7b86e711e7caf1ab858418b644d51"),
+    ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_locator.py","eafb474845363255f417913aa101363f67ab79a4"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+)
 REQUIRED_RECIPE=frozenset((
     "tests/deploy/current115_product_test_phase2_public_history.py",
     "tests/deploy/current115_product_test_phase2_observer_process.py",
