@@ -1,0 +1,27 @@
+name: SMARTon dormant canonical single snapshot source checks
+on:
+  push:
+    branches: [review/roky-a01-preflight-readonly-e37c7e7d]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact repeatable read protected preflight source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e37c7e7d8166640c991c1a7ddfd5889201f39d39
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_prepare_existing.py)" = 4b08de0f9dc99d6186acb0fbf59bed83cb0a231e
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_prepare_existing.py)" = 5ffaf63f2151600e2cbff6229815546c1e01af0b
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-preflight-venv"
+          "$RUNNER_TEMP/a01-preflight-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-preflight-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_prepare_existing
+          echo 'DORMANT_A01_READONLY_SOURCE_ONLY actual_pg=false actual_provider=false production=false'
