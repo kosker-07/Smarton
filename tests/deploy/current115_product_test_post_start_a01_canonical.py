@@ -86,6 +86,43 @@ def _no_send(panel):
       (SELECT count(*) FROM snapshot_v1.production_dispatch),
       (SELECT count(*) FROM snapshot_v1.production_usage_receipt)""")==[(0,0,0,0)])
 
+def _plan_matches_phase(binding_sha,phase1,decision,plan):
+    # Pure comparisons only, not proof of final host authority.
+    need(type(phase1) is PhaseOne and phase1.execution_authorized is False)
+    need(type(decision) is PhaseTwoReviewedMetadata and decision.execution_authorized is False)
+    need(type(plan) is DormantPostStartPlan and plan.execution_authorized is False)
+    need(type(decision.expires_at) is int)
+    need((plan.binding_sha,phase1.binding_sha)==(binding_sha,binding_sha))
+    need((plan.phase1_commitment,plan.a01_job,plan.original_deadline_us)==(phase1.commitment,phase1.a01_job,phase1.deadline_us))
+    need((plan.decision_sha,plan.signed_until_us)==(decision.decision_sha,decision.expires_at*1000000))
+    need((plan.fresh_customer_session_sha,plan.fresh_identity_sha)==(decision.fresh_customer_session_sha,decision.fresh_identity_sha))
+
+def _source_matches_authority(source,a,request):
+    need((source.key,source.job,source.scope_id,source.scope_generation,source.provider)==
+         (a.key,a.role_job,a.scope_grant_id,a.scope_generation,a.provider))
+    need((request.role,request.model,request.route,request.provider,request.idempotency_key)==
+         (a.role,a.model,a.route,a.provider,a.idempotency_key))
+
+def _load_exact_request(a,source,request,*,repo=None):
+    # Exact existing historical canonical loader. The planned and running
+    # evidence paths are separately bound; transport is never called.
+    _gate()
+    from internal.runtime.worker_authority import _reviewed
+    from internal.skills.role_execution import RoleExecutionCoordinator,REVIEWED_MANIFEST
+    contract,content=_reviewed()
+    coordinator=RoleExecutionCoordinator(contract,content,expected_manifest_sha256=REVIEWED_MANIFEST,
+        model_routes={"gpt-primary":frozenset({a.model})},current=(lambda _:None) if repo is None else repo.current,
+        evidence=source.planned if repo is None else source.current,claim=(lambda _:None) if repo is None else repo.claim,
+        finish=(lambda *_:None) if repo is None else repo.finish,transport=lambda _:None,
+        audit=(lambda _:True) if repo is None else repo.audit,enable_role_artifact_v2=True,provider="openai")
+    _,loaded=coordinator._prepare(a.key,a)
+    need(loaded==request)
+    return loaded
+
+def _launch_expected(root,reviewer,w,request,payload,lease_until):
+    return (root,"A01",reviewer,w["execution_plan_sha"],request.request_sha256,payload,
+            w["config_sha"],w["credential_ref"],w["credential_generation"],lease_until)
+
 def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     """Direct fixed canonical manifest -> prepare -> hold -> derive -> claim
     -> independent launch -> PRESEND. No START, submit, seed, dispatch,
@@ -108,14 +145,15 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     _remaining(plan,a)
     record=binding.record();actors=record["actors"];k=a.key;t,s,j=k.tenant,k.subject,k.job_id;root=record["request_key"]
     need((t,s,j,k.worker_actor,k.lease_generation)==(record["tenant"],actors["customer_subject"],phase1.a01_job,actors["worker_actor"],1))
-    need((phase1.binding_sha,phase1.commitment,decision.decision_sha)==(binding.digest,plan.phase1_commitment,plan.decision_sha))
-    need(plan.fresh_customer_session_sha==decision.fresh_customer_session_sha and plan.fresh_identity_sha==decision.fresh_identity_sha)
+    _plan_matches_phase(binding.digest,phase1,decision,plan)
+    _source_matches_authority(source,a,request)
     need(prepared.launch_reviewer_actor==actors["launch_reviewer_actor"])
     w=envelope["A01"];need(type(p) is dict and type(w) is dict and w["execution_plan_sha"] and w["cap_micro"]==10000)
     payload=p["provider"]["payload_sha256"];need(p["provider"]["request_sha256"]==request.request_sha256)
     need(panel.admin("SELECT state,generation FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,j))==[("PLANNED",0)])
     _no_send(panel)
     need(source.ready() is True)
+    request=_load_exact_request(a,source,request)
     # Manifest requires independently reviewed exact all-five descriptors from
     # existing prospective read-only preflight; constructing them is not done here.
     _remaining(plan,a)
@@ -138,6 +176,7 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     claim=claimant.claim();need(claim.generation==1)
     repo=RoleAttemptRepository(db,k,lambda _:a.role_job,expected_database="smarton",production_mode=True,provider_mode="openai")
     need(repo.current(k)==a)
+    request=_load_exact_request(a,source,request,repo=repo)
     _remaining(plan,a)
     need(repo.audit(AuditEvent("PRECLAIM","AUTHORIZED",request.request_sha256)) is True)
     attempt=repo.claim(AttemptBinding(a,request.request_sha256));need(attempt is not None)
@@ -145,7 +184,7 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     # Independent pre-existing launch binding is mandatory; no INSERT here.
     _rpc(panel,"launch",(w["execution_plan_sha"],request.request_sha256,payload,a.lease_until))
     need(panel.admin("""SELECT request_key,stage,reviewer_actor,plan_sha,request_sha,payload_sha,configuration_sha,credential_ref,credential_generation,floor(extract(epoch FROM expires_at))::bigint
-         FROM snapshot_v1.manifest_launch_approval WHERE (tenant_id,subject,job_id)=(%s,%s,%s)""",(t,s,j))==[(root,"A01",prepared.launch_reviewer_actor,w["execution_plan_sha"],request.request_sha256,payload,w["config_sha"],w["credential_generation"],a.lease_until)])
+         FROM snapshot_v1.manifest_launch_approval WHERE (tenant_id,subject,job_id)=(%s,%s,%s)""",(t,s,j))==[_launch_expected(root,prepared.launch_reviewer_actor,w,request,payload,a.lease_until)])
     _remaining(plan,a)
     need(repo.audit(AuditEvent("PRESEND","AUTHORIZED",request.request_sha256)) is True)
     need(panel.admin("""SELECT at.state,at.request_sha256,at.lease_generation,q.state,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint
