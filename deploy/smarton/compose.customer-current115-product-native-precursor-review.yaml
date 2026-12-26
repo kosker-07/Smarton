@@ -1,0 +1,74 @@
+# Proposed disposable normal product native precursor topology only.
+# No default services, no business DB, no real provider, no public ports.
+name: smarton-current115-product-native-precursor
+services:
+  product-test-identity-db:
+    profiles: [product-native-precursor-review]
+    image: postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    # Independent review required before actual new identity-cluster bootstrap.
+    entrypoint: ["/bin/sh","-ec","printf '%s\\n' 'SMARTon product identity scratch DB HOLD' >&2; exit 78"]
+    restart: "no"
+    volumes:
+      - product-native-identity-data:/var/lib/postgresql/data
+      - type: bind
+        source: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_ROOT:?protected scratch root required}/identity-db
+        target: /run/product-test-idp-db
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      product-native-db:
+        aliases: [product-test-idp-db.smarton.invalid]
+  product-test-issuer:
+    profiles: [product-native-precursor-review]
+    image: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_IDP_IMAGE:?exact isolated image required}
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GITHUB_ACTIONS: "true"
+      GITHUB_REPOSITORY: kosker-07/Smarton
+      SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY: "no"
+      SMARTON_CURRENT115_PRODUCT_TEST_IDP_ENABLE: "0"
+    volumes:
+      - type: bind
+        source: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_ROOT:?protected scratch root required}/issuer
+        target: /run/smarton-product-test-idp
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_ROOT:?protected scratch root required}/issuer-realm.json
+        target: /opt/keycloak/data/import/smarton-product-review-test-realm.json
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      product-native-db: {}
+      product-native-ui:
+        aliases: [identity.product-review.smarton.invalid]
+  product-test-native-app:
+    profiles: [product-native-precursor-review]
+    image: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_APP_IMAGE:?exact isolated image required}
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    environment:
+      SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY: "no"
+    volumes:
+      - type: bind
+        source: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_ROOT:?protected scratch root required}/app
+        target: /run/smarton-product-test-native-app
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_PRODUCT_NATIVE_PRECURSOR_ROOT:?protected scratch root required}/app-state
+        target: /run/smarton-product-test-native-state
+        bind: {create_host_path: false}
+    networks:
+      product-native-ui:
+        aliases: [customer.product-test.smarton.invalid,product-review.smarton.invalid]
+volumes:
+  product-native-identity-data: {}
+networks:
+  product-native-db: {internal: true}
+  product-native-ui: {internal: true}
