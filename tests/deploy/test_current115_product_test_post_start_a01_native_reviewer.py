@@ -55,6 +55,35 @@ class Cases(unittest.TestCase):
                 with self.assertRaises(Exception):self.scope(v|{field:value})
         with self.assertRaises(Exception):self.scope(signature=b"x"*64)
         with self.assertRaises(Exception):self.scope(signature=f.root.sign(p.DOMAIN+p.canonical(v)))
+    def test_reviewer_certificate_rejects_every_extra_san_type(self):
+        # Ephemeral synthetic certificates exercise the pure helper only;
+        # no actual issuer, key mount, TLS listener, or identity is involved.
+        from datetime import datetime,timedelta,timezone
+        from ipaddress import IPv4Address
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
+        from cryptography.hazmat.primitives.serialization import Encoding
+        from cryptography.x509.oid import NameOID
+        ca_key=generate_private_key(public_exponent=65537,key_size=2048)
+        leaf_key=generate_private_key(public_exponent=65537,key_size=2048)
+        ca_name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"Synthetic CA")])
+        leaf_name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"product-review.smarton.invalid")])
+        now=datetime.now(timezone.utc)
+        def builder(subject,issuer,key):
+            return x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(minutes=1))
+        ca=builder(ca_name,ca_name,ca_key).add_extension(x509.BasicConstraints(ca=True,path_length=None),critical=True).sign(ca_key,hashes.SHA256()).public_bytes(Encoding.PEM)
+        dns=x509.DNSName("product-review.smarton.invalid")
+        def leaf(names):
+            return builder(leaf_name,ca_name,leaf_key).add_extension(x509.BasicConstraints(ca=False,path_length=None),critical=True).add_extension(x509.SubjectAlternativeName(names),critical=False).sign(ca_key,hashes.SHA256()).public_bytes(Encoding.PEM)
+        def check(names):
+            cert=leaf(names);scope=self.scope(self.record|{"reviewer_ui_ca_sha":n.h(ca),"reviewer_ui_cert_sha":n.h(cert)})
+            n._reviewer_ui(scope,ca,cert)
+        check([dns])
+        for extra in (x509.DNSName("other.invalid"),x509.IPAddress(IPv4Address("192.0.2.10")),x509.UniformResourceIdentifier("https://other.invalid"),x509.RFC822Name("synthetic@example.invalid")):
+            with self.subTest(extra=type(extra).__name__):
+                with self.assertRaises(ValueError):check([dns,extra])
+        with self.assertRaises(ValueError):check([x509.IPAddress(IPv4Address("192.0.2.10"))])
     def test_current_phase_and_retired_metadata_mandatory(self):
         rows=copy.deepcopy(self.f.rows);rows["request_until"]+=1
         with self.assertRaises(Exception):self.scope(instruction_inputs=self.inputs|{"current_rows":rows})

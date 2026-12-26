@@ -169,9 +169,10 @@ def _keys(raw):
 def _reviewer_ui(scope,ca_pem,cert_pem):
     v=scope.record();need(h(ca_pem)==v["reviewer_ui_ca_sha"] and h(cert_pem)==v["reviewer_ui_cert_sha"])
     ca=x509.load_pem_x509_certificate(ca_pem);cert=x509.load_pem_x509_certificate(cert_pem)
+    names=list(cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
     need(ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is True and
         not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca and cert.issuer==ca.subject and
-        cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)==[urlsplit(REVIEW_ORIGIN).hostname])
+        len(names)==1 and type(names[0]) is x509.DNSName and names[0].value==urlsplit(REVIEW_ORIGIN).hostname)
     ca.public_key().verify(cert.signature,cert.tbs_certificate_bytes,padding.PKCS1v15(),cert.signature_hash_algorithm)
 
 def _compose_native_reviewer(scope,material):
