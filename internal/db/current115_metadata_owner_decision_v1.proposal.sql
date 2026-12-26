@@ -230,7 +230,8 @@ CREATE FUNCTION current115_metadata_owner_v1.revoke_owner_decision(s text,k text
  RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE principal snapshot_v1.customer_strategy_principal%ROWTYPE;prior jsonb;name text;
 BEGIN
- IF session_user<>'customer_strategy_limit_admin' OR current115_metadata_owner_v1.enabled() IS DISTINCT FROM true
+ -- Closing admission must not prevent a legitimate existing owner revocation.
+ IF session_user<>'customer_strategy_limit_admin'
  OR (s~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' AND k~'^[a-f0-9]{48}$') IS DISTINCT FROM true THEN RETURN false;END IF;
  SELECT jsonb_object_agg(guc,coalesce(current_setting(guc,true),'')) INTO prior
  FROM unnest(ARRAY['smarton.tenant','smarton.strategy_actor','smarton.metadata_owner_tenant','smarton.metadata_owner_subject','smarton.metadata_owner_request']) guc;
