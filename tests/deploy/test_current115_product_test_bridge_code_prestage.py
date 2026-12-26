@@ -1,17 +1,30 @@
 """Static-only source equivalence tests. No DB, identity, role or lease."""
-import ast,inspect,marshal,unittest
+import ast,inspect,unittest
+from types import CodeType
 from unittest.mock import patch
 from tests.deploy import current115_product_test_owner_current_bridge as bridge
 from tests.deploy import current115_product_test_continued_supervisor as supervisor
 from tests.deploy import current115_product_test_live_owner_current_continuation as continuation
 
 class Cases(unittest.TestCase):
+    def assert_code_equal(self,actual,expected):
+        self.assertIs(type(actual),CodeType)
+        self.assertIs(type(expected),CodeType)
+        self.assertEqual(actual,expected)
+        for field in ("co_code","co_filename","co_names","co_varnames","co_freevars","co_cellvars"):
+            self.assertEqual(getattr(actual,field),getattr(expected,field))
+        self.assertEqual(len(actual.co_consts),len(expected.co_consts))
+        for a,b in zip(actual.co_consts,expected.co_consts):
+            self.assertIs(type(a),type(b))
+            if type(a) is CodeType:self.assert_code_equal(a,b)
+            else:self.assertEqual(a,b)
+
     def test_static_compilation_exact_and_default_closed(self):
         sources=bridge.compile_owner_current_sources()
         with patch("builtins.exec",side_effect=AssertionError("early execution")), patch.object(bridge.time,"time",side_effect=AssertionError("early clock")), patch.object(bridge.secrets,"token_bytes",side_effect=AssertionError("early secret")):
             prepared=bridge._PreparedOwnerCurrentCode()
         for name,label in zip(bridge._BRIDGE_CODE_NAMES,bridge._BRIDGE_CODE_LABELS):
-            self.assertEqual(marshal.dumps(prepared.code(name)),marshal.dumps(compile(sources[name],label,"exec")))
+            self.assert_code_equal(prepared.code(name),compile(sources[name],label,"exec"))
         with self.assertRaises(ValueError):prepared.code("unreviewed")
         with self.assertRaises(AttributeError):prepared._code=()
         with self.assertRaises(ValueError):bridge.prepare_owner_current_code()
