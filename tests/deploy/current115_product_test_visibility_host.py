@@ -111,10 +111,10 @@ def scratch_identity(root,project,db,sql,profile):
     require_reviewed_empty_host()
     need(type(root) is Path or isinstance(root,Path))
     st=root.lstat()
-    need(root.is_absolute() and not root.is_symlink() and stat.S_ISDIR(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700)
+    need(root.is_absolute() and root.resolve()==root and not root.is_symlink() and stat.S_ISDIR(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700)
     need(type(project) is str and re.fullmatch(r"smarton-prospective115-[a-f0-9]{12}",project) is not None and root.name.startswith(project+"-") and hexn(db,64))
     a=json.loads(cmd("docker","inspect",db))[0]
-    need(a["Id"]==db and a["State"]["Running"] is True and a["HostConfig"]["NetworkMode"]=="none" and not a["HostConfig"]["PortBindings"])
+    need(a["Id"]==db and a["State"]["Running"] is True and a["HostConfig"]["NetworkMode"]=="none" and not a["HostConfig"]["PortBindings"] and not a["HostConfig"]["Privileged"])
     need(a["Config"]["Image"]==PINNED_IMAGE and type(a["Image"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",a["Image"]) is not None)
     labels=a["Config"]["Labels"];need(labels.get("com.docker.compose.project")==project and labels.get("com.docker.compose.service")=="prospective-business-db")
     mounts=a["Mounts"];need(len(mounts)==2 and all(m["Type"]=="volume" for m in mounts))
@@ -123,7 +123,7 @@ def scratch_identity(root,project,db,sql,profile):
     need(mapped=={"/var/lib/postgresql/data":data,"/var/run/postgresql":peer})
     for name,kind in ((data,"prospective115-business-data"),(peer,"prospective115-local-peer")):
         v=json.loads(cmd("docker","volume","inspect",name))[0]
-        need(v["Name"]==name and v["Driver"]=="local" and v["Labels"].get("com.docker.compose.project")==project and v["Labels"].get("com.docker.compose.volume")==kind)
+        need(v["Name"]==name and v["Driver"]=="local" and v["Scope"]=="local" and not v.get("Options") and v["Labels"].get("com.docker.compose.project")==project and v["Labels"].get("com.docker.compose.volume")==kind)
     archive=Path(os.environ["SMARTON_PROSPECTIVE_INSTALLER_SOURCE"])
     need(archive.is_absolute() and Path(profile.__file__).resolve().is_relative_to(archive.resolve()))
     def git(*args):return cmd("git","-c","safe.directory="+str(archive),"-C",str(archive),*args).decode().strip()
@@ -213,10 +213,27 @@ def install_retire_empty(root,project,db,sql,profile,*,policy_fd,approval_fd,sig
             # Fail closed if policy inventory unexpectedly changed; outer exact
             # disposable supervisor still destroys isolated scratch. Never
             # drop unrelated policies or grant/drop an unreviewed role.
-            need(inventory is not None and measured_policy_inventory(sql)==inventory and old_without_test_policies(sql,admin)==original and empty_state(sql))
+            need(inventory is not None and measured_policy_inventory(sql)==inventory and old_without_test_policies(sql,admin)==original and empty_state(sql)
+                 and sql(admin,"SELECT (SELECT count(*) FROM "+S+".visibility_approval)+(SELECT count(*) FROM "+S+".visibility_revoked)")== "0")
             sql(admin,visibility_retirement_proposal())
             need(snapshot(sql,admin)==original and empty_state(sql)
                  and sql(admin,"SELECT NOT EXISTS(SELECT FROM pg_policy WHERE polname IN ('product_test_current_read','product_test_current_lock_only')) AND NOT "+S+".proof_enabled()")=="t")
             check("visibility_host_actual_exact_catalogue_retired",True)
         else:
             need(snapshot(sql,admin)==original and empty_state(sql))
+
+def verify_future_active_scope_candidate(panel,*,policy_fd,approval_fd,signature_fd,public_fd,**expected):
+    """Closed future ACTIVE host binding; not a registration or grant.
+
+    Separate accepted native product-test adapter and actual policy inventory
+    pin required in the visibility supervisor. A signed empty-install
+    approval cannot enter this path or activate any scope.
+    """
+    from tests.deploy.current115_product_test_visibility_supervisor import (
+        require_reviewed_supervisor,read_actual_registered_scope,protected_candidate_from_fds,
+        fixed_policy_inventory,REVIEWED_VISIBILITY_POLICY_CATALOG_SHA,
+    )
+    require_reviewed_supervisor()
+    witness=read_actual_registered_scope(panel)
+    need(digest(canonical(fixed_policy_inventory(panel)))==REVIEWED_VISIBILITY_POLICY_CATALOG_SHA)
+    return protected_candidate_from_fds(policy_fd=policy_fd,approval_fd=approval_fd,signature_fd=signature_fd,public_fd=public_fd,witness=witness,**expected)
