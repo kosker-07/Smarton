@@ -99,17 +99,56 @@ def revalidation_gate():
     for path,want in REVIEWED_REVALIDATION_LAUNCHER_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
+# Fixed current strict40 source leaves. This is a dormant manifest contract,
+# not a pin activation. Dedicated reviewer package successor must be added
+# and independently reviewed before any actual graph.
+PRELIMINARY_REQUIRED_LAUNCHER_SOURCES=frozenset((
+    PRELIMINARY_LAUNCHER,PRELIMINARY_ENTRY,PRELIMINARY_HANDOFF,PRELIMINARY_PROVENANCE,PRELIMINARY_CUSTODY,ISSUER,SUPERVISOR,SETUP,
+    "tests/deploy/current115_product_test_phase2_preliminary_parent.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_installer.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_observer.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_child_observers.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_child_custody.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_observation.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_resources.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_startup.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_startup.py",
+    "tests/deploy/current115_product_test_phase2_native_identity_only_run.py",
+    "tests/deploy/current115_product_test_post_start_a01_identity_custody_operations.py",
+    "tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py",
+    "tests/deploy/current115_product_test_phase2_public_history.py",
+    "tests/deploy/current115_product_test_phase2_child_runtime_locator.py",
+    "tests/deploy/current115_product_test_phase2_old_native_live_observer.py",
+    "tests/deploy/current115_product_test_phase2_observer_process.py",
+    "tests/deploy/current115_product_test_phase2_fresh_evidence_installer.py",
+    "tests/deploy/customer_prospective115_host_compose_ci.py"))
+
+def preliminary_launcher_pin_paths():
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import RECIPE_SOURCES
+    paths=PRELIMINARY_REQUIRED_LAUNCHER_SOURCES|RECIPE_SOURCES
+    need("tests/deploy/current115_product_test_continued_fixture_launcher.py" not in paths)
+    return paths
+
+def validate_preliminary_launcher_pin_manifest(pins,recipe_pins):
+    """Pure exact set/duplicate/hash agreement, no actual pin permission."""
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import RECIPE_SOURCES,recipe_pin_sha
+    need(type(pins) is tuple and all(type(x) is tuple and len(x)==2 and type(x[0]) is str and type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need(len(pins)==len(preliminary_launcher_pin_paths()) and {p for p,_ in pins}==preliminary_launcher_pin_paths())
+    recipe_sha=recipe_pin_sha(recipe_pins)
+    need({p for p,_ in recipe_pins}==RECIPE_SOURCES and all(dict(pins)[p]==want for p,want in recipe_pins))
+    return recipe_sha
+
 def preliminary_gate():
     revalidation_gate()
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as handoff_gate
-    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import _reviewed_recipe_manifest
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import _reviewed_recipe_manifest,REVIEWED_PRELIMINARY_PROVENANCE_PINS
     handoff_gate()
     from tests.deploy.current115_product_test_phase2_preliminary_parent import gate as parent_gate
     parent_gate()
-    need(bool(REVIEWED_PRELIMINARY_LAUNCHER_PINS) and {PRELIMINARY_LAUNCHER,PRELIMINARY_ENTRY,PRELIMINARY_HANDOFF,PRELIMINARY_PROVENANCE,PRELIMINARY_CUSTODY,ISSUER,SUPERVISOR}.issubset({p for p,_ in REVIEWED_PRELIMINARY_LAUNCHER_PINS}))
+    recipe=validate_preliminary_launcher_pin_manifest(REVIEWED_PRELIMINARY_LAUNCHER_PINS,REVIEWED_PRELIMINARY_PROVENANCE_PINS)
     for path,want in REVIEWED_PRELIMINARY_LAUNCHER_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
-    need(type(REVIEWED_PRELIMINARY_RECIPE_SHA) is str and re.fullmatch(r"[a-f0-9]{64}",REVIEWED_PRELIMINARY_RECIPE_SHA) is not None and _reviewed_recipe_manifest()==REVIEWED_PRELIMINARY_RECIPE_SHA)
+    need(type(REVIEWED_PRELIMINARY_RECIPE_SHA) is str and re.fullmatch(r"[a-f0-9]{64}",REVIEWED_PRELIMINARY_RECIPE_SHA) is not None and _reviewed_recipe_manifest()==recipe==REVIEWED_PRELIMINARY_RECIPE_SHA)
 
 def identity_preliminary_intent(recipe_sha,now):
     """Fixed non-authorizing synthetic identity-only root fixture intent."""
