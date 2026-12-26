@@ -73,6 +73,7 @@ def _budget(intent):
 # code is not provenance, authority, a cleanup barrier, or a success fact.
 _CHILD_HOLD_CODES={
     40:"old_live_after_initial_locator",41:"old_live_policy",42:"old_live_approval",43:"old_live_public_certs",44:"old_live_mount_first",45:"old_live_config_first",46:"old_live_db_first",47:"old_live_tls_before",48:"old_live_oidc_discovery",49:"old_live_jwks",50:"old_live_tls_after",51:"old_live_mount_repeat",52:"old_live_config_repeat",53:"old_live_db_repeat",54:"old_live_public_repeat",55:"old_live_scope_repeat",56:"old_live_locator_repeat",57:"old_live_after_locator_repeat",58:"old_live_terminal",59:"old_native_readback_complete",
+    20:"wait_fresh_origin",21:"wait_fresh_peer_before",22:"wait_fresh_poll",23:"wait_fresh_frame",24:"wait_fresh_peer_after",25:"wait_fresh_stage_elapsed",26:"wait_fresh_budget_elapsed",27:"wait_fresh_near_stage_boundary",28:"wait_fresh_transition",
     60:"wait_retired_origin",61:"wait_retired_peer_before",62:"wait_retired_poll",63:"wait_retired_frame",64:"wait_retired_peer_after",65:"wait_retired_stage_elapsed",66:"wait_retired_budget_elapsed",67:"wait_retired_near_stage_boundary",68:"wait_retired_transition",
     80:"boot",81:"history",82:"wait_started",83:"started_scope",
     84:"started_runtime",85:"started_config",86:"started_roles",
@@ -327,23 +328,48 @@ def _diagnostic_wait_retired_clock(budget,deadline):
         elif 0<deadline-mono/1000000000<=0.002:_set_child_hold_checkpoint(67)
     except (ValueError,TypeError,AttributeError,OSError):pass
 
+def _fresh_passive_deadline(origin):
+    # Fresh DB (45s readiness) and issuer (90s readiness) are fixed
+    # preceding parent work. Passive wait cannot confer authority or
+    # exceed the original paired phase1/intent, nor start observation.
+    need(type(origin) is _ChildOrigin and origin.stage==2)
+    budget=origin.budget
+    need(type(budget) is common.ObserverBudget and type(budget.phase1_deadline_us) is int
+        and type(budget.phase1_commitment) is str and re.fullmatch(r"[a-f0-9]{64}",budget.phase1_commitment) is not None
+        and budget.wall_limit_us<=budget.phase1_deadline_us)
+    wall,mono=common._clock()
+    remaining=min(common._budget_check(budget,wall,mono),180000000000)
+    need(remaining>0)
+    return (mono+remaining)/1000000000
+
+def _diagnostic_wait_fresh_clock(budget,deadline):
+    try:
+        wall,mono=common._clock()
+        if mono>=budget.mono_limit_ns or wall>=budget.wall_limit_us:_set_child_hold_checkpoint(26)
+        elif mono/1000000000>=deadline:_set_child_hold_checkpoint(25)
+        elif 0<deadline-mono/1000000000<=0.002:_set_child_hold_checkpoint(27)
+    except (ValueError,TypeError,AttributeError,OSError):pass
+
 def _child_when(stage):
     global _CHILD_ORIGIN
     if type(stage) is int and stage==1:_set_child_hold_checkpoint(102)
     if type(stage) is int and stage==2:_set_child_hold_checkpoint(60)
+    if type(stage) is int and stage==3:_set_child_hold_checkpoint(20)
     origin=_reobserve_child_origin(stage_deadline=False)
     need(type(stage) is int and stage==origin.stage+1 and 1<=stage<=3)
     # First passive wait is not an observation or authorization stage. It
     # may wait up to 100s for genuine START, but never beyond the original
     # paired historical expiry or outer budget. Only the second passive
     # wait is separated after START ACK, within the same phase1 ceiling.
-    # Third passive/actual and all parent exchange windows stay unchanged.
-    deadline=_first_old_window_deadline(origin,passive=True) if stage==1 else _retired_passive_deadline(origin) if stage==2 else common._stage_deadline(origin.budget)
+    # Fresh issuer passive work has a bounded separate wait; actual and
+    # all parent exchange windows stay unchanged.
+    deadline=_first_old_window_deadline(origin,passive=True) if stage==1 else _retired_passive_deadline(origin) if stage==2 else _fresh_passive_deadline(origin)
     transfer_budget=_old_transfer_budget(origin) if stage==1 else origin.budget
     try:_exchange_frame(origin.parent,origin.fds[3],WHEN[stage],transfer_budget,deadline,False)
     except Exception:
         if stage==1:_diagnostic_wait_started_clock(origin.budget,deadline)
         if stage==2:_diagnostic_wait_retired_clock(origin.budget,deadline)
+        if stage==3:_diagnostic_wait_fresh_clock(origin.budget,deadline)
         raise
     if stage==1:
         _set_child_hold_checkpoint(109)
@@ -354,6 +380,10 @@ def _child_when(stage):
         _set_child_hold_checkpoint(68)
         # Exact WHEN2 and the same peer/pipe have already been observed.
         # No new authority; the 40s actual observation remains clipped.
+        common._stage_check(origin.budget,deadline)
+        deadline=common._stage_deadline(origin.budget)
+    if stage==3:
+        _set_child_hold_checkpoint(28)
         common._stage_check(origin.budget,deadline)
         deadline=common._stage_deadline(origin.budget)
     need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
@@ -373,9 +403,11 @@ def _read_frame(fd,frame,budget,deadline):
     need(frame in FRAMES);common._stage_check(budget,deadline)
     if frame==WHEN[1]:_set_child_hold_checkpoint(104)
     if frame==WHEN[2]:_set_child_hold_checkpoint(62)
+    if frame==WHEN[3]:_set_child_hold_checkpoint(22)
     common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
     if frame==WHEN[1]:_set_child_hold_checkpoint(105)
     if frame==WHEN[2]:_set_child_hold_checkpoint(63)
+    if frame==WHEN[3]:_set_child_hold_checkpoint(23)
     raw=os.read(fd,max(map(len,FRAMES))+1);common._stage_check(budget,deadline);need(raw==frame)
 
 def _write_frame(fd,frame,budget,deadline):
@@ -393,6 +425,7 @@ def _exchange_frame(peer,fd,frame,budget,deadline,send):
     gate();need(type(send) is bool);direction=os.O_WRONLY if send else os.O_RDONLY
     if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[1] and send is False:_set_child_hold_checkpoint(103)
     if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[2] and send is False:_set_child_hold_checkpoint(61)
+    if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[3] and send is False:_set_child_hold_checkpoint(21)
     parent_send=type(peer) is FreshPeer and peer.role=="child" and frame==WHEN[1] and send is True
     if parent_send:_PARENT_STARTED_SEND_CHECKPOINT="started_send_pre_peer"
     retired_send=type(peer) is FreshPeer and peer.role=="child" and frame==WHEN[2] and send is True
@@ -403,6 +436,7 @@ def _exchange_frame(peer,fd,frame,budget,deadline,send):
     if retired_send:_PARENT_RETIRED_SEND_CHECKPOINT="retired_send_post_peer"
     if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[1] and send is False:_set_child_hold_checkpoint(106)
     if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[2] and send is False:_set_child_hold_checkpoint(64)
+    if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[3] and send is False:_set_child_hold_checkpoint(24)
     need(_pipe(peer,fd,direction)==before);common._stage_check(budget,deadline)
 
 def _child_boot(parent,fds,budget,deadline):

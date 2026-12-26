@@ -38,21 +38,35 @@ def prepare_images():
     except Exception:
         _retire_resource(s);raise
 
+_FRESH_PARENT_DIAGNOSTIC_STAGES=frozenset(("native_scope","native_current","native_network_slots","native_volume","native_public_material","native_db_start","native_db_ready","native_tls_pair","native_operator_approval","native_issuer_start","native_issuer_ready","native_jwks","native_return","wrapper_current","wrapper_native_start","wrapper_dual_observation","wrapper_public_locator","wrapper_child_advance","wrapper_final_observation"))
+def _diagnostic_native_failure(stage,started_ns):
+    # Nonsecret diagnostic only. No raw failure, resource IDs, key or URL.
+    if stage not in _FRESH_PARENT_DIAGNOSTIC_STAGES:return
+    try:
+        elapsed=str(max(0,min(900,(time.monotonic_ns()-started_ns)//1000000000)))
+        print("FRESH_ISSUER_PARENT_HOLD "+stage+" elapsed_seconds="+elapsed,flush=True)
+    except (OSError,ValueError,TypeError,AttributeError):pass
+
 def _fresh_native(*,s,binding,scratch,runtime,context,prepared,controller):
     """Fresh issuer DB/realm only after actual evidence current and child retirement."""
-    gate()
-    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import verify_evidence_retired_current
-    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import FreshEvidenceController,_parent_scope
-    need(type(controller) is FreshEvidenceController and controller.stage==3 and type(prepared) is PreparedImages and type(prepared.resource) is Supervisor)
-    _parent_scope(controller,s)
-    phase=verify_evidence_retired_current(s,binding,scratch,runtime,context);need(phase==controller.phase1 and phase.execution_authorized is False)
-    retired=context.phase1;s=prepared.resource;deadline=retired.phase1.deadline_us//1000000
-    need(int(time.time())<deadline and not any(k!="image" for k,_ in s.reserved))
+    started_ns=time.monotonic_ns();stage="native_scope"
     try:
+        gate()
+        from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import verify_evidence_retired_current
+        from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import FreshEvidenceController,_parent_scope
+        need(type(controller) is FreshEvidenceController and controller.stage==3 and type(prepared) is PreparedImages and type(prepared.resource) is Supervisor)
+        _parent_scope(controller,s)
+        stage="native_current"
+        phase=verify_evidence_retired_current(s,binding,scratch,runtime,context);need(phase==controller.phase1 and phase.execution_authorized is False)
+        retired=context.phase1;s=prepared.resource;deadline=retired.phase1.deadline_us//1000000
+        need(int(time.time())<deadline and not any(k!="image" for k,_ in s.reserved))
+        stage="native_network_slots"
         dbn,uin=network_pairs();dbnet,dbnet_id=s.network("-dbnet",dbn);uinet,uinet_id=s.network("-uinet",uin)
         slots=fixed_native_slots(str(dbn),str(uin));db_ip=slots["db_ip"];issuer_db_ip=slots["issuer_db_ip"];issuer_ip=slots["issuer_ui_ip"]
         unused_customer_ui_ip=slots["app_ui_ip"];reviewer_ip=slots["reviewer_ip"]
+        stage="native_volume"
         vname=s.prefix+"-identity";s.reserve("volume",vname);cmd("docker","volume","create","--label",LABEL+"="+s.token,vname)
+        stage="native_public_material"
         def user(role):return SyntheticUser(str(uuid4()),"product-test-"+role+"-"+secrets.token_hex(6),secrets.token_urlsafe(32)+"-Az1!",secrets.token_hex(20))
         customer=user("customer");reviewer=user("reviewer");customer_secret=secrets.token_urlsafe(40);reviewer_secret=secrets.token_urlsafe(40)
         realm=compile_realm(customer=customer,reviewer=reviewer,customer_secret=customer_secret,reviewer_secret=reviewer_secret);write(s.work/"realm.json",realm)
@@ -64,20 +78,25 @@ def _fresh_native(*,s,binding,scratch,runtime,context,prepared,controller):
         rca,rcert,rkey=cert_pair(pki,"reviewer",[urlsplit(REVIEW_ORIGIN).hostname])
         dbdir=mkdir(s.work/"identity-db",0o750,0,70);password=secrets.token_urlsafe(48);plan=identity_db_plan(issuer_db_ip=issuer_db_ip,db_cidr=str(dbn))
         for k,raw in (("admin-password",secrets.token_urlsafe(48).encode()),("identity-role-password",password.encode()),("server.pem",dbcert.read_bytes()),("server.key",dbkey.read_bytes()),("pg_hba.conf",plan["pg_hba"].encode()),("pg_ident.conf",plan["pg_ident"].encode()),("init.sql",plan["bootstrap_sql"].encode())):write(dbdir/k,raw,gid=70,mode=0o440)
+        stage="native_db_start"
         db=s.prefix+"-db"
         item=s.start(db,["--network",dbnet,"--ip",db_ip,"--network-alias",plan["host"],"-e","POSTGRES_USER="+plan["local_admin"],"-e","POSTGRES_DB=postgres","-e","PGDATA=/var/lib/postgresql/data/pgdata","-e","POSTGRES_PASSWORD_FILE=/run/product-test-idp-db/admin-password","--mount","type=volume,source="+vname+",target=/var/lib/postgresql/data","--mount",mount(dbdir,"/run/product-test-idp-db"),"--mount",mount(dbdir/"init.sql","/docker-entrypoint-initdb.d/00-product-test.sql"),PG,"-c","ssl=on","-c","ssl_cert_file=/run/product-test-idp-db/server.pem","-c","ssl_key_file=/run/product-test-idp-db/server.key","-c","hba_file=/run/product-test-idp-db/pg_hba.conf","-c","ident_file=/run/product-test-idp-db/pg_ident.conf","-c","password_encryption=scram-sha-256","-c","log_statement=none","-c","log_min_error_statement=panic","-c","log_parameter_max_length=0","-c","log_parameter_max_length_on_error=0"])
         def ready():
             q=subprocess.run(["docker","exec","-u","postgres",db,"psql","-XAtw","-d",plan["database"],"-U",plan["local_admin"],"-c","SELECT 1"],capture_output=True,timeout=5)
             return q.returncode==0 and q.stdout.strip()==b"1"
+        stage="native_db_ready"
         wait(ready,min(time.time()+45,deadline));now=int(time.time());until=min(now+120,deadline);need(now<until)
+        stage="native_tls_pair"
         issuer_pin=tls_material(ica.read_bytes(),icert.read_bytes(),ikey.read_bytes(),urlsplit(ISSUER).hostname,now,until)
         reviewer_pin=tls_material(rca.read_bytes(),rcert.read_bytes(),rkey.read_bytes(),urlsplit(REVIEW_ORIGIN).hostname,now,until)
         b=binding.record()
         policy=dict(purpose="SMARTON_CURRENT115_PRODUCT_NATIVE_PRECURSOR_OPERATOR_POLICY_V1",token=s.token,work=str(s.work),db_name=db,db_id=item["Id"],db_network=dbnet,db_network_id=dbnet_id,ui_network=uinet,ui_network_id=uinet_id,volume=vname,volume_id=vname,issuer_image=prepared.issuer_image,issuer_image_id=prepared.issuer_image_id,app_image=prepared.reviewer_image,app_image_id=prepared.reviewer_image_id,db_cidr=str(dbn),ui_cidr=str(uin),db_ip=db_ip,issuer_db_ip=issuer_db_ip,issuer_ui_ip=issuer_ip,app_ui_ip=unused_customer_ui_ip,actors=b["actors"],tenant=b["tenant"],customer_external_sub=customer.external_sub,reviewer_external_sub=reviewer.external_sub,expires_at=until)
         pp=s.work/"operator-policy.json";raw=canonical(policy);write(pp,raw);psha=digest(raw)
+        stage="native_operator_approval"
         approval_sha=independent_operator("approve",pp,psha)
         approval_path=s.work/"approved-precursor.json";approval_raw=protected_read(approval_path,16384)
         approval=parse_approval(approval_raw,expected_sha=approval_sha,now=int(time.time()));need(reviewer_slot(approval,reviewer_ip)==reviewer_ip)
+        stage="native_issuer_start"
         issuer_dir=mkdir(s.work/"issuer",0o750,0,0);projection=issuer_projection(approval,realm);active=s.work/"active-realm.json";write(active,realm,gid=0,mode=0o440)
         for k,v in (("identity-db-ca.pem",dbca.read_bytes()),("identity-db-password",password.encode()),("issuer-ca.pem",ica.read_bytes()),("issuer-tls-cert.pem",icert.read_bytes()),("issuer-tls-key.pem",ikey.read_bytes()),("projection.txt",projection)):write(issuer_dir/k,v,gid=0,mode=0o440)
         issuer=s.prefix+"-issuer";s.start(issuer,["--network",dbnet,"--ip",issuer_db_ip,"--cap-drop","ALL","--security-opt","no-new-privileges:true","--sysctl","net.ipv4.ip_unprivileged_port_start=0","-e","GITHUB_ACTIONS=true","-e","GITHUB_REPOSITORY=kosker-07/Smarton","-e","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes","-e","SMARTON_CURRENT115_PRODUCT_TEST_IDP_ENABLE=1","-e","SMARTON_PRODUCT_TEST_ROOT_APPROVAL_SHA256="+approval_sha,"-e","SMARTON_PRODUCT_TEST_PROJECTION_SHA256="+digest(projection),"--mount",mount(issuer_dir,"/run/smarton-product-test-idp"),"--mount",mount(active,"/opt/keycloak/data/import/smarton-product-review-test-realm.json"),prepared.issuer_image])
@@ -87,10 +106,13 @@ def _fresh_native(*,s,binding,scratch,runtime,context,prepared,controller):
             if q.returncode!=0:return False
             try:return json.loads(q.stdout).get("issuer")==ISSUER
             except Exception:return False
-        wait(issuer_ready,min(time.time()+90,until));key_sha=independent_operator("keys",pp,psha,approval_sha);need(int(time.time())<until)
+        stage="native_issuer_ready"
+        wait(issuer_ready,min(time.time()+90,until));stage="native_jwks"
+        key_sha=independent_operator("keys",pp,psha,approval_sha);need(int(time.time())<until)
         # Existing independent key_policy requires issuer-only UI network and
         # must not be rerun after adding reviewer. Customer secret stays only
         # with fresh realm, never returned/mounted in reviewer.
+        stage="native_return"
         return dict(prepared=prepared,approval=approval,approval_path=approval_path,operator_policy_sha=psha,key_sha=key_sha,keys_path=s.work/"approved-public-keys.json",
             reviewer=reviewer,reviewer_secret=reviewer_secret,issuer_ca=ica,issuer_cert=icert,issuer_pin=issuer_pin,issuer_ip=issuer_ip,
             reviewer_ca=rca,reviewer_cert=rcert,reviewer_key=rkey,reviewer_pin=reviewer_pin,reviewer_ip=reviewer_ip,ui_cidr=str(uin),
@@ -98,6 +120,7 @@ def _fresh_native(*,s,binding,scratch,runtime,context,prepared,controller):
     except BaseException:
         # The outer evidence owner must first prove exact child reaping and
         # registry absence. Preserve partially owned resources on failure.
+        _diagnostic_native_failure(stage,started_ns)
         raise
 
 def cleanup(prepared):

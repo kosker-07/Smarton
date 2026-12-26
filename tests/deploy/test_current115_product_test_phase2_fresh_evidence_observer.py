@@ -72,6 +72,41 @@ class FreshEvidenceObserverTest(unittest.TestCase):
             m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,108)
             self.assertEqual(budget.wall_limit_us,1000000000)
 
+    def test_fresh_passive_wait_is_bounded_by_original_phase1_and_intent(self):
+        from dataclasses import replace
+        budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,2)
+        with patch.object(m.common,"_clock",return_value=(1000000,1000000000)):
+            self.assertEqual(m._fresh_passive_deadline(origin),181.0)
+            self.assertEqual(m._fresh_passive_deadline(replace(origin,budget=replace(budget,wall_limit_us=31000000))),31.0)
+            self.assertEqual(m._fresh_passive_deadline(replace(origin,budget=replace(budget,mono_limit_ns=21000000000))),21.0)
+            for changed in (replace(origin,stage=1),replace(origin,budget=replace(budget,phase1_commitment=None)),replace(origin,budget=replace(budget,wall_limit_us=300000001))):
+                with self.assertRaises(ValueError):m._fresh_passive_deadline(changed)
+        self.assertIs(origin.budget,budget)
+
+    def test_exact_fresh_frame_has_separate_unchanged_observation_window(self):
+        budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,2)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_clock",side_effect=[(1000000,1000000000),(130000000,130000000000),(130000000,130000000000)]),patch.object(m,"_exchange_frame") as exchange:
+            self.assertEqual(m._child_when(3),170.0)
+            exchange.assert_called_once_with(None,6,m.WHEN[3],budget,181.0,False)
+            self.assertEqual(m._CHILD_ORIGIN.stage,3)
+            self.assertIs(m._CHILD_ORIGIN.budget,budget)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_clock",side_effect=[(1000000,1000000000),(181000000,181000000000)]),patch.object(m,"_exchange_frame") as exchange:
+            with self.assertRaises(ValueError):m._child_when(3)
+            self.assertIs(m._CHILD_ORIGIN,origin)
+
+    def test_fresh_native_failure_only_fixed_nonsecret_stage(self):
+        from tests.deploy import current115_product_test_phase2_fresh_issuer_native_adapter as native
+        with patch("builtins.print") as out,patch.object(native.time,"monotonic_ns",return_value=62000000000):
+            native._diagnostic_native_failure("native_db_ready",2000000000)
+            native._diagnostic_native_failure("not a fixed stage",2000000000)
+            out.assert_called_once_with("FRESH_ISSUER_PARENT_HOLD native_db_ready elapsed_seconds=60",flush=True)
+        budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)
+        for wall,mono,code in ((1000000,40000000000,25),(300000000,40000000000,26),(1000000,39999000000,27)):
+            with patch.object(m,"_CHILD_HOLD_CODE",22),patch.object(m.common,"_clock",return_value=(wall,mono)):
+                m._diagnostic_wait_fresh_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,code)
+
     def test_retired_passive_wait_retains_original_paired_started_budget(self):
         from dataclasses import replace
         budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)

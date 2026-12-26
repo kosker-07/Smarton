@@ -31,7 +31,7 @@ REVIEWED_FRESH_ISSUER_ONLY_PINS=(
     ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
     ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
     ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
-    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","0dab18d830954ac8916252d4cc8b7a36c9be4f9d"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","b78f87a9a04f04618ca03dd804757248c91e77d5"),
     ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
 )
 EVIDENCE_ENV="SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY"
@@ -207,16 +207,23 @@ def run_fresh_issuer_only(*,s,binding,scratch,runtime,context,prepared,controlle
     gate()
     from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import FreshEvidenceController,advance_fresh_evidence_issuer,retire_fresh_evidence_child,verify_fresh_evidence_child_absent
     need(type(controller) is FreshEvidenceController and callable(check) and type(prepared) is host.PreparedImages)
-    native=None;last=None
+    native=None;last=None;started_ns=time.monotonic_ns();stage="wrapper_current"
     try:
         _current(s,binding,scratch,runtime,context);_no_preliminary_material(s.work)
+        stage="wrapper_native_start"
         native=adapter._fresh_native(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,controller=controller)
+        stage="wrapper_dual_observation"
         last=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        stage="wrapper_public_locator"
         publish_evidence_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,observed=last)
         # Fixed controller independently observes fresh actual issuer, then
         # checks terminal receipt/EOF/exit. No caller facts/returned hashes.
+        stage="wrapper_child_advance"
         need(advance_fresh_evidence_issuer(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native) is None)
+        stage="wrapper_final_observation"
         need(observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)==last)
+    except Exception:
+        adapter._diagnostic_native_failure(stage,started_ns);raise
     finally:
         # A reaping failure must preserve all owned native state. Neither
         # deletion nor clearing may occur until the exact child and process
