@@ -1,0 +1,32 @@
+name: SMARTon D08 exact customer panel draft status focused browser regression
+on:
+  push:
+    branches: [review/roky-d08-panel-draft-pair-browser-2035]
+    paths: ['.github/workflows/roky-d08-panel-draft-pair-browser-2035.yml']
+permissions: {}
+jobs:
+  focused-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact reviewed product source only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 2eddd9d511c27215fb3f7f538b4ec76bafaa6457
+          test "$(git rev-parse FETCH_HEAD)" = 2eddd9d511c27215fb3f7f538b4ec76bafaa6457
+          git checkout -q --detach FETCH_HEAD
+          test "$(git hash-object web/customer/panel.mjs)" = 68613d60d50a77dc078c950ba20f01ff0dab72ac
+          test "$(git hash-object web/customer/locale.mjs)" = 4385382459a2f156f8f2c8ebaf1f97d149fc1066
+          test "$(git hash-object tests/customer/gm-draft-status-pair.test.mjs)" = bb805ab198f388d519b39beb1e82486b7fc0ae88
+      - name: One network-isolated actual panel Chromium focused regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v chromium)"
+          runner_user="$(id -un)"
+          fixture_home="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_home"' EXIT
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; test "$(ip -o link show | wc -l)" -eq 1; exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" LANG=C.UTF-8 CHROME_PATH="$4" node tests/customer/gm-draft-status-pair.test.mjs' _ "$runner_user" "$PATH" "$fixture_home" "$chrome" | tee "$RUNNER_TEMP/d08-focused.log"
+          grep -Fx '{"actualCustomerPanel":true,"gmDraftStatusPair":true,"checks":12,"externalRequests":0}' "$RUNNER_TEMP/d08-focused.log"
