@@ -1,0 +1,54 @@
+name: Archived current115 protected signed EMPTY visibility measurement
+on:
+  push:
+    branches: [ci/current115-product-test-visibility-empty-measurement-20261226]
+permissions: {}
+jobs:
+  empty:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact independently reviewed source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = 32ac9a1b01713c6210fcb5a28f804dc26e1727a2
+          test "$(git rev-parse HEAD^:tests/deploy/current115_product_test_visibility_host.py)" = 3d385a4c5daee0a8105dde2f0b59f3af996e1665
+          test "$(git rev-parse HEAD^:tests/deploy/current115_product_test_visibility_empty_operator_ci.py)" = 2391e065f299f46e4f544aaafdccbabbe4196fce
+          test "$(git rev-parse HEAD^:tests/deploy/current115_product_test_visibility_empty_measurement_ci.py)" = 8b82546baf37786e1735421b11f926f40984f25e
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact archive and pinned dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          installer="$RUNNER_TEMP/exact-115-installer"
+          git init -q "$installer"
+          git -C "$installer" fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e
+          git -C "$installer" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$installer" rev-parse HEAD^{tree})" = e5c37349c0cb251977e2feaf560e21ae508090b8
+      - name: One actual isolated signed EMPTY install and retire
+        run: |
+          set -euo pipefail
+          tag="smarton-host-customer-reader:review"
+          trap 'docker image rm "$tag" >/dev/null 2>&1 || true' EXIT
+          docker build -q -f Dockerfile.railway-customer-mtls -t "$tag" .
+          sudo -n env GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy:$GITHUB_WORKSPACE/tests/unit" SMARTON_PRODUCT_TEST_VISIBILITY_EMPTY_HOST_DISPOSABLE_ONLY=yes SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE_INSTALLER_SOURCE="$RUNNER_TEMP/exact-115-installer" "$RUNNER_TEMP/review/bin/python" -B tests/deploy/current115_product_test_visibility_empty_measurement_ci.py | tee "$RUNNER_TEMP/empty-visibility.log"
+          grep -qx ACTUAL_ARCHIVED_PG16_PROTECTED_EMPTY_VISIBILITY_INSTALL_RETIRE_NO_AUTHORITY "$RUNNER_TEMP/empty-visibility.log"
+          python - "$RUNNER_TEMP/empty-visibility.log" <<'PY'
+          import json,re,sys
+          rows=[]
+          for l in open(sys.argv[1]):
+              if l.startswith("{"):
+                  try: rows.append(json.loads(l))
+                  except json.JSONDecodeError: pass
+          v=[r for r in rows if r.get("actual_current115_compose_peer_install")]
+          assert len(v)==1 and v[0]["phases"]==115 and v[0]["failed"]==v[0]["external_provider_calls"]==0 and v[0]["production"] is False
+          assert {"empty_host_exact_closed_source_except_fixed_ci_pins","empty_host_generated_dormant_baseline_unchanged","empty_host_independent_operator_signed_and_private_retired","visibility_host_actual_catalogue_measurement_only","visibility_host_actual_empty_no_scope_or_role","visibility_host_actual_exact_catalogue_retired","empty_host_actual_measured_inventory_not_authority","empty_host_independent_operator_artifacts_destroyed","empty_host_final_original_catalogue"}.issubset(v[0]["checks"])
+          m=[r for r in rows if r.get("empty_visibility_measurement_only")]
+          assert len(m)==1 and all(m[0][k] is False for k in ("actual_scope","actual_identity","receipt","enrollment","epoch","provider","production"))
+          assert all(re.fullmatch(r"[a-f0-9]{64}",m[0][k]) for k in ("policy_inventory_sha","policy_map_sha"))
+          PY
