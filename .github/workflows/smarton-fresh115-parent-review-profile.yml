@@ -1,0 +1,32 @@
+name: Corrected 115 exact parent-FD profile review
+on:
+  push:
+    branches: ['review/roky-fresh115-parent-review-profile']
+permissions: {}
+jobs:
+  unit:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "ec4d28d1e25bca5982c5959ec3e55abb06f03210"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Offline exact profile and prior output regressions
+        run: |
+          set -euo pipefail
+          for pattern in test_specialist_115_output_profile.py test_specialist_output.py test_specialist_115_rpc.py test_specialist_guarded_mixed_synthetic_key.py; do
+            sudo unshare -n -- env PYTHONPATH="$PWD" "$RUNNER_TEMP/review/bin/python" -B -m unittest discover -s tests/skills -p "$pattern" -v
+          done
+          echo 'FRESH115_PROFILE_UNIT_ONLY external=0 credentials=0 production=false actual_parent=false'
