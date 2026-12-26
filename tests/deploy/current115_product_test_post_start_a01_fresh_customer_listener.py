@@ -14,8 +14,8 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.asymmetric.padding import PKCS1v15
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_der_public_key,load_pem_private_key
 from cryptography.x509.oid import ExtendedKeyUsageOID
-from internal.runtime.current115_product_test_canonical_binding import parse_native,parse_binding
-from internal.runtime.current115_product_test_native_identity import parse_approval,canonical,digest
+from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,parse_native,parse_binding
+from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,parse_approval,canonical,digest
 from internal.runtime.current115_product_test_profile import CUSTOMER_ORIGIN
 from tests.deploy.current115_product_test_post_start_a01 import PhaseOne,need,hexn
 from tests.deploy.current115_product_test_post_start_a01_fresh_customer_app import PostStartFreshCustomerApp,FreshCustomerCallbackMetadata,CURRENT,gate
@@ -60,6 +60,17 @@ def verify_material_manifest(raw,*,expected_sha):
     need(all(type(m[k]) is int and m[k]>0 for k in ("historical_capture_time","old_public_until","expires_at")))
     need(m["historical_capture_time"]<m["old_public_until"] and m["historical_capture_time"]<m["expires_at"])
     need(type(m["files"]) is dict and set(m["files"])==FILES and all(hexn(x,64) for x in m["files"].values()))
+    return m
+
+def parse_app_material(raw,*,expected_sha,binding,phase1,identity,native_policy_sha,old_public_until,historical_capture_time,expires_at):
+    """Compare a fixed manifest to independently supplied actual context only."""
+    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and phase1.execution_authorized is False and phase1.binding_sha==binding.digest)
+    need(type(identity) is NativePrecursorApproval and hexn(native_policy_sha,64))
+    need(type(old_public_until) is type(historical_capture_time) is type(expires_at) is int)
+    m=verify_material_manifest(raw,expected_sha=expected_sha);b=binding.record()
+    need((m["binding_sha"],m["phase1_commitment"],m["old_identity_approval_sha"],m["old_native_policy_sha"],m["old_public_until"],m["historical_capture_time"],m["fresh_identity_approval_sha"],m["fresh_native_policy_sha"],m["expires_at"])==
+        (binding.digest,phase1.commitment,b["identity_approval_sha"],b["native_key_policy_sha"],old_public_until,historical_capture_time,identity.digest,native_policy_sha,expires_at))
+    need(identity.digest!=b["identity_approval_sha"] and expires_at<=min(old_public_until,phase1.deadline_us//1000000,identity.record()["expires_at"]))
     return m
 
 def verify_app_scope(raw,signature,public,*,expected_scope_sha,expected_public_sha,manifest_raw,now):
@@ -133,7 +144,14 @@ def _tls_context(material,identity):
     spki=lambda k:k.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
     need(spki(leaf.public_key())==spki(key.public_key()))
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
-    ctx.load_cert_chain(str(MOUNT/"customer-ui-cert.pem"),str(MOUNT/"customer-ui-key.pem"))
+    _mount(MOUNT,True);fd,first=_directory(MOUNT,uid=0,gid=65534,mode=0o750)
+    try:
+        expected=(leaf_raw,key_raw)
+        need((_read(fd,"customer-ui-cert.pem",65536),_read(fd,"customer-ui-key.pem",65536))==expected)
+        ctx.load_cert_chain(str(MOUNT/"customer-ui-cert.pem"),str(MOUNT/"customer-ui-key.pem"))
+        need((_read(fd,"customer-ui-cert.pem",65536),_read(fd,"customer-ui-key.pem",65536))==expected)
+        need(_identity(first)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()));_mount(MOUNT,True)
+    finally:os.close(fd)
     return ctx
 
 def load_protected_auth_only(*,scope_sha,public_sha):
@@ -151,7 +169,7 @@ def load_protected_auth_only(*,scope_sha,public_sha):
     binding=parse_binding(data["historical-binding.json"],expected_sha=m["binding_sha"],native=native,identity=old,
         expected_native_policy_sha=m["old_native_policy_sha"],expected_reviewer_policy_sha=b["product_identity_policy_sha"],expected_scratch_sha=v["scratch_sha"],now=old_now)
     phase=_record(data["phase1.json"],frozenset(("commitment","binding_sha","a01_job","deadline_us","execution_authorized")))
-    need((phase["commitment"],phase["binding_sha"],phase["original_deadline_us"] if "original_deadline_us" in phase else phase["deadline_us"],phase["execution_authorized"])==(m["phase1_commitment"],binding.digest,v["original_deadline_us"],False))
+    need((phase["commitment"],phase["binding_sha"],phase["deadline_us"],phase["execution_authorized"])==(m["phase1_commitment"],binding.digest,v["original_deadline_us"],False))
     need(phase["execution_authorized"] is False and hexn(phase["a01_job"],48) and type(phase["deadline_us"]) is int)
     phase1=PhaseOne(phase["commitment"],phase["binding_sha"],phase["a01_job"],phase["deadline_us"])
     fresh=parse_approval(data["fresh-identity.json"],expected_sha=m["fresh_identity_approval_sha"],now=int(time.time()))

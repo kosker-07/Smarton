@@ -27,5 +27,6 @@ class Case(unittest.TestCase):
         self.assertNotIn("current115_product_test_canonical_customer.py",df)
         self.assertIn("tests/deploy/current115_product_test_post_start_a01_phase_one_only.py /app/tests/deploy/current115_product_test_post_start_a01.py",df)
         self.assertNotIn("HTTPServer",entry)
-        self.assertIn("gate()",entry)
+        self.assertIn("serve_private(scope_sha=",entry)
+        self.assertNotIn("customer_strategy_request",df)
 if __name__=="__main__":unittest.main()
