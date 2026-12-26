@@ -1,0 +1,20 @@
+name: Current115 product-test visibility source review
+on:
+  push:
+    branches: [review/roky-current115-product-test-visibility-source]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and isolated visibility proposal
+        run: |
+          test "$(git rev-parse HEAD^)" = 7e0a1f966e9923f176f4033d7bcc2a5c0a6c59f4
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_test_visibility_overlay tests.unit.test_current115_product_test_profile_compiler
+          echo 'visibility_source_only=true sql_install=false policy_activation=false actual_authority=false receipt=false provider=false production=false'
