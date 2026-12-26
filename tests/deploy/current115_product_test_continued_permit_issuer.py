@@ -114,8 +114,10 @@ def issue_explicit_fresh_policy(*,work,candidate_fd,expected_candidate_sha,custo
             mark("issuer_publish")
             need(still_locked());_write_once(CUSTODY/"policy.json",policy);_write_once(CUSTODY/"policy.sig",sig);return digest(policy)
         finally:
-            mark("issuer_key_retire")
-            p=CUSTODY/"policy-private.key";p.unlink();need(not p.exists())
+            try:
+                p=CUSTODY/"policy-private.key";p.unlink();need(not p.exists())
+            except Exception:
+                mark("issuer_key_retire");raise
 def retire_external_custody():
     """Independent launcher finally: expiry-independent, exact known synthetic
     root custody only. No reauthorization or renewal.
