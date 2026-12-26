@@ -3,7 +3,7 @@ import ast,copy,json,unittest
 from pathlib import Path
 from dataclasses import FrozenInstanceError
 from datetime import datetime,timedelta,timezone
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address,IPv4Network
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
