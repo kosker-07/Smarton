@@ -25,7 +25,17 @@ from tests.deploy.current115_product_test_owner_current_bridge import (
 )
 ROOT=Path(__file__).resolve().parents[2]
 HOST_PATH="tests/deploy/current115_product_test_continued_host.py"
-REVIEWED_PANEL_PINS=()
+REVIEWED_PANEL_PINS=(
+    ("tests/deploy/current115_product_test_continued_host.py","f14a55d0a29c2f9d2c62f012cb3c03227267f233"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","bb852297032ad36e79aabd7f5561fd09c8f3fd30"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","23513584e6ee79e76590ef66114200d9fbbd5321"),
+    ("internal/auth/session.py","b53c9eb44eaa599cbaa09bb0bee10a950baf2958"),
+    ("internal/contracts/service.py","08cce87e8f005abb21d04cae9fb2b81cf8b1b02b"),
+    ("tests/deploy/current115_product_test_owner_current_diagnostic.py","faf754f695f07d7d441f554a3d799d0c6db48b7e"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+)
 BROWSER="browser_session_runtime"
 TEMP_ROLES=(START_ROLES|A01_ROLES)-{BROWSER}
 LOCAL_ROLES=frozenset(("smarton_admin","snapshot_owner","snapshot_seed"))

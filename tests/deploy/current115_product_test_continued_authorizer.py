@@ -20,7 +20,17 @@ from tests.deploy.current115_product_test_owner_current_signer import (
 )
 from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_AUTHORIZER_PINS=()
+REVIEWED_AUTHORIZER_PINS=(
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","ecfc7284a0ff3fc3d8baaf554ab4b786d0d199df"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","0504819cdad5e4aae2a7bc5198a068e68eff5d2a"),
+    ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","f9daa26daa3f817f98a249fb92e20a8316e25377"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+    ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+)
 POLICY_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_EXPLICIT_AUTHORIZE_POLICY_V1"
 POLICY_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_EXPLICIT_AUTHORIZE_POLICY_SIGNATURE_V1\0"
 APPROVE="APPROVE_ONE_FRESH_SYNTHETIC_OWNER_CURRENT"

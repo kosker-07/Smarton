@@ -12,8 +12,22 @@ from tests.deploy.current115_product_test_continued_permit_issuer import (
 )
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_FIXTURE_LAUNCHER_PINS=()
-REVIEWED_FIXTURE_RECIPE_SHA=None
+REVIEWED_FIXTURE_LAUNCHER_PINS=(
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","ecfc7284a0ff3fc3d8baaf554ab4b786d0d199df"),
+    ("tests/deploy/current115_product_test_continued_authorizer.py","7e28c5fe4bf92807c820893e9201b116928adde5"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","0504819cdad5e4aae2a7bc5198a068e68eff5d2a"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","2d580de5aefe776b95074eaeebac1c853a62bba3"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","cba3697f54499802d2259d98774b470317894c9e"),
+    ("tests/deploy/current115_product_test_owner_current_panel.py","8e60813d0fd22fe90ec574e388ee299ee1cc1d7a"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","f9daa26daa3f817f98a249fb92e20a8316e25377"),
+    ("tests/deploy/current115_product_test_continued_host.py","f14a55d0a29c2f9d2c62f012cb3c03227267f233"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","db14bc31511bd40db426840e44abe0cfc45bea6b"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","23513584e6ee79e76590ef66114200d9fbbd5321"),
+    ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
+    ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+)
+REVIEWED_FIXTURE_RECIPE_SHA="f96510b04682bd781066d7a7d5604f75eae13bc80dbdf374dfbcd5b3de4b788b"
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 SUPERVISOR="tests/deploy/current115_product_test_continued_supervisor.py"
 SETUP="tests/deploy/current115_product_test_continued_signer_setup.py"
