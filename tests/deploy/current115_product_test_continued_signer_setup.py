@@ -50,7 +50,10 @@ def _process(source,args,fds):
       "GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes",
       "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1"}
     operation="issuer_issue" if source==ISSUER else "authorizer" if source==AUTHORIZER else "host_signer" if args[:2]==["--operation","host"] else "owner_signer"
-    result=subprocess.run([sys.executable,"-B",str(ROOT/source),*args],pass_fds=tuple(sorted(set(fds))),capture_output=True,timeout=40,env=env)
+    try:
+        result=subprocess.run([sys.executable,"-B",str(ROOT/source),*args],pass_fds=tuple(sorted(set(fds))),capture_output=True,timeout=40,env=env)
+    except Exception:
+        remember_child(b"",operation);raise
     valid=result.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",result.stdout) is not None
     if not valid:remember_child(result.stderr,operation,invalid_terminal=result.returncode==0)
     need(valid);return result.stdout.decode("ascii").strip()
