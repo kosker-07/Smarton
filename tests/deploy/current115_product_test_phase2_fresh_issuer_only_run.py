@@ -31,7 +31,7 @@ REVIEWED_FRESH_ISSUER_ONLY_PINS=(
     ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
     ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
     ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
-    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","b78f87a9a04f04618ca03dd804757248c91e77d5"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","43c0819be42aced44fbb46cd8d272ca24aaafb2d"),
     ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
 )
 EVIDENCE_ENV="SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY"
@@ -108,23 +108,34 @@ def _distinct_public(*,fresh,old_approval_sha,old_dual_sha,old_keys,old_cluster,
 
 def observe_evidence_dual_issuer_only(*,s,binding,scratch,runtime,context,prepared,native):
     """Evidence-only actual original+issuer read. Not full preliminary API."""
-    gate();first=_current(s,binding,scratch,runtime,context)
-    _no_preliminary_material(s.work)
-    inventory=dual._prepared_inventory(prepared,native,dual.ISSUER_ONLY)
-    observed=adapter.observe_issuer_only(native)
-    dual._exact_native_topology(scratch,context,prepared,native,dual.ISSUER_ONLY,observed,inventory)
-    old=context.old_identity;need(type(old) is NativePrecursorApproval)
-    a=old.record();b=binding.record()
-    need(old.digest==b["identity_approval_sha"] and (a["actors"],a["tenant"],a["customer_external_sub"],a["reviewer_external_sub"])==
-        (b["actors"],b["tenant"],b["customer_external_sub"],b["reviewer_external_sub"]))
-    _distinct_public(fresh=observed,old_approval_sha=old.digest,old_dual_sha=b["native_key_policy_sha"],old_keys=context.facts.old_key_fingerprints,
-        old_cluster=a["identity_db_cluster"],old_ca=a["issuer_ca_sha"],old_leaf=a["issuer_cert_sha"],actors=b["actors"],tenant=b["tenant"],
-        old_subs=(b["customer_external_sub"],b["reviewer_external_sub"]),deadline_us=first.deadline_us)
-    need(observed.approval.record()["identity_db_cluster"]!=scratch["cluster_identifier"])
-    after=_current(s,binding,scratch,runtime,context);need(after==first and dual._prepared_inventory(prepared,native,dual.ISSUER_ONLY)==inventory)
-    dual._exact_native_topology(scratch,context,prepared,native,dual.ISSUER_ONLY,observed,inventory)
-    _no_preliminary_material(s.work)
-    return dual.DualTopologyObservation(dual.ISSUER_ONLY,after,observed,prepared.resource.token,inventory)
+    started_ns=time.monotonic_ns();stage="read_dual_current"
+    try:
+        gate();first=_current(s,binding,scratch,runtime,context)
+        _no_preliminary_material(s.work)
+        stage="read_dual_inventory"
+        inventory=dual._prepared_inventory(prepared,native,dual.ISSUER_ONLY)
+        stage="read_dual_native"
+        observed=adapter.observe_issuer_only(native)
+        stage="read_dual_topology"
+        dual._exact_native_topology(scratch,context,prepared,native,dual.ISSUER_ONLY,observed,inventory)
+        old=context.old_identity;need(type(old) is NativePrecursorApproval)
+        a=old.record();b=binding.record()
+        need(old.digest==b["identity_approval_sha"] and (a["actors"],a["tenant"],a["customer_external_sub"],a["reviewer_external_sub"])==
+            (b["actors"],b["tenant"],b["customer_external_sub"],b["reviewer_external_sub"]))
+        stage="read_dual_disjoint"
+        _distinct_public(fresh=observed,old_approval_sha=old.digest,old_dual_sha=b["native_key_policy_sha"],old_keys=context.facts.old_key_fingerprints,
+            old_cluster=a["identity_db_cluster"],old_ca=a["issuer_ca_sha"],old_leaf=a["issuer_cert_sha"],actors=b["actors"],tenant=b["tenant"],
+            old_subs=(b["customer_external_sub"],b["reviewer_external_sub"]),deadline_us=first.deadline_us)
+        need(observed.approval.record()["identity_db_cluster"]!=scratch["cluster_identifier"])
+        stage="read_dual_repeat"
+        after=_current(s,binding,scratch,runtime,context);need(after==first and dual._prepared_inventory(prepared,native,dual.ISSUER_ONLY)==inventory)
+        stage="read_dual_repeat_topology"
+        dual._exact_native_topology(scratch,context,prepared,native,dual.ISSUER_ONLY,observed,inventory)
+        _no_preliminary_material(s.work)
+        stage="read_dual_terminal"
+        return dual.DualTopologyObservation(dual.ISSUER_ONLY,after,observed,prepared.resource.token,inventory)
+    except Exception:
+        adapter._diagnostic_native_failure(stage,started_ns);raise
 
 def publish_evidence_native_public_locator(*,s,binding,scratch,runtime,context,prepared,native,observed):
     """Separate fixed publication using existing exact public locator format."""

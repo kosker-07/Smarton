@@ -72,6 +72,19 @@ class Cases(unittest.TestCase):
         self.assertLess(source.index("verify_evidence_retired_current(s,binding,scratch,runtime,context)"),source.index("network_pairs()"))
         self.assertNotIn("_retire_resource(s)",source)
         self.assertIn("except BaseException:",source)
+    def test_dual_failure_diagnostics_are_fixed_and_stop_before_next_read(self):
+        a=evidence.adapter
+        with patch("builtins.print") as out,patch.object(a.time,"monotonic_ns",return_value=62000000000):
+            a._diagnostic_native_failure("read_native_effective_config",2000000000)
+            a._diagnostic_native_failure("unknown arbitrary text",2000000000)
+            out.assert_called_once_with("FRESH_ISSUER_OBSERVATION_HOLD read_native_effective_config elapsed_seconds=60",flush=True)
+        with patch.object(evidence,"gate"),patch.object(evidence,"_current",side_effect=ValueError("mock current HOLD")),patch.object(evidence.dual,"_prepared_inventory") as inventory,patch.object(a,"_diagnostic_native_failure") as diag:
+            with self.assertRaises(ValueError):evidence.observe_evidence_dual_issuer_only(s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None)
+            inventory.assert_not_called();self.assertEqual(diag.call_args.args[0],"read_dual_current")
+        with patch.object(a,"gate",side_effect=ValueError("mock gate HOLD")),patch.object(a,"_diagnostic_native_failure") as diag:
+            with self.assertRaises(ValueError):a._observe_issuer_public(token=None,work_dev=None,work_ino=None,policy_sha=None,approval_sha=None,key_policy_sha=None,reviewer_ui_ca_sha=None,reviewer_ui_cert_sha=None)
+            self.assertEqual(diag.call_args.args[0],"read_native_scope")
+
     def test_separate_route_closed_order_no_signer_or_reviewer_path(self):
         for fn,args in ((evidence.gate,()),(evidence.prepare_evidence_images_before_clock,()),(evidence.retire_evidence_images,(None,)),
                         (evidence.observe_fresh_issuer_only_independently,(None,None,None))):
