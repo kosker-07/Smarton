@@ -62,7 +62,7 @@ def dormant_actual(root,project,db,sql,dc,creds,profile,check):
             c.execute("SET LOCAL statement_timeout = '1200ms'")
             try:raw=c.execute(d.ROOT_SQL,absent).fetchone()[0]
             except psycopg.Error as exc:
-                print(json.dumps({"dormant_owner_diag_sqlstate":exc.sqlstate,"exception_type":type(exc).__name__}),flush=True)
+                print(json.dumps({"dormant_owner_diag_sqlstate":exc.sqlstate,"exception_type":type(exc).__name__,"fixed_statement_position":exc.diag.statement_position or "", "static_identifier":next((name for name in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\b",d.ROOT_SQL) if name in (exc.diag.message_primary or "") ),"unclassified")}),flush=True)
                 raise AssertionError("dormant diagnostic SQL parse/execute failed") from None
             c.rollback()
         if d.safe_result(raw,d.ROOT_KEYS) is None:
