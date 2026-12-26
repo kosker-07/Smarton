@@ -20,7 +20,7 @@ ORIGIN="https://metadata-reviewer.smarton.invalid"
 UI="metadata-reviewer.smarton.invalid"
 IDP="identity.metadata-reviewer.smarton.invalid"
 WAITING="Independent reviewer authenticated; awaiting independently opened metadata review."
-DIAGNOSTIC_STAGES=["child_guard","plan_read","plan_validate","ipc_directories","browser_guard","browser_launch","context_create","initial_ui_navigation","initial_authorize_wait","initial_authorize_exact","initial_username_form","initial_password_submit","initial_otp_form","initial_otp_submit","initial_callback_wait","initial_waiting_message","initial_identity_check","initial_ipc_checkpoint","fresh_otp_wait","scope_wait","review_navigation","form_check","form_checkpoint","action_submit","action_checkpoint","stepup_authorize_wait","stepup_authorize_exact","stepup_username_form","stepup_password_submit","stepup_otp_form","stepup_otp_submit","stepup_callback_wait","callback_checkpoint","callback_replay","form_replay","complete"]
+DIAGNOSTIC_STAGES=["child_guard","plan_read","plan_validate","ipc_directories","browser_guard","browser_launch","context_create","preauth_health_navigation","initial_ui_navigation","initial_authorize_wait","initial_authorize_exact","initial_username_form","initial_password_submit","initial_otp_form","initial_otp_submit","initial_callback_wait","initial_waiting_message","initial_identity_check","initial_ipc_checkpoint","fresh_otp_wait","scope_wait","review_navigation","form_check","form_checkpoint","action_submit","action_checkpoint","stepup_authorize_wait","stepup_authorize_exact","stepup_username_form","stepup_password_submit","stepup_otp_form","stepup_otp_submit","stepup_callback_wait","callback_checkpoint","callback_replay","form_replay","complete"]
 class Hold(RuntimeError):pass
 def need(ok):
     if ok is not True:raise Hold("native reviewer browser HOLD")
@@ -66,6 +66,11 @@ def otp(secret,counter):
     digest=hmac.new(secret.encode("ascii"),struct.pack(">Q",counter),sha1).digest();i=digest[-1]&15
     return f"{(int.from_bytes(digest[i:i+4],'big')&0x7fffffff)%1000000:06d}"
 
+def preauth_ui_health(page,blocked):
+    """One unauthenticated same-origin GET before the original login path."""
+    response=page.goto(ORIGIN+"/",wait_until="domcontentloaded")
+    need(response is not None and response.status==404 and page.url==ORIGIN+"/" and not blocked)
+
 def run_browser(plan,*,wait_current_scope,checkpoint,check,choice,diagnostic_stage=None):
     """Actual UI clicks only; wait_current_scope must be trusted supervisor IPC.
     Initial native auth happens BEFORE fresh A01 claim. Caller verifies actual
@@ -98,6 +103,7 @@ def run_browser(plan,*,wait_current_scope,checkpoint,check,choice,diagnostic_sta
         try:
             stage("context_create");ctx=chrome.new_context(service_workers="block",locale="en-GB");ctx.route("**/*",allowed)
             page=ctx.new_page();page.set_default_timeout(10000)
+            stage("preauth_health_navigation");preauth_ui_health(page,blocked)
             stage("initial_ui_navigation");page.goto(ORIGIN+ACTION_PATH,wait_until="domcontentloaded")
             first,counter=login(page,plan.operator_until,"initial")
             stage("initial_callback_wait");page.wait_for_url(ORIGIN+ACTION_PATH)

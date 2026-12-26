@@ -152,13 +152,92 @@ def operator_process(path,args,*,fds=(),timeout=30):
     need(p.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",p.stdout) is not None)
     return p.stdout.decode().strip()
 
+def address_observation(z):
+    """Only topology and explicit IPv6 DAD state; no lifetime counters."""
+    flags=z.get("flags",[])
+    need(type(flags) is list and all(type(f) is str for f in flags))
+    for k in ("tentative","dadfailed","optimistic"):
+        need(k not in z or type(z[k]) is bool)
+    tentative=z.get("tentative",False) or "tentative" in flags or z.get("optimistic",False) or "optimistic" in flags
+    dadfailed=z.get("dadfailed",False) or "dadfailed" in flags
+    item={k:z[k] for k in ("family","local","prefixlen","scope","label","flags","tentative","dadfailed","optimistic") if k in z}
+    return item,tentative,dadfailed
+
+def preauth_network_snapshot(deadline):
+    """Local Linux topology observation only; no raw addresses/routes emitted."""
+    selected=[];tentative=0;dadfailed=0
+    inputs=(("link",("ip","-j","link","show"),("ifindex","ifname","flags","mtu","operstate","link_type","master")),
+      ("address",("ip","-j","address","show"),("ifindex","ifname")),
+      ("route4",("ip","-j","-4","route","show","table","all"),("dst","gateway","dev","prefsrc","scope","protocol","table","type","metric","from","via","flags","nexthops")),
+      ("route6",("ip","-j","-6","route","show","table","all"),("dst","gateway","dev","prefsrc","scope","protocol","table","type","metric","from","via","flags","nexthops")))
+    for kind,args,keys in inputs:
+        left=deadline-time.monotonic();need(left>0)
+        q=subprocess.run(args,capture_output=True,timeout=min(1.0,left))
+        need(q.returncode==0 and not q.stderr and len(q.stdout)<=1048576)
+        rows=json.loads(q.stdout);need(type(rows) is list and all(type(r) is dict for r in rows))
+        if kind in ("link","address"):need(bool(rows) and all(type(r.get("ifindex")) is int and type(r.get("ifname")) is str for r in rows))
+        normalized=[]
+        for row in rows:
+            item={k:row[k] for k in keys if k in row}
+            if kind=="address":
+                addresses=row.get("addr_info");need(type(addresses) is list and all(type(z) is dict and type(z.get("family")) is str and type(z.get("local")) is str and type(z.get("prefixlen")) is int for z in addresses))
+                stable=[]
+                for z in addresses:
+                    observed,t,d=address_observation(z)
+                    stable.append(observed);tentative+=int(t);dadfailed+=int(d)
+                item["addr_info"]=sorted(stable,key=lambda z:json.dumps(z,sort_keys=True))
+            normalized.append(item)
+        selected.append((kind,sorted(normalized,key=lambda z:json.dumps(z,sort_keys=True))))
+    need(time.monotonic()<=deadline and tentative<=4096 and dadfailed<=4096)
+    return {"digest":sha(canon(selected)),"tentative_addresses":tentative,"dadfailed_addresses":dadfailed}
+
+def preauth_network_stability(*,operator_until,preparation_until,health,snapshot=preauth_network_snapshot):
+    """Bounded measured quiet interval BEFORE browser/credential submission.
+    No navigation/auth retry, notification suppression, original deadline or
+    lease extension. DAD/optimistic addresses are not stable observations.
+    """
+    need(type(operator_until) is int and type(preparation_until) in (int,float) and callable(health) and callable(snapshot))
+    start=time.monotonic();deadline=start+min(10.0,max(0.0,operator_until-time.time()),max(0.0,preparation_until-time.time()))
+    samples=0;changes=0;stable=0;last=None;stable_since=None;tentative_samples=0;max_tentative=0;dadfailed_samples=0;category="observation_unavailable"
+    def check_observation(v):
+        need(type(v) is dict and set(v)=={"digest","tentative_addresses","dadfailed_addresses"} and type(v["digest"]) is str and re.fullmatch(r"[a-f0-9]{64}",v["digest"]) is not None and all(type(v[k]) is int and 0<=v[k]<=4096 for k in ("tentative_addresses","dadfailed_addresses")))
+    def time_current():
+        return time.monotonic()<deadline and time.time()<operator_until and time.time()<preparation_until
+    try:
+        need(time_current())
+        if health() is not True:category="health_refused";raise Hold("preauth network health HOLD")
+        for n in range(20):
+            category="topology_unstable";need(time_current())
+            current=snapshot(deadline);check_observation(current);samples+=1
+            if last is not None and current!=last:changes+=1
+            last=current
+            if current["tentative_addresses"] or current["dadfailed_addresses"]:
+                tentative_samples+=int(current["tentative_addresses"]>0);max_tentative=max(max_tentative,current["tentative_addresses"]);dadfailed_samples+=int(current["dadfailed_addresses"]>0)
+                stable=0;stable_since=None;category="address_state_unsettled"
+            elif stable_since is None or current!=previous:
+                stable=1;stable_since=time.monotonic()
+            else:stable+=1
+            previous=current
+            if stable>=4 and stable_since is not None and time.monotonic()-stable_since>=1.5:
+                category="health_refused";need(time_current() and health() is True)
+                category="topology_unstable";final=snapshot(deadline);check_observation(final)
+                need(final==last and not final["tentative_addresses"] and not final["dadfailed_addresses"] and time_current())
+                category="stable";return
+            need(time.monotonic()+.5<deadline and time.time()+.5<min(operator_until,preparation_until));time.sleep(.5)
+        raise Hold("preauth network stability HOLD")
+    finally:
+        duration=0 if stable_since is None else min(10000,max(0,int((time.monotonic()-stable_since)*1000)))
+        print(json.dumps({"reviewer_preauth_network_observation":True,"category":category,"samples":samples,"changes":changes,"stable_samples":stable,"stable_duration_ms":duration,"tentative_samples":tentative_samples,"max_tentative_addresses":max_tentative,"dadfailed_samples":dadfailed_samples,"production":False},sort_keys=True),flush=True)
+
 def browser_phase_diagnostic(process,path,phase,uid,gid,until):
     # Only bounded fixed event and exit state. Never print child stdout/stderr,
     # exception text, URLs, plan, credential, token, form or callback data.
     from current115_native_metadata_reviewer_browser import DIAGNOSTIC_STAGES
     allowed=("INITIAL_AUTHENTICATED","READY_FOR_NATIVE_CLAIM","FORM_OPENED","ACTION_STORED","REVIEW_CALLBACK","CALLBACK_REPLAY_REFUSED","FORM_REPLAY_REFUSED")
     categories=("guard_hold","playwright_timeout","timeout","import_error","os_error","value_error","playwright_error","other")
-    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","production":False}
+    from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
+    network_categories=NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}
+    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","network_category":"unobserved","production":False}
     if state["event_present"]:
         try:state["event_verified"]=read_phase(path,uid,gid)==phase
         except Exception:pass
@@ -171,10 +250,27 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
                 if not line.startswith(b"{"):continue
                 try:d=json.loads(line)
                 except Exception:continue
-                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories:
-                    state["child_stage"]=d["stage"];state["child_category"]=d["category"]
+                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","network_category"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["network_category"] in network_categories:
+                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["network_category"]=d["network_category"]
         except Exception:pass
     print(json.dumps(state,sort_keys=True),flush=True)
+
+def private_ui_health_diagnostic(app,ui_ip,ca_path):
+    # Fixed unauthenticated root path only; no action, cookies or TLS bypass.
+    out={"reviewer_private_ui_health_diagnostic":True,"container_state":"unavailable","container_exit":None,"container_oom":False,"curl_exit":None,"http_status":0,"expected_root_404":False,"production":False}
+    try:
+        item=inspect_resource("container",app)
+        if item is not None:
+            state=item.get("State",{});status=state.get("Status")
+            if status in ("created","running","paused","restarting","removing","exited","dead"):out["container_state"]=status
+            if type(state.get("ExitCode")) is int:out["container_exit"]=state["ExitCode"]
+            out["container_oom"]=state.get("OOMKilled") is True
+        q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(ca_path),"--resolve","metadata-reviewer.smarton.invalid:443:"+ui_ip,"-o","/dev/null","-w","%{http_code}","https://metadata-reviewer.smarton.invalid/"],capture_output=True,timeout=4)
+        out["curl_exit"]=q.returncode
+        if re.fullmatch(rb"[0-9]{3}",q.stdout):out["http_status"]=int(q.stdout)
+        out["expected_root_404"]=q.returncode==0 and out["http_status"]==404
+    except Exception:out["diagnostic_partial"]=True
+    print(json.dumps(out,sort_keys=True),flush=True)
 
 def cleanup_steps(actions):
     """Run every exact reserved cleanup even if earlier operations fail.
@@ -294,6 +390,7 @@ class ReviewerEnvironment:
         dbc=cert(pki,"reviewer-db","metadata-reviewer-idp-db.smarton.invalid")
         ic=cert(pki,"reviewer-issuer","identity.metadata-reviewer.smarton.invalid")
         uc=cert(pki,"reviewer-ui","metadata-reviewer.smarton.invalid")
+        self.ui_ca_path=uc[0]
         for f in pki.rglob("*"):
             if f.is_file():f.chmod(0o400)
         dbdir=directory(self.work/"identity-db",0o750,0,70)
@@ -404,7 +501,9 @@ class ReviewerEnvironment:
         def app_ready():
             r=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(uc[0]),"--resolve","metadata-reviewer.smarton.invalid:443:"+ui_ip,"-o","/dev/null","-w","%{http_code}","https://metadata-reviewer.smarton.invalid/"],capture_output=True,timeout=4)
             return r.returncode==0 and r.stdout==b"404"
-        wait(app_ready,until=time.time()+25)
+        app_preparation_until=min(time.time()+25,av["expires_at"])
+        wait(app_ready,until=app_preparation_until)
+        preauth_network_stability(operator_until=av["expires_at"],preparation_until=app_preparation_until,health=app_ready)
         self.prepare_browser(material,certificate_pin(ic[1]),certificate_pin(uc[1]),av["expires_at"])
     def prepare_browser(self,material,issuerpin,uipin,until):
         pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,APP_UID))
@@ -431,6 +530,7 @@ class ReviewerEnvironment:
             need(self.browser.poll() is None and read_phase(path,self.browser_uid,self.browser_gid)==phase)
         except Exception:
             browser_phase_diagnostic(self.browser,path,phase,self.browser_uid,self.browser_gid,until)
+            private_ui_health_diagnostic(self.app,self.ui_ip,self.ui_ca_path)
             raise
     def ack(self,phase,**extra):
         private_write(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),gid=self.browser_gid,mode=0o440)
