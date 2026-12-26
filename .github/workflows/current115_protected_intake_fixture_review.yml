@@ -1,0 +1,36 @@
+name: SMARTon isolated protected enrollment intake
+on:
+  push:
+    branches: [smarton-current115-protected-intake-fixture-review]
+permissions:
+  contents: read
+jobs:
+  root-fd-synthetic-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Pin exact input source and test-only dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object tests/deploy/current115_product_test_post_presend_protected_intake.py)" = e180ceb3ed4c60d721c77bba558c7934bdee41c2
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_presend_protected_intake.py)" = 12be53474dddc01a1db3731b4598e240b29c3731
+          test "$(git hash-object tests/deploy/current115_product_test_post_presend_broker_enrollment.py)" = be2d2fdd2136c7f2823c738fac1adcfe7ac342ee
+          test "$(git hash-object internal/runtime/current115_metadata_review_scope.py)" = aff938afd2636c2cb44f0357f7e769678adc2fbb
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          echo "EXACT_INTAKE_SOURCE e180ceb3ed4c60d721c77bba558c7934bdee41c2 12be53474dddc01a1db3731b4598e240b29c3731"
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Run synthetic root-owned FD tests with no network or environment credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net --fork -- env -i PATH=/usr/bin:/bin HOME=/root "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_post_presend_protected_intake.Tests
