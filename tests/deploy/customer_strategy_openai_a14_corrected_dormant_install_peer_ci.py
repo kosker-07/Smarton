@@ -192,6 +192,10 @@ def main():
             from tests.deploy import current115_metadata_ui_store_probe
             if os.environ.get("SMARTON_CURRENT115_METADATA_ADMISSION_REVIEW_ONLY")!="yes":raise AssertionError("metadata admission prerequisite absent")
             current115_metadata_ui_store_probe.inspect(sql,m.ADMIN,check,apply_owner_sql)
+        if os.environ.get("SMARTON_CURRENT115_METADATA_REVIEW_SCOPE_OVERLAY_ONLY")=="yes":
+            from tests.deploy import current115_metadata_review_scope_probe
+            if os.environ.get("SMARTON_CURRENT115_METADATA_UI_STORE_REVIEW_ONLY")!="yes":raise AssertionError("metadata UI prerequisite absent")
+            current115_metadata_review_scope_probe.inspect(sql,m.ADMIN,check,apply_owner_sql)
         print(json.dumps({"actualPG16":True,"actualKernelPeer":True,"freshVolume":True,"distinctOpenAIProfile":True,"distinctA02DormantProfile":True,"distinctA13DormantProfile":True,"A13WorkerHold":True,"A14WorkerHold":True,"A14WireGrants":0,"A14ResponseGrants":0,"A02WireGrants":0,"A13WireGrants":0,"A02V4ExactCurrent":True,"GMCommitmentDormant":True,"A02BrokerMetadataDormant":True,"phases":len(m.STEPS),
           "checks":CHECKS,"passed":len(CHECKS),"failed":0,"readerRoles":19,"GA4NetworkRolesActivated":0,
           "providerCalls":0,"production":False,"activationAuthorized":False},sort_keys=True))
