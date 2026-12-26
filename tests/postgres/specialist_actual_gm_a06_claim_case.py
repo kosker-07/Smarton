@@ -85,7 +85,20 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
     assert (role=="A06" and source_builder is None or independent and prepared is True and source_builder is None and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes" or dependent and prepared is True and callable(source_builder) and os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes")
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes" and os.getenv("SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY")=="yes"
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==("127.0.0.1",55432,"smarton_ci","smarton_w07_service")
-    a,db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
+    a,raw_db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
+    # For only the dependent fixture route, optimize the database connection
+    # session, not the role, execution lease, provider grant or authority.
+    def db(login):
+        con=raw_db(login)
+        if dependent and login=="role_attempt_runtime":
+            try:
+                con.execute("SET jit=off")
+                assert con.execute("SHOW jit").fetchone()==("off",)
+                con.commit()
+                assert con.info.transaction_status.name=="IDLE"
+            except BaseException:
+                con.close();raise
+        return con
     def diag(label):
         if os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes":
             from gm_actual_specialist_parent_custody_case import diagnostic
@@ -102,6 +115,7 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
     def pins(c):
         return dict(c.execute("""SELECT p.oid::regprocedure::text,json_build_array(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl)::text FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace""").fetchall())
     with a() as c:
+        prior_attempt_role=c.execute("SELECT rolconfig FROM pg_roles WHERE rolname='role_attempt_runtime'").fetchone()
         if not prepared:
             prior=pins(c)
             for path in ("openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql"):
@@ -123,6 +137,8 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
             ctx['wire_pins']=wire_prepare(ctx)
             diag("after_new_wire_copy_install")
         wire_pins=ctx['wire_pins']
+        if dependent:
+            wire_pins={**wire_pins,"f":{**wire_pins["f"],"connect":db}}
     manifest,content=reviewed_bytes();loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     entry=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role]);contract=loader.load(role,entry["skill"],entry["version"],entry["digest"])
     policy=fixture_policy(contract);inputs=[];rows=[];contents={}
@@ -200,6 +216,14 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
             c.execute("""INSERT INTO snapshot_v1.production_provider_approval(tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at) VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,30000,1000000,1000000,40000,to_timestamp(%s))""",(t,s,j,_digest(au),MODEL,plan.request.request_sha256,plan.payload_sha256,config,ref,expires))
         repo=MixedFixtureSpecialistRepo(fac("role_attempt_runtime"),k,lambda _:job,expected_database=pg.DB,production_mode=True)
         old=RoleAttemptRepository(fac("role_attempt_runtime"),k,lambda _:job,expected_database=pg.DB,production_mode=True)
+        if dependent:
+            # Compare the same actual read-only canonical authority under the
+            # historical default and optimized session. Never replay claim/wire.
+            default_repo=MixedFixtureSpecialistRepo(lambda:raw_db("role_attempt_runtime"),k,lambda _:job,expected_database=pg.DB,production_mode=True)
+            start=time.monotonic();baseline=default_repo.current(k);old_elapsed=time.monotonic()-start
+            start=time.monotonic();optimized=repo.current(k);new_elapsed=time.monotonic()-start
+            check("actual_A06_exact_session_jit_same_current",(baseline,optimized),(au,au))
+            print(json.dumps(dict(actual_dependent_role_session_jit=role,default_seconds=round(old_elapsed,3),jit_off_seconds=round(new_elapsed,3),identical_authority=True,queue_lease_seconds=60,grant_window_seconds=50)),flush=True)
         check("actual_isolated_A06_current",repo.current(k),au)
         check("actual_legacy_current_denied",old._run(_SQL_CURRENT,_key_tuple(k)),[])
         check("actual_legacy_claim_denied",old._run(_SQL_CLAIM,(*_key_tuple(k),_digest(au),plan.request.request_sha256,secrets.token_hex(16))),[(False,)])
@@ -225,6 +249,8 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
         with a() as c:
             if "jit" in previous:c.execute(sql.SQL("ALTER ROLE queue_runtime SET jit TO {}").format(sql.Literal(previous["jit"])))
             else:c.execute("ALTER ROLE queue_runtime RESET jit")
+            if dependent:
+                assert c.execute("SELECT rolconfig FROM pg_roles WHERE rolname='role_attempt_runtime'").fetchone()==prior_attempt_role
     if not prepared and role=="A06" and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes":
         # Consume genuinely current accepted GM provenance promptly: its original
         # independently attested source window is never extended for this fixture.

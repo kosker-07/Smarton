@@ -164,7 +164,9 @@ def approved_fds(admin,db,key,role):
     """
     selected=_select(role);_,root,parent,proof,verdict,reviewer,_=_CAPTURE
     if (key.tenant,key.subject)!=(root.tenant,root.subject) or key.job_id==root.job_id or key.worker_actor in (root.worker_actor,root.subject,reviewer):raise ValueError('specialist parent scope')
-    if not diagnostic(admin,db,'dependent_source_fd_before_open'):raise ValueError('GM not accepted current')
+    if not _current(db,root,parent,reviewer):
+        diagnostic(admin,db,'dependent_source_fd_before_open_denied')
+        raise ValueError('GM not accepted current')
     _canonical(admin,root,parent,proof,verdict,reviewer)
     t,s,j,w=key.tenant,key.subject,key.job_id,key.worker_actor
     with admin() as c:
