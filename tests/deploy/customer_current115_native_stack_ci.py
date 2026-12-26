@@ -86,6 +86,8 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
     assert os.getenv("SMARTON_CURRENT115_NATIVE_STACK_FIXTURE_ONLY")=="yes"
     assert len(CUSTOMER_ROLES)==19
     optimized=os.getenv("SMARTON_CURRENT115_OPTIMIZED_ISSUER_FIXTURE_ONLY")=="yes"
+    claim_review=os.getenv("SMARTON_CURRENT115_SIGNED_A01_CLAIM_FIXTURE_ONLY")=="yes"
+    if claim_review:assert optimized and os.getenv("SMARTON_CURRENT115_OPTIMIZED_FOCUSED_CUSTOMER_FIXTURE_ONLY")=="yes" and os.getenv("SMARTON_CURRENT115_RESTART_FIXTURE_ONLY")!="yes" and os.getenv("SMARTON_CURRENT115_BACKUP_FIXTURE_ONLY")!="yes"
     stack_spec=OPTIMIZED_STACK if optimized else STACK
     if optimized:
         from customer_current115_optimized_issuer_ci import SPECS,ADMIN,prepare_kind,disabled_pair,attest_active
@@ -289,7 +291,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
                 result=json.loads(p.stdout)
                 check("optimized_"+label+"_native_consent_decline_all_checks",result["actual_optimized_native_consent_decline"] and result["label"]==label and result["passed"]==len(set(result["checks"]))==7 and result["failed"]==result["external"]==0 and result["collection_authorized"] is False)
                 print(json.dumps(result,sort_keys=True),flush=True)
-        if optimized:consent_decline("initial",identity_ip)
+        if optimized and not claim_review:consent_decline("initial",identity_ip)
         if os.getenv("SMARTON_CURRENT115_RESTART_FIXTURE_ONLY")=="yes":
             from customer_current115_native_restart_ci import restart_stack
             customer_ip,identity_ip=restart_stack(cmd=cmd,check=check,dc=dc,info=info,ip_for=ip_for,curl=curl,names=names,rid=rid,public_id=public_id,public_app=public_app,identity_ip=identity_ip,customer_ip=customer_ip,dbids=dbids,jwks=jwks,business_volume=volume,identity_admin=ADMIN if optimized else "smarton_identity",identity_db_names=tuple(SPECS[k]["dbname"] for k in ("customer","consent")) if optimized else ("smarton_identity","smarton_identity"),consent_jwks=consent_jwks)
@@ -314,6 +316,9 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         # of exact same stopped scratch volume after browser, no role grants.
         keysha=b["request_key_sha256"];assert re.fullmatch(r"[0-9a-f]{64}",keysha)
         query="SELECT CASE WHEN (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request WHERE tenant_id='fixture-tenant-a' AND subject='fixture-person' AND encode(sha256(convert_to(request_key,'UTF8')),'hex')='"+keysha+"') AND (SELECT count(*)=1 FROM snapshot_v1.customer_strategy_request) AND (SELECT count(*)=0 FROM snapshot_v1.queue_job) AND (SELECT count(*)=0 FROM snapshot_v1.customer_api_vault) AND (SELECT count(*)=0 FROM snapshot_v1.role_attempt_grant) AND (SELECT count(*)=0 FROM snapshot_v1.production_dispatch) AND (SELECT count(*)=0 FROM snapshot_v1.production_usage_receipt) AND (SELECT count(*)=19 FROM pg_authid WHERE rolpassword IS NOT NULL) AND (SELECT count(*)=0 FROM pg_roles WHERE rolname IN ('snapshot_seed','customer_strategy_limit_admin','customer_strategy_starter','customer_strategy_dispatcher','role_attempt_runtime','vault_writer') AND has_database_privilege(oid,'smarton','CONNECT')) THEN 'STACK_AUDIT_OK' ELSE 'STACK_AUDIT_DENY' END AS stack_result;"
+        if claim_review:
+            from customer_current115_native_signed_a01_claim_ci import bridge
+            bridge(root=root,cmd=cmd,check=check,info=info,names=names,rid=rid,volume=volume,runtime_project=runtime_project,server=server,client=client,issue=issue,creds=creds,request_sha=keysha)
         if os.getenv("SMARTON_CURRENT115_BACKUP_FIXTURE_ONLY")=="yes":
             from customer_current115_native_backup_restore_ci import backup_restore
             backup_restore(root=root,cmd=cmd,check=check,info=info,ip_for=ip_for,curl=curl,names=names,rid=rid,volume=volume,runtime_project=runtime_project,baseenv=baseenv,enabled=enabled,stack=stack,runtime_spec=RUNTIME,stack_spec=stack_spec,identity_ip=identity_ip,public_id=public_id,public_app=public_app,dbids=dbids,browser=browser,runner=runner,uid=uid,gid=gid,browser_script=ROOT/"tests/deploy/customer_current115_native_restart_browser_ci.py",query=query)
