@@ -93,6 +93,17 @@ class FreshEvidenceObserverTest(unittest.TestCase):
                 m._diagnostic_parent_failure("raw exception",None)
             self.assertEqual([c.args[0] for c in out.call_args_list],["FRESH_EVIDENCE_PARENT_HOLD started_ack remaining_seconds=900","FRESH_EVIDENCE_PARENT_HOLD started_send remaining_seconds=0"])
 
+    def test_old_native_substage_is_only_fixed_diagnostic_label(self):
+        import inspect
+        from tests.deploy import current115_product_test_phase2_child_runtime_locator as locator
+        source=inspect.getsource(locator._old_native)
+        expected=("old_native_public_root","old_native_policy","old_native_inventory","old_native_issuer","old_native_db","old_native_customer","old_native_reviewer","old_native_reviewer_state","old_native_network","old_native_final_readback")
+        self.assertEqual(tuple(m._child_hold_label(code) for code in range(111,121)),expected)
+        for code in range(111,120):
+            self.assertLess(source.index("_set_child_hold_checkpoint("+str(code)+")"),source.index("_set_child_hold_checkpoint("+str(code+1)+")"))
+        self.assertEqual(tuple(m._child_hold_label(code) for code in range(124,128)),("old_native_inventory_image","old_native_inventory_container","old_native_inventory_network","old_native_inventory_volume"))
+        self.assertEqual(m._child_hold_label(74),"unclassified")
+
     def test_child_main_maps_only_fixed_nonzero_code_no_exception_text(self):
         with patch.object(m.common,"exact_fd_args",return_value=(3,4,5,6,7)),patch.object(m,"run_fresh_evidence_child",side_effect=ValueError("DO NOT LOG RAW FAILURE")) as run,patch("builtins.print") as out:
             for saved,want in ((88,88),(78,78),(999,78),(True,78)):

@@ -81,7 +81,7 @@ _CHILD_HOLD_CODES={
     98:"wait_fresh_issuer",99:"fresh_issuer_current",100:"fresh_issuer_ack",
     101:"terminal_receipt",102:"wait_started_origin",103:"wait_started_peer_before",
     104:"wait_started_poll",105:"wait_started_frame",106:"wait_started_peer_after",
-    107:"wait_started_stage_elapsed",108:"wait_started_budget_elapsed",109:"wait_started_transition",110:"wait_started_near_stage_boundary",
+    107:"wait_started_stage_elapsed",108:"wait_started_budget_elapsed",109:"wait_started_transition",110:"wait_started_near_stage_boundary",111:"old_native_public_root",112:"old_native_policy",113:"old_native_inventory",114:"old_native_issuer",115:"old_native_db",116:"old_native_customer",117:"old_native_reviewer",118:"old_native_reviewer_state",119:"old_native_network",120:"old_native_final_readback",121:"old_native_approval",122:"old_native_public_map",123:"old_native_dual_policy",124:"old_native_inventory_image",125:"old_native_inventory_container",126:"old_native_inventory_network",127:"old_native_inventory_volume",70:"old_native_owned_resource",71:"old_native_issuer_mount",72:"old_native_db_network",73:"old_native_ui_network",
 }
 _CHILD_HOLD_CODE=78
 def _set_child_hold_checkpoint(code):

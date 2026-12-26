@@ -143,6 +143,8 @@ def _business_containers(token):
     return set(names)
 
 def _old_native(work,b,a,history):
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import _set_child_hold_checkpoint
+    _set_child_hold_checkpoint(111)
     token,ui_id,issuer_id,issuer_image=history.native_locator;prefix="smarton-product-native-"+token
     root=Path("/tmp")/prefix
     fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -150,39 +152,63 @@ def _old_native(work,b,a,history):
         st=os.fstat(fd);native=OwnedWork(fd,root,(st.st_dev,st.st_ino));_directory(fd,root,native.inode)
         historical=history.native_public
         need(type(historical) is NativePublicHistory and historical.execution_authorized is False and native.inode==historical.work_inode)
+        _set_child_hold_checkpoint(121)
         approval_raw=_read_fixed(native,"approved-precursor.json",NATIVE_PUBLIC_NAMES)
         need(digest(approval_raw)==historical.approval_sha==b["identity_approval_sha"]);approval=_canonical_record(approval_raw)
+        _set_child_hold_checkpoint(122)
         public_raw=_read_fixed(native,"approved-public-keys.json",NATIVE_PUBLIC_NAMES)
         fingerprints=_public_map_fingerprints(public_raw)
         need(digest(public_raw)==historical.public_map_sha and fingerprints==historical.public_spki)
         from internal.runtime.current115_product_test_native_identity import CUSTOMER_AUDIENCE
         from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE
         need((approval["issuer"],approval["customer_audience"],approval["reviewer_audience"])==(ISSUER,CUSTOMER_AUDIENCE,AUDIENCE))
+        _set_child_hold_checkpoint(123)
         dual={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":historical.approval_sha,"issuer":ISSUER,"audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[approval["customer_external_sub"],approval["reviewer_external_sub"]],"public":dict(fingerprints)}
         need(digest(canonical(dual))==historical.dual_policy_sha==b["native_key_policy_sha"])
+        _set_child_hold_checkpoint(112)
         policy=_canonical_record(_read_fixed(native,"operator-policy.json",NATIVE_PUBLIC_NAMES))
         from tests.deploy.current115_product_test_native_scratch_operator import FIELDS as NATIVE_FIELDS,db_observation
         need(set(policy)==NATIVE_FIELDS and (policy["token"],policy["work"],policy["db_name"],policy["db_network"],policy["ui_network"],policy["volume"],policy["ui_network_id"],policy["issuer_image_id"])==(token,str(root),prefix+"-db",prefix+"-dbnet",prefix+"-uinet",prefix+"-identity",ui_id,issuer_image))
         need(all(policy[k]==approval[k] for k in ("tenant","actors","customer_external_sub","reviewer_external_sub","db_cidr","ui_cidr","db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip")))
         need((approval["tenant"],approval["actors"],approval["customer_external_sub"],approval["reviewer_external_sub"])==(b["tenant"],b["actors"],b["customer_external_sub"],b["reviewer_external_sub"]))
+        _set_child_hold_checkpoint(113)
         expected={("image",prefix+x+":review") for x in ("-reader","-issuer","-app-base","-app","-reviewer-app","-phase-relay")}
         expected|={("container",prefix+x) for x in ("-db","-issuer")}|{("network",prefix+x) for x in ("-dbnet","-uinet")}|{("volume",prefix+"-identity")}
-        need(_label_inventory(token)==expected)
+        actual_inventory=_label_inventory(token)
+        if actual_inventory!=expected:
+            # Fixed inventory class only; never publish synthetic labels,
+            # paths, IDs or actual names. Equality remains fail-closed.
+            if type(actual_inventory) is set:
+                for kind,code in (("image",124),("container",125),("network",126),("volume",127)):
+                    if {x for x in actual_inventory if x[0]==kind}!={x for x in expected if x[0]==kind}:
+                        _set_child_hold_checkpoint(code);break
+        need(actual_inventory==expected)
+        _set_child_hold_checkpoint(70)
         items={(k,n):owned(k,n,token) for k,n in expected}
+        _set_child_hold_checkpoint(114)
         issuer=items[("container",prefix+"-issuer")];no_ports(issuer)
         need((issuer["Id"],issuer["Image"],issuer["State"]["Running"])==(issuer_id,issuer_image,True) and set(issuer["NetworkSettings"]["Networks"])=={prefix+"-dbnet",prefix+"-uinet"})
+        _set_child_hold_checkpoint(71)
         mounts=issuer["Mounts"];need(len(mounts)==2 and all(not x["RW"] and x["Type"]=="bind" for x in mounts) and {x["Destination"]:x["Source"] for x in mounts}=={"/run/smarton-product-test-idp":str(root/"issuer"),"/opt/keycloak/data/import/smarton-product-review-test-realm.json":str(root/"active-realm.json")})
         env=dict(x.split("=",1) for x in issuer["Config"]["Env"] if "=" in x);need(env.get("SMARTON_PRODUCT_TEST_ROOT_APPROVAL_SHA256")==historical.approval_sha)
+        _set_child_hold_checkpoint(115)
         need(db_observation(policy)==approval["identity_db_cluster"])
         customer=work.path.name+"-customer";reviewer=work.path.name+"-reviewer";business_token=work.path.name.rsplit("-",1)[1]
         from tests.deploy.current115_product_test_owner_current_signer import _app,CUSTOMER_ENTRY,REVIEWER_ENTRY
         pins=(b["native_approval_sha"],history.public.binding_sha,b["identity_approval_sha"],b["native_key_policy_sha"],b["product_identity_policy_sha"],b["scratch_identity_commitment_sha"])
+        _set_child_hold_checkpoint(116)
         _app(business_token,"customer",a["customer_container_id"],a["customer_image_id"],CUSTOMER_ENTRY,pins+(a["customer_material_sha"],),{work.path.name+"-network":b["customer_business_ip"],prefix+"-uinet":b["customer_ui_ip"]},[("/run/smarton-product-test-canonical-customer",work.path/"customer",False),("/run/smarton-product-test-business-role",work.path/"customer-roles",False),("/run/smarton-product-test-canonical-state",work.path/"customer-state",True)])
+        _set_child_hold_checkpoint(117)
         _app(business_token,"reviewer",a["reviewer_container_id"],a["reviewer_image_id"],REVIEWER_ENTRY,pins,{prefix+"-uinet":b["reviewer_ui_ip"]},[("/run/smarton-product-test-reviewer-native",work.path/"reviewer",False),("/run/smarton-product-test-reviewer-state",work.path/"reviewer-state",True)])
+        _set_child_hold_checkpoint(118)
         state=work.path/"reviewer-state/initial.sqlite";si=state.lstat();need(state.resolve()==state and stat.S_ISREG(si.st_mode) and (si.st_uid,si.st_gid,stat.S_IMODE(si.st_mode),si.st_nlink,si.st_dev,si.st_ino)==(65534,65534,0o600,1,a["reviewer_state_dev"],a["reviewer_state_ino"]))
+        _set_child_hold_checkpoint(119)
+        _set_child_hold_checkpoint(72)
         exact_network(prefix+"-dbnet",policy["db_network_id"],token,approval["db_cidr"],{prefix+"-db":approval["db_ip"],prefix+"-issuer":approval["issuer_db_ip"]})
+        _set_child_hold_checkpoint(73)
         exact_network(prefix+"-uinet",ui_id,token,approval["ui_cidr"],{prefix+"-issuer":approval["issuer_ui_ip"],customer:b["customer_ui_ip"],reviewer:b["reviewer_ui_ip"]})
         resources=tuple(sorted((k,n,item["Name"] if k=="volume" else item["Id"]) for (k,n),item in items.items()))
+        _set_child_hold_checkpoint(120)
         need(_read_fixed(native,"approved-precursor.json",NATIVE_PUBLIC_NAMES)==approval_raw and _read_fixed(native,"approved-public-keys.json",NATIVE_PUBLIC_NAMES)==public_raw)
         _directory(fd,root,native.inode)
         return root,native.inode,resources
