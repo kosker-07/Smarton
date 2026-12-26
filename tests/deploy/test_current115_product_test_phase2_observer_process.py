@@ -55,4 +55,50 @@ class ObserverProcessTest(unittest.TestCase):
             for x in (10,9,float("inf"),911,True):
                 with self.assertRaises(ValueError):m._remaining(x)
 
+    def test_budget_survives_old_expiry_without_authority(self):
+        from tests.deploy.current115_product_test_post_start_a01_identity_custody import IntentMetadata
+        intent=IntentMetadata("a"*64,"b"*64,900)
+        budget=m._initial_budget(intent,100000000,1000000000)
+        # Old historical binding might expire at 110; it is not renewed and
+        # not a source of read-only observer time. Outer intent bounds it.
+        self.assertGreater(m._budget_check(budget,111000000,12000000000),0)
+        with self.assertRaises(ValueError):m._budget_check(budget,900000000,12000000000)
+
+    def test_start_clips_and_rollback_never_extends(self):
+        from tests.deploy.current115_product_test_post_start_a01_identity_custody import IntentMetadata
+        from tests.deploy.current115_product_test_post_start_a01 import PhaseOne
+        b=m._initial_budget(IntentMetadata("a"*64,"b"*64,900),100000000,1000000000)
+        phase=PhaseOne("c"*64,"d"*64,"job",200000000)
+        clipped=m._clip_started(b,phase,120000000,21000000000)
+        self.assertEqual(clipped.wall_limit_us,200000000)
+        self.assertEqual(clipped.mono_limit_ns,101000000000)
+        self.assertLessEqual(m._budget_check(clipped,110000000,31000000000),70000000000)
+        with self.assertRaises(ValueError):m._clip_started(clipped,phase,110000000,31000000000)
+        m._same_started(clipped,phase,130000000,31000000000)
+        for wrong in (PhaseOne("e"*64,"d"*64,"job",200000000),PhaseOne("c"*64,"d"*64,"job",201000000)):
+            with self.assertRaises(ValueError):m._same_started(clipped,wrong,130000000,31000000000)
+        with self.assertRaises(ValueError):m._same_started(clipped,phase,130000000,101000000000)
+        later=PhaseOne("c"*64,"d"*64,"job",1000000000)
+        longer=m._clip_started(b,later,110000000,31000000000)
+        self.assertEqual(longer.wall_limit_us,b.wall_limit_us);self.assertEqual(longer.mono_limit_ns,b.mono_limit_ns)
+
+    def test_peer_failure_prevents_ack(self):
+        with patch.object(m,"gate"),patch.object(m,"_peer_pipe",side_effect=ValueError("mock peer drift")),patch.object(m,"_write_frame") as write:
+            with self.assertRaises(ValueError):m._send(None,3,m.ACK[1],2)
+            write.assert_not_called()
+        with patch.object(m,"gate"),patch.object(m,"_peer_pipe",side_effect=[(1,2),(1,3)]),patch.object(m,"_write_frame") as write:
+            with self.assertRaises(ValueError):m._send(None,3,m.ACK[1],2)
+            write.assert_called_once()
+        with self.assertRaises(ValueError):m._require_old_native_live(3,None)
+        with self.assertRaises(ValueError):m.advance_parent_observer(None)
+
+    def test_stage_cap_and_wall_check(self):
+        from tests.deploy.current115_product_test_post_start_a01_identity_custody import IntentMetadata
+        b=m._initial_budget(IntentMetadata("a"*64,"b"*64,900),100000000,1000000000)
+        with patch.object(m,"_clock",return_value=(100000000,1000000000)):
+            self.assertEqual(m._stage_deadline(b),41)
+        with patch.object(m,"_clock",return_value=(900000000,1000000000)):
+            with self.assertRaises(ValueError):m._stage_check(b,41)
+
 if __name__=="__main__":unittest.main()
+

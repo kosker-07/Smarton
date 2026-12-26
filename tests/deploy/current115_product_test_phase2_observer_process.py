@@ -189,15 +189,176 @@ def _retire_owned_child(process,peer):
             _current(peer);process.kill();process.wait(timeout=5)
     need(process.poll() is not None)
 
+@dataclass(frozen=True,slots=True,repr=False)
+class ObserverBudget:
+    wall_limit_us:int
+    mono_limit_ns:int
+    phase1_deadline_us:int|None=None
+    phase1_commitment:str|None=None
+
+def _initial_budget(intent,wall_us,mono_ns):
+    from tests.deploy.current115_product_test_post_start_a01_identity_custody import IntentMetadata
+    need(type(intent) is IntentMetadata and intent.execution_authorized is False and type(wall_us) is type(mono_ns) is int)
+    expiry=intent.expires_at*1000000;remaining=expiry-wall_us
+    need(type(intent.expires_at) is int and 0<remaining<=900000000 and mono_ns>=0)
+    # Old phase1 binding/owner expiry is intentionally not a lifetime limit.
+    # It is checked by initial public capture and never used as authority again.
+    return ObserverBudget(expiry,mono_ns+remaining*1000)
+
+def _budget_check(budget,wall_us,mono_ns):
+    need(type(budget) is ObserverBudget and type(wall_us) is type(mono_ns) is int and 0<=mono_ns<budget.mono_limit_ns and 0<wall_us<budget.wall_limit_us)
+    return min(budget.mono_limit_ns-mono_ns,(budget.wall_limit_us-wall_us)*1000)
+
+def _clip_started(budget,phase1,wall_us,mono_ns):
+    from tests.deploy.current115_product_test_post_start_a01 import PhaseOne
+    need(type(phase1) is PhaseOne and phase1.execution_authorized is False and type(phase1.deadline_us) is int and type(phase1.commitment) is str and re.fullmatch(r"[a-f0-9]{64}",phase1.commitment) is not None)
+    _budget_check(budget,wall_us,mono_ns)
+    need(budget.phase1_deadline_us is None and budget.phase1_commitment is None and phase1.deadline_us>wall_us)
+    return ObserverBudget(min(budget.wall_limit_us,phase1.deadline_us),min(budget.mono_limit_ns,mono_ns+(phase1.deadline_us-wall_us)*1000),phase1.deadline_us,phase1.commitment)
+
+def _same_started(budget,phase1,wall_us,mono_ns):
+    from tests.deploy.current115_product_test_post_start_a01 import PhaseOne
+    need(type(phase1) is PhaseOne and phase1.execution_authorized is False and budget.phase1_deadline_us is not None and (phase1.deadline_us,phase1.commitment)==(budget.phase1_deadline_us,budget.phase1_commitment))
+    _budget_check(budget,wall_us,mono_ns)
+
+def _clock():
+    return time.time_ns()//1000,time.monotonic_ns()
+
+def _stage_deadline(budget):
+    wall,mono=_clock()
+    return (mono+min(_budget_check(budget,wall,mono),40000000000))/1000000000
+
+def _stage_check(budget,deadline):
+    wall,mono=_clock();_budget_check(budget,wall,mono);need(mono/1000000000<deadline)
+
+def _scope_fd(work_fd):
+    need(type(work_fd) is int and work_fd>=3)
+    p=Path(os.readlink("/proc/self/fd/"+str(work_fd)))
+    need(p.is_absolute() and p.parent.parent==Path("/tmp") and re.fullmatch(r"smarton-prospective115-[a-f0-9]{12}-[a-z0-9_]{8}",p.parent.name) is not None and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",p.name) is not None and p.resolve()==p)
+    a=os.fstat(work_fd);b=p.lstat()
+    need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700) and (a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid)==(b.st_dev,b.st_ino,b.st_mode,b.st_uid,b.st_gid))
+    need((fcntl.fcntl(work_fd,fcntl.F_GETFL)&os.O_ACCMODE)==os.O_RDONLY)
+    return p,(a.st_dev,a.st_ino)
+
+def _peer_scope_fds(parent,fds):
+    _current(parent);need(parent.role=="parent" and tuple(fds[:2])==parent.fds)
+    # pass_fds preserves the actual descriptor numbers. Require the actual
+    # parent still owns the same intent/pin/work objects; not a caller hash.
+    for fd in fds[:3]:
+        a=os.fstat(fd);remote=Path("/proc")/str(parent.pid)/"fd"/str(fd);b=remote.stat()
+        need((a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid)==(b.st_dev,b.st_ino,b.st_mode,b.st_uid,b.st_gid))
+        flags=[x.split()[1:] for x in (remote.parent.parent/"fdinfo"/str(fd)).read_bytes().splitlines() if x.startswith(b"flags:")]
+        need(len(flags)==1 and len(flags[0])==1 and re.fullmatch(rb"[0-7]+",flags[0][0]) is not None and (int(flags[0][0],8)&os.O_ACCMODE)==os.O_RDONLY)
+    _current(parent);return _scope_fd(fds[2])
+
+def _close_exact(fds):
+    errors=[]
+    for fd in fds:
+        try:os.close(fd)
+        except OSError:errors.append(fd)
+    if errors:raise RuntimeError("observer descriptor retirement HOLD") from None
+
+@dataclass(slots=True,repr=False)
+class ParentObserver:
+    process:object
+    peer:Peer
+    read_fd:int
+    write_fd:int
+    work_fd:int
+    budget:ObserverBudget
+    stage:int=1
+
 def run_parent_observer(*,intent_fd,intent_pin_fd,work_fd):
-    # Exact pipe genesis/remote-end FD provenance, child process spawn,
-    # validated locator and observed stages still missing. Never launch.
+    # No actual launch until independently reviewed complete source graph and
+    # same-live supervisor integration, including actual parent scope reader.
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import read_reviewed_intent_fds
+    fixed=(intent_fd,intent_pin_fd,work_fd);need(len(set(fixed))==3 and all(type(x) is int and x>=3 for x in fixed))
+    _scope_fd(work_fd)
+    intent=read_reviewed_intent_fds(intent_fd,intent_pin_fd);budget=_initial_budget(intent,*_clock())
+    deadline=_stage_deadline(budget)
+    child_read,parent_write,parent_read,child_write=_new_pipes()
+    owned={child_read,parent_write,parent_read,child_write};process=None;peer=None
+    try:
+        pass_only=(*fixed,child_read,child_write);need(len(set(pass_only))==5)
+        argv=[os.fsdecode(x) for x in _expected_argv("child",pass_only)]
+        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY":"yes"}
+        process=subprocess.Popen(argv,pass_fds=pass_only,close_fds=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,env=env)
+        peer=_read_peer(process.pid,"child",pass_only);_current(peer)
+        for fd in (child_read,child_write):
+            owned.remove(fd);os.close(fd)
+        _receive(peer,parent_read,ACK[0],deadline);_stage_check(budget,deadline)
+        handle=ParentObserver(process,peer,parent_read,parent_write,work_fd,budget)
+        owned.clear();return handle
+    except BaseException:
+        try:_close_exact(tuple(owned))
+        finally:
+            if process is not None:
+                # If exact process identity could not be established, no
+                # blind signal/claim of cleanup. Outer owned scratch HOLD.
+                if peer is None:process.wait(timeout=5)
+                else:_retire_owned_child(process,peer)
+        raise
+
+def advance_parent_observer(handle):
+    # Parent must independently measure its own same live START/RETIRED scope
+    # and clip/check original deadline before sending WHEN. Integration absent.
     gate();need(False)
 
+def retire_parent_observer(handle):
+    gate();need(type(handle) is ParentObserver)
+    try:_close_exact((handle.read_fd,handle.write_fd))
+    finally:_retire_owned_child(handle.process,handle.peer)
+
+def _require_old_native_live(work_fd,pre):
+    # Historical approved SPKI is not a current TLS/JWKS/operator/cluster
+    # observation. No independently reviewed child adapter yet.
+    need(False)
+
 def run_child_observer(fds):
-    # No ACK before independent old/current/retired/native/stopped observation
-    # adapters exist. No generic callback or caller-provided facts.
-    gate();need(False)
+    gate()
+    # Imports are fixed, separately pinned by outer future integration. The
+    # dormant source may not infer evidence if any actual adapter is absent.
+    need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5)
+    intent_fd,pin_fd,work_fd,read_fd,write_fd=fds
+    try:
+        from tests.deploy.current115_product_test_post_start_a01_identity_provenance import read_reviewed_intent_fds
+        from tests.deploy.current115_product_test_phase2_public_history import _capture,PublicHistory
+        from tests.deploy.current115_product_test_phase2_child_runtime_locator import _resolve_work,_observe_start_before_retirement,verify_child_retired_current,verify_child_current_again
+        from tests.deploy.current115_product_test_post_start_a01_native_locator import observe_independent_issuer,observe_independent_stopped_reviewer
+        parent=_read_peer(os.getppid(),"parent",fds[:2]);_validate_child_fds(fds,parent)
+        work,inode=_peer_scope_fds(parent,fds)
+        intent=read_reviewed_intent_fds(intent_fd,pin_fd);budget=_initial_budget(intent,*_clock())
+        deadline=_stage_deadline(budget)
+        located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
+        history=_capture(work)
+        need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
+        need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
+        _send(parent,write_fd,ACK[0],deadline)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[1],deadline)
+        pre=_observe_start_before_retirement(work_fd,history)
+        need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
+        budget=_clip_started(budget,pre.phase1,*_clock())
+        _require_old_native_live(work_fd,pre)
+        need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
+        _send(parent,write_fd,ACK[1],min(deadline,_stage_deadline(budget)))
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[2],deadline)
+        retired=verify_child_retired_current(work_fd,pre);need(retired.execution_authorized is False)
+        _same_started(budget,retired.phase1,*_clock());need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
+        _send(parent,write_fd,ACK[2],deadline)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[3],deadline)
+        need(verify_child_current_again(work_fd,retired)==retired)
+        fresh=observe_independent_issuer(work_fd,retired);need(fresh.execution_authorized is False)
+        need(verify_child_current_again(work_fd,retired)==retired)
+        _same_started(budget,retired.phase1,*_clock());need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
+        _send(parent,write_fd,ACK[3],deadline)
+        deadline=_stage_deadline(budget);_receive(parent,read_fd,WHEN[4],deadline)
+        need(verify_child_current_again(work_fd,retired)==retired)
+        stopped=observe_independent_stopped_reviewer(work_fd,retired);need(stopped.execution_authorized is False and stopped.issuer==fresh)
+        need(verify_child_current_again(work_fd,retired)==retired)
+        _same_started(budget,retired.phase1,*_clock());need(_peer_scope_fds(parent,fds)==(work,inode));_stage_check(budget,deadline)
+        _send(parent,write_fd,ACK[4],deadline)
+    finally:_close_exact(fds)
 
 if __name__=="__main__":
     try:gate();run_child_observer(exact_fd_args(sys.argv))
