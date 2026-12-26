@@ -1,0 +1,50 @@
+name: Focused cumulative prestage and exact readonly batch interop
+on:
+  push:
+    branches: [ci/current115-product-test-prestage-batch-interop-20261226]
+    paths: ['.github/workflows/current115-product-test-prestage-batch-interop.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact cumulative source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "51a09bc72343b4bb991596322ed061e8b16fc5ec"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Focused source interop only
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_continued_supervisor_source tests.deploy.test_current115_product_test_readonly_batch
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B - <<'PY'
+          import ast,inspect
+          from pathlib import Path
+          from tests.deploy import current115_product_test_continued_supervisor as s
+          from tests.deploy import current115_product_test_continued_host as h
+          from tests.deploy import current115_product_test_operator_prestage as stage
+          from tests.deploy import current115_product_test_owner_current_panel as panel
+          from tests.deploy import current115_product_test_owner_current_signer as signer
+          _,customer=s.compile_continued_sources()
+          assert customer.count("s.operator_stage=prepare_operator_stage(")==1
+          assert customer.index("s.operator_stage=prepare_operator_stage(")<customer.index("native=fresh_identity_only()")
+          assert "retire_operator_stage(self.operator_stage)" in customer
+          assert set(inspect.signature(h.ProductTestContinuedHost.__init__).parameters)=={"self","live","operator_stage"}
+          assert "ProductTestContinuedHost(live,s.operator_stage)" in inspect.getsource(s.continue_fresh)
+          process,fixture=stage.compile_peer_operator(start_peer_ip="10.234.23.13",db_ip="10.234.23.10",private_cidr="10.234.23.0/28",issuer_dn="/CN=fixture")
+          new=stage._launcher_source(fixture,Path("/tmp/smarton-product-business-aabbccddeeff-operator-stage"),(1,2),(1,3),(1,4),"a"*64,"b"*64)
+          def fn(code,name):return next(ast.dump(n,include_attributes=False) for n in ast.parse(code).body if isinstance(n,ast.FunctionDef) and n.name==name)
+          assert fn(fixture,"launch")==fn(new,"launch")
+          compile(new,"<prestaged-private-fixture>","exec")
+          assert "shutil.copytree" not in new
+          assert not any((s.REVIEWED_CONTINUED_SUPERVISOR_PINS,h.REVIEWED_CONTINUED_HOST_PINS,panel.REVIEWED_PANEL_PINS,signer.REVIEWED_INDEPENDENT_SIGNER_PINS))
+          print("CUMULATIVE_PRESTAGE_BEFORE_CLOCK_IDENTICAL_LAUNCH_BATCH_CLOSED")
+          PY
