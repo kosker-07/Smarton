@@ -6,6 +6,7 @@ caller-selected actor/action/binding. Default HOLD and no production.
 """
 from hashlib import sha1,sha256
 from dataclasses import dataclass
+from contextlib import nullcontext
 import fcntl
 from pathlib import Path
 import json,os,re,signal,stat,subprocess,sys,tempfile,time
@@ -20,6 +21,8 @@ REVIEWED_PHASE1_LAUNCHER_PINS=()
 REVIEWED_REVALIDATION_LAUNCHER_PINS=()
 REVIEWED_PRELIMINARY_LAUNCHER_PINS=()
 REVIEWED_PRELIMINARY_RECIPE_SHA=None
+REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS=()
+REVIEWED_FRESH_EVIDENCE_RECIPE_SHA=None
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 SUPERVISOR="tests/deploy/current115_product_test_continued_supervisor.py"
 SETUP="tests/deploy/current115_product_test_continued_signer_setup.py"
@@ -35,6 +38,12 @@ PRELIMINARY_ENTRY="tests/deploy/current115_product_test_phase2_identity_prelimin
 PRELIMINARY_HANDOFF="tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py"
 PRELIMINARY_PROVENANCE="tests/deploy/current115_product_test_post_start_a01_identity_provenance.py"
 PRELIMINARY_CUSTODY="tests/deploy/current115_product_test_post_start_a01_identity_custody.py"
+FRESH_EVIDENCE_LAUNCHER="tests/deploy/current115_product_test_phase2_fresh_evidence_launcher.py"
+FRESH_EVIDENCE_ENTRY="tests/deploy/current115_product_test_phase2_fresh_evidence_entry.py"
+FRESH_EVIDENCE_MODE="tests/deploy/current115_product_test_phase2_fresh_issuer_evidence.py"
+FRESH_EVIDENCE_OBSERVER="tests/deploy/current115_product_test_phase2_fresh_evidence_observer.py"
+FRESH_ISSUER_ONLY="tests/deploy/current115_product_test_phase2_fresh_issuer_only_run.py"
+FRESH_EVIDENCE_INSTALLER="tests/deploy/current115_product_test_phase2_fresh_evidence_installer.py"
 FIXTURE_OPERATOR="synthetic-independent-product-test-fixture-authorizer"
 def need(ok):
     if ok is not True:raise ValueError("explicit continued fixture launcher HOLD")
@@ -219,8 +228,175 @@ def _retire_identity_intent_pair(pair,process):
         _retire_intent_directory(pair.directory,pair.directory_fd,pair.directory_inode,created)
     finally:os.close(pair.directory_fd)
 
-def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=False):
-    gate();need(type(phase1_only) is bool and type(retired_revalidation) is bool and type(identity_preliminary) is bool and (not retired_revalidation or phase1_only) and (not identity_preliminary or retired_revalidation))
+def fresh_evidence_gate():
+    revalidation_gate()
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import gate as evidence_gate
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import reviewed_recipe_manifest_sha
+    evidence_gate()
+    need(bool(REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS) and {FRESH_EVIDENCE_LAUNCHER,FRESH_EVIDENCE_ENTRY,FRESH_EVIDENCE_MODE,FRESH_EVIDENCE_OBSERVER,FRESH_ISSUER_ONLY,FRESH_EVIDENCE_INSTALLER,ISSUER,SETUP,SUPERVISOR}.issubset({p for p,_ in REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS}))
+    for path,want in REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS:
+        p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    need(type(REVIEWED_FRESH_EVIDENCE_RECIPE_SHA) is str and re.fullmatch(r"[a-f0-9]{64}",REVIEWED_FRESH_EVIDENCE_RECIPE_SHA) is not None and reviewed_recipe_manifest_sha()==REVIEWED_FRESH_EVIDENCE_RECIPE_SHA)
+
+def fresh_evidence_intent(recipe_sha,now):
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import INTENT_PURPOSE,INTENT_ACTION,INTENT_ACTOR,validate_fresh_evidence_intent
+    need(type(recipe_sha) is str and re.fullmatch(r"[a-f0-9]{64}",recipe_sha) is not None and type(now) is int)
+    raw=canonical(dict(purpose=INTENT_PURPOSE,action=INTENT_ACTION,observer_actor=INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha=recipe_sha,expires_at=now+900,fixture_only=True,read_only_evidence_only=True,execution_authorized=False,identity_authorized=False,signing_authorized=False,issuance_authorized=False,provider_authorized=False,receipt_authorized=False,enrollment_authorized=False,transport_authorized=False,role_authorized=False,reviewer_authorized=False,consent_authorized=False))
+    need(validate_fresh_evidence_intent(raw,expected_sha=digest(raw),expected_recipe_sha=recipe_sha,now=now).execution_authorized is False)
+    return raw
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _FreshEvidenceIntentFDPair:
+    directory:Path
+    directory_inode:tuple
+    directory_fd:int
+    intent_fd:int
+    pin_fd:int
+    intent_inode:tuple
+    pin_inode:tuple
+
+_EVIDENCE_INTENT_NAMES=frozenset(("evidence-intent.json","evidence-intent.pin"))
+
+def _verify_evidence_intent_directory(directory,dirfd,inode):
+    a=os.fstat(dirfd);b=directory.lstat()
+    need(directory.parent==Path("/tmp") and directory.resolve()==directory and directory.name.startswith("smarton-fresh-issuer-evidence-intent-") and stat.S_ISDIR(a.st_mode) and stat.S_ISDIR(b.st_mode)
+        and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,*inode)
+        and (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_dev,b.st_ino)==(0,0,0o700,*inode)
+        and fcntl.fcntl(dirfd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY)
+    return a
+
+def _fixed_evidence_intent_stat(dirfd,name,inode):
+    need(name in _EVIDENCE_INTENT_NAMES)
+    a=os.stat(name,dir_fd=dirfd,follow_symlinks=False)
+    need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink,a.st_dev,a.st_ino)==(0,0,0o400,1,*inode))
+    return a
+
+def _evidence_intent_file(directory,dirfd,directory_inode,name,raw,created):
+    need(name in _EVIDENCE_INTENT_NAMES and name not in created)
+    _verify_evidence_intent_directory(directory,dirfd,directory_inode)
+    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=dirfd)
+    try:
+        # Capture the actual created inode immediately, before any write or
+        # subsequent validation that can fail. Never infer ownership by name.
+        a=os.fstat(fd);created[name]=(a.st_dev,a.st_ino)
+        _verify_evidence_intent_directory(directory,dirfd,directory_inode)
+        _fixed_evidence_intent_stat(dirfd,name,created[name])
+        with os.fdopen(fd,"wb",closefd=False) as f:f.write(raw);f.flush();os.fsync(f.fileno())
+        _verify_evidence_intent_directory(directory,dirfd,directory_inode)
+        _fixed_evidence_intent_stat(dirfd,name,created[name]);os.fsync(dirfd)
+    finally:os.close(fd)
+    _verify_evidence_intent_directory(directory,dirfd,directory_inode)
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=dirfd)
+    try:
+        a=os.fstat(fd);b=_fixed_evidence_intent_stat(dirfd,name,created[name])
+        stable=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        need(fd>=3 and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY and stable(a)==stable(b) and os.pread(fd,len(raw)+1,0)==raw and stable(a)==stable(os.fstat(fd))==stable(_fixed_evidence_intent_stat(dirfd,name,created[name])))
+        _verify_evidence_intent_directory(directory,dirfd,directory_inode)
+        return fd,created[name]
+    except BaseException:os.close(fd);raise
+
+def _prepare_fresh_evidence_intent_pair():
+    fresh_evidence_gate()
+    from tests.deploy.current115_product_test_post_start_a01_identity_custody import CUSTODY
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import validate_fresh_evidence_intent
+    need(not os.path.lexists(CUSTODY))
+    directory=Path(tempfile.mkdtemp(prefix="smarton-fresh-issuer-evidence-intent-",dir="/tmp"));directory.chmod(0o700)
+    a=directory.lstat();inode=(a.st_dev,a.st_ino)
+    dirfd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    created={};fds=[]
+    try:
+        _verify_evidence_intent_directory(directory,dirfd,inode)
+        raw=fresh_evidence_intent(REVIEWED_FRESH_EVIDENCE_RECIPE_SHA,int(time.time()));pin=(digest(raw)+"\n").encode("ascii")
+        validate_fresh_evidence_intent(raw,expected_sha=digest(raw),expected_recipe_sha=REVIEWED_FRESH_EVIDENCE_RECIPE_SHA,now=int(time.time()))
+        fd,ino=_evidence_intent_file(directory,dirfd,inode,"evidence-intent.json",raw,created);fds.append(fd)
+        pinfd,pinino=_evidence_intent_file(directory,dirfd,inode,"evidence-intent.pin",pin,created);fds.append(pinfd)
+        need(fd!=pinfd and ino!=pinino and set(created)==_EVIDENCE_INTENT_NAMES)
+        _verify_evidence_intent_directory(directory,dirfd,inode)
+        return _FreshEvidenceIntentFDPair(directory,inode,dirfd,fd,pinfd,ino,pinino)
+    except BaseException:
+        for fd in fds:os.close(fd)
+        try:_retire_evidence_intent_directory(directory,dirfd,inode,created)
+        finally:os.close(dirfd)
+        raise
+
+def _retire_evidence_intent_directory(directory,dirfd,inode,created):
+    _verify_evidence_intent_directory(directory,dirfd,inode)
+    need(type(created) is dict and set(created)<=_EVIDENCE_INTENT_NAMES and all(type(v) is tuple and len(v)==2 for v in created.values()))
+    # An unrecorded name (including a partially created but unobserved
+    # inode) is foreign for cleanup purposes. Preserve HOLD, never guess.
+    need(set(os.listdir(dirfd))==set(created))
+    _verify_evidence_intent_directory(directory,dirfd,inode)
+    for name in sorted(created):
+        _verify_evidence_intent_directory(directory,dirfd,inode)
+        _fixed_evidence_intent_stat(dirfd,name,created[name])
+    for name in sorted(created):
+        _verify_evidence_intent_directory(directory,dirfd,inode)
+        _fixed_evidence_intent_stat(dirfd,name,created[name])
+        os.unlink(name,dir_fd=dirfd)
+        try:os.stat(name,dir_fd=dirfd,follow_symlinks=False)
+        except FileNotFoundError:pass
+        else:need(False)
+        _verify_evidence_intent_directory(directory,dirfd,inode);os.fsync(dirfd)
+    need(not os.listdir(dirfd));os.fsync(dirfd)
+    _verify_evidence_intent_directory(directory,dirfd,inode)
+    directory.rmdir()
+    need(not os.path.lexists(directory) and os.fstat(dirfd).st_nlink==0)
+
+def _retire_fresh_evidence_intent_pair(pair,process):
+    from tests.deploy.current115_product_test_post_start_a01_identity_custody import CUSTODY
+    # No success or removal while the exact child remains live or actual new
+    # custody is present. Unknown custody is never deleted by this launcher.
+    need(type(pair) is _FreshEvidenceIntentFDPair and (process is None or process.poll() is not None) and not os.path.lexists(CUSTODY))
+    _verify_evidence_intent_directory(pair.directory,pair.directory_fd,pair.directory_inode)
+    created={"evidence-intent.json":pair.intent_inode,"evidence-intent.pin":pair.pin_inode}
+    for fd,ino in ((pair.intent_fd,pair.intent_inode),(pair.pin_fd,pair.pin_inode)):
+        a=os.fstat(fd);need((a.st_dev,a.st_ino)==ino)
+    try:
+        for fd in (pair.intent_fd,pair.pin_fd):os.close(fd)
+        _retire_evidence_intent_directory(pair.directory,pair.directory_fd,pair.directory_inode,created)
+    finally:os.close(pair.directory_fd)
+
+def _evidence_supervisor_cleanup_known(attempted,process,result):
+    need(type(attempted) is bool)
+    if not attempted:return process is None and result is None
+    return process is not None and type(result) is int and result==0 and process.poll()==0
+
+def _fresh_evidence_instruction_directory():
+    d=Path(tempfile.mkdtemp(prefix="smarton-explicit-fresh-evidence-fixture-",dir="/tmp"));a=d.lstat()
+    fd=os.open(d,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW);inode=(a.st_dev,a.st_ino)
+    try:
+        _verify_fresh_evidence_instruction_directory(d,fd,inode)
+        return d,fd,inode
+    except BaseException:os.close(fd);raise
+
+def _verify_fresh_evidence_instruction_directory(d,fd,inode):
+    a=d.lstat();b=os.fstat(fd)
+    need(d.parent==Path("/tmp") and d.resolve()==d and d.name.startswith("smarton-explicit-fresh-evidence-fixture-") and stat.S_ISDIR(a.st_mode) and stat.S_ISDIR(b.st_mode)
+        and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,*inode)==(b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_dev,b.st_ino))
+def _evidence_root_instruction_stat(dirfd,inode):
+    a=os.stat("root-instruction.json",dir_fd=dirfd,follow_symlinks=False)
+    need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink,a.st_dev,a.st_ino)==(0,0,0o400,1,*inode))
+    return a
+
+def _retire_fresh_evidence_instruction_directory(directory,created):
+    d,fd,inode=directory
+    try:
+        _verify_fresh_evidence_instruction_directory(d,fd,inode)
+        need(set(os.listdir(fd))==({"root-instruction.json"} if created is not None else set()))
+        if created is not None:
+            _evidence_root_instruction_stat(fd,created)
+            _verify_fresh_evidence_instruction_directory(d,fd,inode)
+            os.unlink("root-instruction.json",dir_fd=fd);os.fsync(fd)
+        need(not os.listdir(fd));_verify_fresh_evidence_instruction_directory(d,fd,inode)
+        d.rmdir();need(not os.path.lexists(d) and os.fstat(fd).st_nlink==0)
+    finally:os.close(fd)
+
+def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False):
+    gate();need(type(phase1_only) is bool and type(retired_revalidation) is bool and type(identity_preliminary) is bool and type(evidence_only) is bool and (not retired_revalidation or phase1_only) and (not identity_preliminary or retired_revalidation) and (not evidence_only or (retired_revalidation and not identity_preliminary)))
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
+    require_evidence_mode(evidence_only)
+    if evidence_only:fresh_evidence_gate()
+    else:need(not REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS and REVIEWED_FRESH_EVIDENCE_RECIPE_SHA is None)
     from tests.deploy.current115_product_test_phase1_retired_revalidation import require_revalidation_mode
     require_revalidation_mode(retired_revalidation)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
@@ -236,17 +412,33 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
         from tests.deploy.current115_product_test_phase1_handoff import require_mode
         require_mode(False);need(not REVIEWED_PHASE1_LAUNCHER_PINS)
     need(not os.path.lexists(CUSTODY));raw=instruction(REVIEWED_FIXTURE_RECIPE_SHA,int(time.time()));validate_instruction(raw,digest(raw),REVIEWED_FIXTURE_RECIPE_SHA,int(time.time()))
-    result=None;process=None;pair=None
+    result=None;process=None;pair=None;supervisor_attempted=False;evidence_instruction=None;evidence_instruction_inode=None;permit_attempted=False;permit_retired=False
     try:
-        if identity_preliminary:pair=_prepare_identity_intent_pair()
-        with tempfile.TemporaryDirectory(prefix="smarton-explicit-continued-fixture-") as td:
-            d=Path(td);d.chmod(0o700);p=d/"root-instruction.json";fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+        if evidence_only:pair=_prepare_fresh_evidence_intent_pair()
+        elif identity_preliminary:pair=_prepare_identity_intent_pair()
+        if evidence_only:evidence_instruction=_fresh_evidence_instruction_directory()
+        with (nullcontext(str(evidence_instruction[0])) if evidence_only else tempfile.TemporaryDirectory(prefix="smarton-explicit-continued-fixture-")) as td:
+            d=Path(td);p=d/"root-instruction.json"
+            if not evidence_only:d.chmod(0o700)
+            if evidence_only:
+                _verify_fresh_evidence_instruction_directory(*evidence_instruction)
+                fd=os.open("root-instruction.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=evidence_instruction[1])
+            else:fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
             try:
+                if evidence_only:
+                    a=os.fstat(fd);evidence_instruction_inode=(a.st_dev,a.st_ino)
+                    _evidence_root_instruction_stat(evidence_instruction[1],evidence_instruction_inode)
                 with os.fdopen(fd,"wb",closefd=False) as f:f.write(raw);f.flush();os.fsync(f.fileno())
             finally:os.close(fd)
             try:
-                fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+                if evidence_only:
+                    _verify_fresh_evidence_instruction_directory(*evidence_instruction)
+                    fd=os.open("root-instruction.json",os.O_RDONLY|os.O_NOFOLLOW,dir_fd=evidence_instruction[1])
+                else:fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
                 try:
+                    if evidence_only:
+                        a=os.fstat(fd);need((a.st_dev,a.st_ino)==evidence_instruction_inode);_evidence_root_instruction_stat(evidence_instruction[1],evidence_instruction_inode)
+                    if evidence_only:permit_attempted=True
                     prepared=subprocess.run([sys.executable,"-B",str(ROOT/ISSUER),"--operation","prepare","--instruction-fd",str(fd),"--expected-instruction-sha",digest(raw)],pass_fds=(fd,),capture_output=True,timeout=30)
                 finally:os.close(fd)
                 need(prepared.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",prepared.stdout) is not None)
@@ -255,7 +447,11 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
                 # Root fixture process starts customer supervisor only after the
                 # actual independent issuer prepared custody. No retry or key
                 # access from launcher. Fixed supervisor emits redacted checks.
-                if pair is not None:
+                if evidence_only:
+                    need(type(pair) is _FreshEvidenceIntentFDPair)
+                    supervisor_attempted=True
+                    process=subprocess.Popen([sys.executable,"-B",str(ROOT/FRESH_EVIDENCE_ENTRY),"--intent-fd",str(pair.intent_fd),"--intent-pin-fd",str(pair.pin_fd)],pass_fds=(pair.intent_fd,pair.pin_fd),start_new_session=True)
+                elif pair is not None:
                     need(type(pair) is _IdentityIntentFDPair)
                     process=subprocess.Popen([sys.executable,"-B",str(ROOT/PRELIMINARY_ENTRY),"--intent-fd",str(pair.intent_fd),"--intent-pin-fd",str(pair.pin_fd)],pass_fds=(pair.intent_fd,pair.pin_fd),start_new_session=True)
                 else:process=subprocess.Popen([sys.executable,"-B",str(ROOT/REVALIDATION_ENTRY if retired_revalidation else ROOT/PHASE1_ENTRY if phase1_only else ROOT/SUPERVISOR)],start_new_session=True)
@@ -264,9 +460,18 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
                 # Never claim cleanup or retire keys needed by a still-live
                 # supervised child. Actual business cleanup is its own terminal.
                 need(process is None or process.poll() is not None)
-                need(_retire_owned_custody(raw));print("EXPLICIT_SYNTHETIC_PERMIT_CUSTODY_RETIRED",flush=True)
+                if evidence_only:need(_evidence_supervisor_cleanup_known(supervisor_attempted,process,result))
+                need(_retire_owned_custody(raw));permit_retired=True;print("EXPLICIT_SYNTHETIC_PERMIT_CUSTODY_RETIRED",flush=True)
     finally:
-        if pair is not None:_retire_identity_intent_pair(pair,process)
+        if evidence_only:
+            # Unknown/failed exact supervisor outcome may conceal a live
+            # observer. Preserve both intent and permit custody (including
+            # the owned original instruction), no cleanup-success assertion.
+            need(_evidence_supervisor_cleanup_known(supervisor_attempted,process,result))
+            need((not permit_attempted or permit_retired) and not os.path.lexists(CUSTODY))
+            if evidence_instruction is not None:_retire_fresh_evidence_instruction_directory(evidence_instruction,evidence_instruction_inode)
+            if pair is not None:_retire_fresh_evidence_intent_pair(pair,process)
+        elif pair is not None:_retire_identity_intent_pair(pair,process)
     need(result==0)
 def launch_once():return _launch_once(False)
 
@@ -281,6 +486,10 @@ def launch_retired_revalidation_once():
 def launch_identity_preliminary_once():
     preliminary_gate()
     return _launch_once(True,retired_revalidation=True,identity_preliminary=True)
+
+def launch_fresh_evidence_once():
+    fresh_evidence_gate()
+    return _launch_once(True,retired_revalidation=True,evidence_only=True)
 
 if __name__=="__main__":
     try:need(len(sys.argv)==1);launch_once()

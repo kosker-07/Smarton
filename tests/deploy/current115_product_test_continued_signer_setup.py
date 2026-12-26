@@ -125,16 +125,22 @@ def _candidate(*,s,binding,scratch,runtime,customer_app,customer_pins,session_di
        binding=binding,scratch=scratch,session_digest=session_digest,now=int(time.time()))
 def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,customer_app,customer_pins,session_digest,native,reviewer_app,reviewer_state,
         reviewer_inode,reviewer_policy,reviewer_session_sha,reviewer_browser_witness,phase_pki,socket_dir,existing_browser_password,customer_operator_public_sha,
-        expires_at,relay_image,relay_image_id,capture_old_public=False):
+        expires_at,relay_image,relay_image_id,capture_old_public=False,evidence_only=False,evidence_intent_fd=None,evidence_intent_pin_fd=None):
     """Exact proposed integrated host call; protected external policy required.
     No fallback and no issuance by the customer/browser supervisor.
     """
     begin();reset_setup_live_host_observation();mark("setup_gate")
     try:
-        gate();_require_old_public_mode(capture_old_public);work=s.work;mark("setup_custody");custody=_custody()
+        gate();_require_old_public_mode(capture_old_public)
+        from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
+        require_evidence_mode(evidence_only)
+        if evidence_only:
+            need(capture_old_public is True and type(evidence_intent_fd) is int and type(evidence_intent_pin_fd) is int and evidence_intent_fd>=3 and evidence_intent_pin_fd>=3 and evidence_intent_fd!=evidence_intent_pin_fd)
+        else:need(evidence_intent_fd is None and evidence_intent_pin_fd is None)
+        work=s.work;mark("setup_custody");custody=_custody()
     except Exception as exc:
         remember_setup_failure(exc);raise
-    relays=[];lock_fd=None;complete=False;verified_policy=False;prepared=False
+    relays=[];lock_fd=None;complete=False;verified_policy=False;prepared=False;controller=None
     try:
         with ExitStack() as stack:
             mark("setup_prepared")
@@ -233,6 +239,16 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
             # New evidence-only path captures the exact verified public chain
             # before the old permission can expire and private custody finally runs.
             result=_finish_setup_result(live,capture_old_public)
+            if evidence_only:
+                from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import start_fresh_evidence_child,FreshEvidenceController
+                from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import FreshEvidenceSetupResult
+                from tests.deploy.current115_product_test_old_public_custody import OldPublicSetupResult
+                need(type(result) is OldPublicSetupResult)
+                work_fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+                try:controller=start_fresh_evidence_child(work_fd=work_fd,intent_fd=evidence_intent_fd,intent_pin_fd=evidence_intent_pin_fd)
+                finally:os.close(work_fd)
+                need(type(controller) is FreshEvidenceController)
+                result=FreshEvidenceSetupResult(result,controller)
             complete=True;return result
     except Exception as exc:
         remember_setup_failure(exc)
@@ -256,6 +272,11 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
                 except BaseException:errors.append("private-custody")
         if errors:complete=False
         if not complete:
+            if controller is not None:
+                try:
+                    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import retire_fresh_evidence_child
+                    retire_fresh_evidence_child(controller)
+                except BaseException:errors.append("evidence-child")
             if lock_fd is not None:
                 try:os.close(lock_fd)
                 except BaseException:errors.append("lock")

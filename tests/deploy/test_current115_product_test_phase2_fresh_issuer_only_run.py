@@ -1,0 +1,79 @@
+"""Pure source-only checks for the separate fresh issuer evidence route."""
+import inspect,unittest
+from dataclasses import replace
+from unittest.mock import Mock,patch
+from types import SimpleNamespace as NS
+from internal.runtime.current115_product_test_native_identity import canonical
+from tests.deploy import current115_product_test_phase2_fresh_issuer_only_run as evidence
+
+class Cases(unittest.TestCase):
+    def setUp(self):
+        self.now=1234
+        self.record=dict(actors={"metadata_reviewer_actor":"same-reviewer"},tenant="synthetic",customer_external_sub="new-customer",
+            reviewer_external_sub="new-reviewer",identity_db_cluster="new-cluster",issuer_ca_sha="3"*64,issuer_cert_sha="4"*64,expires_at=self.now+60)
+        self.old=dict(old_approval_sha="1"*64,old_dual_sha="2"*64,old_keys=(("old-kid","5"*64),),old_cluster="old-cluster",
+            old_ca="6"*64,old_leaf="7"*64,actors=self.record["actors"],tenant=self.record["tenant"],old_subs=("old-customer","old-reviewer"),
+            deadline_us=(self.now+120)*1000000)
+    def fixture(self,record=None,**kw):
+        # Pure metadata object, not an actual observer or authorized identity.
+        raw=canonical(self.record if record is None else record)
+        v=evidence.native_obs.NativeIssuerObservation(approval=evidence.NativePrecursorApproval(raw,evidence.digest(raw)),
+            operator_policy_sha="8"*64,native_key_policy_sha="9"*64,public_keys=(),public_spki=(("new-kid","a"*64),),
+            issuer_id="issuer",issuer_image_id="issuer-image",ui_network_id="ui",ui_cidr="172.30.1.0/24",
+            issuer_ip="172.30.1.10",reviewer_ip="172.30.1.12",reviewer_ui_ca_sha="b"*64,reviewer_ui_cert_sha="c"*64,
+            expires_at=self.now+60,db_id="db",db_network_id="dbnet",db_cidr="172.30.2.0/24",db_ip="172.30.2.10",
+            issuer_db_ip="172.30.2.11",identity_volume="volume")
+        return replace(v,**kw)
+    def test_public_separation_metadata_rejects_old_material_and_deadline(self):
+        with patch.object(evidence.time,"time",return_value=self.now):
+            evidence._distinct_public(fresh=self.fixture(),**self.old)
+            for field,value in (("actors",{}),("tenant","different"),("customer_external_sub","old-reviewer"),("reviewer_external_sub","new-customer"),
+                ("identity_db_cluster","old-cluster"),("issuer_ca_sha",self.old["old_ca"]),("issuer_cert_sha",self.old["old_leaf"]),("expires_at",self.now+120)):
+                with self.subTest(field=field):
+                    with self.assertRaises(Exception):evidence._distinct_public(fresh=self.fixture(self.record|{field:value}),**self.old)
+            for change in (dict(native_key_policy_sha=self.old["old_dual_sha"]),dict(public_spki=(("old-kid","a"*64),)),
+                dict(public_spki=(("new-kid","5"*64),)),dict(execution_authorized=True)):
+                with self.assertRaises(Exception):evidence._distinct_public(fresh=self.fixture(**change),**self.old)
+            with self.assertRaises(Exception):evidence._distinct_public(fresh=self.fixture(),**(self.old|{"deadline_us":self.now*1000000}))
+    def test_reaping_uncertainty_preserves_native_resources_and_no_marker(self):
+        # Mocked lifecycle only: no process, container, key, filesystem or I/O.
+        from tests.deploy import current115_product_test_phase2_fresh_evidence_observer as controller_module
+        for problem in ("reaping","still_alive","registry"):
+            with self.subTest(problem=problem):
+                process=NS(poll=Mock(return_value=None if problem=="still_alive" else 0))
+                ctrl=controller_module.FreshEvidenceController(process=process,peer=None,read_fd=-1,write_fd=-1,work_fd=-1,budget=None)
+                prepared=evidence.host.PreparedImages(None,"issuer","issuer-id","image","image-id")
+                supervisor=NS(work="fixed-work");native={"owned":"preserve"};seen=object();marker=Mock()
+                with patch.object(evidence,"gate"),patch.object(evidence,"_current"),patch.object(evidence,"_no_preliminary_material"),\
+                    patch.object(evidence.host,"_fresh_native",return_value=native),patch.object(evidence,"observe_evidence_dual_issuer_only",return_value=seen),\
+                    patch.object(evidence,"publish_evidence_native_public_locator"),patch.object(controller_module,"advance_fresh_evidence_issuer",return_value=None),\
+                    patch.object(controller_module,"retire_fresh_evidence_child",side_effect=ValueError("reaping HOLD") if problem=="reaping" else None) as reap,\
+                    patch.object(controller_module,"verify_fresh_evidence_child_absent",return_value=problem!="registry") as barrier,\
+                    patch.object(evidence,"retire_evidence_images") as cleanup,patch.object(evidence,"observe_after_issuer_only_cleanup") as after:
+                    with self.assertRaises(Exception):
+                        evidence.run_fresh_issuer_only(s=supervisor,binding=None,scratch=None,runtime=None,context=NS(phase1=None),prepared=prepared,controller=ctrl,check=marker)
+                    reap.assert_called_once_with(ctrl);cleanup.assert_not_called();after.assert_not_called();marker.assert_not_called()
+                    self.assertEqual(native,{"owned":"preserve"})
+                    if problem=="registry":barrier.assert_called_once_with(supervisor.work)
+                    else:barrier.assert_not_called()
+    def test_separate_route_closed_order_no_signer_or_reviewer_path(self):
+        for fn,args in ((evidence.gate,()),(evidence.prepare_evidence_images_before_clock,()),(evidence.retire_evidence_images,(None,)),
+                        (evidence.observe_fresh_issuer_only_independently,(None,None,None))):
+            with self.assertRaises(Exception):fn(*args)
+        code=inspect.getsource(evidence.run_fresh_issuer_only)
+        self.assertLess(code.index("host._fresh_native"),code.index("publish_evidence_native_public_locator("))
+        self.assertLess(code.index("publish_evidence_native_public_locator("),code.index("advance_fresh_evidence_issuer(controller,"))
+        self.assertLess(code.index("advance_fresh_evidence_issuer(controller,"),code.index('check("actual_phase2_evidence_independent_fresh_native_issuer_db_jwks"'))
+        self.assertLess(code.index("retire_fresh_evidence_child(controller)"),code.index("verify_fresh_evidence_child_absent(s.work)"))
+        self.assertLess(code.index("verify_fresh_evidence_child_absent(s.work)"),code.index("retire_evidence_images(prepared)"))
+        self.assertLess(code.index("retire_evidence_images(prepared)"),code.index("native.clear()"))
+        self.assertLess(code.index("observe_after_issuer_only_cleanup("),code.index('check("actual_phase2_evidence_fresh_native_cleanup_original_current"'))
+        for forbidden in ("_independent_instruction(","_independent_scope(","_reserve_stopped_reviewer(","_start_exact_reserved(","_launch_browser(","_observed_mfa("):
+            self.assertNotIn(forbidden,code)
+        self.assertIn("verify_evidence_retired_current",inspect.getsource(evidence._current))
+        self.assertIn("dual.ISSUER_ONLY",inspect.getsource(evidence.observe_after_issuer_only_cleanup))
+        self.assertNotIn("dual.LIVE",inspect.getsource(evidence.observe_after_issuer_only_cleanup))
+        child=inspect.getsource(evidence.observe_fresh_issuer_only_independently)
+        self.assertIn("locator.observe_independent_issuer",child);self.assertEqual(child.count("release.verify_child_current_again("),2)
+        self.assertIn("old_live.resources",child);self.assertIn("old_live.old_secret_material_equality_proved is False",child)
+if __name__=="__main__":unittest.main(verbosity=2)
