@@ -1,5 +1,14 @@
 # SMARTon — current checkpoint
 
+## Owner delivery priority — 26 December 2026, 19:58 TRT
+
+Owner moved the technical delivery target to **30 December 2026, Wednesday, 18:00 TRT**, and requests only SMARTon, direct coding by technical lead, distinct worker ownership and tangible acceptance. Do not claim verified delivery before actual live acceptance; third-party Google/Apple access permissions remain separately outstanding. Issue #1 decisions 8098130916 and 8098276633 define measurable critical-path work.
+
+- Actual 247/247 isolated browser panel, strict29/64 and strict32/67 controlled native customer START/revalidation, and dedicated image package remain previously verified. No actual accepted customer strategy, new live deployment, or real provider execution.
+- New exact dormant source `53ecd357a86b67ce926d50338ddc9f2ab50bbdf7` (tree `b5f85bc8766fabf60225c62e92f10ce7b8074f0a`) passed 25/25 source/mock tests, no skips, [run 51976355198/job 160702498057](https://github.com/kosker-07/Smarton/actions/runs/51976355198/job/160702498057). CI-only `6fa81dd3` corrected the pinned test dependency/import path; not adopted as a workflow. The dedicated fresh issuer-only evidence source includes exact child, descriptor, installer root and Compose cleanup barriers. Not actual issuer, reviewer MFA, authority, A01 claim or product output.
+- Next narrow actual synthetic strict37 evidence gate: independently reviewed exact old→START→retired→fresh issuer-only actual public observations→cleanup, no preliminary signing, STOPPED reviewer app, MFA, A01, provider or production. Do not repeat completed strict29/32 or browser shell tests. Subsequent actual chain must reach accepted draft and final-status joined to same request in intended customer panel.
+- 19:18 TRT actual PC count 10 active, 2 slot wait; worker status does not equal product acceptance. No paid operations, publishing, customer secrets or unauthorized production/DNS changes. 
+
 ## Latest verified status — 26 December 2026, 18:30 TRT
 
 Actual latest strict32/67 revalidation-only PASS [51962827704/job160659765063](https://github.com/kosker-07/Smarton/actions/runs/51962827704/job/160659765063) and actual isolated current customer-panel247/247 [51962265173/job160657980784](https://github.com/kosker-07/Smarton/actions/runs/51962265173/job/160657980784) stay accepted within their precise scopes; actual dedicated image package13/4 closed gates also green. No actual fresh reviewer login, phase2 A01 execution, provider, customer strategy output or live delivery. User informed at18:00 candidly not live; technical work continues independent of pending Google/Apple.
