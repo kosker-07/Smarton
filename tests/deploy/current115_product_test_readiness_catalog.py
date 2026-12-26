@@ -5,7 +5,7 @@ PostgresAuthorizationChallenges.ready and CustomerStrategyRequest._call gates.
 Root peer cannot establish authenticated-role session identity; no role login,
 SET ROLE, grant, challenge, request, or mutation is performed by this probe.
 """
-import json
+import json,re,subprocess
 from internal.runtime.customer_strategy_request import _BODIES,_BROKER_READ,_BROKER_PRIVATE,_BROKER_UNRESOLVED,_BROKER_TABLES
 CHALLENGE="oidc_challenge_runtime"
 REQUEST="customer_strategy_requester"
@@ -62,7 +62,14 @@ def checks(q):
     eval("request_unresolved_exact","SELECT (EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('snapshot_v1.customer_strategy_unresolved(text,text,text)') AND "+h+" AND p.provolatile='v' AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')="+expected+"))::text")
     return values
 def actual_dormant(root,project,db,sql,dc,creds,profile,check):
-    def q(query):return sql(profile.core.ADMIN,"BEGIN READ ONLY; SET LOCAL search_path=pg_catalog,pg_temp; SET LOCAL statement_timeout='5s'; "+query+"; ROLLBACK")
+    # The installer's callback sql() is intentionally not quiet and emits
+    # BEGIN/SET/ROLLBACK tags. Use the same approved local root peer and
+    # quiet psql transport so each fixed scalar is measured exactly.
+    assert re.fullmatch(r"[a-f0-9]{64}",db) and profile.core.ADMIN=="smarton_admin"
+    def q(query):
+        result=subprocess.run(["docker","exec","-u","postgres",db,"psql","-XAtqw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-d","smarton","-U","smarton_admin","-c","BEGIN READ ONLY; SET LOCAL search_path=pg_catalog,pg_temp; SET LOCAL statement_timeout='5s'; "+query+"; ROLLBACK"],capture_output=True,timeout=10)
+        if result.returncode!=0 or len(result.stdout)>256:raise ValueError("catalogue scalar unavailable")
+        return result.stdout.decode("ascii").strip()
     before=q("SELECT (SELECT count(*) FROM snapshot_v1.oidc_challenge)::text||'|'||(SELECT count(*) FROM snapshot_v1.customer_session)::text||'|'||(SELECT count(*) FROM snapshot_v1.customer_strategy_request)::text||'|'||(SELECT count(*) FROM snapshot_v1.role_attempt)::text||'|'||(SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)::text")
     v=checks(q)
     print(json.dumps({"product_test_readiness_dormant_catalog":v,"identity_session_proof":False,"no_role_activation":True},sort_keys=True),flush=True)
