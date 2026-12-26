@@ -3,6 +3,7 @@ Fixed preliminary intent and WHEN-only protocol; no evidence or authority
 from strict37 FRESH-only profile. Actual gate and observation adapters HOLD.
 """
 from dataclasses import dataclass,field,replace
+from contextlib import contextmanager
 from pathlib import Path
 from hashlib import sha1
 import errno,fcntl,json,os,re,select,stat,struct,subprocess,sys,termios,time
@@ -523,7 +524,7 @@ def start_preliminary_child(*,work_fd,intent_fd,intent_pin_fd):
         child_read,parent_write,parent_read,child_write=_make_pipes(entry)
         fds=(*fixed,child_read,child_write);need(len(set(fds))==5)
         argv=[os.fsdecode(x) for x in _expected_argv("child",fds)]
-        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY":"yes",ENV:"yes"}
+        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY":"yes",ENV:"yes"}
         # Mark unknown before invoking Popen. A failure without a returned
         # exact child is not proof that no child was created.
         entry.launched=True;entry.state="LAUNCH_UNKNOWN"
@@ -542,6 +543,9 @@ def _parent_scope(c,s):
     entry=_controller_entry(c);work,inode=common._scope_fd(c.work_fd);need(entry.state=="RUNNING" and work==s.work==entry.work and inode==entry.inode)
 
 def _parent_stage(c,stage):
+    # Parent has no independently retained earliest signed old-public cap.
+    # The child enforces its exact observed old cap on stage1 transfer and
+    # ACK. Never fabricate a parent expiry or extend the original budget.
     need(type(c) is PreliminaryObserverController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
     need(_controller_entry(c).state=="RUNNING")
     deadline=common._stage_deadline(c.budget)
@@ -722,12 +726,42 @@ def verify_preliminary_signer_absent(controller,work):
     need(verify_preliminary_child_absent(work) is True and not os.path.lexists(custody.CUSTODY/operations.PRIVATE))
     return True
 
+@contextmanager
+def _hold_preliminary_cleanup_lock(s,binding,scratch,runtime,entry):
+    # Cleanup-only independent exact reaped path. No generic issue gate,
+    # no current expiry/permission renewal and no broad deletion.
+    gate();need(entry.state=="REAPED" and verify_preliminary_child_absent(s.work) is True)
+    need(operation_lock._HELD_OPERATION.get() is None)
+    work=operation_lock._work(s,binding,scratch,runtime)
+    need(work.path==entry.work and (work.dev,work.ino)==entry.inode)
+    with operation_lock._work_fd(work) as fd:
+        lease=operation_lock._open_bound(work,fd);acquired=False;token=None
+        try:
+            operation_lock._assert_identity(lease)
+            try:fcntl.flock(lease.lock_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except OSError:raise ValueError("preliminary cleanup lock HOLD") from None
+            acquired=True;token=operation_lock._HELD_OPERATION.set(lease)
+            operation_lock.assert_current(lease)
+            try:yield lease
+            finally:operation_lock.assert_current(lease)
+        finally:
+            try:
+                if token is not None:operation_lock._HELD_OPERATION.reset(token)
+            finally:
+                try:
+                    if acquired:fcntl.flock(lease.lock_fd,fcntl.LOCK_UN)
+                finally:os.close(lease.lock_fd)
+
 def retire_preliminary_owned_custody(controller,*,s,binding,scratch,runtime):
-    gate();entry=_controller_entry(controller);need(entry.work==s.work and verify_preliminary_child_absent(s.work) is True)
+    gate();entry=_controller_entry(controller)
+    need(entry.work==s.work and entry.state=="REAPED" and verify_preliminary_child_absent(s.work) is True)
     if os.path.lexists(custody.CUSTODY):
-        operations.retire_owned_identity_custody(s=s,binding=binding,scratch=scratch,runtime=runtime)
-    need(not os.path.lexists(custody.CUSTODY))
+        with _hold_preliminary_cleanup_lock(s,binding,scratch,runtime,entry) as lease:
+            need(_controller_entry(controller) is entry and verify_preliminary_child_absent(s.work) is True)
+            need(operations._retire_owned_identity_custody(s=s,binding=binding,scratch=scratch,runtime=runtime,lease=lease) is True)
+    need(verify_preliminary_child_absent(s.work) is True and not os.path.lexists(custody.CUSTODY))
     return True
+
 
 def verify_preliminary_custody_absent(work):
     gate();need(verify_preliminary_child_absent(work) is True and not os.path.lexists(custody.CUSTODY))
