@@ -27,6 +27,11 @@ def gate():
     for path,want in REVIEWED_PHASE1_HANDOFF_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
+def require_mode(phase1_only):
+    need(type(phase1_only) is bool)
+    if phase1_only:gate()
+    else:need(not REVIEWED_PHASE1_HANDOFF_PINS and os.getenv(PHASE1_ENV) is None)
+
 def _projection_statement(binding):
     # Only the four fixed PHASE1_SQL parameters, strict existing ASCII
     # literal validation; no arbitrary statement or identifier input.

@@ -202,9 +202,8 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     by this supervisor or browser. Root phase and panel guards remain HOLD.
     """
     gate();need(time.time()<until and len(session_digest)==32 and type(phase1_only) is bool)
-    if phase1_only:
-        from tests.deploy.current115_product_test_phase1_handoff import gate as phase1_gate
-        phase1_gate()
+    from tests.deploy.current115_product_test_phase1_handoff import require_mode
+    require_mode(phase1_only)
     # Only exact separately reviewed signer setup implementation may supply
     # protected external decision and two independent signatures.
     from tests.deploy.current115_product_test_continued_signer_setup import independently_authorize_fresh_continuation
@@ -290,9 +289,8 @@ def continue_fresh_phase1(*,s,binding,scratch,native,runtime,app,session_digest,
 
 def _main(phase1_only):
     gate();need(type(phase1_only) is bool)
-    if phase1_only:
-        from tests.deploy.current115_product_test_phase1_handoff import gate as phase1_gate
-        phase1_gate()
+    from tests.deploy.current115_product_test_phase1_handoff import require_mode
+    require_mode(phase1_only)
     identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
