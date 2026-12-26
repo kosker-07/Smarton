@@ -7,6 +7,7 @@ Only image build registry/dependency retrieval is permitted on disposable CI.
 from hashlib import sha1,sha256
 from pathlib import Path
 import io,json,os,re,secrets,shlex,subprocess,tarfile,tempfile
+from fnmatch import fnmatchcase
 ROOT=Path(__file__).resolve().parents[2]
 REVIEW="42567d62b3c3a774a57a09c438d9cec05243afb3"
 INSTALLER="09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e"
@@ -63,7 +64,20 @@ SPECS={
 }
 ENABLE={"business":"SMARTON_PROSPECTIVE115_RUNTIME_REVIEW_ENABLE","customer_issuer":"SMARTON_CUSTOMER_IDP_ENABLE","consent_issuer":"SMARTON_GA4_CONSENT_IDP_ENABLE","identity_edge":"SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE","customer_https":"SMARTON_CUSTOMER_STACK_HTTPS_REVIEW_ENABLE"}
 def copied_files(context,dockerfile):
-    intended={}
+    intended={};excluded=[]
+    # Dockerfile-specific context manifests take precedence over generic ones.
+    # This exact tree uses only deny-all then explicit path/glob allowlists.
+    ignore=dockerfile.with_name(dockerfile.name+".dockerignore")
+    if not ignore.exists():ignore=context/".dockerignore"
+    allow=None
+    if ignore.is_file():
+        patterns=[x.strip() for x in ignore.read_text().splitlines() if x.strip() and not x.strip().startswith("#")]
+        assert patterns[0]=="**" and all(x.startswith("!") and not any(c in x for c in ("**","?","[","]","\\","..")) for x in patterns[1:])
+        allow=[tuple(x[1:].split("/")) for x in patterns[1:] if not x.endswith("/")]
+    def included(p):
+        if allow is None:return True
+        terms=p.relative_to(context).parts
+        return any(len(terms)==len(pattern) and all(fnmatchcase(term,rule) for term,rule in zip(terms,pattern)) for pattern in allow)
     for line in dockerfile.read_text().splitlines():
         if not line.startswith("COPY "):continue
         tokens=shlex.split(line)
@@ -79,9 +93,10 @@ def copied_files(context,dockerfile):
             else:pairs=[(src,dst+src.name if dst.endswith("/") else dst)]
             for p,out in pairs:
                 assert not p.is_symlink() and out not in intended
+                if not included(p):excluded.append(p.relative_to(context).as_posix());continue
                 intended[out]=sha256(p.read_bytes()).hexdigest()
     assert intended
-    return intended
+    return intended,excluded
 def image_info(tag):
     rows=json.loads(call("docker","image","inspect",tag))
     assert len(rows)==1
@@ -97,7 +112,8 @@ def verify_images(review,prefix,tags):
     reports={}
     for name,(relative,df,entry,user,exitcode,marker) in SPECS.items():
         context=review/relative;dockerfile=context/df
-        intended=copied_files(context,dockerfile)
+        intended,excluded=copied_files(context,dockerfile)
+        print(json.dumps({"building_package":name,"declared_included_files":len(intended),"context_excluded_files":len(excluded)}),flush=True)
         tag=prefix+"-"+name.replace("_","-")+":review"
         check(name+"_review_tag_fresh",subprocess.run(["docker","image","inspect",tag],capture_output=True).returncode!=0)
         tags.append(tag)
@@ -113,11 +129,12 @@ def verify_images(review,prefix,tags):
         check(name+"_credentialless_default_entry_rejected",cold(tag,exitcode,marker))
         if name in ENABLE:check(name+"_enable_without_approval_or_mount_rejected",cold(tag,exitcode,marker,ENABLE[name]))
         if name=="reader":
+            check("reader_exact_dockerfile_context_manifest_and_nonruntime_exclusions",blob((context/"Dockerfile.railway-customer-mtls.dockerignore").read_bytes())=="6042f53742385caf1f790b2721a99d2ac7eb34b7" and len(excluded)>0)
             paths=call("docker","run","--rm","--network","none","--read-only","--entrypoint","/bin/sh",tag,"-ec","find /app /deployment -type f -print").decode().splitlines()
             check("reader_no_omitted_or_undeclared_copied_files",set(paths)==set(intended))
             smoke="import sys;sys.path.insert(0,'/app');import internal.runtime.railway_customer_mtls_main,internal.runtime.railway_mtls_customer,internal.runtime.customer,internal.runtime.public_oidc,internal.runtime.private_oidc_token,internal.runtime.customer_strategy_request,internal.runtime.profile_repository,internal.runtime.ga4_customer_repository,internal.runtime.gm_final_status_repository,internal.runtime.gm_customer_draft_repository;print('PACKAGED_IMPORTS_OK')"
             check("reader_actual_packaged_runtime_imports_no_network",call("docker","run","--rm","--network","none","--read-only","--entrypoint","/usr/bin/python3",tag,"-B","-I","-c",smoke).strip()==b"PACKAGED_IMPORTS_OK")
-        reports[name]={"image_id":meta["Id"],"declared_source_files":len(intended),"asset_manifest_sha256":sha256(json.dumps(intended,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"cold_exit":exitcode}
+        reports[name]={"image_id":meta["Id"],"declared_source_files":len(intended),"context_excluded_files":len(excluded),"asset_manifest_sha256":sha256(json.dumps(intended,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"cold_exit":exitcode}
     call("docker","pull",PG,timeout=600)
     pg=image_info(PG)
     check("exact_fixed_postgresql_16_image",PG in pg["RepoDigests"] and call("docker","run","--rm","--network","none","--read-only","--entrypoint","postgres",PG,"--version").startswith(b"postgres (PostgreSQL) 16."))
