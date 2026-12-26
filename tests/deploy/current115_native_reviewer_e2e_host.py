@@ -92,12 +92,36 @@ def cleanup_steps(actions):
         print(json.dumps({"reviewer_fixture_cleanup_failed_steps":failed}),flush=True)
         raise Hold("reviewer fixture cleanup incomplete")
 def inspect_resource(kind,name):
-    args=["docker","inspect",name] if kind=="container" else ["docker",kind,"inspect",name]
+    # Absence is established only by a successful typed inventory, not by
+    # interpreting Docker inspect's version/type-specific error prose. Include
+    # stopped containers and all image tags. Exact string comparison avoids
+    # substring filters; ambiguous names and a list/inspect race fail closed.
+    field={"container":"Names","volume":"Name","network":"Name","image":"Repository"}
+    need(kind in field and isinstance(name,str) and bool(name) and not name.startswith("-"))
+    args=["docker",kind,"ls"]
+    if kind in ("container","image"):args.append("--all")
+    args+=["--format","{{json .}}"]
     r=subprocess.run(args,capture_output=True,timeout=10)
-    if r.returncode==0:
-        rows=json.loads(r.stdout);need(len(rows)==1);return rows[0]
-    need(r.returncode==1 and (b"No such" in r.stderr or b"no such" in r.stderr))
-    return None
+    need(r.returncode==0 and not r.stderr)
+    matches=[]
+    for line in r.stdout.splitlines():
+        row=json.loads(line)
+        need(isinstance(row,dict) and isinstance(row.get(field[kind]),str))
+        listed=row[field[kind]]
+        if kind=="image":
+            need(isinstance(row.get("Tag"),str))
+            listed+=":"+row["Tag"]
+        if listed==name:matches.append(row)
+    need(len(matches)<=1)
+    if not matches:return None
+    r=subprocess.run(["docker",kind,"inspect",name],capture_output=True,timeout=10)
+    need(r.returncode==0 and not r.stderr)
+    rows=json.loads(r.stdout)
+    need(isinstance(rows,list) and len(rows)==1 and isinstance(rows[0],dict))
+    item=rows[0]
+    if kind=="image":need(isinstance(item.get("RepoTags"),list) and name in item["RepoTags"])
+    else:need(item.get("Name")==("/"+name if kind=="container" else name))
+    return item
 def remove_labeled(cmd,kind,name,key,value):
     item=inspect_resource(kind,name)
     if item is None:return
