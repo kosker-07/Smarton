@@ -23,9 +23,13 @@ POS="tests/deploy/customer_strategy_signed_a01_measured_positive_review_ci.py"
 LAUNCH="tests/deploy/customer_current115_native_prospective_launch_ci.py"
 HANDOFF="tests/deploy/current115_native_four_stage_handoff.py"
 OP="tests/postgres/customer_strategy_operator_root_fixture.py"
+OP_PROCESS="internal/runtime/customer_strategy_operator_process.py"
+PRODUCT_DB_HOST="business.product-test.smarton.invalid"
+OP_PROCESS_PURPOSE="product-test-strategy-operator-once-v1"
+OP_GATE="SMARTON_PRODUCT_TEST_STRATEGY_OPERATOR_ENABLE"
 PINS={CLAIM:"a5d2e970eccacacad9d9d56e1f1fc86cd4162f8d",POS:"5160d13408d7d38c5e001c46c3cc44645ef7e00a",
  LAUNCH:"2b5654206693dc23f9bc93869397522065402716",HANDOFF:"1ce6723e9f9cbd66fb11eedca301183ae9e0a230",
- OP:"507e74ca7f14045b234cd6a82482c3cdfedb9910"}
+ OP:"507e74ca7f14045b234cd6a82482c3cdfedb9910",OP_PROCESS:"7601e358a9629b77fae063d99704aa434e8dfc81"}
 REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS=()
 REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS=()
 STAGES=("A01","A02","A13","A14","GM")
@@ -49,10 +53,37 @@ def product_owner_current_guard():
     for path,want in REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS+REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS:
         raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
+def compile_product_test_operator_sources():
+    """Separate test-only private root-FD process/harness source strings.
+
+    Old process pins its Railway host; never alias or silently repin it.
+    Retain exact FD/UID/TLS/role/SQL checks in a distinct test variant.
+    The actual reviewed outer host writes only this private scratch copy.
+    """
+    process=exact(OP_PROCESS)
+    process=swap(process,"HOST='smarton-customer-db.railway.internal'","HOST='"+PRODUCT_DB_HOST+"'")
+    process=swap(process,"GATE='SMARTON_CUSTOMER_STRATEGY_OPERATOR_ENABLE'","GATE='"+OP_GATE+"'")
+    process=swap(process,"x['purpose']=='customer-strategy-operator-once-v1'","x['purpose']=='"+OP_PROCESS_PURPOSE+"'")
+    fixture=exact(OP)
+    fixture=swap(fixture,"host=smarton-customer-db.railway.internal","host="+PRODUCT_DB_HOST)
+    fixture=swap(fixture,"'SMARTON_CUSTOMER_STRATEGY_OPERATOR_ENABLE':'approved_once'","'"+OP_GATE+"':'approved_once'")
+    fixture=swap(fixture,"o['fixture']=='disposable-strategy-operator-mtls-v1'","o['fixture']=='disposable-product-test-strategy-operator-mtls-v1'")
+    fixture=swap(fixture,"    assert os.getuid()==0","    assert os.getuid()==0 and os.getenv('SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY')=='yes'")
+    fixture=swap(fixture,"source=Path(__file__).resolve().parents[2]/'internal'","source=Path("+repr(str(ROOT))+")/'internal'")
+    anchor="        assert (source/'runtime/customer_strategy_operator_process.py').read_bytes()==(app/'internal/runtime/customer_strategy_operator_process.py').read_bytes()"
+    fixture=swap(fixture,anchor,anchor+"\n        private_process=app/'internal/runtime/customer_strategy_operator_process.py'\n        private_process.write_text("+repr(process)+",encoding='utf-8')")
+    return process,fixture
+
 def compile_owner_current_sources():
     """Return fixed source strings only. No role activation, DB or exec."""
     claim=exact(CLAIM);pos=exact(POS);launch=exact(LAUNCH);handoff=exact(HANDOFF);exact(OP)
-    operator=function(claim,"operator")
+    compile_product_test_operator_sources()
+    operator="""def operator(panel,mode,key,variant="normal"):
+    product_owner_current_guard()
+    # Exact separately reviewed product-test root FD adapter compiles the
+    # private fixed host/process variant; no generic source or DSN input.
+    return panel.invoke_product_test_root_operator(mode,key,variant)
+"""
     start=function(claim,"run_start")
     a=start.index('    t,s=panel.tenant,panel.subject;actor="synthetic-strategy-operator"')
     b=start.index('    check("bridge_wrong_operator_OS_identity_refused"',a)
