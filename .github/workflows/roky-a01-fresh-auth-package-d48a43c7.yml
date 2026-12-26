@@ -1,0 +1,77 @@
+name: SMARTon dormant A01 fresh-auth package and exact projection checks
+on:
+  push:
+    branches: [review/roky-a01-fresh-auth-package-d48a43c7]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Source-only exact projection checks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d48a43c7ecfedee648eee1eff9bd0052201e46cf
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/auth-package-venv"
+          "$RUNNER_TEMP/auth-package-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/auth-package-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_package
+      - name: Exact dormant image build and networkless import/refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          recipe=deploy/smarton/customer-current115-product-test-post-start-fresh-auth/Dockerfile
+          test "$(git hash-object "$recipe")" = d837d40eeb63e95881451084d33eaa91272c4345
+          image=smarton-fresh-auth-package-only:local
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          docker build --file "$recipe" --tag "$image" .
+          test "$(docker image inspect --format '{{.Config.User}}' "$image")" = '65534:65534'
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" = '["/usr/local/bin/python3","-I","/deployment/fresh-customer-auth-entry.py"]'
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/python3 "$image" -I -B - <<'PY'
+          import sys,os,stat
+          from pathlib import Path
+          from hashlib import sha1
+          from importlib.metadata import distributions
+          sys.path.insert(0,"/app")
+          from tests.deploy import current115_product_test_post_start_a01_fresh_customer_app as app
+          from tests.deploy import current115_product_test_post_start_a01_fresh_customer_exchange as ex
+          from tests.deploy import current115_product_test_post_start_a01 as slim
+          expected={"/app/internal/auth/oidc_callback.py":"4af75a78553654c50c4b11d95b148ca29dfc3660","/app/internal/auth/oidc_challenge.py":"a78904b954b074e003d07fa2e1fc3798f63793cc","/app/internal/auth/oidc_identity.py":"d1d4a63b40a0349ebbc5a4355d72d09b90184102","/app/internal/auth/session.py":"b53c9eb44eaa599cbaa09bb0bee10a950baf2958","/app/internal/contracts/service.py":"08cce87e8f005abb21d04cae9fb2b81cf8b1b02b","/app/internal/budget/report.py":"3272226460000238381205289def3b635e4a806f","/app/internal/runtime/current115_product_test_profile.py":"3406e4585e295cff30115f2292c97e1a432e3918","/app/internal/runtime/current115_product_test_native_identity.py":"9948b02a3d11c03d9a7957a36516f38c8504b08d","/app/internal/runtime/current115_product_test_canonical_binding.py":"4dcfb7258851c602afe0b9b6d1b58a2f8ba76321","/app/internal/runtime/current115_a01_metadata_review_intent.py":"abb620301bee3044e024e0dc5c61aa3b6b0605a4","/app/internal/runtime/railway_mtls_customer.py":"3d3c85d5947449f2e08ce7bd7d33113d4e4d2357","/app/tests/deploy/current115_product_test_post_start_a01.py":"672255930b2bad9e8fb6be6f6b8ea262474a810c","/app/tests/deploy/current115_product_test_post_start_a01_fresh_customer_app.py":"3a2fa67a7bf23fa6ff16950f554cd9af876d629f","/app/tests/deploy/current115_product_test_post_start_a01_fresh_customer_exchange.py":"0c43ecaf3338c12e6f4ab124db27709061695107","/deployment/fresh-customer-auth-entry.py":"35431c4df899de45c178e8de614bf10eebeebbee"}
+          assert os.geteuid()==os.getegid()==65534
+          found=set()
+          for root in (Path("/app"),Path("/deployment")):
+              for base,dirs,files in os.walk(root,followlinks=False):
+                  assert not any((Path(base)/d).is_symlink() for d in dirs)
+                  for name in files:
+                      p=Path(base)/name
+                      st=p.lstat()
+                      assert p.resolve()==p and stat.S_ISREG(st.st_mode) and st.st_uid==st.st_gid==0 and not stat.S_IMODE(st.st_mode)&0o022
+                      raw=p.read_bytes()
+                      assert sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==expected[str(p)]
+                      found.add(str(p))
+          assert found==set(expected)
+          assert {d.metadata["Name"].lower():d.version for d in distributions()}=={"pyjwt":"2.15.1","cryptography":"51.0.1","cffi":"2.1.1","pycparser":"3.12","gunicorn":"27.0.1","packaging":"26.4","psycopg":"3.3.10","psycopg-binary":"3.3.10"}
+          assert app.AUTH_ROLES=={"oidc_challenge_runtime","session_issuer","session_resolver","session_revoker"}
+          assert app.CustomerCodeExchange is ex.CustomerCodeExchange and not hasattr(ex,"CanonicalCustomerRequestApp") and not hasattr(slim,"verify_phase1")
+          for gate in (app.gate,ex.gate):
+              try:gate()
+              except Exception:pass
+              else:raise AssertionError("dormant gate unexpectedly open")
+          print("A01_FRESH_AUTH_DORMANT_PACKAGE_MANIFEST_OK",len(found),8)
+          PY
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image"
+          rc=$?
+          set -e
+          test "$rc" = 78
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges -e GITHUB_ACTIONS=true -e GITHUB_REPOSITORY=kosker-07/Smarton -e SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes "$image"
+          rc=$?
+          set -e
+          test "$rc" = 78
+          echo 'A01_FRESH_AUTH_DORMANT_PACKAGE_ONLY_OK source_paths=15 dependencies=8 actual_listener=false actual_session=false actual_role=false external_provider_calls=0 production=false'
