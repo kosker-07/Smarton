@@ -1,0 +1,39 @@
+# Source only, distinct product-test customer app; no default service or public ports.
+name: smarton-current115-product-test-canonical-customer
+services:
+  canonical-customer:
+    profiles: [product-test-canonical-customer-review]
+    image: ${SMARTON_PRODUCT_TEST_CANONICAL_CUSTOMER_IMAGE:?reviewed scratch image required}
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    environment:
+      SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY: "no"
+    volumes:
+      - type: bind
+        source: ${SMARTON_PRODUCT_TEST_CANONICAL_ROOT:?protected disposable root required}/customer
+        target: /run/smarton-product-test-canonical-customer
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_PRODUCT_TEST_CANONICAL_ROOT:?protected disposable root required}/customer-roles
+        target: /run/smarton-product-test-business-role
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SMARTON_PRODUCT_TEST_CANONICAL_ROOT:?protected disposable root required}/customer-state
+        target: /run/smarton-product-test-canonical-state
+        bind: {create_host_path: false}
+    networks:
+      product-native-ui:
+        aliases: [customer.product-test.smarton.invalid]
+      product-business: {}
+networks:
+  product-native-ui:
+    external: true
+    name: ${SMARTON_PRODUCT_TEST_NATIVE_UI_NETWORK:?exact isolated native UI network required}
+  product-business:
+    external: true
+    name: ${SMARTON_PRODUCT_TEST_BUSINESS_NETWORK:?exact isolated business scratch network required}
