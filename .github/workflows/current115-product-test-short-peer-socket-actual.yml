@@ -1,0 +1,34 @@
+name: Actual isolated PG16 short root peer socket regression
+on:
+  push:
+    branches: [ci/current115-product-test-short-peer-socket-actual-20261226]
+    paths: ['.github/workflows/current115-product-test-short-peer-socket-actual.yml']
+permissions: {}
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Exact independently reviewed source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "d3bfe7280cfa6bda82b9fa288727d3a3b4ce7c02"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact local dependencies and immutable PG16 image
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+      - name: One isolated actual peer path regression, no network or business
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton SMARTON_SHORT_PEER_SOCKET_DISPOSABLE_ONLY=yes "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_short_peer_socket.Cases 2>&1 | tee "$RUNNER_TEMP/short-peer.log"
+          grep -Fx ACTUAL_SHORT_PEER_SOCKET_EXACT_RELOAD_RESTORE_ZERO_BUSINESS "$RUNNER_TEMP/short-peer.log"
+          grep -Fx ACTUAL_SHORT_PEER_SOCKET_OWNED_CLEANUP "$RUNNER_TEMP/short-peer.log"
+          grep -E '^Ran 2 tests? in ' "$RUNNER_TEMP/short-peer.log"
+          grep -Fx OK "$RUNNER_TEMP/short-peer.log"
