@@ -31,7 +31,7 @@ REVIEWED_FRESH_ISSUER_ONLY_PINS=(
     ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
     ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
     ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
-    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","43c0819be42aced44fbb46cd8d272ca24aaafb2d"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","727d2a39a1abf0c88d7427df497de84fdfc2d879"),
     ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
 )
 EVIDENCE_ENV="SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY"

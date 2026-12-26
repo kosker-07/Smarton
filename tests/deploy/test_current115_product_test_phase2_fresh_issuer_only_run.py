@@ -94,6 +94,17 @@ class Cases(unittest.TestCase):
         self.assertEqual(code.count("observe_evidence_dual_issuer_only("),1)
         self.assertIn("expected_observation=last",code)
 
+    def test_mount_readback_compares_all_fields_without_docker_list_order(self):
+        a=evidence.adapter
+        one={"Destination":"/one","Type":"bind","Source":"/tmp/synthetic-one","RW":False,"Mode":"ro","Propagation":"rprivate"}
+        two={"Destination":"/two","Type":"bind","Source":"/tmp/synthetic-two","RW":False,"Mode":"ro","Propagation":"rprivate"}
+        self.assertTrue(a._same_mount_records([one,two],[dict(two),dict(one)]))
+        for changed in (dict(one,Source="/tmp/other"),dict(one,RW=True),dict(one,Propagation="shared"),dict(one,Mode="rw"),{k:v for k,v in one.items() if k!="Mode"},dict(one,Unexpected="not present")):
+            with self.subTest(changed=changed):self.assertFalse(a._same_mount_records([one,two],[two,changed]))
+        self.assertFalse(a._same_mount_records([one,two],[one]))
+        with self.assertRaises(Exception):a._same_mount_records([one,two],[one,dict(one)])
+        with self.assertRaises(Exception):a._same_mount_records([one,two],[one,{"Type":"bind"}])
+
     def test_dual_failure_diagnostics_are_fixed_and_stop_before_next_read(self):
         a=evidence.adapter
         with patch("builtins.print") as out,patch.object(a.time,"monotonic_ns",return_value=62000000000):

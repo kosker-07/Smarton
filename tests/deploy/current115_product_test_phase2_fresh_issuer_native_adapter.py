@@ -38,7 +38,7 @@ def prepare_images():
     except Exception:
         _retire_resource(s);raise
 
-_FRESH_PARENT_DIAGNOSTIC_STAGES=frozenset(("native_scope","native_current","native_network_slots","native_volume","native_public_material","native_db_start","native_db_ready","native_tls_pair","native_operator_approval","native_issuer_start","native_issuer_ready","native_jwks","native_return","wrapper_current","wrapper_native_start","wrapper_dual_observation","wrapper_public_locator","wrapper_child_advance","wrapper_final_observation","read_wrapper_scope","read_wrapper_policy","read_wrapper_public","read_wrapper_binding","read_wrapper_realm","read_wrapper_terminal","read_native_scope","read_native_policy","read_native_approval","read_native_db","read_native_realm","read_native_mounts","read_native_network","read_native_tls_material","read_native_projection","read_native_effective_config","read_native_oidc","read_native_jwks","read_native_repeat_network","read_native_repeat_config","read_native_final_read","read_dual_current","read_dual_inventory","read_dual_native","read_dual_topology","read_dual_disjoint","read_dual_repeat","read_dual_repeat_topology","read_dual_terminal"))
+_FRESH_PARENT_DIAGNOSTIC_STAGES=frozenset(("native_scope","native_current","native_network_slots","native_volume","native_public_material","native_db_start","native_db_ready","native_tls_pair","native_operator_approval","native_issuer_start","native_issuer_ready","native_jwks","native_return","wrapper_current","wrapper_native_start","wrapper_dual_observation","wrapper_public_locator","wrapper_child_advance","wrapper_final_observation","read_wrapper_scope","read_wrapper_policy","read_wrapper_public","read_wrapper_binding","read_wrapper_realm","read_wrapper_terminal","read_native_scope","read_native_policy","read_native_approval","read_native_db","read_native_realm","read_native_mounts","read_native_network","read_native_tls_material","read_native_projection","read_native_effective_config","read_native_oidc","read_native_jwks","read_native_repeat_network","read_native_repeat_config","read_native_final_read","read_native_keys_repeat","read_native_approval_repeat","read_native_policy_repeat","read_native_identity_repeat","read_native_mount_repeat","read_native_db_repeat","read_native_expiry","read_dual_current","read_dual_inventory","read_dual_native","read_dual_topology","read_dual_disjoint","read_dual_repeat","read_dual_repeat_topology","read_dual_terminal"))
 def _diagnostic_native_failure(stage,started_ns):
     # Nonsecret diagnostic only. No raw failure, resource IDs, key or URL.
     if stage not in _FRESH_PARENT_DIAGNOSTIC_STAGES:return
@@ -158,6 +158,21 @@ def _verify_db_issuer_config(v,root,token,issuer,approval,projection):
     validate_endpoint(issuer,name=v["ui_network"],network_id=v["ui_network_id"],ip=v["issuer_ui_ip"],running=True)
     return db["Id"],volume["Name"]
 
+def _same_mount_records(first,second):
+    """Compare every actual mount field independent of Docker list order.
+
+    Both lists still separately undergo the exact effective-config recipe
+    validation. Destination must be unique; no extra row or omitted field.
+    """
+    def by_destination(rows):
+        need(type(rows) is list)
+        result={}
+        for row in rows:
+            need(type(row) is dict and type(row.get("Destination")) is str and bool(row["Destination"]) and row["Destination"] not in result)
+            result[row["Destination"]]=row
+        return result
+    return by_destination(first)==by_destination(second)
+
 def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key_policy_sha,reviewer_ui_ca_sha,reviewer_ui_cert_sha):
     """Private common actual read-only observer; no Supervisor/native object.
 
@@ -232,10 +247,21 @@ def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key
         again=owned("container",issuer_name,token);no_ports(again)
         stage="read_native_repeat_config"
         need(_verify_db_issuer_config(v,root,token,again,approval,projection)==(db_id,volume))
+        stage="read_native_keys_repeat"
+        need(protected_read(keys_path,16384)==before)
+        stage="read_native_approval_repeat"
+        need(protected_read(approval_path,16384)==raw)
+        stage="read_native_policy_repeat"
+        need(read_policy(policy_path,pin)==(v,root))
+        stage="read_native_identity_repeat"
+        need((again["Id"],again["Image"],again["State"]["Running"])==(item["Id"],item["Image"],True))
+        stage="read_native_mount_repeat"
+        need(_same_mount_records(item["Mounts"],again["Mounts"]))
+        stage="read_native_db_repeat"
+        need(db_observation(v)==a["identity_db_cluster"])
+        stage="read_native_expiry"
+        need(int(time.time())<a["expires_at"])
         stage="read_native_final_read"
-        need(protected_read(keys_path,16384)==before and protected_read(approval_path,16384)==raw and
-            read_policy(policy_path,pin)==(v,root) and (again["Id"],again["Image"],again["State"]["Running"],again["Mounts"])==(item["Id"],item["Image"],True,item["Mounts"])
-            and db_observation(v)==a["identity_db_cluster"] and int(time.time())<a["expires_at"])
         work_current()
         return NativeIssuerObservation(approval,pin,key_policy_sha,pub,spki,item["Id"],item["Image"],v["ui_network_id"],
             a["ui_cidr"],a["issuer_ui_ip"],reviewer_ip,digest(rca),digest(rcert),a["expires_at"],db_id,v["db_network_id"],v["db_cidr"],v["db_ip"],v["issuer_db_ip"],volume)
