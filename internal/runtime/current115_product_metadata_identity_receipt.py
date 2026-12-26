@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from internal.auth.oidc_identity import SubjectBinding
 from internal.runtime.current115_product_metadata_intent import ProductMetadataIntent,PROFILE,PURPOSE
-from internal.runtime.current115_metadata_reviewer_identity import APPROVE,action_commitment
+from internal.runtime.current115_metadata_reviewer_identity import APPROVE,DOMAIN,action_commitment
 
 AUDIENCE="smarton-product-metadata-review-v1"
 POLICY_DOMAIN="smarton-current115-product-metadata-review-policy-v1"
@@ -134,6 +134,8 @@ def inspect_product_receipt_shape(*,intent,policy,action,decision,now,consumed,r
     need(now<decision["expires_at"]<=action["action_until"]<=v["requested_review_until"])
     need(action["action_sha"]==action_commitment(tenant=b.tenant,actor=b.reviewer_actor,intent_sha=intent.commitment_sha256,
         nonce_sha=action["nonce_sha"],policy_sha=policy.commitment_sha256,expires_at=action["action_until"]))
+    identity_commitment=sha256('|'.join((DOMAIN,b.tenant,b.reviewer_actor,intent.commitment_sha256,action['nonce_sha'],policy.commitment_sha256,action['action_sha'])).encode('ascii')).hexdigest()
+    need(decision['identity_sha']==identity_commitment)
     return ProductReviewerReceiptStatus()
 
 class ProductReviewerIdentityConfiguration:

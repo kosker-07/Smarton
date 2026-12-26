@@ -1,5 +1,6 @@
 """Offline policy/receipt shape tests, no real identity or durable receipt."""
 import unittest
+from hashlib import sha256
 from cryptography.hazmat.primitives.asymmetric import rsa
 from internal.auth.oidc_identity import SubjectBinding
 from internal.runtime.current115_product_metadata_intent import inspect_product_context
@@ -7,7 +8,7 @@ from internal.runtime.current115_product_metadata_identity_receipt import (
     AUDIENCE,APPROVED_PRODUCT_ISSUER,APPROVED_PRODUCT_POLICY_SHA,ProductReviewerBinding,
     ProductReviewerIdentityConfiguration,inspect_product_reviewer_policy,inspect_product_receipt_shape,
 )
-from internal.runtime.current115_metadata_reviewer_identity import action_commitment
+from internal.runtime.current115_metadata_reviewer_identity import action_commitment,DOMAIN
 from tests.unit.test_current115_product_metadata_profile import sample,kwargs
 from tests.unit.test_current115_a01_metadata_review_intent import NOW
 
@@ -51,13 +52,14 @@ class ProductReviewerContractTests(unittest.TestCase):
         a["action_sha"]=action_commitment(tenant=a["tenant_id"],actor=a["reviewer_actor"],intent_sha=a["intent_sha"],
             nonce_sha=a["nonce_sha"],policy_sha=a["policy_sha"],expires_at=a["action_until"])
         d={k:a[k] for k in ("tenant_id","subject","request_key","reviewer_actor","intent_sha","nonce_sha","action_sha","action_until")}
-        d.update(identity_policy_sha=p.commitment_sha256,identity_sha="c"*64,expires_at=NOW+10)
+        identity_sha=sha256("|".join((DOMAIN,a["tenant_id"],a["reviewer_actor"],a["intent_sha"],a["nonce_sha"],a["policy_sha"],a["action_sha"])).encode("ascii")).hexdigest()
+        d.update(identity_policy_sha=p.commitment_sha256,identity_sha=identity_sha,expires_at=NOW+10)
         k=dict(intent=intent,policy=p,action=a,decision=d,now=NOW,consumed=False,revoked=False)
         result=inspect_product_receipt_shape(**k)
         self.assertFalse(result.execution_authorized);self.assertFalse(result.receipt_verified)
         for change in (dict(consumed=True),dict(revoked=True),dict(now=NOW+10),dict(action=dict(a,choice="DENY_METADATA_ONLY")),
             dict(action=dict(a,reviewer_actor=v["owner_actor"])),dict(decision=dict(d,intent_sha="d"*64)),
-            dict(action=dict(a,policy_sha="d"*64)),dict(decision=dict(d,identity_policy_sha="d"*64))):
+            dict(action=dict(a,policy_sha="d"*64)),dict(decision=dict(d,identity_policy_sha="d"*64)),dict(decision=dict(d,identity_sha="d"*64))):
             with self.assertRaises(ValueError):inspect_product_receipt_shape(**dict(k,**change))
         from internal.runtime.current115_a01_metadata_review_intent import prepare_review_intent
         from tests.unit.test_current115_a01_metadata_review_intent import fixture
