@@ -1,0 +1,140 @@
+"""Dormant evidence-only intent and fixed profile tests; no actual child."""
+import unittest
+from unittest.mock import patch,Mock
+from tests.deploy import current115_product_test_phase2_fresh_evidence_observer as m
+
+class FreshEvidenceObserverTest(unittest.TestCase):
+    def _intent(self,**changes):
+        value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,observer_actor=m.INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha="a"*64,expires_at=900,fixture_only=True,read_only_evidence_only=True,**{k:False for k in m.FALSE_FIELDS})
+        value.update(changes);return m.canonical(value)
+    def test_intent_distinct_no_authority(self):
+        raw=self._intent();actual=m.validate_fresh_evidence_intent(raw,m.digest(raw),"a"*64,100)
+        self.assertEqual(actual.expires_at,900);self.assertFalse(actual.execution_authorized)
+        for change in (dict(signing_authorized=True),dict(issuance_authorized=0),dict(execution_authorized=True),dict(read_only_evidence_only=False),dict(action="OPEN_ONE_NATIVE_REVIEWER_IDENTITY_ONLY"),dict(expires_at=1001),dict(expires_at=100),dict(roles=[])):
+            bad=self._intent(**change)
+            with self.assertRaises(ValueError):m.validate_fresh_evidence_intent(bad,m.digest(bad),"a"*64,100)
+        with self.assertRaises(ValueError):m.validate_fresh_evidence_intent(raw,m.digest(raw),"b"*64,100)
+    def test_full_profile_frames_refused(self):
+        self.assertTrue(m.FRAMES.isdisjoint(m.common.ALL_FRAMES))
+        stage=1
+        for i in range(1,len(m.WHEN)):
+            stage=m.exact_exchange(stage,m.WHEN[i],m.ACK[i])
+        self.assertEqual(stage,4)
+        for stage,request,ack in ((0,m.WHEN[0],m.ACK[0]),(1,m.common.WHEN[1],m.common.ACK[1]),(3,m.common.WHEN[4],m.common.ACK[4]),(4,m.FINAL_RELEASE,m.FINAL_RECEIVED)):
+            with self.assertRaises(ValueError):m.exact_exchange(stage,request,ack)
+        self.assertNotEqual(m._expected_argv("child",(3,4,5,6,7)),m.common._expected_argv("child",(3,4,5,6,7)))
+    def test_gate_before_resources(self):
+        with patch.object(m.os,"dup") as dup,patch.object(m,"_read_fd") as read,patch.object(m.subprocess,"Popen") as spawn:
+            with self.assertRaises(ValueError):m.start_fresh_evidence_child(work_fd=5,intent_fd=3,intent_pin_fd=4)
+            with self.assertRaises(ValueError):m.run_fresh_evidence_child((3,4,5,6,7))
+            with self.assertRaises(ValueError):m.read_fresh_evidence_intent_fds(3,4)
+            dup.assert_not_called();read.assert_not_called();spawn.assert_not_called()
+    def test_budget_not_prelim_intent(self):
+        from tests.deploy.current115_product_test_post_start_a01_identity_custody import IntentMetadata
+        with patch.object(m.common,"_clock",return_value=(100000000,1000000000)):
+            b=m._budget(m.FreshEvidenceIntent("a"*64,"b"*64,900));self.assertEqual(b.wall_limit_us,900000000)
+            with self.assertRaises(ValueError):m._budget(IntentMetadata("a"*64,"b"*64,900))
+    def test_stage_and_terminal_mock_order(self):
+        process=Mock();order=[];process.wait.side_effect=lambda **kw:order.append("wait") or 0
+        c=m.FreshEvidenceController(process,None,8,9,10,None,1)
+        entry=m._OwnedLaunch(m.Path("/mock"),(1,2),3,4,state="RUNNING",controller=c,work_fd=10)
+        def finish(e):
+            order.append(10);c.work_fd=-1;e.state="REAPED"
+        with patch.object(m,"_controller_entry",return_value=entry),patch.object(m.common,"_stage_deadline",return_value=2),patch.object(m,"_exchange_frame",side_effect=lambda *a:order.append(a[2])),patch.object(m.common,"_stage_check"),patch.object(m.common,"_remaining",return_value=1),patch.object(m,"_close_tracked",side_effect=lambda e,fd:order.append(fd)),patch.object(m,"_exact_reaped"),patch.object(m,"_finish_registry",side_effect=finish):
+            for stage in (1,2,3):m._parent_stage(c,stage)
+            m._finish(c)
+        self.assertEqual(order,[m.WHEN[1],m.ACK[1],m.WHEN[2],m.ACK[2],m.WHEN[3],m.ACK[3],m.FINAL_RELEASE,m.FINAL_RECEIVED,9,"wait",8,10])
+        self.assertEqual((c.read_fd,c.write_fd,c.work_fd,c.stage),(-1,-1,-1,5))
+        with patch.object(m,"_exchange_frame") as io:
+            with self.assertRaises(ValueError):m._parent_stage(c,4)
+            io.assert_not_called()
+    def test_failed_receipt_never_closes(self):
+        c=m.FreshEvidenceController(Mock(),None,8,9,10,None,4)
+        with patch.object(m,"_controller_entry",return_value=m._OwnedLaunch(m.Path("/mock"),(1,2),3,4,state="RUNNING")),patch.object(m.common,"_stage_deadline",return_value=2),patch.object(m,"_exchange_frame",side_effect=[None,ValueError("mock bad receipt")]),patch.object(m,"_close_tracked") as close:
+            with self.assertRaises(ValueError):m._finish(c)
+            close.assert_not_called();c.process.wait.assert_not_called()
+
+    def test_registry_absence_requires_exact_registered_state(self):
+        work=m.Path("/mock-work")
+        entry=m._OwnedLaunch(work,(1,2),3,4)
+        with patch.object(m,"gate"),patch.object(m,"_entry",return_value=entry):
+            self.assertIs(m.verify_fresh_evidence_child_absent(work),True)
+            for state in ("STARTING","LAUNCH_UNKNOWN","RUNNING","HOLD"):
+                entry.state=state
+                with self.assertRaises(ValueError):m.verify_fresh_evidence_child_absent(work)
+            entry.state="NOT_ATTEMPTED";entry.fd_uncertain=True
+            with self.assertRaises(ValueError):m.verify_fresh_evidence_child_absent(work)
+        with patch.dict(m._OWNED_WORK,{},clear=True),patch.object(m,"gate"):
+            with self.assertRaises(ValueError):m.verify_fresh_evidence_child_absent(work)
+        with patch.dict(m._OWNED_WORK,{work:entry},clear=True),patch.object(m,"_work_identity",return_value=(9,9)),patch.object(m,"_parent_identity",return_value=(3,4)):
+            with self.assertRaises(ValueError):m._entry(work)
+
+    def test_unknown_launch_preserves_work(self):
+        e=m._OwnedLaunch(m.Path("/mock"),(1,2),3,4,state="LAUNCH_UNKNOWN",launched=True,work_fd=8,owned={8:(1,),9:(2,)})
+        def close(e,fds):
+            self.assertEqual(fds,(9,));del e.owned[9]
+        with patch.object(m,"_close_tracked_many",side_effect=close),patch.object(m,"_close_tracked") as work_close:
+            with self.assertRaises(ValueError):m._failed_launch(e)
+            work_close.assert_not_called()
+        self.assertEqual((e.state,e.work_fd,e.owned),("HOLD",8,{8:(1,)}))
+
+    def test_reap_mismatch_preserves_work(self):
+        p=Mock();e=m._OwnedLaunch(m.Path("/mock"),(1,2),3,4,state="LAUNCH_UNKNOWN",launched=True,process=p,pid=55,startticks=99,work_fd=8,owned={8:(1,)})
+        with patch.object(m,"_close_tracked_many"),patch.object(m,"_exact_reaped",side_effect=ValueError("mock PID/reap mismatch")),patch.object(m,"_close_tracked") as close:
+            with self.assertRaises(ValueError):m._failed_launch(e)
+            p.wait.assert_called_once_with(timeout=5);close.assert_not_called()
+        self.assertEqual((e.state,e.work_fd),("HOLD",8))
+
+    def test_exact_FD_mismatch_no_close(self):
+        e=m._OwnedLaunch(m.Path("/mock"),(1,2),3,4,work_fd=8,owned={8:(1,)})
+        with patch.object(m,"_fd_ident",return_value=(2,)),patch.object(m.os,"close") as close:
+            with self.assertRaises(ValueError):m._close_tracked(e,8)
+            close.assert_not_called()
+        self.assertEqual(e.owned,{8:(1,)})
+
+    def test_reaped_partial_without_controller(self):
+        p=Mock();e=m._OwnedLaunch(m.Path("/mock"),(1,2),3,4,state="LAUNCH_UNKNOWN",launched=True,process=p,pid=55,startticks=99,work_fd=8,owned={8:(1,)})
+        def close(e,fd):del e.owned[fd];e.work_fd=None
+        with patch.object(m,"_close_tracked_many"),patch.object(m,"_exact_reaped"),patch.object(m,"_close_tracked",side_effect=close):
+            m._failed_launch(e)
+        self.assertEqual((e.state,e.work_fd,e.owned),("REAPED",None,{}))
+        with patch.object(m,"gate"),patch.object(m,"_entry",return_value=e),patch.object(m,"_exact_reaped"):
+            self.assertIs(m.verify_fresh_evidence_child_absent(e.work),True)
+
+    def test_installer_root_exact_registered_never_work(self):
+        root=m.Path("/tmp/smarton-prospective115-aaaaaaaaaaaa-bbbbbbbb")
+        with patch.dict(m._OWNED_ROOTS,{},clear=True),patch.dict(m._OWNED_WORK,{},clear=True),patch.object(m,"gate"),patch.object(m,"_installer_identity",return_value=(1,2)),patch.object(m,"_parent_identity",return_value=(3,4)),patch.object(m.Path,"iterdir",return_value=[]):
+            with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+            m.register_fresh_evidence_installer_root(root)
+            self.assertIs(m.verify_fresh_evidence_installer_absent(root),True)
+            with self.assertRaises(ValueError):m.register_fresh_evidence_installer_root(root)
+            with patch.object(m,"_installer_identity",return_value=(9,9)):
+                with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+            with patch.object(m.Path,"iterdir",return_value=[root/"smarton-product-business-aaaaaaaaaaaa"]):
+                with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+
+    def test_failed_work_registration_holds_outer(self):
+        root=m.Path("/tmp/smarton-prospective115-aaaaaaaaaaaa-bbbbbbbb");work=root/"smarton-product-business-aaaaaaaaaaaa"
+        owner=m._OwnedInstallerRoot(root,(1,2),3,4)
+        with patch.dict(m._OWNED_WORK,{},clear=True),patch.object(m,"gate"),patch.object(m,"_root_entry",return_value=owner),patch.object(m,"_work_identity",side_effect=ValueError("mock work inode")),patch.object(m.Path,"iterdir",return_value=[]):
+            with self.assertRaises(ValueError):m.register_fresh_evidence_work(work)
+            self.assertEqual(owner.work,work)
+            with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+
+    def test_installer_requires_checked_removal_and_reap(self):
+        root=m.Path("/tmp/smarton-prospective115-aaaaaaaaaaaa-bbbbbbbb");work=root/"smarton-product-business-aaaaaaaaaaaa"
+        owner=m._OwnedInstallerRoot(root,(1,2),3,4,work)
+        entry=m._OwnedLaunch(work,(5,6),3,4,state="HOLD")
+        with patch.dict(m._OWNED_WORK,{work:entry},clear=True),patch.object(m,"gate"),patch.object(m,"_root_entry",return_value=owner),patch.object(m.Path,"iterdir",return_value=[]),patch.object(m.os.path,"lexists",return_value=False):
+            with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+            entry.removal_verified=True
+            with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+            entry.state="REAPED";entry.launched=True
+            with patch.object(m,"_exact_reaped",side_effect=ValueError("mock reap mismatch")):
+                with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+            with patch.object(m,"_exact_reaped"):
+                self.assertIs(m.verify_fresh_evidence_installer_absent(root),True)
+                with patch.object(m.os.path,"lexists",return_value=True):
+                    with self.assertRaises(ValueError):m.verify_fresh_evidence_installer_absent(root)
+
+if __name__=="__main__":unittest.main()

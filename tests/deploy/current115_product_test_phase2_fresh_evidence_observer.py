@@ -1,0 +1,500 @@
+"""Dormant distinct independent fresh-issuer-only evidence profile.
+No signing intent, preliminary custody, stopped reviewer, MFA, A01 or role.
+Fixed finite process frames carry WHEN only, never a hash or authority.
+"""
+from dataclasses import dataclass,field
+from pathlib import Path
+from hashlib import sha1
+import errno,fcntl,json,os,re,select,stat,subprocess,sys,time
+from internal.runtime.current115_metadata_review_scope import _read_fd
+from tests.deploy.current115_product_test_owner_current_signer import canonical,digest,hexn,need,parse
+from tests.deploy import current115_product_test_phase2_observer_process as common
+
+ROOT=Path(__file__).resolve().parents[2]
+PARENT=ROOT/"tests/deploy/current115_product_test_phase2_fresh_evidence_entry.py"
+CHILD=ROOT/"tests/deploy/current115_product_test_phase2_fresh_evidence_observer.py"
+ENV="SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY"
+INTENT_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_INTENT_V1"
+INTENT_ACTION="OBSERVE_ONE_FRESH_ISSUER_ONLY"
+INTENT_ACTOR="synthetic-independent-fresh-issuer-evidence-observer"
+FALSE_FIELDS=("execution_authorized","identity_authorized","signing_authorized","issuance_authorized","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","role_authorized","reviewer_authorized","consent_authorized")
+INTENT_FIELDS=frozenset(("purpose","action","observer_actor","tenant","reviewed_recipe_manifest_sha","expires_at","fixture_only","read_only_evidence_only",*FALSE_FIELDS))
+REVIEWED_FRESH_EVIDENCE_RECIPE_PINS=()
+REQUIRED_RECIPE=frozenset((
+    "tests/deploy/current115_product_test_phase2_public_history.py",
+    "tests/deploy/current115_product_test_phase2_observer_process.py",
+    "tests/deploy/current115_product_test_phase2_child_runtime_locator.py",
+    "tests/deploy/current115_product_test_phase2_old_native_live_observer.py",
+    "tests/deploy/current115_product_test_post_start_a01_native_locator.py",
+    "internal/runtime/current115_metadata_review_scope.py"))
+# Parent launcher pins this module, parent entry and native wrapper separately;
+# do not introduce a reciprocal/self source hash.
+def gate():
+    need(False)
+
+@dataclass(frozen=True,slots=True,repr=False)
+class FreshEvidenceIntent:
+    intent_sha:str
+    recipe_sha:str
+    expires_at:int
+    execution_authorized:bool=False
+
+def reviewed_recipe_manifest_sha():
+    pins=REVIEWED_FRESH_EVIDENCE_RECIPE_PINS
+    need(type(pins) is tuple and len(pins)==len(REQUIRED_RECIPE) and {p for p,_ in pins}==REQUIRED_RECIPE)
+    for path,want in pins:
+        f=ROOT/path;need(f.is_file() and not f.is_symlink() and re.fullmatch(r"[a-f0-9]{40}",want) is not None)
+        raw=f.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    return digest(canonical(sorted(pins)))
+
+def validate_fresh_evidence_intent(raw,expected_sha,expected_recipe_sha,now):
+    v=parse(raw,expected_sha,INTENT_FIELDS)
+    need((v["purpose"],v["action"],v["observer_actor"],v["tenant"])==(INTENT_PURPOSE,INTENT_ACTION,INTENT_ACTOR,"product-test-tenant"))
+    need(v["fixture_only"] is True and v["read_only_evidence_only"] is True and all(v[k] is False for k in FALSE_FIELDS))
+    need(hexn(expected_recipe_sha,64) and v["reviewed_recipe_manifest_sha"]==expected_recipe_sha and type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=now+900)
+    return FreshEvidenceIntent(expected_sha,expected_recipe_sha,v["expires_at"])
+
+def read_fresh_evidence_intent_fds(intent_fd,intent_pin_fd):
+    gate();need(type(intent_fd) is type(intent_pin_fd) is int and min(intent_fd,intent_pin_fd)>=3 and intent_fd!=intent_pin_fd)
+    pin=_read_fd(intent_pin_fd,65);need(re.fullmatch(rb"[a-f0-9]{64}\n",pin) is not None)
+    return validate_fresh_evidence_intent(_read_fd(intent_fd,8192),pin[:-1].decode("ascii"),reviewed_recipe_manifest_sha(),int(time.time()))
+
+def _budget(intent):
+    need(type(intent) is FreshEvidenceIntent and intent.execution_authorized is False)
+    wall,mono=common._clock();expiry=intent.expires_at*1000000;remaining=expiry-wall
+    need(type(intent.expires_at) is int and 0<remaining<=900000000)
+    return common.ObserverBudget(expiry,mono+remaining*1000)
+
+FLAGS=common.FLAGS
+BOOT=b"FRESH_ONLY_BOOT\n"
+WHEN=(b"FRESH_ONLY_OLD_CAPTURED\n",b"FRESH_ONLY_OBSERVE_STARTED\n",b"FRESH_ONLY_OBSERVE_RETIRED\n",b"FRESH_ONLY_OBSERVE_ISSUER\n")
+ACK=(WHEN[0],b"FRESH_ONLY_STARTED_OBSERVED\n",b"FRESH_ONLY_RETIRED_OBSERVED\n",b"FRESH_ONLY_ISSUER_OBSERVED\n")
+FINAL_RELEASE=b"FRESH_ONLY_FINAL_RELEASE\n"
+FINAL_RECEIVED=b"FRESH_ONLY_FINAL_RECEIVED\n"
+FRAMES=frozenset(WHEN+ACK+(BOOT,FINAL_RELEASE,FINAL_RECEIVED))
+def exact_exchange(stage,request,ack):
+    need(type(stage) is int and 1<=stage<len(WHEN) and type(request) is type(ack) is bytes and request==WHEN[stage] and ack==ACK[stage])
+    return stage+1
+
+def _expected_argv(role,fds):
+    need(type(fds) is tuple and all(type(x) is int and 3<=x<=999999999 for x in fds) and len(set(fds))==len(fds))
+    if role=="child":need(len(fds)==5);source=CHILD;flags=FLAGS
+    elif role=="parent":need(len(fds)==2);source=PARENT;flags=FLAGS[:2]
+    else:need(False)
+    return tuple(os.fsencode(x) for x in (sys.executable,"-B",str(source),*(y for flag,fd in zip(flags,fds) for y in (flag,str(fd)))))
+
+@dataclass(frozen=True,slots=True,repr=False)
+class FreshPeer:
+    pid:int
+    ppid:int
+    startticks:int
+    role:str
+    fds:tuple
+
+def _peer(pid,role,fds):
+    need(type(pid) is int and pid>1 and pid!=os.getpid())
+    p=Path("/proc")/str(pid);first=common._proc_stat((p/"stat").read_bytes(),pid)
+    common._root_status((p/"status").read_bytes())
+    need((p/"cmdline").read_bytes()==b"\0".join(_expected_argv(role,fds))+b"\0" and common._proc_stat((p/"stat").read_bytes(),pid)==first)
+    return FreshPeer(pid,*first,role,fds)
+
+def _current(peer):
+    need(type(peer) is FreshPeer and _peer(peer.pid,peer.role,peer.fds)==peer)
+    if peer.role=="parent":need(os.getppid()==peer.pid)
+    else:need(peer.role=="child" and peer.ppid==os.getpid())
+
+def _remote_flags(path):
+    vals=[x.split()[1:] for x in (path.parent.parent/"fdinfo"/path.name).read_bytes().splitlines() if x.startswith(b"flags:")]
+    need(len(vals)==1 and len(vals[0])==1 and re.fullmatch(rb"[0-7]+",vals[0][0]) is not None)
+    return int(vals[0][0],8)
+
+def _pipe(peer,fd,direction):
+    _current(peer);ident=common._pipe_metadata(fd,direction);need(direction in (os.O_RDONLY,os.O_WRONLY))
+    entries=tuple((Path("/proc")/str(peer.pid)/"fd").iterdir());need(len(entries)<=1024)
+    matched=[]
+    for path in entries:
+        need(re.fullmatch(r"[0-9]{1,9}",path.name) is not None)
+        if os.readlink(path)!="pipe:["+str(ident[1])+"]":continue
+        a=path.stat();flags=_remote_flags(path)
+        need(stat.S_ISFIFO(a.st_mode) and (a.st_dev,a.st_ino)==ident and (flags&os.O_ACCMODE)==(os.O_WRONLY if direction==os.O_RDONLY else os.O_RDONLY) and flags&os.O_NONBLOCK)
+        matched.append(int(path.name))
+    need(len(matched)==1)
+    if peer.role=="child":need(matched[0]==peer.fds[3 if direction==os.O_WRONLY else 4])
+    else:need(matched[0]>=3 and matched[0] not in peer.fds)
+    _current(peer);need(common._pipe_metadata(fd,direction)==ident);return ident
+
+def _local_child(parent,fds):
+    _current(parent);need(os.geteuid()==os.getegid()==0 and parent.role=="parent" and tuple(fds[:2])==parent.fds)
+    for fd in fds[:3]:
+        a=os.fstat(fd);p=Path("/proc")/str(parent.pid)/"fd"/str(fd);b=p.stat()
+        need((a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid)==(b.st_dev,b.st_ino,b.st_mode,b.st_uid,b.st_gid) and (a.st_uid,a.st_gid)==(0,0))
+        need((fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)==(_remote_flags(p)&os.O_ACCMODE)==os.O_RDONLY)
+        if fd==fds[2]:need(stat.S_ISDIR(a.st_mode) and stat.S_IMODE(a.st_mode)==0o700)
+        else:need(stat.S_ISREG(a.st_mode) and stat.S_IMODE(a.st_mode)==0o400 and a.st_nlink==1)
+    return common._scope_fd(fds[2])
+
+def _read_frame(fd,frame,budget,deadline):
+    need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
+    raw=os.read(fd,max(map(len,FRAMES))+1);common._stage_check(budget,deadline);need(raw==frame)
+
+def _write_frame(fd,frame,budget,deadline):
+    need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLOUT,deadline,budget);common._stage_check(budget,deadline)
+    n=os.write(fd,frame);common._stage_check(budget,deadline);need(n==len(frame))
+
+def _exchange_frame(peer,fd,frame,budget,deadline,send):
+    gate();need(type(send) is bool);direction=os.O_WRONLY if send else os.O_RDONLY
+    common._stage_check(budget,deadline);before=_pipe(peer,fd,direction)
+    (_write_frame if send else _read_frame)(fd,frame,budget,deadline)
+    need(_pipe(peer,fd,direction)==before);common._stage_check(budget,deadline)
+
+def _child_boot(parent,fds,budget,deadline):
+    local=common._pipe_metadata(fds[3],os.O_RDONLY),common._pipe_metadata(fds[4],os.O_WRONLY);need(local[0]!=local[1])
+    for fd in fds:
+        fcntl.fcntl(fd,fcntl.F_SETFD,fcntl.fcntl(fd,fcntl.F_GETFD)|fcntl.FD_CLOEXEC);need(fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)
+    _current(parent);_read_frame(fds[3],BOOT,budget,deadline);_current(parent)
+    need((_pipe(parent,fds[3],os.O_RDONLY),_pipe(parent,fds[4],os.O_WRONLY))==local)
+    common._stage_check(budget,deadline)
+
+def _final_eof(parent,fd,budget,deadline):
+    _current(parent);common._stage_check(budget,deadline);ident=common._pipe_metadata(fd,os.O_RDONLY)
+    p=select.poll();p.register(fd,select.POLLIN|select.POLLHUP);remaining=common._remaining(deadline)
+    got=p.poll(max(1,int(remaining*1000)));common._stage_check(budget,deadline)
+    need(got in ([(fd,select.POLLHUP)],[(fd,select.POLLIN|select.POLLHUP)]))
+    common._stage_check(budget,deadline);need(os.read(fd,1)==b"")
+    common._stage_check(budget,deadline);_current(parent);need(common._pipe_metadata(fd,os.O_RDONLY)==ident)
+
+@dataclass(slots=True,repr=False)
+class FreshEvidenceController:
+    process:object
+    peer:FreshPeer
+    read_fd:int
+    write_fd:int
+    work_fd:int
+    budget:common.ObserverBudget
+    stage:int=1
+    phase1:object=None
+
+@dataclass(slots=True,repr=False)
+class _OwnedLaunch:
+    work:Path
+    inode:tuple
+    parent_pid:int
+    parent_start:int
+    state:str="NOT_ATTEMPTED"
+    launched:bool=False
+    fd_uncertain:bool=False
+    process:object=None
+    pid:int|None=None
+    startticks:int|None=None
+    peer:FreshPeer|None=None
+    work_fd:int|None=None
+    owned:dict=field(default_factory=dict)
+    controller:FreshEvidenceController|None=None
+    removal_verified:bool=False
+
+# Cooperative dedicated root parent only; no restart/recovery or arbitrary
+# same-process/root security assertion. A missing entry never proves absence.
+_OWNED_WORK={}
+
+@dataclass(slots=True,repr=False)
+class _OwnedInstallerRoot:
+    root:Path
+    inode:tuple
+    parent_pid:int
+    parent_start:int
+    work:Path|None=None
+
+_OWNED_ROOTS={}
+
+def _parent_identity():
+    pid=os.getpid();p=Path("/proc")/str(pid)
+    common._root_status((p/"status").read_bytes());return pid,common._proc_stat((p/"stat").read_bytes(),pid)[1]
+
+def _work_identity(work):
+    need(type(work) is type(Path()) and work.is_absolute())
+    fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        path,inode=common._scope_fd(fd);need(path==work);return inode
+    finally:os.close(fd)
+
+def _installer_identity(root):
+    need(type(root) is type(Path()) and root.is_absolute() and root.parent==Path("/tmp") and root.resolve()==root and re.fullmatch(r"smarton-prospective115-[a-f0-9]{12}-[a-z0-9_]{8}",root.name) is not None)
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        a=os.fstat(fd);b=root.lstat()
+        need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700) and (a.st_dev,a.st_ino,a.st_uid,a.st_gid,a.st_mode)==(b.st_dev,b.st_ino,b.st_uid,b.st_gid,b.st_mode))
+        need(Path(os.readlink("/proc/self/fd/"+str(fd)))==root and (fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)==os.O_RDONLY)
+        return a.st_dev,a.st_ino
+    finally:os.close(fd)
+
+def register_fresh_evidence_installer_root(root):
+    gate();inode=_installer_identity(root);pid,start=_parent_identity()
+    need(root not in _OWNED_ROOTS)
+    _OWNED_ROOTS[root]=_OwnedInstallerRoot(root,inode,pid,start)
+
+def _root_entry(root):
+    need(root in _OWNED_ROOTS);entry=_OWNED_ROOTS[root]
+    need(type(entry) is _OwnedInstallerRoot and entry.root==root and entry.inode==_installer_identity(root) and (entry.parent_pid,entry.parent_start)==_parent_identity())
+    return entry
+
+def register_fresh_evidence_work(work):
+    gate();owner=_root_entry(work.parent);need(owner.work is None and work not in _OWNED_WORK)
+    # A failed registration is retained as unknown rather than permitting
+    # outer Compose/root cleanup using a missing work record.
+    owner.work=work
+    inode=_work_identity(work);pid,start=_parent_identity();need((pid,start)==(owner.parent_pid,owner.parent_start))
+    _OWNED_WORK[work]=_OwnedLaunch(work,inode,pid,start)
+
+def _entry(work):
+    need(work in _OWNED_WORK);entry=_OWNED_WORK[work]
+    need(type(entry) is _OwnedLaunch and entry.work==work and entry.inode==_work_identity(work) and (entry.parent_pid,entry.parent_start)==_parent_identity())
+    root=_root_entry(work.parent);need(root.work==work and (root.parent_pid,root.parent_start)==(entry.parent_pid,entry.parent_start))
+    return entry
+
+def _controller_entry(c):
+    need(type(c) is FreshEvidenceController)
+    entries=[x for x in _OWNED_WORK.values() if x.controller is c];need(len(entries)==1)
+    entry=_entry(entries[0].work);need(entry.controller is c and entry.process is c.process and entry.peer==c.peer)
+    return entry
+
+def _fd_ident(fd):
+    a=os.fstat(fd);return (a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid,fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)
+
+def _track(entry,fd):
+    need(type(fd) is int and fd>=3 and fd not in entry.owned)
+    # Preserve uncertainty even if fstat itself fails.
+    entry.owned[fd]=None;entry.owned[fd]=_fd_ident(fd)
+
+def _close_tracked(entry,fd):
+    need(fd in entry.owned and entry.owned[fd] is not None and _fd_ident(fd)==entry.owned[fd])
+    os.close(fd)
+    try:os.fstat(fd)
+    except OSError as exc:need(exc.errno==errno.EBADF)
+    else:need(False)
+    del entry.owned[fd]
+    if fd==entry.work_fd:entry.work_fd=None
+
+def _close_tracked_many(entry,fds):
+    errors=[]
+    for fd in fds:
+        try:_close_tracked(entry,fd)
+        except BaseException:errors.append(fd)
+    if errors:raise RuntimeError("fresh evidence owned FD retirement HOLD") from None
+
+def _spawn_ticks(pid):
+    return common._proc_stat((Path("/proc")/str(pid)/"stat").read_bytes(),pid)[1]
+
+def _exact_reaped(entry):
+    need(entry.launched is True and type(entry.process) is subprocess.Popen and type(entry.pid) is int and entry.pid==entry.process.pid and type(entry.startticks) is int and entry.startticks>0)
+    need(entry.process.poll() is not None)
+    # If PID has been recycled, never signal it. Original exact child must
+    # be reaped by its retained Popen, and original startticks absent.
+    path=Path("/proc")/str(entry.pid)/"stat"
+    try:raw=path.read_bytes()
+    except FileNotFoundError:return
+    need(common._proc_stat(raw,entry.pid)[1]!=entry.startticks)
+
+def _verify_entry_absence(entry):
+    need(type(entry) is _OwnedLaunch and not entry.owned and entry.work_fd is None and entry.fd_uncertain is False)
+    if entry.state in ("NOT_ATTEMPTED","CLOSED_NO_LAUNCH"):
+        need(entry.launched is False and entry.process is None and entry.pid is None and entry.startticks is None and entry.peer is None and entry.controller is None)
+    else:
+        need(entry.state=="REAPED");_exact_reaped(entry)
+        if entry.controller is not None:
+            c=entry.controller;need(c.process is entry.process and c.peer==entry.peer and (c.read_fd,c.write_fd,c.work_fd)==(-1,-1,-1))
+
+def verify_fresh_evidence_child_absent(work):
+    gate();entry=_entry(work);_verify_entry_absence(entry)
+    # Record actual checked removal boundary; root guard later runs after
+    # inner work path is gone and must not infer absence from that fact alone.
+    entry.removal_verified=True;return True
+
+def verify_fresh_evidence_installer_absent(root):
+    gate();owner=_root_entry(root)
+    associated=tuple(k for k in _OWNED_WORK if k.parent==root)
+    # No unknown remaining business scratch directory can be removed by
+    # enclosing Compose/root finally, even if no controller was returned.
+    need(not any(re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",p.name) is not None for p in root.iterdir()))
+    if owner.work is None:
+        need(not associated and _root_entry(root) is owner)
+        return True
+    need(associated==(owner.work,) and owner.work.parent==root and not os.path.lexists(owner.work))
+    entry=_OWNED_WORK[owner.work]
+    need(type(entry) is _OwnedLaunch and entry.work==owner.work and (entry.parent_pid,entry.parent_start)==(owner.parent_pid,owner.parent_start) and entry.removal_verified is True)
+    _verify_entry_absence(entry)
+    need(_root_entry(root) is owner and not os.path.lexists(owner.work))
+    return True
+
+def _retire_process(process,peer):
+    need(type(process) is subprocess.Popen and type(peer) is FreshPeer and peer.role=="child" and process.pid==peer.pid)
+    if process.poll() is None:
+        _current(peer);process.terminate()
+        try:process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _current(peer);process.kill();process.wait(timeout=5)
+    need(process.poll() is not None)
+
+def _make_pipes(entry):
+    gate();fds=[]
+    for _ in range(2):
+        pair=os.pipe2(os.O_CLOEXEC|os.O_NONBLOCK);entry.fd_uncertain=True
+        # Reserve both exact returned numbers before per-FD observation.
+        for fd in pair:
+            need(type(fd) is int and fd>=3 and fd not in entry.owned)
+            entry.owned[fd]=None;fds.append(fd)
+        for fd in pair:entry.owned[fd]=_fd_ident(fd)
+        entry.fd_uncertain=False
+    need(len(set(fds))==4 and min(fds)>=3)
+    a=common._pipe_metadata(fds[0],os.O_RDONLY);b=common._pipe_metadata(fds[2],os.O_RDONLY)
+    need(a!=b and common._pipe_metadata(fds[1],os.O_WRONLY)==a and common._pipe_metadata(fds[3],os.O_WRONLY)==b)
+    return tuple(fds)
+
+def _finish_registry(entry):
+    # Work descriptor can be closed only after exact reaping proof.
+    _exact_reaped(entry)
+    need(set(entry.owned)<=({entry.work_fd} if entry.work_fd is not None else set()))
+    if entry.work_fd is not None:_close_tracked(entry,entry.work_fd)
+    need(not entry.owned and entry.work_fd is None and entry.fd_uncertain is False)
+    if entry.controller is not None:
+        entry.controller.read_fd=entry.controller.write_fd=entry.controller.work_fd=-1
+    entry.state="REAPED"
+
+def _failed_launch(entry):
+    # Retain uncertainty on any identity/close/reap failure. Never release
+    # work locator while an exact launched child may still be alive.
+    entry.state="HOLD"
+    try:_close_tracked_many(entry,tuple(fd for fd in entry.owned if fd!=entry.work_fd))
+    finally:
+        if entry.launched:
+            need(entry.process is not None)
+            if entry.peer is None:entry.process.wait(timeout=5)
+            else:_retire_process(entry.process,entry.peer)
+            _finish_registry(entry)
+        else:
+            need(entry.process is None and not (set(entry.owned)-{entry.work_fd}))
+            if entry.work_fd is not None:_close_tracked(entry,entry.work_fd)
+            need(not entry.owned and entry.fd_uncertain is False);entry.state="CLOSED_NO_LAUNCH"
+
+def start_fresh_evidence_child(*,work_fd,intent_fd,intent_pin_fd):
+    gate();need(len({intent_fd,intent_pin_fd,work_fd})==3 and all(type(x) is int and x>=3 for x in (intent_fd,intent_pin_fd,work_fd)))
+    original=common._scope_fd(work_fd);entry=_entry(original[0]);need(entry.inode==original[1] and entry.state=="NOT_ATTEMPTED")
+    entry.state="STARTING"
+    try:
+        owned_work=os.dup(work_fd);entry.fd_uncertain=True;entry.work_fd=owned_work;_track(entry,owned_work);entry.fd_uncertain=False
+        need(common._scope_fd(owned_work)==original and fcntl.fcntl(owned_work,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)
+        fixed=(intent_fd,intent_pin_fd,owned_work)
+        budget=_budget(read_fresh_evidence_intent_fds(intent_fd,intent_pin_fd));deadline=common._stage_deadline(budget)
+        child_read,parent_write,parent_read,child_write=_make_pipes(entry)
+        fds=(*fixed,child_read,child_write);need(len(set(fds))==5)
+        argv=[os.fsdecode(x) for x in _expected_argv("child",fds)]
+        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY":"yes",ENV:"yes"}
+        # Mark unknown before invoking Popen. A failure without a returned
+        # exact child is not proof that no child was created.
+        entry.launched=True;entry.state="LAUNCH_UNKNOWN"
+        entry.process=subprocess.Popen(argv,pass_fds=fds,close_fds=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,env=env)
+        entry.pid=entry.process.pid;entry.startticks=_spawn_ticks(entry.pid)
+        for fd in (child_read,child_write):_close_tracked(entry,fd)
+        peer=_peer(entry.pid,"child",fds);need(peer.startticks==entry.startticks);entry.peer=peer;_current(peer)
+        need(_pipe(peer,parent_write,os.O_WRONLY)!=_pipe(peer,parent_read,os.O_RDONLY))
+        _exchange_frame(peer,parent_write,BOOT,budget,deadline,True);_exchange_frame(peer,parent_read,ACK[0],budget,deadline,False)
+        result=FreshEvidenceController(entry.process,peer,parent_read,parent_write,owned_work,budget)
+        entry.controller=result;entry.state="RUNNING";return result
+    except BaseException:
+        _failed_launch(entry);raise
+
+def _parent_scope(c,s):
+    entry=_controller_entry(c);work,inode=common._scope_fd(c.work_fd);need(entry.state=="RUNNING" and work==s.work==entry.work and inode==entry.inode)
+
+def _parent_stage(c,stage):
+    need(type(c) is FreshEvidenceController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
+    need(_controller_entry(c).state=="RUNNING")
+    deadline=common._stage_deadline(c.budget)
+    _exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
+    _exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
+    c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
+
+def advance_fresh_evidence_started(controller,*,s,binding,scratch,runtime):
+    gate();need(type(controller) is FreshEvidenceController and controller.stage==1 and controller.phase1 is None)
+    from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
+    _parent_scope(controller,s)
+    actual=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime);controller.phase1=actual
+    controller.budget=common._clip_started(controller.budget,actual,*common._clock())
+    _parent_stage(controller,1)
+    need(observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)==actual)
+    common._same_started(controller.budget,actual,*common._clock())
+
+def advance_fresh_evidence_retired(controller,*,s,binding,scratch,runtime,context):
+    gate();need(type(controller) is FreshEvidenceController and controller.stage==2)
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import verify_evidence_retired_current
+    _parent_scope(controller,s)
+    actual=verify_evidence_retired_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
+    common._same_started(controller.budget,actual,*common._clock());_parent_stage(controller,2)
+    need(verify_evidence_retired_current(s,binding,scratch,runtime,context)==actual)
+    common._same_started(controller.budget,actual,*common._clock())
+
+def _finish(c):
+    need(c.stage==len(WHEN));entry=_controller_entry(c);need(entry.state=="RUNNING")
+    deadline=common._stage_deadline(c.budget)
+    _exchange_frame(c.peer,c.write_fd,FINAL_RELEASE,c.budget,deadline,True)
+    _exchange_frame(c.peer,c.read_fd,FINAL_RECEIVED,c.budget,deadline,False)
+    common._stage_check(c.budget,deadline);entry.state="HOLD";_close_tracked(entry,c.write_fd);c.write_fd=-1
+    need(c.process.wait(timeout=min(5,common._remaining(deadline)))==0)
+    common._stage_check(c.budget,deadline);_exact_reaped(entry)
+    _close_tracked(entry,c.read_fd);c.read_fd=-1
+    _finish_registry(entry);c.stage+=1
+
+def advance_fresh_evidence_issuer(controller,*,s,binding,scratch,runtime,context,prepared,native):
+    gate();need(type(controller) is FreshEvidenceController and controller.stage==3)
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import verify_evidence_retired_current
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_only_run import observe_evidence_dual_issuer_only
+    _parent_scope(controller,s)
+    actual=verify_evidence_retired_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
+    fresh=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native);need(fresh.execution_authorized is False)
+    common._same_started(controller.budget,actual,*common._clock());_parent_stage(controller,3);_finish(controller)
+    need(observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)==fresh and verify_evidence_retired_current(s,binding,scratch,runtime,context)==actual)
+    common._same_started(controller.budget,actual,*common._clock())
+    # No observation facts, hashes, signatures or authority returned.
+
+def retire_fresh_evidence_child(controller):
+    gate();entry=_controller_entry(controller)
+    if entry.state=="REAPED":
+        need(verify_fresh_evidence_child_absent(entry.work) is True);return
+    _failed_launch(entry)
+    need(verify_fresh_evidence_child_absent(entry.work) is True)
+
+def run_fresh_evidence_child(fds):
+    gate();need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5)
+    intent_fd,pin_fd,work_fd,read_fd,write_fd=fds
+    try:
+        from tests.deploy.current115_product_test_phase2_public_history import _capture,PublicHistory
+        from tests.deploy.current115_product_test_phase2_child_runtime_locator import _resolve_work,observe_child_start_current,verify_child_retired_current,verify_child_current_again
+        from tests.deploy.current115_product_test_phase2_old_native_live_observer import observe_old_native_live
+        from tests.deploy.current115_product_test_phase2_fresh_issuer_only_run import observe_fresh_issuer_only_independently
+        parent=_peer(os.getppid(),"parent",fds[:2]);work,inode=_local_child(parent,fds)
+        budget=_budget(read_fresh_evidence_intent_fds(intent_fd,pin_fd));deadline=common._stage_deadline(budget)
+        _child_boot(parent,fds,budget,deadline);located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
+        history=_capture(work);need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
+        need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[0],budget,deadline,True)
+        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,WHEN[1],budget,deadline,False)
+        pre=observe_child_start_current(work_fd,history);need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
+        budget=common._clip_started(budget,pre.phase1,*common._clock())
+        old_live=observe_old_native_live(work_fd,history);need(old_live.execution_authorized is False and old_live.old_secret_material_equality_proved is False)
+        need(pre.native_root==Path("/tmp")/("smarton-product-native-"+history.native_locator[0]) and old_live.work_inode==pre.native_inode and old_live.resources==pre.native_resources)
+        need((old_live.approval_sha,old_live.dual_policy_sha,old_live.public_map_sha,old_live.public_spki)==(history.native_public.approval_sha,history.native_public.dual_policy_sha,history.native_public.public_map_sha,history.native_public.public_spki))
+        need((old_live.issuer_id,old_live.issuer_image_id,old_live.ui_network_id)==(history.native_locator[2],history.native_locator[3],history.native_locator[1]))
+        need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[1],budget,min(deadline,common._stage_deadline(budget)),True)
+        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,WHEN[2],budget,deadline,False)
+        retired=verify_child_retired_current(work_fd,pre);need(retired.execution_authorized is False and verify_child_current_again(work_fd,retired)==retired)
+        common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode));_exchange_frame(parent,write_fd,ACK[2],budget,deadline,True)
+        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,WHEN[3],budget,deadline,False)
+        need(verify_child_current_again(work_fd,retired)==retired)
+        fresh=observe_fresh_issuer_only_independently(work_fd,retired,old_live);need(fresh.execution_authorized is False)
+        need(verify_child_current_again(work_fd,retired)==retired);common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
+        _exchange_frame(parent,write_fd,ACK[3],budget,deadline,True)
+        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,FINAL_RELEASE,budget,deadline,False)
+        _exchange_frame(parent,write_fd,FINAL_RECEIVED,budget,deadline,True);_final_eof(parent,read_fd,budget,deadline)
+    finally:common._close_exact(fds)
+
+if __name__=="__main__":
+    try:gate();run_fresh_evidence_child(common.exact_fd_args(sys.argv))
+    except Exception:raise SystemExit(78)
