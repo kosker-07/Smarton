@@ -11,7 +11,8 @@ from hashlib import sha1
 from pathlib import Path
 import json,os,re,stat,subprocess,sys,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
-from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,remember_child,remember_setup_failure,consume_setup_diagnostic
+from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,remember_child,remember_setup_failure,consume_setup_diagnostic,current_stage
+from tests.deploy.current115_product_test_continued_live_setup_diagnostic import reset_setup_live_host_observation,capture_setup_live_host_observation,consume_setup_live_host_observation,validate_setup_live_host_observation
 from tests.deploy.current115_product_test_continued_authorizer import verify_external_policy
 from tests.deploy.current115_product_test_continued_permit_issuer import read_prepared_key_policy,CUSTODY,PREPARED_FILES
 from tests.deploy.current115_product_test_owner_current_signer import (
@@ -98,7 +99,7 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
     """Exact proposed integrated host call; protected external policy required.
     No fallback and no issuance by the customer/browser supervisor.
     """
-    begin();mark("setup_gate")
+    begin();reset_setup_live_host_observation();mark("setup_gate")
     try:
         gate();work=s.work;mark("setup_custody");custody=_custody()
     except Exception as exc:
@@ -201,7 +202,11 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
                 reviewer_app,s.owned("container",s.prefix+"-reviewer")["Image"],reviewer_state,reviewer_inode,reviewer_policy,reviewer_session_sha,phase_pki,owner,host,lock_fd,socket_dir,baseline,existing_browser_password,work)
             complete=True;return live
     except Exception as exc:
-        remember_setup_failure(exc);raise
+        remember_setup_failure(exc)
+        if current_stage()=="setup_live_host":
+            try:capture_setup_live_host_observation(s,approved_host.record()["peers"],permission.expires_at)
+            except Exception:pass # diagnostic only; original refusal unchanged
+        raise
     finally:
         # No role activation here. Outer exact scratch cleanup is mandatory.
         errors=[]

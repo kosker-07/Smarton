@@ -24,4 +24,16 @@ class Cases(unittest.TestCase):
             path.chmod(0o644);self.assertIsNone(s._reviewer_phase_counts(path));path.unlink();self.assertIsNone(s._reviewer_phase_counts(path));self.assertFalse(path.exists())
     def test_no_shared_diagnostic_means_unavailable_not_success(self):
         with patch.dict("sys.modules",{"tests.deploy.current115_product_test_continued_diagnostic":None}):self.assertIsNone(s.consume_exact_setup_diagnostic())
+    def test_precleanup_schema_only_once_unavailable_not_zero(self):
+        from tests.deploy import current115_product_test_continued_signer_setup as setup
+        good={"expiry_class":"over15","host":{"stage":"host_ipam","category":"value_error","peer":None},"peers":{x:{"state":"running","exit":0,"oom":False,"relay":None} for x in ("start","a01")}}
+        self.assertTrue(setup.validate_setup_live_host_observation(good))
+        with patch.object(setup,"consume_setup_live_host_observation",side_effect=[good,None]) as consume:
+            self.assertEqual(s.consume_exact_setup_live_host_observation(),good)
+            self.assertIsNone(s.consume_exact_setup_live_host_observation())
+            self.assertEqual(consume.call_count,2)
+        with patch.object(setup,"consume_setup_live_host_observation",return_value=good|{"raw":"secret-never-output"}):
+            self.assertIsNone(s.consume_exact_setup_live_host_observation())
+        with patch.dict("sys.modules",{"tests.deploy.current115_product_test_continued_signer_setup":None}):
+            self.assertIsNone(s.consume_exact_setup_live_host_observation())
 if __name__=="__main__":unittest.main(verbosity=2)
