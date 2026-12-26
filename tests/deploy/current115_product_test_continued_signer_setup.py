@@ -11,6 +11,7 @@ from hashlib import sha1
 from pathlib import Path
 import json,os,re,stat,subprocess,sys,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
+from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,remember_child,remember_setup_failure,consume_setup_diagnostic
 from tests.deploy.current115_product_test_continued_authorizer import verify_external_policy
 from tests.deploy.current115_product_test_continued_permit_issuer import read_prepared_key_policy,CUSTODY,PREPARED_FILES
 from tests.deploy.current115_product_test_owner_current_signer import (
@@ -48,22 +49,30 @@ def _process(source,args,fds):
     env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),
       "GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes",
       "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1"}
+    operation="issuer_issue" if source==ISSUER else "authorizer" if source==AUTHORIZER else "host_signer" if args[:2]==["--operation","host"] else "owner_signer"
     result=subprocess.run([sys.executable,"-B",str(ROOT/source),*args],pass_fds=tuple(sorted(set(fds))),capture_output=True,timeout=40,env=env)
-    need(result.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",result.stdout) is not None);return result.stdout.decode("ascii").strip()
+    valid=result.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",result.stdout) is not None
+    if not valid:remember_child(result.stderr,operation,invalid_terminal=result.returncode==0)
+    need(valid);return result.stdout.decode("ascii").strip()
 def _args(fields):
     result=[]
     for k,v in fields.items():result.extend(("--"+k.replace("_","-"),str(v)))
     return result
 def _candidate(*,s,binding,scratch,runtime,customer_app,customer_pins,session_digest,native,reviewer_app,reviewer_state,reviewer_inode,reviewer_policy,
         reviewer_session_sha,reviewer_browser_witness,phase_pki,relay_image,relay_image_id,expires_at,policy,authorizer_pub,signer_pub,customer_pub):
+    mark("candidate_live")
     b=binding.record();work=s.work;need(s.prefix==work.name and s.token==work.name.rsplit("-",1)[1] and runtime==s.prefix+"-runtime")
     need(read_request(runtime,binding,1) and type(phase_pki) is PhasePki and customer_app==s.prefix+"-customer" and reviewer_browser_witness==work/"reviewer-browser-witness.json")
+    mark("candidate_apps")
     cu=s.owned("container",customer_app);rv=s.owned("container",s.prefix+"-reviewer")
     need(rv["Id"]==reviewer_app and reviewer_state==work/"reviewer-state"/"initial.sqlite" and cu["State"]["Running"] is True and rv["State"]["Running"] is True)
+    mark("candidate_pins")
     need(tuple(customer_pins)==(b["native_approval_sha"],binding.digest,b["identity_approval_sha"],b["native_key_policy_sha"],b["product_identity_policy_sha"],b["scratch_identity_commitment_sha"],customer_pins[-1]))
+    mark("candidate_native")
     n=native["resource"];ui=inspect_resource("network",native["ui_network"]);issuer=inspect_resource("container",n.prefix+"-issuer");image=inspect_resource("image",relay_image)
     need(ui is not None and issuer is not None and image is not None and ui["Labels"].get(NATIVE_LABEL)==n.token and issuer["Config"]["Labels"].get(NATIVE_LABEL)==n.token and image["Config"]["Labels"].get(NATIVE_LABEL)==n.token)
     need(relay_image==native["relay_image"] and relay_image_id==native["relay_image_id"]==image["Id"] and issuer["State"]["Running"] is True)
+    mark("candidate_reviewer")
     observation=observe_initial_identity(reviewer_state,reviewer_policy,reviewer_session_sha,file_identity=reviewer_inode,now=int(time.time()))
     until=min(expires_at,b["expires_at"],observation.expires_at,policy["expires_at"]);need(int(time.time())+12<until)
     packet=protected_read(work/"customer-only-packet.json",8192)
@@ -76,6 +85,7 @@ def _candidate(*,s,binding,scratch,runtime,customer_app,customer_pins,session_di
         reviewer_session_sha=reviewer_session_sha,reviewer_nonce_sha=observation.nonce_sha,session_commitment_sha=digest(session_digest),expires_at=until,owner_cap_micro=50000,
         client_policy=phase_pki.client_policy,start_roles=sorted(START_ROLES),a01_roles=sorted(A01_ROLES),owner_current_only=True,
         provider_authorized=False,receipt_authorized=False,enrollment_authorized=False,transport_authorized=False)
+    mark("candidate_validate")
     raw=canonical(value)
     return _validate_actor_decision_scope(raw=raw,expected_sha=digest(raw),expected_public_sha=digest(authorizer_pub),expected_signer_public_sha=digest(signer_pub),
        binding=binding,scratch=scratch,session_digest=session_digest,now=int(time.time()))
@@ -85,42 +95,60 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
     """Exact proposed integrated host call; protected external policy required.
     No fallback and no issuance by the customer/browser supervisor.
     """
-    gate();work=s.work;custody=_custody();relays=[];lock_fd=None;complete=False;verified_policy=False;prepared=False
+    begin();mark("setup_gate")
+    try:
+        gate();work=s.work;mark("setup_custody");custody=_custody()
+    except Exception as exc:
+        remember_setup_failure(exc);raise
+    relays=[];lock_fd=None;complete=False;verified_policy=False;prepared=False
     try:
         with ExitStack() as stack:
+            mark("setup_prepared")
             instruction,kp=read_prepared_key_policy();prepared=True
+            mark("setup_key_fds")
             f={k:_fd(stack,custody/k) for k in ("authorizer-private.key","authorizer-public.key","signer-private.key","signer-public.key","policy-public.key")}
             authorizer_pub=_read_fd(f["authorizer-public.key"],32);signer_pub=_read_fd(f["signer-public.key"],32);policy_pub=_read_fd(f["policy-public.key"],32)
             need((digest(authorizer_pub),digest(signer_pub),digest(policy_pub))==(kp["authorizer_public_sha"],kp["signer_public_sha"],kp["policy_public_sha"]))
             pol={"independent_authorizer_actor":instruction["operator_actor"],"expires_at":instruction["expires_at"]}
+            mark("setup_customer_key")
             customer_path=work/"customer-only-public.key";customer_fd=_fd(stack,customer_path);customer_pub=_read_fd(customer_fd,32)
             need(digest(customer_pub)==customer_operator_public_sha)
+            mark("setup_session_fd")
             _write_once(work/"owner-current-session.digest",session_digest);session_fd=_fd(stack,work/"owner-current-session.digest")
+            mark("setup_candidate")
             candidate=_candidate(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=customer_app,customer_pins=customer_pins,session_digest=session_digest,native=native,
                 reviewer_app=reviewer_app,reviewer_state=reviewer_state,reviewer_inode=reviewer_inode,reviewer_policy=reviewer_policy,reviewer_session_sha=reviewer_session_sha,
                 reviewer_browser_witness=reviewer_browser_witness,phase_pki=phase_pki,relay_image=relay_image,relay_image_id=relay_image_id,expires_at=expires_at,policy=pol,
                 authorizer_pub=authorizer_pub,signer_pub=signer_pub,customer_pub=customer_pub)
+            mark("setup_candidate_fd")
             _write_once(work/"independent-owner-current-candidate.json",candidate.raw);candidate_fd=_fd(stack,work/"independent-owner-current-candidate.json")
             issuer_args=dict(operation="issue",work=work,candidate_fd=candidate_fd,expected_candidate_sha=candidate.sha,customer_public_fd=customer_fd,customer_session_fd=session_fd)
+            mark("setup_issuer")
             policy_sha=_process(ISSUER,_args(issuer_args),[v for k,v in issuer_args.items() if k.endswith("_fd")])
+            mark("setup_issued_key_policy")
             check_instruction,check_kp=read_prepared_key_policy(allow_issued=True)
             need(check_instruction==instruction and check_kp==kp)
             f["policy.json"]=_fd(stack,custody/"policy.json");f["policy.sig"]=_fd(stack,custody/"policy.sig")
             policy_raw=_read_fd(f["policy.json"],16384);policy_sig=_read_fd(f["policy.sig"],64)
+            mark("setup_policy_verify")
             approved=verify_external_policy(raw=policy_raw,expected_sha=policy_sha,signature=policy_sig,public=policy_pub,expected_public_sha=kp["policy_public_sha"],
                 candidate=candidate,binding=binding,now=int(time.time()));verified_policy=True
             _write_once(work/"independent-external-policy-used",policy_sha.encode("ascii"))
             authorization_args=dict(work=work,candidate_fd=candidate_fd,expected_candidate_sha=candidate.sha,policy_fd=f["policy.json"],policy_signature_fd=f["policy.sig"],policy_public_fd=f["policy-public.key"],
                 expected_policy_sha=digest(policy_raw),authorizer_private_fd=f["authorizer-private.key"],authorizer_public_fd=f["authorizer-public.key"],expected_authorizer_public_sha=digest(authorizer_pub),
                 expected_signer_public_sha=digest(signer_pub),customer_public_fd=customer_fd,customer_session_fd=session_fd)
+            mark("setup_authorizer")
             decision_sha=_process(AUTHORIZER,_args(authorization_args),[v for k,v in authorization_args.items() if k.endswith("_fd")])
+            mark("setup_decision_verify")
             decision_fd=_fd(stack,work/"independent-owner-current-decision.json");decision_sig_fd=_fd(stack,work/"independent-owner-current-decision.sig");actual_auth_pub_fd=_fd(stack,work/"independent-owner-current-authorizer-public.key")
             decision=_read_fd(decision_fd,16384);need(decision==candidate.raw and decision_sha==candidate.sha and _read_fd(actual_auth_pub_fd,32)==authorizer_pub)
             authorization=verify_actor_authorization(raw=decision,expected_sha=decision_sha,signature=_read_fd(decision_sig_fd,64),public=authorizer_pub,expected_public_sha=digest(authorizer_pub),
                 expected_signer_public_sha=digest(signer_pub),binding=binding,scratch=scratch,session_digest=session_digest,now=int(time.time()))
             signer_args=dict(work=work,decision_fd=decision_fd,decision_signature_fd=decision_sig_fd,approval_public_fd=actual_auth_pub_fd,expected_decision_sha=authorization.sha,
                 expected_approval_public_sha=digest(authorizer_pub),signer_private_fd=f["signer-private.key"],expected_signer_public_sha=digest(signer_pub),customer_public_fd=customer_fd,customer_session_fd=session_fd)
+            mark("setup_owner_signer")
             owner_sha=_process(SIGNER,_args(dict(operation="owner",**signer_args)),[v for k,v in signer_args.items() if k.endswith("_fd")])
+            mark("setup_owner_permission")
             owner=SignedFiles(work/"owner-current-approval.json",work/"owner-current-approval.sig",work/"owner-current-public.key",owner_sha,digest(signer_pub),approved["independent_authorizer_actor"])
             with owner.fds() as (o,sg,p):
                 need(_read_fd(p,32)==signer_pub)
@@ -128,37 +156,49 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
                     expected_public_sha=owner.public_sha,binding=binding,scratch=scratch,session_digest=session_digest,expected_authorizer=owner.authorizer,
                     expected_client_policy=phase_pki.client_policy,now=int(time.time()))
                 for phase in ("START","A01"):
+                    mark("setup_relay_projection")
                     k=phase.lower();projection=prepare_projection(phase=phase,token=s.token,binding=binding,scratch=scratch,client_policy=phase_pki.client_policy,
                        owner_approval_fd=o,owner_signature_fd=sg,owner_public_fd=p,expected_permission_sha=owner_sha,expected_public_sha=owner.public_sha,
                        expected_authorizer=owner.authorizer,session_digest=session_digest,now=int(time.time()))
+                    mark("setup_relay_reserve")
                     directory=mkdir(work/(k+"-relay"),0o750,0,65534);write(directory/"projection.json",projection.raw,gid=65534,mode=0o440)
                     name=s.prefix+"-"+k+"-client";item=s.create(name,["--network",scratch["network_name"],"--ip",phase_pki.client_policy[k+"_client_ip"],"--cap-drop","ALL","--security-opt","no-new-privileges:true",
                        "--read-only","--user","65534:65534","-e","GITHUB_ACTIONS=true","-e","GITHUB_REPOSITORY=kosker-07/Smarton","-e","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY=yes",
                        "--mount",mount(directory,"/run/smarton-product-test-private-phase-relay"),relay_image,projection.sha],start=False)
                     relays.append(name);need(item["Image"]==relay_image_id and item["State"]["Running"] is False and item["State"]["Status"]=="created")
+            mark("setup_phase_lock")
             lock=work/"phase.lock";_write_once(lock,("SMARTON_CURRENT115_PRODUCT_TEST_PHASE_LOCK_V1\n"+binding.digest+"\n"+s.token+"\n").encode("ascii"))
             lock_fd=os.open(lock,os.O_RDONLY|os.O_NOFOLLOW)
+            mark("setup_cert_fds")
             paths={"server_ca":phase_pki.directory/"server-ca.pem","customer_ca":work/"runtime"/"client-ca.pem","customer_crl":work/"runtime"/"client-crl.pem",
                 "start_ca":phase_pki.directory/"start"/"ca.pem","start_crl":phase_pki.directory/"start"/"crl.pem",
                 "a01_ca":phase_pki.directory/"a01"/"ca.pem","a01_crl":phase_pki.directory/"a01"/"crl.pem"}
             cert_fds={k+"_fd":_fd(stack,path) for k,path in paths.items()}
             host_args=dict(operation="host",**signer_args,**cert_fds)
+            mark("setup_host_signer")
             host_sha=_process(SIGNER,_args(host_args),[v for k,v in host_args.items() if k.endswith("_fd")])
+            mark("setup_host_verify")
             host=SignedFiles(work/"continued-host-approval.json",work/"continued-host-approval.sig",owner.public,host_sha,owner.public_sha,owner.authorizer)
             with host.fds() as (a,sg,p):
                 approved_host=verify_host_approval(raw=_read_fd(a,16384),expected_sha=host_sha,signature=_read_fd(sg,64),public=_read_fd(p,32),expected_public_sha=host.public_sha,
                     binding=binding,scratch=scratch,expected_permission_sha=owner_sha,expected_authorizer=owner.authorizer,client_policy=phase_pki.client_policy,now=int(time.time()))
+            mark("setup_catalogue")
             record=approved_host.record();baseline=temporary_role_state(runtime)
             need(digest(canonical(baseline))==record["role_baseline_sha"] and catalogue_fingerprint(runtime)==record["catalogue_sha"])
             need(int(time.time())<permission.expires_at and all(s.owned("container",name)["State"]["Running"] is False for name in relays))
+            mark("setup_start_relays")
             for name in relays:
                 item=s.owned("container",name);key="start" if name.endswith("-start-client") else "a01"
                 need(item["Id"]==record["peers"][key]["container_id"] and item["Image"]==relay_image_id)
                 cmd("docker","start",item["Id"])
+            mark("setup_live_host")
             need(verify_live_host(approved_host,binding,scratch,work/"source.tar")==runtime)
+            mark("setup_context")
             live=LiveContext(binding,scratch,work/"source.tar",runtime,record["peers"]["customer"]["container_id"],record["peers"]["customer"]["image_id"],tuple(customer_pins),session_digest,
                 reviewer_app,s.owned("container",s.prefix+"-reviewer")["Image"],reviewer_state,reviewer_inode,reviewer_policy,reviewer_session_sha,phase_pki,owner,host,lock_fd,socket_dir,baseline,existing_browser_password,work)
             complete=True;return live
+    except Exception as exc:
+        remember_setup_failure(exc);raise
     finally:
         # No role activation here. Outer exact scratch cleanup is mandatory.
         errors=[]
@@ -184,4 +224,5 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
                     if item["State"]["Running"] is True:cmd("docker","stop",item["Id"])
                     need(s.owned("container",name)["State"]["Running"] is False)
                 except BaseException:errors.append("relay")
-        if errors:raise RuntimeError("independent authorizer setup retirement HOLD") from None
+        if errors:
+            mark("setup_cleanup");exc=RuntimeError("independent authorizer setup retirement HOLD");remember_setup_failure(exc);raise exc from None
