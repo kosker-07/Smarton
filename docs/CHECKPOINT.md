@@ -1,6 +1,6 @@
 # SMARTon — current checkpoint
 
-## Release status — 26 December 2026, 03:42 TRT (review branch only)
+## Release status — 26 December 2026, 04:47 TRT (review branch only)
 
 **Goal:** working, authenticated TR/EN marketing SaaS with PostgreSQL, real read-only GA4, authorized GPT strategy draft, no ads/publication. Current release is **not live-ready**, and no real provider calls or credit spend are authorized by this status.
 
@@ -12,7 +12,8 @@
 | GM→8 additional GPT specialists + independent A15 (incl. final A03/A11) | [strict positive + expired negative](https://github.com/kosker-07/Smarton/actions/runs/51869537709) | controlled PASS, mixed PG16 |
 | GM→A06→media + six GPT specialists; overall 14/16 | [strict 32 projection + media 46](https://github.com/kosker-07/Smarton/actions/runs/51863227186) | controlled PASS, mixed PG16 |
 | All 16 together, including both media agents; independent A15 15/15 | [strict final composite](https://github.com/kosker-07/Smarton/actions/runs/51870885120) | controlled PASS, mixed PG16; not live |
-| Latest fresh115 signed customer request→authorized A01 claim/worker and full chain | current signed request is QUEUED; scoped clone and A01 claim candidate 3bdf5eda underway | HOLD |
+| Latest fresh115 signed customer request→authorized A01 claim and independent launch | [227 claim](https://github.com/kosker-07/Smarton/actions/runs/51873306393), [242 full-five manifest](https://github.com/kosker-07/Smarton/actions/runs/51874691071), [260 launch/PRESEND](https://github.com/kosker-07/Smarton/actions/runs/51878359647); no broker binding or dispatch | controlled PASS to launch only | 
+| Latest fresh115 actual A01 broker enrollment/response, later roles & full native chain | exact legitimate metadata enrollment interface missing; default-off application capability under review; no fabricated epoch or provider send | HOLD |
 | Real production host, public TLS, real customer, actual GA4 aggregate, authorized GPT result & cost | old owner service remains live; target domain unverified, distinct customer service and actual provider access not yet verified | HOLD |
 
 **Current integration branch:** `review/roky-postfreeze-broker-1427`. Final release SHA not selected; do not treat source-only branch or different exact CI sources as one independently green final bundle. Keep source changes in reviewed order, D03 plus independent D02 (non-author) / D12 evidence reviewer, no self-review. Main merge/release require exact candidate and acceptance. No unreviewed new features, new paid resources, credentials, publication or DNS. OpenCode alternative remains default-off and not a release dependency; white-label spec recorded. 
