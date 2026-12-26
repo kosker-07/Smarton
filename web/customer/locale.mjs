@@ -3,8 +3,8 @@ const copy = {
   en: {
     "gm.draft.title":"Approved strategy draft",
     "gm.draft.read":"Read approved draft",
-    "gm.draft.scope":"Read-only strategy independently accepted with current source approvals.",
-    "gm.draft.scope_pending":"Only a current independently accepted draft can be read.",
+    "gm.draft.scope":"Read-only, independently accepted draft with current source approvals. It may come from earlier work.",
+    "gm.draft.scope_pending":"The reader checks independent acceptance and current source approvals. The draft may come from earlier work.",
     "gm.draft.unavailable":"No current approved strategy content available.",
     "gm.draft.objective":"Objective",
     "gm.draft.recommendations":"Recommendations",
@@ -271,8 +271,8 @@ const copy = {
   tr: {
     "gm.draft.title":"Onaylı strateji taslağı",
     "gm.draft.read":"Onaylı taslağı oku",
-    "gm.draft.scope":"Kaynak onayları güncel, bağımsız kabul edilmiş salt okunur strateji.",
-    "gm.draft.scope_pending":"Yalnızca güncel ve bağımsız kabul edilmiş taslak okunabilir.",
+    "gm.draft.scope":"Kaynak onayları güncel, bağımsız kabul edilmiş salt okunur taslak. Önceki çalışmaya ait olabilir.",
+    "gm.draft.scope_pending":"Okuyucu bağımsız kabulü ve güncel kaynak onaylarını kontrol eder. Taslak önceki çalışmaya ait olabilir.",
     "gm.draft.unavailable":"Güncel onaylı strateji içeriği bulunmuyor.",
     "gm.draft.objective":"Hedef",
     "gm.draft.recommendations":"Öneriler",
