@@ -60,10 +60,8 @@ class IndependentAuthorization:
     sha:str
     raw:bytes
     def record(self):return json.loads(self.raw)
-def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_public_sha,expected_signer_public_sha,binding,scratch,session_digest,now):
-    """Separate preapproved protected root actor decision, not a signer-created
-    approval. Actual current proof is independently re-read before signing.
-    """
+def _validate_actor_decision_scope(*,raw,expected_sha,expected_public_sha,expected_signer_public_sha,binding,scratch,session_digest,now):
+    """Internal exact shape/scope validation only; no authorization or signature."""
     need(type(binding) is ProductTestCanonicalBinding)
     v=parse(raw,expected_sha,FIELDS);b=binding.record()
     need(type(session_digest) is bytes and len(session_digest)==32 and type(scratch) is dict and set(scratch)==SCRATCH_FIELDS)
@@ -71,7 +69,7 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     need((v["binding_sha"],v["scratch_sha"],v["native_approval_sha"],v["identity_policy_sha"],v["request_key"],v["actor_map"],v["session_commitment_sha"])==
         (binding.digest,b["scratch_identity_commitment_sha"],b["native_approval_sha"],b["product_identity_policy_sha"],b["request_key"],b["actors"],digest(session_digest)))
     need(sha_scratch(scratch)==v["scratch_sha"] and scratch["approval_mount_sha"]==v["native_approval_sha"])
-    need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64 and digest(public)==expected_public_sha==v["approval_public_sha"])
+    need(hexn(expected_public_sha,64) and expected_public_sha==v["approval_public_sha"])
     need(hexn(expected_signer_public_sha,64) and v["signer_public_sha"]==expected_signer_public_sha!=expected_public_sha)
     actor=v["independent_authorizer_actor"];need(type(actor) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,96}",actor) is not None and actor not in b["actors"].values())
     need(type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=b["expires_at"] and type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000)
@@ -87,9 +85,14 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     need(hexn(v["native_identity_token"],12) and hexn(v["native_ui_network_id"],64) and hexn(v["native_issuer_container_id"],64) and type(v["native_issuer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["native_issuer_image_id"]) is not None)
     need(len({v["approval_public_sha"],v["signer_public_sha"],v["customer_only_public_sha"]})==3)
     need(type(v["reviewer_state_dev"]) is int and v["reviewer_state_dev"]>=0 and type(v["reviewer_state_ino"]) is int and v["reviewer_state_ino"]>0)
+    return IndependentAuthorization(expected_sha,raw)
+def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_public_sha,expected_signer_public_sha,binding,scratch,session_digest,now):
+    """Separate actual protected actor approval, not signer-created."""
+    candidate=_validate_actor_decision_scope(raw=raw,expected_sha=expected_sha,expected_public_sha=expected_public_sha,expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session_digest,now=now)
+    need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64 and digest(public)==expected_public_sha)
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,AUTH_DOMAIN+raw)
     except Exception:raise ValueError("independent product-test owner/current signer HOLD") from None
-    return IndependentAuthorization(expected_sha,raw)
+    return candidate
 def _group_file(path,limit=16384):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
     try:
@@ -220,15 +223,20 @@ def sign_actual_owner_current(*,work,decision_fd,decision_signature_fd,approval_
     binding,scratch,identity=_reconstruct(Path(work),decision,session);now=int(time.time())
     auth=verify_actor_authorization(raw=decision,expected_sha=expected_decision_sha,signature=signature,public=public,expected_public_sha=expected_approval_public_sha,
         expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=now)
-    _actual_queued(Path(work),auth,binding,scratch,identity,session,customer_public)
-    _write_once(Path(work)/"owner-current-sign-once",auth.sha.encode("ascii"))
-    key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));signer=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw);need(digest(signer)==expected_signer_public_sha)
-    raw=_permission_bytes(auth);sig=key.sign(OWNER_DOMAIN+raw);a=auth.record()
-    permission=verify_owner_current_permission(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
-        binding=binding,scratch=scratch,session_digest=session,expected_authorizer=a["independent_authorizer_actor"],expected_client_policy=a["client_policy"],now=int(time.time()))
-    need(permission.execution_authorized is False)
-    for name,data in (("owner-current-approval.json",raw),("owner-current-approval.sig",sig),("owner-current-public.key",signer)):_write_once(Path(work)/name,data)
-    return permission.approval_sha
+    from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
+    runtime=Path(work).name+"-runtime"
+    with locked_original_request(runtime,binding,scratch) as still_locked:
+        need(_actual_queued(Path(work),auth,binding,scratch,identity,session,customer_public)==runtime)
+        need(still_locked())
+        _write_once(Path(work)/"owner-current-sign-once",auth.sha.encode("ascii"))
+        key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));signer=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw);need(digest(signer)==expected_signer_public_sha)
+        raw=_permission_bytes(auth);sig=key.sign(OWNER_DOMAIN+raw);a=auth.record()
+        permission=verify_owner_current_permission(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
+            binding=binding,scratch=scratch,session_digest=session,expected_authorizer=a["independent_authorizer_actor"],expected_client_policy=a["client_policy"],now=int(time.time()))
+        need(permission.execution_authorized is False)
+        need(still_locked())
+        for name,data in (("owner-current-approval.json",raw),("owner-current-approval.sig",sig),("owner-current-public.key",signer)):_write_once(Path(work)/name,data)
+        return permission.approval_sha
 
 def _reserved_peer(work,auth,binding,scratch,permission,phase):
     """Inspect only exact already RESERVED STOPPED private relay. No start/arbitrary target."""
@@ -306,21 +314,27 @@ def sign_actual_reserved_host(*,work,decision_fd,decision_signature_fd,approval_
     need(owner_raw==_permission_bytes(auth))
     permission=verify_owner_current_permission(raw=owner_raw,expected_sha=digest(owner_raw),signature=owner_sig,public=signer,expected_public_sha=expected_signer_public_sha,
         binding=binding,scratch=scratch,session_digest=session,expected_authorizer=a["independent_authorizer_actor"],expected_client_policy=a["client_policy"],now=int(time.time()))
-    runtime=_actual_queued(work,auth,binding,scratch,identity,session,customer_public)
-    need(type(phase_fds) is dict and set(phase_fds)=={"server_ca","customer_ca","customer_crl","start_ca","start_crl","a01_ca","a01_crl"})
-    material={k:_read_fd(fd,65536) for k,fd in phase_fds.items()};material["customer_ca_sha"]=digest(material["customer_ca"])
-    # Initially loaded customer CA is independently compared against
-    # protected actual runtime config by pure projection + exact readback.
-    raw=_actual_host_descriptor(work,auth,binding,scratch,permission,material,runtime)
-    need(set(json.loads(raw))==HOST_FIELDS and hexn(json.loads(raw)["catalogue_sha"],64))
-    _write_once(work/"owner-current-host-sign-once",auth.sha.encode("ascii"))
-    key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));need(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)==signer)
-    from tests.deploy.current115_product_test_continued_phase_host import DOMAIN as HOST_DOMAIN,verify_host_approval
-    sig=key.sign(HOST_DOMAIN+raw)
-    candidate=verify_host_approval(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
-        binding=binding,scratch=scratch,expected_permission_sha=permission.approval_sha,expected_authorizer=a["independent_authorizer_actor"],client_policy=a["client_policy"],now=int(time.time()))
-    _write_once(work/"continued-host-approval.json",raw);_write_once(work/"continued-host-approval.sig",sig)
-    return candidate.sha
+    from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
+    runtime=work.name+"-runtime"
+    with locked_original_request(runtime,binding,scratch) as still_locked:
+        need(_actual_queued(work,auth,binding,scratch,identity,session,customer_public)==runtime)
+        need(still_locked())
+        need(type(phase_fds) is dict and set(phase_fds)=={"server_ca","customer_ca","customer_crl","start_ca","start_crl","a01_ca","a01_crl"})
+        material={k:_read_fd(fd,65536) for k,fd in phase_fds.items()};material["customer_ca_sha"]=digest(material["customer_ca"])
+        # Initially loaded customer CA is independently compared against
+        # protected actual runtime config by pure projection + exact readback.
+        raw=_actual_host_descriptor(work,auth,binding,scratch,permission,material,runtime)
+        need(set(json.loads(raw))==HOST_FIELDS and hexn(json.loads(raw)["catalogue_sha"],64))
+        _write_once(work/"owner-current-host-sign-once",auth.sha.encode("ascii"))
+        key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));need(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)==signer)
+        from tests.deploy.current115_product_test_continued_phase_host import DOMAIN as HOST_DOMAIN,verify_host_approval
+        sig=key.sign(HOST_DOMAIN+raw)
+        candidate=verify_host_approval(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
+            binding=binding,scratch=scratch,expected_permission_sha=permission.approval_sha,expected_authorizer=a["independent_authorizer_actor"],client_policy=a["client_policy"],now=int(time.time()))
+        need(still_locked())
+        _write_once(work/"continued-host-approval.json",raw);_write_once(work/"continued-host-approval.sig",sig)
+        return candidate.sha
+
 if __name__=="__main__":
     import argparse,sys
     try:
