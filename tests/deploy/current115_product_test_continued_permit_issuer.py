@@ -86,7 +86,7 @@ def policy_from_actual_candidate(candidate,binding,instruction,key_policy):
     need(a["approval_public_sha"]==key_policy["authorizer_public_sha"] and a["signer_public_sha"]==key_policy["signer_public_sha"] and key_policy["policy_public_sha"] not in (a["approval_public_sha"],a["signer_public_sha"],a["customer_only_public_sha"]))
     need(a["owner_cap_micro"]==instruction["owner_cap_micro"] and a["start_roles"]==instruction["start_roles"] and a["a01_roles"]==instruction["a01_roles"])
     need(int(time.time())<a["expires_at"]<=instruction["expires_at"])
-    same=("binding_sha","scratch_sha","identity_policy_sha","actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro","expires_at")
+    same=("binding_sha","scratch_sha","identity_policy_sha","actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","business_entitlement_sha","business_entitlement_until","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro","expires_at")
     return canonical(dict(purpose=POLICY_PURPOSE,action=ACTION,native_request_sha=b["native_request_sha"],fixture_only=True,owner_current_only=True,provider_authorized=False,receipt_authorized=False,enrollment_authorized=False,transport_authorized=False,**{k:a[k] for k in same}))
 def issue_explicit_fresh_policy(*,work,candidate_fd,expected_candidate_sha,customer_public_fd,customer_session_fd):
     mark("scope_key_policy")
