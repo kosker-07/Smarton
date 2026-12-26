@@ -10,7 +10,7 @@ class Cases(unittest.TestCase):
             with self.assertRaises(Exception):fn(*args)
         s=inspect.getsource(resources.prepare_images_before_clock)
         self.assertLess(s.index("_preclock(work)"),s.index("n.build("))
-        self.assertLess(s.index("_resource_scope(n)"),s.index("_OWNED_PREPARATIONS[id(prepared)]"))
+        self.assertLess(s.index("_resource_scope(n,native_inode)"),s.index("_OWNED_PREPARATIONS[id(prepared)]"))
         self.assertNotIn("network_pairs(",s);self.assertNotIn("cert_pair(",s);self.assertNotIn("native_host.prepare_images(",s)
         clean=inspect.getsource(resources._retire_exact)
         self.assertLess(clean.index("verify_preliminary_child_absent(work)"),clean.index("_remove_exact_tree("))
