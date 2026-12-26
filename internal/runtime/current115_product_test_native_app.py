@@ -183,7 +183,7 @@ class PinnedIssuerExchange:
                     s.close();raise
         c=Fixed(urlsplit(ISSUER).hostname,443,context=self._ctx,timeout=5)
         try:
-            body=urlencode(dict(grant_type="authorization_code",client_id=aud,client_secret=self._secrets[mode],redirect_uri=callback,code_verifier=verifier)).encode("ascii")
+            body=urlencode(dict(grant_type="authorization_code",code=code,client_id=aud,client_secret=self._secrets[mode],redirect_uri=callback,code_verifier=verifier)).encode("ascii")
             mark("exchange_phase","request");c.request("POST",TOKEN_PATH,body=body,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","Cache-Control":"no-store","Connection":"close"})
             mark("exchange_phase","response");r=c.getresponse();mark("http_status",r.status if type(r.status) is int and 100<=r.status<=599 else None)
             mark("exchange_phase","status_content_type");mark("json_content_type",r.getheader("Content-Type","").split(";")[0].strip().lower()=="application/json")
@@ -212,7 +212,7 @@ class NativePrecursorApp:
             session=c.get(SESSION)
             if u.path=="/login" and method=="GET" and not u.query and not body:
                 need(session is None);binding=token();until=min(self._v["expires_at"],now+120);state,nonce,challenge=self._store.begin(mode,binding,until)
-                location=AUTH+"?"+urlencode(dict(client_id=aud,response_type="code",scope="openid",redirect_uri=callback,state=state,nonce=nonce,code_challenge=challenge,code_challenge_method="S256",acr_values="2",prompt="login"))
+                location=AUTH+"?"+urlencode(dict(client_id=aud,response_type="code",scope="openid",redirect_uri=callback,state=state,nonce=nonce,code_challenge=challenge,code_challenge_method="S256",acr_values="2",prompt="login",max_age="0"))
                 return Reply(303,"INITIAL_NATIVE_LOGIN_REQUIRED",location=location,cookies=(cookie(INIT,binding,until-now),))
             if u.path==urlsplit(callback).path and method=="GET" and not body:
                 diagnostic=callback_diagnostic();need(session is None);need(len(u.query)<=4096)

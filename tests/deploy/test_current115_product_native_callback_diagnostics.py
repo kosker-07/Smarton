@@ -3,6 +3,8 @@ import ast,contextlib,io,json,subprocess,tempfile,time,unittest
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
+from urllib.parse import parse_qs,urlsplit
+from internal.runtime.current115_metadata_reviewer_native_identity import reviewer_authorization_url,INITIAL_AUTH
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from internal.runtime import current115_product_test_native_app as app
@@ -23,10 +25,11 @@ class Cases(unittest.TestCase):
         self.assertFalse(observe({**claims,"aud":AUDIENCE})["audience_match"]);self.assertFalse(observe({**claims,"amr":["pwd"]})["mfa_present"]);self.assertFalse(observe({**claims,"nonce":"x"*43})["nonce_match"]);self.assertFalse(observe(claims,other)["signature_registered_claims"])
     def test_exchange_status_body_and_token_shape_mock_only(self):
         e=object.__new__(app.PinnedIssuerExchange);e._ctx=None;e._secrets={"customer":"x"*43};e._ip="10.1.1.2";e._cert="0"*64
+        sent=[]
         for status,ctype,raw,phase in ((400,"application/json",b'{}',"status_content_type"),(200,"text/html",b"<raw-secret>","status_content_type"),(200,"application/json",b"not-json-raw-secret","json_decode"),(200,"application/json",b"{}","id_token_shape"),(200,"application/json",b'{"id_token":"raw-synthetic-token","token_type":"Bearer"}',"complete")):
             class Fake:
                 def __init__(self,*args,**kw):pass
-                def request(self,*args,**kw):pass
+                def request(self,*args,**kw):sent.append((args,kw))
                 def getresponse(self):return SimpleNamespace(status=status,getheader=lambda k,default:ctype,read=lambda n:raw)
                 def close(self):pass
             d=app.callback_diagnostic()
@@ -34,7 +37,32 @@ class Cases(unittest.TestCase):
                 if phase=="complete":self.assertEqual(e.exchange("customer","a"*32,"b"*43,diagnostic=d),"raw-synthetic-token")
                 else:
                     with self.assertRaises(Exception):e.exchange("customer","a"*32,"b"*43,diagnostic=d)
-            self.assertEqual(d["http_status"],status);self.assertEqual(d["exchange_phase"],phase);self.assertNotIn("raw-secret",json.dumps(d));self.assertNotIn("raw-synthetic-token",json.dumps(d))
+            args,kw=sent[-1];self.assertEqual(args,("POST",app.TOKEN_PATH));self.assertEqual(parse_qs(kw["body"].decode("ascii"),strict_parsing=True),{"grant_type":["authorization_code"],"code":["a"*32],"client_id":[CUSTOMER_AUDIENCE],"client_secret":["x"*43],"redirect_uri":[app.CUSTOMER_CALLBACK],"code_verifier":["b"*43]});self.assertEqual(d["http_status"],status);self.assertEqual(d["exchange_phase"],phase);self.assertNotIn("raw-secret",json.dumps(d));self.assertNotIn("raw-synthetic-token",json.dumps(d))
+        before=len(sent)
+        with patch.object(app,"HTTPSConnection",Fake):
+            for mode,code,verifier in (("customer","bad", "b"*43),("customer","bad code"+"a"*32,"b"*43),("customer","a"*32,"invalid"),("wrong","a"*32,"b"*43),(None,"a"*32,"b"*43)):
+                with self.assertRaises(Exception):e.exchange(mode,code,verifier,diagnostic=app.callback_diagnostic())
+        self.assertEqual(len(sent),before)
+        # Successful previous native callback sends the same fixed six fields,
+        # including the actual claimed authorization code (not a new source).
+        prev=ast.parse((ROOT/"internal/runtime/current115_metadata_reviewer_fixture_http.py").read_text())
+        f=next(x for c in prev.body if isinstance(c,ast.ClassDef) and c.name=="FixtureCodeExchange" for x in c.body if isinstance(x,ast.FunctionDef) and x.name=="exchange")
+        encoded=next(x for x in ast.walk(f) if isinstance(x,ast.Call) and isinstance(x.func,ast.Name) and x.func.id=="urlencode")
+        self.assertEqual({x.value for x in encoded.args[0].keys},{"grant_type","client_id","client_secret","redirect_uri","code_verifier","code"})
+        print("EXACT_FIXED_CODE_PKCE_TOKEN_BODY_MATCH_PREVIOUS_NATIVE_CONTRACT",flush=True)
+    def test_actual_local_login_request_exact_fresh_auth_contract(self):
+        now=int(time.time())
+        with tempfile.TemporaryDirectory() as td:
+            store=app.LocalPrecursorStore(Path(td)/"state.sqlite",clock=lambda:now)
+            a=object.__new__(app.NativePrecursorApp);a._store=store;a._v={"actors":{"customer_subject":"product-test-customer"},"expires_at":now+180}
+            reply=a.handle(host="customer.product-test.smarton.invalid",method="GET",target="/login")
+            self.assertEqual((reply.status,reply.state),(303,"INITIAL_NATIVE_LOGIN_REQUIRED"))
+            q=parse_qs(urlsplit(reply.location).query,strict_parsing=True)
+            old=parse_qs(urlsplit(reviewer_authorization_url(purpose=INITIAL_AUTH,server_state="a"*43,server_nonce="b"*43,pkce_challenge="c"*43)).query,strict_parsing=True)
+            self.assertEqual(set(q),set(old));self.assertEqual(q["max_age"],old["max_age"]);self.assertEqual(q["max_age"],["0"])
+            for k in ("response_type","scope","code_challenge_method","prompt","acr_values"):self.assertEqual(q[k],old[k])
+            self.assertEqual(q["client_id"],[CUSTOMER_AUDIENCE]);self.assertEqual(q["redirect_uri"],[app.CUSTOMER_CALLBACK])
+            print("EXACT_FRESH_NATIVE_REQUEST_MAX_AGE_ZERO",flush=True)
     def test_real_local_claimed_callback_refusal_reports_without_redeem_retry(self):
         now=int(time.time());key=rsa.generate_private_key(public_exponent=65537,key_size=2048);subject="raw-synthetic-subject"
         with tempfile.TemporaryDirectory() as td:
