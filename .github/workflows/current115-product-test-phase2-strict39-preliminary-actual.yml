@@ -1,0 +1,74 @@
+name: Actual explicit strict39 preliminary identity-only focused fixture
+on:
+  push:
+    branches: [ci/current115-product-test-phase2-strict39-preliminary-actual-20261227]
+    paths: ['.github/workflows/current115-product-test-phase2-strict39-preliminary-actual.yml']
+permissions: {}
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact independently reviewed fixture pin checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "54751d31b5cab471261e4f8c4d3b8d989dc23e4e"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned dependencies and browser
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" "$RUNNER_TEMP/review/bin/python" -m playwright install --with-deps chromium
+      - name: One explicit authorized synthetic fresh preliminary identity-only test
+        run: |
+          set -euo pipefail
+          old="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+          trap 'sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns="$old"' EXIT
+          probe="$RUNNER_TEMP/stack-browser-probe.log"
+          launch() {
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" "$RUNNER_TEMP/review/bin/python" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True,chromium_sandbox=True); b.new_page().goto("about:blank"); b.close(); p.stop()'
+          }
+          if ! launch >"$probe" 2>&1; then
+            grep -Eqi 'No usable sandbox|namespace.*Operation not permitted|Failed to move to new namespace' "$probe" || { echo 'Unclassified browser launch failure'; exit 1; }
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+            launch >"$probe" 2>&1
+          fi
+          rm -f "$probe"
+          installer="$RUNNER_TEMP/exact-115-installer"
+          git init -q "$installer"
+          git -C "$installer" fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e
+          git -C "$installer" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$installer" rev-parse HEAD^{tree})" = "e5c37349c0cb251977e2feaf560e21ae508090b8"
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-host-customer-reader:review .
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton RUNNER_TEMP="$RUNNER_TEMP" PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY=yes SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY=yes SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY=yes SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY=yes SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE=1 SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE_INSTALLER_SOURCE="$installer" "$RUNNER_TEMP/review/bin/python" -B tests/deploy/current115_product_test_phase2_identity_preliminary_launcher.py | tee "$RUNNER_TEMP/strict40-identity-only.log"
+          test -z "$(git -C "$installer" status --porcelain)"
+          python - "$RUNNER_TEMP/strict40-identity-only.log" <<'PY'
+          import json,sys
+          lines=open(sys.argv[1]).read().splitlines()
+          vals=[json.loads(x) for x in lines if x.startswith("{")]
+          actual=[x for x in vals if x.get("actual_current115_compose_peer_install")]
+          cleanup=[x for x in vals if x.get("product_test_customer_business_cleanup")]
+          assert len(actual)==1 and len(cleanup)==1
+          a=actual[0]
+          required={"actual_current115_complete_journal","actual_only_19_reader_passwords","actual_business_fresh_archive_clone_exact_cluster","actual_independent_signed_customer_only_business_binding","actual_canonical_customer_queuegrant_policy_limit_no_start_or_request","actual_same_reserved_tls_business_runtime_zero_request","actual_private_customer_app_vetted_pg_roles_no_provider","actual_customer_native_pg_session_no_request_same_verified_pg_session","actual_customer_canonical_request_committed_queued_same_verified_pg_session","actual_exact_one_canonical_queued_no_execution_or_receipt","actual_original_archive_source_unchanged","actual_continued_distinct_native_reviewer_initial_identity_only","product_test_actual_independently_enrolled_owner_start_principals","product_test_actual_independent_owner_start_memberships","bridge_wrong_operator_OS_identity_refused","bridge_start_without_independent_owner_window_refused","bridge_actual_independent_policy_window","product_test_fresh_business_entitlement_before_start","bridge_actual_signed_root_START","bridge_actual_independent_round","bridge_exact_five_planned_zero_generation","actual_private_root_operator_prestaged_before_native_clock","actual_phase1_canonical_readonly_projection","actual_continued_owner_current_roles_and_peer_retirement","actual_phase1_same_live_retired_handoff_no_A01","actual_phase1_retired_native_identity_and_lock_absent","actual_phase1_retired_runtime_only_current_twice","actual_phase1_old_root_public_triple_bound_retired"}
+          roles=json.load(open("tests/deploy/current115_product_test_owner_current_adapter_manifest.json"))["role_phases"]
+          assert len(roles["start"])==3 and len(roles["a01"])==14
+          identity_required=["actual_phase2_identity_images_prestaged_before_old_clock","actual_phase2_identity_only_original_current_before_fresh_native","actual_phase2_fresh_native_issuer_db_jwks_disjoint","actual_phase2_preliminary_identity_instruction_signature","actual_phase2_preliminary_stopped_scope_signature_private_retired","actual_phase2_identity_only_dual_topology_and_native_mfa_nonce_session","actual_phase2_identity_only_fresh_custody_and_native_cleanup","actual_phase2_identity_only_original_runtime_current_after_cleanup"]
+          required.update(identity_required)
+          required.update("product_test_current_actual_independent_mtls_"+r for r in roles["start"])
+          assert len(required)==39
+          assert "bridge_duplicate_START_closed" not in a["checks"]
+          assert not any("product_test_current_actual_independent_mtls_"+r in a["checks"] for r in roles["a01"])
+          assert "actual_continued_owner_current_capsule_execution_held" not in a["checks"]
+          assert not any(x.startswith("actual_phase2_") and x not in identity_required for x in a["checks"])
+          assert not any(x.get("continued_fixture_failure") or x.get("product_test_customer_business_diagnostic") for x in vals)
+          assert required.issubset(a["checks"]) and a["failed"]==0 and a["phases"]==115 and a["production"] is False and a["external_provider_calls"]==0
+          assert cleanup[0]["providerCalls"]==0 and cleanup[0]["production"] is False
+          assert lines.count("EXPLICIT_ROOT_SYNTHETIC_INSTRUCTION_PREPARED_ONCE")==1 and lines.count("EXPLICIT_SYNTHETIC_PERMIT_CUSTODY_RETIRED")==1
+          print("ACTUAL_NATIVE_PRODUCT_TEST_PHASE2_PRELIMINARY_IDENTITY_ONLY_STRICT39_TERMINAL",len(required),a["passed"])
+          PY
