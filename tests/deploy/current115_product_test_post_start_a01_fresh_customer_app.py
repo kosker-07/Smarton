@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from threading import RLock
 from urllib.parse import urlsplit,urlencode
-import time,re,json,os,stat
+import time,re,json,os,stat,base64
 from pathlib import Path
 from ipaddress import ip_network
 from types import SimpleNamespace
@@ -22,7 +22,7 @@ from internal.runtime.current115_product_test_canonical_binding import DB_HOST
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from internal.auth.oidc_callback import AuthorizationCoordinator,CallbackResult,_COOKIE
-from internal.auth.oidc_challenge import PostgresAuthorizationChallenges
+from internal.auth.oidc_challenge import PostgresAuthorizationChallenges,_digest as challenge_digest
 from internal.auth.oidc_identity import SubjectBinding
 from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest
 from internal.contracts.service import Context
@@ -40,6 +40,7 @@ REVIEWED_FRESH_CUSTOMER_APP_PINS=()
 AUTH_MOUNT=Path("/run/smarton-product-test-post-start-customer-auth")
 MATERIAL_PURPOSE="SMARTON_PRODUCT_TEST_POST_START_FRESH_CUSTOMER_AUTH_V1"
 TLS_FIELDS=("db_ca_sha","issuer_ca_sha","issuer_cert_sha","ui_ca_sha","ui_cert_sha")
+CHALLENGE_DIGEST_FIELDS=("state","nonce","pkce","browser","provider")
 
 def gate():
     # Separate future host, exact four-role material and independent native
@@ -185,6 +186,20 @@ def _auth_factories(*,binding,phase1,identity,native_policy_sha,expires_at,expec
     return factory
 
 @dataclass(frozen=True,slots=True,repr=False)
+class FreshCustomerCallbackMetadata:
+    """Actual callback observation from app only; NOT independent DB witness."""
+    binding_sha:str
+    phase1_commitment:str
+    identity_approval_sha:str
+    issuer_policy_sha:str
+    identity_sha:str
+    nonce_sha:str
+    session_digest_sha:str
+    challenge_digests:tuple
+    scope_until:int
+    execution_authorized:bool=False
+
+@dataclass(frozen=True,slots=True,repr=False)
 class FreshCustomerWitness:
     commitment:str
     identity_sha:str
@@ -223,7 +238,8 @@ class PostStartFreshCustomerApp:
         exchange=CustomerCodeExchange(identity,native_policy_sha=native_policy_sha,ca_pem=issuer_ca,cert_pem=issuer_cert,client_secret=customer_client_secret)
         self._binding=binding;self._phase1=phase1;self._policy=native_policy_sha;self._identity_approval=identity.digest
         self._tenant=b["tenant"];self._subject=b["actors"]["customer_subject"];self._external=i["customer_external_sub"]
-        self._authority=authority;self._until=expires_at;self._lock=RLock();self._pending=None;self._active_nonce=None
+        self._authority=authority;self._until=expires_at;self._lock=RLock();self._pending=None;self._active_nonce=None;self._challenge_observed=None
+        self._provider_ref=exchange.provider_ref
         self._attempted=False;self._issued_digest=None;self._issue_ceiling=None;self._observed_identity_sha=None;self._authenticated=False;self._retired=False
         self._coordinator=AuthorizationCoordinator(challenge,cookie_key=cookie_key,origin=CUSTOMER_ORIGIN,callback_path=urlsplit(CUSTOMER_CALLBACK).path,
             provider_ref=exchange.provider_ref,issuer=ISSUER,audience=CUSTOMER_AUDIENCE,keys=keys,
@@ -280,14 +296,19 @@ class PostStartFreshCustomerApp:
                 if route=="login":
                     need(session is None and self._pending is None and self._attempted is False and self._issued_digest is None)
                     browser_binding=token();start=self._coordinator.begin(browser_binding=browser_binding,request_origin=CUSTOMER_ORIGIN)
-                    need(start is not None and start.redirect_uri==CUSTOMER_CALLBACK and opaque(start.nonce))
-                    self._pending=(_h_text(browser_binding),_h_text(start.nonce))
+                    need(start is not None and start.redirect_uri==CUSTOMER_CALLBACK and all(opaque(x) for x in (start.state,start.nonce,start.code_challenge)))
+                    # Match exact archived PG challenge digest domains. The
+                    # plain nonce SHA is kept separately for native proof.
+                    pkce=base64.urlsafe_b64decode(start.code_challenge+"=");need(len(pkce)==32)
+                    digests=(challenge_digest("state",start.state).hex(),challenge_digest("nonce",start.nonce).hex(),pkce.hex(),
+                        challenge_digest("browser",browser_binding).hex(),challenge_digest("provider",self._provider_ref).hex())
+                    self._pending=(_h_text(browser_binding),_h_text(start.nonce),digests)
                     location=AUTH+"?"+urlencode(dict(client_id=CUSTOMER_AUDIENCE,response_type="code",scope="openid",redirect_uri=CUSTOMER_CALLBACK,
                         state=start.state,nonce=start.nonce,code_challenge=start.code_challenge,code_challenge_method="S256",acr_values="2",prompt="login",max_age="0"))
                     return Reply(303,"FRESH_CUSTOMER_LOGIN_REQUIRED",location=location,cookies=(cookie(BIND,browser_binding,min(120,self._until-int(time.time()))),start.set_cookie))
                 if route=="callback":
                     need(session is None and self._pending is not None and self._attempted is False and opaque(c.get(BIND)) and _h_text(c[BIND])==self._pending[0])
-                    self._attempted=True;claimed_callback=True;self._active_nonce=self._pending[1];self._pending=None
+                    self._attempted=True;claimed_callback=True;self._active_nonce=self._pending[1];self._challenge_observed=self._pending[2];self._pending=None
                     try:q=fields(query,("code","state","iss","session_state"),4096)
                     except Exception:q=fields(query,("code","state","iss"),4096)
                     need(q["iss"]==ISSUER)
@@ -306,6 +327,15 @@ class PostStartFreshCustomerApp:
                 if claimed_callback and self._issued_digest is not None:self.retire()
                 return Reply(403,"HOLD")
 
+    def protected_callback_metadata(self):
+        """Same-process protected observer only; no HTTP or raw digest export."""
+        self._live()
+        with self._lock:
+            need(self._authenticated is True and hexn(self._observed_identity_sha,64) and hexn(self._active_nonce,64) and type(self._challenge_observed) is tuple and len(self._challenge_observed)==5)
+            self._context(self._issued_digest)
+            return FreshCustomerCallbackMetadata(self._binding.digest,self._phase1.commitment,self._identity_approval,self._policy,
+                self._observed_identity_sha,self._active_nonce,sha256(self._issued_digest).hexdigest(),self._challenge_observed,self._until)
+
     def protected_witness(self):
         """Fixed in-process trusted host only; never an HTTP handler.
 
@@ -322,7 +352,7 @@ class PostStartFreshCustomerApp:
         """Exact known session cleanup; no expiry extension or new session."""
         gate()
         with self._lock:
-            self._retired=True;self._pending=None;self._active_nonce=None;self._observed_identity_sha=None;self._authenticated=False
+            self._retired=True;self._pending=None;self._active_nonce=None;self._challenge_observed=None;self._observed_identity_sha=None;self._authenticated=False
             if self._issued_digest is not None:
                 need(self._authority.revoke_digest(self._issued_digest) is True)
                 self._issued_digest=None
