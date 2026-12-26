@@ -20,6 +20,8 @@ from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_sta
 REVIEWED_STRICT40_REVIEWER_STARTUP_PINS=()
 
 def gate():
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     need(False)
 
 def reserve_stopped_reviewer(*,controller,s,binding,scratch,runtime,context,native,before,publication,public_material):

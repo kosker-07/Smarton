@@ -73,6 +73,8 @@ class _Preparation:
     browser:_BrowserReservation|None=None
 
 def gate():
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     need(False)
 
 def validate_package_source_pins(pins):

@@ -27,11 +27,11 @@ class PreliminaryChildCustodyTest(unittest.TestCase):
             gen.assert_not_called();read.assert_not_called();op.assert_not_called()
     def test_expired_scope_observation_retires_exact_private_first(self):
         owned=object();work=object();lease=object();retired=SimpleNamespace(history=SimpleNamespace(public=object()))
-        with patch.object(m,"gate"),patch.object(m,"_hold",return_value=nullcontext(lease)),patch.object(m.lock,"assert_current"),patch.object(m,"_work",return_value=work),patch.object(m,"_owned_historical",return_value=(owned,b"owner")),patch.object(m,"observe_child_before",side_effect=ValueError("mock expiry")),patch.object(m.ops,"_retire_private") as retire:
+        with patch.object(m,"gate"),patch.object(controller,"require_preliminary_child_origin"),patch.object(m,"_hold",return_value=nullcontext(lease)),patch.object(m.lock,"assert_current"),patch.object(m,"_work",return_value=work),patch.object(m,"_owned_historical",return_value=(owned,b"owner")),patch.object(m,"observe_child_before",side_effect=ValueError("mock expiry")),patch.object(m.ops,"_retire_private") as retire:
             with self.assertRaises(ValueError):m.issue_child_stopped_scope(3,retired,None,4,5)
             retire.assert_called_once_with(owned)
     def test_wrong_owner_blocks_private_touch(self):
-        with patch.object(m,"gate"),patch.object(m,"_hold",return_value=nullcontext(object())),patch.object(m.lock,"assert_current"),patch.object(m,"_work",return_value=object()),patch.object(m,"_owned_historical",side_effect=ValueError("mock foreign owner")),patch.object(m.ops,"_retire_private") as retire:
+        with patch.object(m,"gate"),patch.object(controller,"require_preliminary_child_origin"),patch.object(m,"_hold",return_value=nullcontext(object())),patch.object(m.lock,"assert_current"),patch.object(m,"_work",return_value=object()),patch.object(m,"_owned_historical",side_effect=ValueError("mock foreign owner")),patch.object(m.ops,"_retire_private") as retire:
             with self.assertRaises(ValueError):m.issue_child_stopped_scope(3,None,None,4,5)
             retire.assert_not_called()
     def test_distinct_controller_hard_hold(self):

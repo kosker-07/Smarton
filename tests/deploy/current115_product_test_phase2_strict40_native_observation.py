@@ -26,6 +26,19 @@ from tests.deploy.current115_product_test_phase2_dual_topology_observer import D
 REVIEWED_STRICT40_OBSERVATION_PINS=()
 
 def gate():
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent","child"))
+    need(False)
+
+def _parent_gate():
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
+    need(False)
+
+def _child_gate(stages,work_fd):
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions,require_preliminary_child_origin
+    _profile_preconditions(roles=("child",))
+    require_preliminary_child_origin(stages=stages,work_fd=work_fd)
     need(False)
 
 def _owned_reviewer_public(*,token,policy,dir,state,identity_public_sha,identity_instruction_sha,running):
@@ -52,7 +65,7 @@ def _owned_reviewer_public(*,token,policy,dir,state,identity_public_sha,identity
 
 def _owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,*,running):
     """Existing in-process actual scope; common actual public config helper."""
-    gate();s=native["prepared"].resource
+    _parent_gate();s=native["prepared"].resource
     from tests.deploy.current115_product_test_native_scratch_operator import read_policy
     v,root=read_policy(s.work/"operator-policy.json",native["operator_policy_sha"])
     need(root==s.work and v["token"]==s.token and v["app_image"]==native["prepared"].reviewer_image and v["app_image_id"]==native["prepared"].reviewer_image_id and
@@ -177,7 +190,7 @@ def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key
 
 def _observe_issuer(native,*,live_reviewer):
     """Existing in-process source path; common actual public core plus checks."""
-    gate();need(os.geteuid()==0 and type(live_reviewer) is bool)
+    _parent_gate();need(os.geteuid()==0 and type(live_reviewer) is bool)
     from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
     from tests.deploy.current115_product_test_native_scratch_supervisor import Supervisor
     need(type(native) is dict and type(native["prepared"]) is PreparedImages and type(native["prepared"].resource) is Supervisor)
@@ -205,11 +218,11 @@ def _observe_issuer(native,*,live_reviewer):
 
 def observe_preliminary_issuer(native):
     """Issuer-only actual topology; independent retired runtime observer separate."""
-    gate();return _observe_issuer(native,live_reviewer=False)
+    _parent_gate();return _observe_issuer(native,live_reviewer=False)
 
 def observe_stopped_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha):
     """Actual separately signed preliminary instruction, stopped app only."""
-    gate()
+    _parent_gate()
     issuer=_observe_issuer(native,live_reviewer=False);di,si=_dirs(native,dir,state);need(not any(state.iterdir()))
     item=_owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,running=False)
     material=_material(dir,STOPPED_MATERIAL);_compare_native_material(native,issuer,material)
@@ -235,7 +248,7 @@ def observe_stopped_reviewer(native,dir,state,identity_public_sha,identity_instr
 
 def observe_live_reviewer_transport(native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id):
     """Actual transport/issuer/app metadata only, not browser or MFA proof."""
-    gate()
+    _parent_gate()
     issuer=_observe_issuer(native,live_reviewer=True);di,si=_dirs(native,dir,state)
     item=_owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,running=True);need(item["Id"]==expected_app_id)
     material=_material(dir,MOUNTS);_compare_native_material(native,issuer,material)
@@ -266,7 +279,7 @@ def _read_relative(work_fd,work_path,name,limit=8192):
     finally:os.close(fd)
 
 def _child_current(work_fd,retired):
-    gate()
+    _child_gate((3,4),work_fd)
     from tests.deploy.current115_product_test_phase2_child_runtime_locator import ChildRetirementObservation
     from tests.deploy.current115_product_test_phase2_preliminary_child_observers import verify_preliminary_child_current_again
     need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False)
@@ -288,7 +301,7 @@ def publish_native_public_locator(*,s,binding,scratch,runtime,context,prepared,n
     Returned observation is comparison only, not authority. Separate parent
     provenance and child independent actual observations remain mandatory.
     """
-    gate()
+    _parent_gate()
     first=observe_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
     need(type(first) is DualTopologyObservation and first.stage==ISSUER_ONLY and first.execution_authorized is False)
     phase=first.original;observed=first.native
@@ -313,7 +326,7 @@ def _native_work(locator):
     return work
 
 def _actual_issuer(locator,*,live):
-    gate();v=locator.record();work=_native_work(locator)
+    gate();need(live is False);v=locator.record();work=_native_work(locator)
     result=_observe_issuer_public(token=v["native_token"],work_dev=v["native_work_dev"],work_ino=v["native_work_ino"],policy_sha=v["operator_policy_sha"],
         approval_sha=v["approval_sha"],key_policy_sha=v["native_key_policy_sha"],reviewer_ui_ca_sha=v["reviewer_ui_ca_sha"],reviewer_ui_cert_sha=v["reviewer_ui_cert_sha"],live_reviewer=live)
     need(type(result) is obs.NativeIssuerObservation and result.execution_authorized is False and result.expires_at*1000000<=v["original_deadline_us"] and _native_work(locator)==work)
@@ -321,9 +334,10 @@ def _actual_issuer(locator,*,live):
 
 def observe_independent_issuer(work_fd,retired):
     """Independent child on actual release observation, no caller native dict."""
-    gate();first=_child_current(work_fd,retired);loc=_read_locator(work_fd,first)
+    _child_gate((3,4),work_fd);first=_child_current(work_fd,retired);loc=_read_locator(work_fd,first)
     issuer=_actual_issuer(loc,live=False)
     after=_child_current(work_fd,retired);need(_read_locator(work_fd,after)==loc)
+    _child_gate((3,4),work_fd)
     return issuer
 
 def _public_custody(work_fd,current,locator,issuer,*,sealed):
@@ -332,7 +346,7 @@ def _public_custody(work_fd,current,locator,issuer,*,sealed):
     Independent custody operations still must prove actual issuance lineage,
     one-shot and process exclusion; this is local observed equality.
     """
-    gate();need(type(sealed) is bool)
+    gate();need(sealed is False)
     raw=_read_relative(work_fd,current.work.path,ops.OWNER_RECORD)
     v=json.loads(raw,object_pairs_hook=_pairs);need(type(v) is dict and set(v)==ops.OWNER_FIELDS and canonical(v)==raw and v["purpose"]==ops.OWNER_PURPOSE)
     w=os.fstat(work_fd);need((v["binding_sha"],v["scratch_sha"],v["work_dev"],v["work_ino"])==(current.binding_sha,current.scratch_sha,w.st_dev,w.st_ino))
@@ -386,7 +400,7 @@ def _app_dirs(work):
     return dir,state,(a.st_dev,a.st_ino),(b.st_dev,b.st_ino)
 
 def _observe_reviewer(work_fd,retired,*,live):
-    gate();need(type(live) is bool)
+    gate();need(live is False)
     first=_child_current(work_fd,retired);locator=_read_locator(work_fd,first);v=locator.record();work=_native_work(locator)
     issuer=_actual_issuer(locator,live=live);public=_public_custody(work_fd,first,locator,issuer,sealed=live)
     public_sha=digest(public["identity-public.key"]);instruction_sha=digest(public["identity-instruction.json"])
@@ -414,10 +428,12 @@ def _observe_reviewer(work_fd,retired,*,live):
         issuer.reviewer_ui_ca_sha,issuer.reviewer_ui_cert_sha,public_sha,instruction_sha,di,si)
 
 def observe_independent_stopped_reviewer(work_fd,retired):
-    gate();return _observe_reviewer(work_fd,retired,live=False)
+    _child_gate((4,),work_fd);result=_observe_reviewer(work_fd,retired,live=False)
+    _child_gate((4,),work_fd);return result
 
 def observe_independent_live_reviewer_transport(work_fd,retired):
-    gate();return _observe_reviewer(work_fd,retired,live=True)
+    """No live child read after the preliminary signer must have retired."""
+    need(False)
 
 def _finish(s,binding,scratch,runtime,context,prepared,native,stage,first,initial_inventory,observation):
     need(type(first) is PhaseOne and first.execution_authorized is False)
@@ -429,13 +445,13 @@ def _finish(s,binding,scratch,runtime,context,prepared,native,stage,first,initia
     return DualTopologyObservation(stage,after,observation,prepared.resource.token,inventory)
 
 def observe_dual_issuer_only(*,s,binding,scratch,runtime,context,prepared,native):
-    gate();first=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
+    _parent_gate();first=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
     inventory=_prepared_inventory(prepared,native,ISSUER_ONLY)
     observation=observe_preliminary_issuer(native)
     return _finish(s,binding,scratch,runtime,context,prepared,native,ISSUER_ONLY,first,inventory,observation)
 
 def observe_dual_stopped_reviewer(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state,identity_public_sha,identity_instruction_sha):
-    gate()
+    _parent_gate()
     from tests.deploy.current115_product_test_phase2_preliminary_observer import verify_preliminary_public_quiescent
     from tests.deploy.current115_product_test_post_start_a01_identity_custody_lock import hold_operation_lock,assert_current
     with hold_operation_lock(s,binding,scratch,runtime) as lease:
@@ -445,13 +461,13 @@ def observe_dual_stopped_reviewer(*,controller,s,binding,scratch,runtime,context
         return result
 
 def _dual_stopped_reviewer(*,s,binding,scratch,runtime,context,prepared,native,dir,state,identity_public_sha,identity_instruction_sha):
-    gate();first=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
+    _parent_gate();first=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
     inventory=_prepared_inventory(prepared,native,STOPPED)
     observation=observe_stopped_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha)
     return _finish(s,binding,scratch,runtime,context,prepared,native,STOPPED,first,inventory,observation)
 
 def observe_dual_live_transport(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id):
-    gate()
+    _parent_gate()
     from tests.deploy.current115_product_test_phase2_preliminary_observer import verify_preliminary_signer_absent
     need(verify_preliminary_signer_absent(controller,s.work) is True)
     first=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
@@ -463,7 +479,7 @@ def observe_dual_live_transport(*,controller,s,binding,scratch,runtime,context,p
 
 def observe_after_identity_cleanup(*,controller,s,binding,scratch,runtime,context,prepared,last):
     """Actual absence after independent cleanup; no assertion of MFA/issuance."""
-    gate()
+    _parent_gate()
     from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages,Supervisor
     from tests.deploy.current115_product_test_post_start_a01_identity_custody import CUSTODY
     from tests.deploy.current115_product_test_phase1_retired_revalidation import _container_ids

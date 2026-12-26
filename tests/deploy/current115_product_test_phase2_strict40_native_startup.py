@@ -18,7 +18,8 @@ from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app imp
 REVIEWED_STRICT40_NATIVE_STARTUP_PINS=()
 
 def gate():
-    # Separate future strict40 exact graph; no operational activation.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     need(False)
 
 def _startup_boundary(*,controller,s,binding,scratch,runtime,context,prepared):

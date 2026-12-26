@@ -47,8 +47,10 @@ class IdentityOnlyEvidence:
     verified_until:int
     execution_authorized:bool=False
 
-def gate():
-    # No actual separate independent custody process or active graph approved.
+def gate(*,intent_fds=None):
+    # Dedicated parent profile; exact inherited intent pair when entering.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",),intent_fds=intent_fds)
     need(False)
 
 def _independent_instruction(*,controller,s,binding,scratch,runtime,context,prepared,native):
@@ -233,7 +235,7 @@ def _retire_browser(browser):
 
 def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd,controller,check):
     """Fixed future caller only; returns no reusable identity or token."""
-    gate()
+    gate(intent_fds=(intent_fd,intent_pin_fd))
     from tests.deploy.current115_product_test_phase2_preliminary_observer import PreliminaryObserverController,retire_preliminary_child,verify_preliminary_child_absent
     need(type(controller) is PreliminaryObserverController)
     need(type(context) is RetiredIdentityOnlyContext and context.execution_authorized is False and type(prepared) is host.PreparedImages and callable(check))

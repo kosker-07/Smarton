@@ -28,17 +28,17 @@ class Cases(unittest.TestCase):
             independent_authorizer_actor=custody.OPERATOR,tenant="product-test-tenant",expires_at=now+300,fixture_only=True,identity_only=True,
             **{k:False for k in custody.FALSE_FLAGS}))
         pin=(m.digest(raw)+"\n").encode("ascii")
-        with patch.object(m,"observation_gate"),patch.object(m,"_reviewed_recipe_manifest",return_value=recipe),patch.object(m,"_read_fd",side_effect=[pin,raw]) as read:
+        with patch.object(m,"observation_gate"),patch("tests.deploy.current115_product_test_phase2_preliminary_observer._profile_preconditions"),patch.object(m,"_reviewed_recipe_manifest",return_value=recipe),patch.object(m,"_read_fd",side_effect=[pin,raw]) as read:
             intent=m.read_reviewed_intent_fds(7,8)
             self.assertFalse(intent.execution_authorized);self.assertEqual(intent.intent_sha,m.digest(raw))
             self.assertEqual(read.call_args_list,[call(8,65),call(7,8192)])
-        with patch.object(m,"observation_gate"),patch.object(m,"_reviewed_recipe_manifest",return_value=recipe),patch.object(m,"_read_fd") as read:
+        with patch.object(m,"observation_gate"),patch("tests.deploy.current115_product_test_phase2_preliminary_observer._profile_preconditions"),patch.object(m,"_reviewed_recipe_manifest",return_value=recipe),patch.object(m,"_read_fd") as read:
             with self.assertRaises(ValueError):m.read_reviewed_intent_fds(7,7)
             read.assert_not_called()
-        with patch.object(m,"observation_gate"),patch.object(m,"_reviewed_recipe_manifest",return_value=recipe),patch.object(m,"_read_fd",side_effect=[b"bad",raw]) as read:
+        with patch.object(m,"observation_gate"),patch("tests.deploy.current115_product_test_phase2_preliminary_observer._profile_preconditions"),patch.object(m,"_reviewed_recipe_manifest",return_value=recipe),patch.object(m,"_read_fd",side_effect=[b"bad",raw]) as read:
             with self.assertRaises(ValueError):m.read_reviewed_intent_fds(7,8)
             read.assert_called_once_with(8,65)
-        with patch.object(m,"observation_gate"),patch.object(m,"_reviewed_recipe_manifest",return_value=m.digest(b"other")),patch.object(m,"_read_fd",side_effect=[pin,raw]):
+        with patch.object(m,"observation_gate"),patch("tests.deploy.current115_product_test_phase2_preliminary_observer._profile_preconditions"),patch.object(m,"_reviewed_recipe_manifest",return_value=m.digest(b"other")),patch.object(m,"_read_fd",side_effect=[pin,raw]):
             with self.assertRaises(ValueError):m.read_reviewed_intent_fds(7,8)
 
     def test_fixed_observer_entrypoints_and_no_key_or_signature_writes(self):
