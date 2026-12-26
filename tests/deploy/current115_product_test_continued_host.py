@@ -24,7 +24,7 @@ from internal.auth.session import VerifiedIdentity
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES,ProductTestOwnerCurrentPermission
 from tests.deploy.current115_product_test_owner_current_panel import PhaseRoleMaterial,ProductTestOwnerCurrentPanel
-from tests.deploy.current115_product_test_peer_root_operator import compile_peer_operator
+from tests.deploy.current115_product_test_peer_root_operator import compile_peer_operator,validate_child_result,validate_operator_observation,observed_expiry
 from tests.deploy.current115_product_test_live_owner_current_continuation import verify_owner_current_permission_fds
 from tests.deploy.current115_product_test_continued_runtime_profile import INITIAL,START,A01,START_CN,A01_CN,SERVER_CN,pure_projection,PhaseProjection
 from tests.deploy import current115_product_test_continued_phase_host as h
@@ -169,9 +169,13 @@ OWNER_HOST_STAGES={
 OWNER_HOST_CATEGORY=frozenset(("value_error","os_error","timeout","database_error","other"))
 _OWNER_HOST_FIRST=ContextVar("owner_host_first",default=None)
 _OWNER_HOST_STAGE=ContextVar("owner_host_stage",default=None)
+_OWNER_OPERATOR_LAST=ContextVar("owner_operator_last",default=None)
 def validate_owner_host_diagnostic(v):
     return type(v) is dict and set(v)=={"operation","stage","category"} and type(v["operation"]) is str and v["operation"] in OWNER_HOST_STAGES and type(v["stage"]) is str and v["stage"] in OWNER_HOST_STAGES[v["operation"]] and type(v["category"]) is str and v["category"] in OWNER_HOST_CATEGORY
-def reset_owner_host_diagnostic():_OWNER_HOST_FIRST.set(None)
+def reset_owner_host_diagnostic():_OWNER_HOST_FIRST.set(None);_OWNER_OPERATOR_LAST.set(None)
+def consume_owner_operator_observation():
+    v=_OWNER_OPERATOR_LAST.get();_OWNER_OPERATOR_LAST.set(None)
+    return v if validate_operator_observation(v) else None
 def consume_owner_host_diagnostic():
     v=_OWNER_HOST_FIRST.get();_OWNER_HOST_FIRST.set(None)
     return v if validate_owner_host_diagnostic(v) else None
@@ -345,6 +349,7 @@ class ProductTestContinuedHost:
         need(self._phase==A01 and type(self._l.browser_password) is str and len(self._l.browser_password)>=32);return self._l.browser_password
     @_owner_host_observe("root_operator","operator_scope")
     def run_root_operator(self,mode,key,variant,password,material,expires_at):
+        _OWNER_OPERATOR_LAST.set(None)
         gate();need(mode in ("start","round") and variant in ("normal","wrong_uid") and key==self.binding.record()["request_key"] and type(material) is PhaseRoleMaterial and type(password) is str and 0<int(time.time())<expires_at<=self._permission.expires_at)
         _owner_host_mark("operator_material")
         role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher";need(material==self.role_material(role))
@@ -358,6 +363,7 @@ class ProductTestContinuedHost:
         data=canonical(dict(fixture="disposable-product-test-strategy-operator-mtls-v1",plan=plan,variant=variant,password=password,ca=protected_bytes(material.server_ca).decode("ascii"),cert=protected_bytes(material.certificate).decode("ascii"),key=protected_bytes(material.private_key).decode("ascii")))
         try:
             _owner_host_mark("operator_process")
+            before_expiry=observed_expiry(expires_at,time.time())
             q=subprocess.Popen([sys.executable,"-B",str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes"})
             try:out,_=q.communicate(data,timeout=min(90,max(1,expires_at-int(time.time()))))
             except BaseException:
@@ -365,6 +371,9 @@ class ProductTestContinuedHost:
                 raise
             _owner_host_mark("operator_result")
             need(q.returncode==0 and len(out)<=4096);v=json.loads(out);need(type(v) is dict and v.get("actual_root_fd_process") is True and v.get("outcome") in ("HOLD","REFUSED","STARTED","ALREADY"))
+            need(validate_child_result(v) is True)
+            observation={**v,"mode":mode,"variant":variant,"before_expiry":before_expiry,"after_expiry":observed_expiry(expires_at,time.time())}
+            if validate_operator_observation(observation):_OWNER_OPERATOR_LAST.set(observation)
             return v["outcome"]
         finally:script.unlink()
     def restore_customer_only_phase(self):

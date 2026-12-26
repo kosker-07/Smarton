@@ -18,7 +18,7 @@ from psycopg import sql
 from cryptography import x509
 from internal.contracts.service import Context
 from internal.auth.session import VerifiedIdentity
-from tests.deploy.current115_product_test_owner_current_diagnostic import mark_owner,owner_position,restore_owner_position
+from tests.deploy.current115_product_test_owner_current_diagnostic import mark_owner,owner_position,restore_owner_position,begin_root_operator,finish_root_operator
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from tests.deploy.current115_product_test_owner_current_bridge import (
  START_ROLES,A01_ROLES,PRODUCT_DB_HOST,ProductTestOwnerCurrentPermission,ProductTestCurrentCapsule
@@ -234,9 +234,15 @@ class ProductTestOwnerCurrentPanel:
     def invoke_product_test_root_operator(self,mode,key,variant="normal"):
         self._live();need(mode in ("start","round") and key==self._permission.request_key and variant in ("normal","wrong_uid"))
         role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher"
+        previous=owner_position();begin_root_operator(mode,variant,previous[0],self._permission.expires_at)
         mark_owner("owner_panel_root_operator", role)
         m=self._material(role)
-        return self.host.run_root_operator(mode,key,variant,self._passwords[role],m,self._permission.expires_at)
+        outcome=self.host.run_root_operator(mode,key,variant,self._passwords[role],m,self._permission.expires_at)
+        finish_root_operator(outcome,self._permission.expires_at)
+        # A normal returned fixed outcome is not necessarily STARTED. Restore
+        # the exact caller's check stage before its unchanged equality test.
+        restore_owner_position(previous)
+        return outcome
     def verify_original_product_test_current_capsule(self,binding,capsule):
         mark_owner("owner_panel_capsule")
         self._live();need(binding==self.product_test_binding and type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
