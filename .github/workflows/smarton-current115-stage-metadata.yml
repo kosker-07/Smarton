@@ -1,0 +1,41 @@
+name: SMARTon current115 four-stage and GM read-only profile inventory
+on:
+  push:
+    branches: ['review/roky-current115-four-stage-metadata']
+permissions: {}
+jobs:
+  actual-alternate:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "39b980cecc883d53e866f23fc11a676c9ec08044"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "8166fa5a5c5dcc3c90180582162952df916dc7ed"
+      - name: Exact pinned dependencies and isolated images
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/openaipeer"
+          "$RUNNER_TEMP/openaipeer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-prospective-openai-peer-review:exact .
+      - name: Actual fresh 115 and read-only specialist pins
+        run: |
+          set -euo pipefail
+          SMARTON_FOUR_STAGE_115_PIN_PROBE_ONLY=yes "$RUNNER_TEMP/openaipeer/bin/python" -B tests/deploy/customer_strategy_openai_a14_corrected_dormant_install_peer_ci.py smarton-prospective-openai-peer-review:exact | tee "$RUNNER_TEMP/openaipeer.jsonl"
+          python3 - "$RUNNER_TEMP/openaipeer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['actualPG16'] and x['actualKernelPeer'] and x['freshVolume'] and x['phases']==115 and x['A14ResponseGrants']==0 and x['A14WorkerHold'] and x['A14WireGrants']==0
+          assert x['passed']>=100 and x['passed']==len(set(x['checks'])) and x['failed']==0 and x['readerRoles']==19
+          assert x['providerCalls']==0 and not x['production'] and not x['activationAuthorized']
+          rows=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{"current115_four_stage_pin_inventory":')]
+          assert len(rows)==1 and rows[0]['old_profiles_HOLD'] and not rows[0]['actual_parent'] and not rows[0]['activation'] and rows[0]['external']==0 and not rows[0]['production']
+          assert all(k in x['checks'] for k in ('four_stage_probe_wire_callbacks_owner_only','four_stage_probe_GM_callbacks_owner_only','four_stage_probe_GM_stops_retained','four_stage_probe_no_role_activation_or_provider_rows'))
+          PY
