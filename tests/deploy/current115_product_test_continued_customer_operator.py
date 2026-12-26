@@ -11,6 +11,7 @@ from pathlib import Path
 import argparse,json,os,stat,sys
 from internal.runtime.current115_product_test_native_identity import need
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,failure_category
+from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 ROOT=Path(__file__).resolve().parents[2]
 ORIGINAL="tests/deploy/current115_product_test_business_operator.py"
 ORIGINAL_BLOB="0aa2e4a87f83c2b17266a58270b8413ec3be9b26"
@@ -31,9 +32,9 @@ def verify_continued_target_mounts(target,work,image,p):
     predicates remain independently enforced by the compiled old operator.
     """
     need(type(target) is dict and type(image) is dict and type(p) is dict and isinstance(work,Path))
-    _directory(work,0,0,0o700);runtime=work/"runtime";parent=work/"socket-parent";socket=parent/"socket"
+    _directory(work,0,0,0o700);runtime=work/"runtime";socket=short_socket_path(work);parent=socket.parent
     _directory(runtime,0,0,0o700);a=_directory(parent,0,0,0o700);b=_directory(socket,70,70,0o700)
-    need(set(os.listdir(parent))=={"socket"} and not os.listdir(socket))
+    need(set(os.listdir(parent))=={"s"} and not os.listdir(socket))
     need((target["State"]["Status"],target["State"]["Running"])==("created",False))
     need(image["Id"]==target["Image"]==p["target_image_id"] and image["Config"]["Labels"].get(BUSINESS_LABEL)==p["token"] and image["Config"]["Labels"].get(CONTINUED_IMAGE_LABEL)==CONTINUED_IMAGE_VALUE and image["Config"]["Entrypoint"]==["/usr/local/bin/smarton-product-test-business-runtime"])
     mounts=target["Mounts"];need(type(mounts) is list)
@@ -47,7 +48,7 @@ def verify_continued_target_mounts(target,work,image,p):
     need(by["/var/lib/postgresql/data"]["Name"]==p["target_volume"] and by["/run/smarton-product-test-business-runtime"]["Source"]==str(runtime) and by["/var/run/postgresql"]["Source"]==str(socket))
     # Keep exact static protected directories stable while inspecting.
     a2=_directory(parent,0,0,0o700);b2=_directory(socket,70,70,0o700)
-    need((a.st_dev,a.st_ino,b.st_dev,b.st_ino)==(a2.st_dev,a2.st_ino,b2.st_dev,b2.st_ino) and not os.listdir(socket) and set(os.listdir(parent))=={"socket"})
+    need((a.st_dev,a.st_ino,b.st_dev,b.st_ino)==(a2.st_dev,a2.st_ino,b2.st_dev,b2.st_ino) and not os.listdir(socket) and set(os.listdir(parent))=={"s"})
     return True
 OLD_TARGET='    need({x["Destination"]:(x["Type"],x["RW"]) for x in target["Mounts"] if x["Type"]!="tmpfs"}=={"/var/lib/postgresql/data":("volume",True),"/run/smarton-product-test-business-runtime":("bind",False)})'
 NEW_TARGET='    need(verify_continued_target_mounts(target,work,image,p))'

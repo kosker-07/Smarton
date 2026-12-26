@@ -20,6 +20,7 @@ from tests.deploy.current115_product_test_live_owner_current_continuation import
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,SCRATCH_FIELDS,business_catalog,read_only
 from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports
 from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
+from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PHASE_HOST_PINS=()
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_V1"
@@ -63,7 +64,7 @@ def verify_host_approval(*,raw,expected_sha,signature,public,expected_public_sha
     peers=v["peers"];need(type(peers) is dict and set(peers)=={"customer","start","a01"})
     ips={"customer":scratch["customer_business_ip"],"start":client_policy["start_client_ip"],"a01":client_policy["a01_client_ip"]}
     names={"customer":"customer","start":"start-client","a01":"a01-client"}
-    sm=v["socket_mount"];need(type(sm) is dict and set(sm)=={"path","device","inode","parent_device","parent_inode","initial_ident_sha"} and type(sm["path"]) is str and Path(sm["path"]).is_absolute() and Path(sm["path"]).name=="socket" and Path(sm["path"]).parent.name=="socket-parent" and all(type(sm[x]) is int and sm[x]>=0 for x in ("device","inode","parent_device","parent_inode")) and sm["inode"]>0 and sm["parent_inode"]>0 and sm["initial_ident_sha"]==digest(INITIAL_IDENT))
+    sm=v["socket_mount"];need(type(sm) is dict and set(sm)=={"path","device","inode","parent_device","parent_inode","initial_ident_sha"} and type(sm["path"]) is str and Path(sm["path"]).is_absolute() and Path(sm["path"])==short_socket_path(Path(sm["path"]).parent.parent) and Path(sm["path"]).parent.parent.name=="smarton-product-business-"+token and all(type(sm[x]) is int and sm[x]>=0 for x in ("device","inode","parent_device","parent_inode")) and sm["inode"]>0 and sm["parent_inode"]>0 and sm["initial_ident_sha"]==digest(INITIAL_IDENT))
     for k,p in peers.items():
         keys={"name","container_id","image_id","ip"}|({"projection_sha"} if k!="customer" else set())
         need(type(p) is dict and set(p)==keys and (k=="customer" or hexn(p["projection_sha"],64)) and p["name"]=="smarton-product-business-"+token+"-"+names[k] and hexn(p["container_id"],64) and image_id(p["image_id"]) and p["ip"]==ips[k])
@@ -163,7 +164,7 @@ def _verify_live_host(approval,binding,scratch,source_archive,*,retirement):
     _live_host_mark("host_runtime_mount")
     mounts=[x for x in r["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["RW"] is False)
     _live_host_mark("host_socket")
-    socket_plan=a["socket_mount"];socket_path=Path(socket_plan["path"]);ss=socket_path.lstat();parent=socket_path.parent.lstat()
+    socket_plan=a["socket_mount"];socket_path=Path(socket_plan["path"]);need(socket_path==short_socket_path(socket_path.parent.parent));ss=socket_path.lstat();parent=socket_path.parent.lstat()
     need(socket_path.resolve()==socket_path and stat.S_ISDIR(ss.st_mode) and (ss.st_uid,ss.st_gid,stat.S_IMODE(ss.st_mode),ss.st_dev,ss.st_ino)==(70,70,0o700,socket_plan["device"],socket_plan["inode"]) and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode),parent.st_dev,parent.st_ino)==(0,0,0o700,socket_plan["parent_device"],socket_plan["parent_inode"]))
     sockets=[x for x in r["Mounts"] if x["Destination"]=="/var/run/postgresql"];need(len(sockets)==1 and sockets[0]["Type"]=="bind" and sockets[0]["RW"] is True and sockets[0]["Source"]==str(socket_path))
     _live_host_mark("host_approval")
