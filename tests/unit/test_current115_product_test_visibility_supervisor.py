@@ -13,7 +13,7 @@ class VisibilitySupervisorTests(unittest.TestCase):
         self.key=Ed25519PrivateKey.generate()
         self.public=self.key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
         self.w=RegisteredScopeWitness("a"*64,"b"*64,"c"*64,"d"*64,"e"*64,"f"*64,"scope-root",
-            ("customer","owner","operator","worker","launch","config","reviewer","broker"),NOW+50)
+            ("customer","owner","operator","worker","launch","config","reviewer","broker"),NOW+50,"tenant","customer","a"*48,"b"*48,"reviewer")
         self.p=dict(purpose=POLICY_PURPOSE,scope_approval_sha=self.w.scope_approval_sha,intent_sha=self.w.intent_sha,
             identity_policy_sha=self.w.identity_policy_sha,scratch_sha=self.w.scratch_sha,policy_map_sha=POLICY_MAP_SHA,
             native_request_sha=self.w.native_request_sha,manifest_sha=self.w.manifest_sha,native_identity_profile_sha="1"*64,

@@ -54,6 +54,11 @@ class RegisteredScopeWitness:
     original_root_actor:str
     distinct_actors:tuple
     scope_until:int
+    tenant_id:str
+    subject:str
+    request_key:str
+    job_id:str
+    reviewer_actor:str
 
 @dataclass(frozen=True,slots=True,repr=False)
 class VerifiedVisibilityCandidate:
@@ -121,7 +126,7 @@ def read_actual_registered_scope(panel):
         need(len(proof)==1 and type(proof[0][0]) is dict and all(v.get(k)==x for k,x in proof[0][0].items()))
         actors=tuple(v[k] for k in ("subject","worker_actor","owner_actor","operator_actor","launch_reviewer_actor","configuration_reviewer_actor","proposed_metadata_reviewer_actor","proposed_broker_actor"))
         need(len(set(actors))==len(actors) and int(time.time())<until)
-        witness=RegisteredScopeWitness(approval,intent_sha,policy_sha,scratch_sha,v["native_request_sha"],v["manifest_sha"],root_actor,actors,until)
+        witness=RegisteredScopeWitness(approval,intent_sha,policy_sha,scratch_sha,v["native_request_sha"],v["manifest_sha"],root_actor,actors,until,v["tenant_id"],v["subject"],v["request_key"],v["job_id"],v["proposed_metadata_reviewer_actor"])
         c.rollback()
     return witness
 
@@ -153,15 +158,83 @@ def observe_exact_current(connection,*,expected_server,client_dn,issuer_dn):
     need(row in ((True,),(False,)))
     return row[0] is True
 
-def execute_visibility_test(*args,**kwargs):
-    """No operational grant/claim/activation path.
+def exercise_reviewed_visibility(panel,*,approval,witness,expected_server,client_dn,issuer_dn,check):
+    """Source-only future actual observer scenarios; no grant or claim here.
 
-    Future exact reviewed supervisor must bind genuine fresh test customer
-    request + native independent reviewer identity, independently signed
-    visibility approval, actual registered scope and measured policy inventory,
-    then exercise fixed observer, NOWAIT row lock, concurrent revoke and
-    retirement in separate disposable lanes. No synthetic precursor receipt
-    or prior root witness is current proof.
+    The precise native adapter below is ABSENT today. Its actual protected
+    product-test identity/request binding and source must be independently
+    reviewed/pinned before any call; precursor observations are insufficient.
+    The host has already verified/registered the distinct visibility approval
+    and granted only the exact observer via separately reviewed test scope.
+    Every positive below is the actual reviewer transaction current proof,
+    never the earlier root binding witness.
     """
     require_reviewed_supervisor()
-    raise ValueError("actual protected visibility fixture not independently reviewed")
+    from internal.auth.session import VerifiedIdentity
+    need(type(approval) is VerifiedVisibilityCandidate and approval.execution_authorized is False and type(witness) is RegisteredScopeWitness)
+    current=read_actual_registered_scope(panel)
+    need(current==witness and int(time.time())<current.scope_until)
+    # This method must originate from the separately accepted exact native
+    # product-test adapter, not a generic caller callback. Not present today.
+    identity=panel.verify_bound_product_test_reviewer_identity(current.scope_approval_sha,current.identity_policy_sha,current.request_key)
+    need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==(current.tenant_id,current.reviewer_actor,True))
+    rows=panel.admin("SELECT approval_sha,scope_approval_sha,intent_sha,identity_policy_sha,scratch_sha FROM "+S+".visibility_approval WHERE slot AND NOT EXISTS(SELECT FROM "+S+".visibility_revoked) AND operator_until>extract(epoch FROM clock_timestamp())")
+    need(rows==[(approval.digest,current.scope_approval_sha,current.intent_sha,current.identity_policy_sha,current.scratch_sha)])
+    check("product_visibility_actual_wrong_session_denied",panel.admin("SELECT "+S+".observe_current()")==[(False,)])
+    def observe():
+        with panel.tls("customer_strategy_metadata_review_service") as c:
+            visible=observe_exact_current(c,expected_server=expected_server,client_dn=client_dn,issuer_dn=issuer_dn)
+            c.rollback();return visible
+    # No value from a table read is used. Direct canonical table access must
+    # fail even for the exact protected scope. No alternative RPC attempted.
+    with panel.tls("customer_strategy_metadata_review_service") as c:
+        try:c.execute("SELECT 1 FROM snapshot_v1.queue_job LIMIT 1")
+        except Exception as exc:need(getattr(exc,"sqlstate",None)=="42501");c.rollback()
+        else:c.rollback();raise ValueError("product visibility direct table access")
+    check("product_visibility_actual_direct_table_denied",True)
+    need(observe() is True)
+    check("product_visibility_actual_current_positive",True)
+    # Competing lock on exact fresh A01 job, no row mutation. Original
+    # runtime/current helper must deny under NOWAIT. No lease renewal.
+    with panel.admin_connect("smarton") as blocker:
+        need(blocker.execute("SELECT current_database(),current_user,session_user,inet_client_addr() IS NULL").fetchone()==("smarton","smarton_admin","smarton_admin",True))
+        row=blocker.execute("SELECT 1 FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s) FOR UPDATE NOWAIT",
+          (current.tenant_id,current.subject,current.job_id)).fetchone()
+        need(row==(1,))
+        need(observe() is False)
+        blocker.rollback()
+    check("product_visibility_actual_nowait_current_lock_denied",True)
+    need(int(time.time())<current.scope_until and observe() is True)
+    check("product_visibility_actual_current_after_lock_release",True)
+    # A successful actual observer transaction holds canonical shared
+    # tenant + metadata locks until rollback. An independently authorized
+    # root visibility revoke may not pass those locks concurrently.
+    with panel.tls("customer_strategy_metadata_review_service") as observer:
+        need(observe_exact_current(observer,expected_server=expected_server,client_dn=client_dn,issuer_dn=issuer_dn))
+        with panel.connect("snapshot_owner") as revoker:
+            need(revoker.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
+            revoker.execute("SET LOCAL statement_timeout='500ms'")
+            try:revoker.execute("SELECT "+S+".revoke_visibility_approval(%s)",(approval.digest,))
+            except Exception as exc:need(getattr(exc,"sqlstate",None)=="57014");revoker.rollback()
+            else:revoker.rollback();raise ValueError("product visibility revoke did not serialize")
+        observer.rollback()
+    check("product_visibility_actual_concurrent_revoke_serialized",True)
+    with panel.connect("snapshot_owner") as revoker:
+        need(revoker.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
+        need(revoker.execute("SELECT "+S+".revoke_visibility_approval(%s)",(approval.digest,)).fetchone()==(True,))
+        revoker.commit()
+    need(observe() is False)
+    check("product_visibility_actual_after_revoke_denied",True)
+    # This visibility-only fixture may never create an action/decision, an
+    # enrollment or provider use. Separate protected test retirement host
+    # verifies exact policy inventory, removes temporary role/policies and
+    # destroys scratch; no cleanup authority is assumed here.
+    need(panel.admin("""SELECT (SELECT count(*) FROM current115_metadata_admission_v1.review_decision),
+      (SELECT count(*) FROM current115_product_stepup_v1.state),
+      (SELECT count(*) FROM current115_product_stepup_v1.consumed),
+      (SELECT count(*) FROM current115_metadata_admission_v1.enrollment),
+      (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),
+      (SELECT count(*) FROM snapshot_v1.production_dispatch),
+      (SELECT count(*) FROM snapshot_v1.production_usage_receipt),
+      (SELECT is_called FROM current115_metadata_admission_v1.enrollment_epoch_seq)""")==[(0,0,0,0,0,0,0,False)])
+    check("product_visibility_actual_no_receipt_epoch_provider",True)
