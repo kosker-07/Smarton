@@ -1,6 +1,7 @@
 """Phase1-only source boundaries and closed gates, no actual role/DB."""
 import ast,inspect,unittest
 from unittest.mock import patch
+from internal.runtime.current115_product_test_native_identity import Hold
 from test_current115_product_test_canonical_customer_source import fixture
 from tests.deploy import current115_product_test_phase1_handoff as phase1
 from tests.deploy import current115_product_test_owner_current_bridge as bridge
@@ -10,8 +11,9 @@ from tests.deploy import current115_product_test_post_start_a01 as post
 
 class Cases(unittest.TestCase):
     def test_distinct_default_off_no_A01_or_phase2(self):
-        for f in (phase1.gate,supervisor.main_phase1,post.operational_gate):
+        for f in (phase1.gate,post.operational_gate):
             with self.assertRaises(ValueError):f()
+        with self.assertRaises(Hold):supervisor.main_phase1()
         prefix=inspect.getsource(bridge._run_product_test_start_prefix)
         self.assertIn('common["run_start"](panel,key,check)',prefix)
         for forbidden in ("before_manifest","profiles_before_manifest","activate_product_test_A01_roles","approve_customer_strategy_manifest"):
@@ -53,6 +55,6 @@ class Cases(unittest.TestCase):
             self.assertIn(phase1.literal(v),statement)
         self.assertIn("ARRAY["+",".join(phase1.literal(v) for v in actors)+"]::text[]",statement)
         with patch.object(phase1,"query_args",return_value=(tenant,subject,"x';SELECT 1;--",actors)):
-            with self.assertRaises(ValueError):phase1._projection_statement(binding)
+            with self.assertRaises(Hold):phase1._projection_statement(binding)
         with patch.object(phase1,"query_args",return_value=(tenant,subject,key,actors[:-1])):
             with self.assertRaises(ValueError):phase1._projection_statement(binding)
