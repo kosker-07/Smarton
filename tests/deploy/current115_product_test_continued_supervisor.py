@@ -44,6 +44,8 @@ def compile_continued_sources():
     # app image; never repin the previous retired precursor identity.
     identity=swap(identity,'app_image=app_image,app_image_id=app_image_id,expires_at=until)','app_image=app_image,app_image_id=app_image_id,reviewer_image=reviewer_image,reviewer_image_id=reviewer_image_id,relay_image=relay_image,relay_image_id=relay_image_id,expires_at=until)')
     customer=exact(CUSTOMER_SOURCE,CUSTOMER_BLOB)
+    customer=swap(customer,'tests/deploy/current115_product_test_business_operator.py','tests/deploy/current115_product_test_continued_customer_operator.py')
+    customer=swap(customer,'SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1','SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1')
     customer=swap(customer,'image=s.prefix+"-runtime:review";image_id=s.build(image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")','base_image=s.prefix+"-runtime-base:review";s.build(base_image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")\n        image,image_id=build_continued_runtime(s,base_image)')
     customer=swap(customer,'        check("actual_independent_signed_customer_only_business_binding",True)','        write(s.work/"customer-only-public.key",pub)\n        need(protected_read(s.work/"customer-only-public.key",32)==pub and digest(pub)==pubsha)\n        check("actual_independent_signed_customer_only_business_binding",True)')
     customer=swap(customer,'runtime=s.prefix+"-runtime"\n        ri=s.create','runtime=s.prefix+"-runtime"\n        socket_parent=mkdir(s.work/"socket-parent",0o700,0,0);socket_dir=mkdir(socket_parent/"socket",0o700,70,70)\n        ri=s.create')
@@ -53,7 +55,7 @@ def compile_continued_sources():
     return identity,customer
 def build_continued_runtime(s,base_image):
     gate();image=s.prefix+"-continued-runtime:review";s.reserve("image",image)
-    cmd("docker","build","-q","--pull=false","--label",BUSINESS_LABEL+"="+s.token,"--build-arg","SMARTON_PRODUCT_TEST_CUSTOMER_RUNTIME_BASE="+base_image,"-f",str(ROOT/"deploy/smarton/customer-current115-product-test-continued-runtime/Dockerfile"),"-t",image,str(ROOT),timeout=300)
+    cmd("docker","build","-q","--pull=false","--label",BUSINESS_LABEL+"="+s.token,"--label","smarton.product-test.continued-runtime=customer-only-initial-v1","--build-arg","SMARTON_PRODUCT_TEST_CUSTOMER_RUNTIME_BASE="+base_image,"-f",str(ROOT/"deploy/smarton/customer-current115-product-test-continued-runtime/Dockerfile"),"-t",image,str(ROOT),timeout=300)
     return image,s.owned("image",image)["Id"]
 def _reviewer_keys(native):
     raw=protected_read(native["keys_path"],16384);kv=json.loads(raw.decode("ascii"));need(type(kv) is dict and raw==canonical(kv) and 1<=len(kv)<=4)

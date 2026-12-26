@@ -1,0 +1,70 @@
+"""Exact separate continued-only customer scope operator, source HOLD.
+
+Original customer-only independent operator intentionally allows two
+non-tmpfs mounts. New continued runtime has one additional fixed protected
+root-only local PostgreSQL socket bind. Compile only that precise profile
+difference and distinct prep policy purpose; old operator remains immutable.
+Signs the SAME customer-only limited packet, no owner/START/claim/provider.
+"""
+from hashlib import sha1
+from pathlib import Path
+import argparse,json,os,stat,sys
+from internal.runtime.current115_product_test_native_identity import need
+from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,failure_category
+ROOT=Path(__file__).resolve().parents[2]
+ORIGINAL="tests/deploy/current115_product_test_business_operator.py"
+ORIGINAL_BLOB="0aa2e4a87f83c2b17266a58270b8413ec3be9b26"
+REVIEWED_CONTINUED_CUSTOMER_OPERATOR_PINS=()
+OLD_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1"
+CONTINUED_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1"
+CONTINUED_IMAGE_LABEL="smarton.product-test.continued-runtime"
+CONTINUED_IMAGE_VALUE="customer-only-initial-v1"
+VOLATILE="/run/smarton-product-test-business-volatile"
+def gate():
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY")=="yes" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_CONTINUED_CUSTOMER_OPERATOR_PINS))
+    for name,want in REVIEWED_CONTINUED_CUSTOMER_OPERATOR_PINS:
+        path=ROOT/name;need(path.is_file() and not path.is_symlink());raw=path.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+def _directory(path,uid,gid,mode):
+    a=path.lstat();need(path.is_absolute() and path.resolve()==path and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(uid,gid,mode));return a
+def verify_continued_target_mounts(target,work,image,p):
+    """Exact additional protected local socket only; all original target
+    predicates remain independently enforced by the compiled old operator.
+    """
+    need(type(target) is dict and type(image) is dict and type(p) is dict and isinstance(work,Path))
+    _directory(work,0,0,0o700);runtime=work/"runtime";parent=work/"socket-parent";socket=parent/"socket"
+    _directory(runtime,0,0,0o700);a=_directory(parent,0,0,0o700);b=_directory(socket,70,70,0o700)
+    need(set(os.listdir(parent))=={"socket"} and not os.listdir(socket))
+    need((target["State"]["Status"],target["State"]["Running"])==("created",False))
+    need(image["Id"]==target["Image"]==p["target_image_id"] and image["Config"]["Labels"].get(BUSINESS_LABEL)==p["token"] and image["Config"]["Labels"].get(CONTINUED_IMAGE_LABEL)==CONTINUED_IMAGE_VALUE and image["Config"]["Entrypoint"]==["/usr/local/bin/smarton-product-test-business-runtime"])
+    mounts=target["Mounts"];need(type(mounts) is list)
+    # Exact original two non-tmpfs mounts PLUS one exact socket bind. No
+    # duplicate/extra destination, optional extra tmpfs or arbitrary source.
+    actual=[x for x in mounts if x["Type"]!="tmpfs"];tmp=[x for x in mounts if x["Type"]=="tmpfs"]
+    need(len(actual)==3 and {x["Destination"]:(x["Type"],x["RW"]) for x in actual}=={"/var/lib/postgresql/data":("volume",True),"/run/smarton-product-test-business-runtime":("bind",False),"/var/run/postgresql":("bind",True)})
+    need(len(tmp)<=1 and all(x["Destination"]==VOLATILE for x in tmp))
+    need(target["HostConfig"]["Tmpfs"]=={VOLATILE:"uid=0,gid=70,mode=0710"})
+    by={x["Destination"]:x for x in actual}
+    need(by["/var/lib/postgresql/data"]["Name"]==p["target_volume"] and by["/run/smarton-product-test-business-runtime"]["Source"]==str(runtime) and by["/var/run/postgresql"]["Source"]==str(socket))
+    # Keep exact static protected directories stable while inspecting.
+    a2=_directory(parent,0,0,0o700);b2=_directory(socket,70,70,0o700)
+    need((a.st_dev,a.st_ino,b.st_dev,b.st_ino)==(a2.st_dev,a2.st_ino,b2.st_dev,b2.st_ino) and not os.listdir(socket) and set(os.listdir(parent))=={"socket"})
+    return True
+OLD_TARGET='    need({x["Destination"]:(x["Type"],x["RW"]) for x in target["Mounts"] if x["Type"]!="tmpfs"}=={"/var/lib/postgresql/data":("volume",True),"/run/smarton-product-test-business-runtime":("bind",False)})'
+NEW_TARGET='    need(verify_continued_target_mounts(target,work,image,p))'
+def compile_continued_customer_operator():
+    raw=(ROOT/ORIGINAL).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==ORIGINAL_BLOB)
+    source=raw.decode("utf-8");need(source.count(OLD_TARGET)==1 and source.count(OLD_PURPOSE)==1)
+    return source.replace(OLD_TARGET,NEW_TARGET,1).replace(OLD_PURPOSE,CONTINUED_PURPOSE,1)
+def main():
+    gate()
+    p=argparse.ArgumentParser();p.add_argument("--policy",type=Path,required=True);p.add_argument("--sha",required=True);p.add_argument("--private-fd",type=int,required=True);p.add_argument("--public-sha",required=True);a=p.parse_args()
+    ns={"__name__":"reviewed_continued_customer_operator","__file__":str(ROOT/ORIGINAL),"verify_continued_target_mounts":verify_continued_target_mounts}
+    try:
+        exec(compile(compile_continued_customer_operator(),"<reviewed-continued-customer-only-operator>","exec"),ns)
+        result=ns["operator"](a.policy,a.sha,a.private_fd,a.public_sha);print(result,flush=True)
+    except Exception as exc:
+        cat,err=failure_category(exc);stage=ns.get("STAGE","entry");need(stage in ns.get("OPERATOR_STAGES",{"entry"}))
+        print("PRODUCT_TEST_BUSINESS_OPERATOR_DIAGNOSTIC "+json.dumps({"stage":stage,"category":cat,"errno":err},sort_keys=True),file=sys.stderr,flush=True);raise SystemExit(78)
+if __name__=="__main__":
+    try:main()
+    except Exception:raise SystemExit(78)
