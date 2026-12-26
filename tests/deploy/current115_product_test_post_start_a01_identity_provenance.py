@@ -34,7 +34,7 @@ REVIEWED_PRELIMINARY_PROVENANCE_PINS=(
     ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
     ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
     ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","dc816740162deca34a1fa1dbd0de7438dd3c2385"),
-    ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","991c0d557e0486579b5f97ee2ce48f19779a21d8"),
+    ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","5b0b9097dd95a139f9d3bfd3ef6638d6ecb92783"),
     ("tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py","467aa2a3ea0a7093598d86c3206ad2cf517e47ca"),
     ("tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py","c5d27f2f9e311890aa12209ab3d55fb2aa417f51"),
     ("tests/deploy/current115_product_test_post_start_a01.py","94344301abc0b722661c4369bab986f86023989a"),

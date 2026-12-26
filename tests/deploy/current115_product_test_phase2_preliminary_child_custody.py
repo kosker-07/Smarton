@@ -112,14 +112,17 @@ def _policy_reference(b,phase,old,issuer,retired,now):
 def observe_child_before(work_fd,retired,old,intent_fd,intent_pin_fd):
     gate()
     from tests.deploy.current115_product_test_phase2_child_runtime_locator import ChildRetirementObservation,_resolve_work,_verified_scope
-    from tests.deploy.current115_product_test_phase2_preliminary_child_observers import verify_preliminary_child_current_again,observe_preliminary_independent_issuer
+    from tests.deploy.current115_product_test_phase2_preliminary_child_observers import observe_preliminary_independent_issuer
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import IndependentIssuerCurrentObservation
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import require_preliminary_child_origin
     need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False and type(old) is OldIdentityPublicPolicy and old.execution_authorized is False)
     need(old.approval_sha==retired.history.native_public.approval_sha and old.public_spki==retired.history.native_public.public_spki)
-    current=verify_preliminary_child_current_again(work_fd,retired);need(current==retired)
     work=_resolve_work(work_fd);need(work==retired.work)
     b,sc,_,_=_verified_scope(work,retired.history)
     intent=provenance.read_reviewed_intent_fds(intent_fd,intent_pin_fd)
-    issuer=observe_preliminary_independent_issuer(work_fd,current)
+    observed=observe_preliminary_independent_issuer(work_fd,retired)
+    need(type(observed) is IndependentIssuerCurrentObservation and observed.execution_authorized is False and observed.current==retired)
+    current,issuer=observed.current,observed.issuer
     old_ids={v for k,n,v in current.pre.native_resources if k in ("container","network","volume")}|{v for n,v in current.pre.old_business_containers}
     live_ids={issuer.db_id,issuer.issuer_id,issuer.db_network_id,issuer.ui_network_id,issuer.identity_volume}
     need(len(live_ids)==5 and not live_ids&(old_ids|{sc["target_container_id"],sc["source_container_id"],sc["network_id"],sc["target_volume"],sc["source_volume"]}))
@@ -127,7 +130,9 @@ def observe_child_before(work_fd,retired,old,intent_fd,intent_pin_fd):
     business=IPv4Network(sc["private_cidr"],strict=True);db=IPv4Network(issuer.db_cidr,strict=True);ui=IPv4Network(issuer.ui_cidr,strict=True)
     need(not business.overlaps(db) and not business.overlaps(ui) and not db.overlaps(ui))
     policy,common=_policy_reference(b,current.phase1,old,issuer,current,int(time.time()))
-    need(verify_preliminary_child_current_again(work_fd,current)==current and int(time.time())<min(policy.expires_at,intent.expires_at))
+    # All work/intent reads preceded the inner actual current/issuer/current.
+    # Only pure policy derivation followed; no intervening mutable operation.
+    need(int(time.time())<min(policy.expires_at,intent.expires_at));require_preliminary_child_origin(stages=(3,4),work_fd=work_fd)
     return provenance.BeforeInstructionObservation(intent,current.phase1,issuer,policy,common,custody.scope_reference_sha(json.loads(common)))
 
 def _work(work_fd,retired):
