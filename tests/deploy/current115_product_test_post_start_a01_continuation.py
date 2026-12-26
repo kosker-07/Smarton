@@ -24,13 +24,17 @@ class DormantPostStartPlan:
     decision_sha:str
     original_deadline_us:int
     requested_until_us:int
+    signed_until_us:int
+    fresh_identity_sha:str
+    fresh_customer_session_sha:str
     a01_job:str
     roles:tuple=tuple(sorted(PHASE2_ROLES))
     steps:tuple=STEPS
     execution_authorized:bool=False
 
 def review_plan(*,phase1,decision,expected_phase1_commitment,
-                expected_binding_sha,expected_decision_sha,requested_until_us,now_us):
+                expected_binding_sha,expected_decision_sha,expected_fresh_identity_sha,
+                expected_fresh_customer_session_sha,requested_until_us,now_us):
     """Pure shape comparison. Expected commitments are comparison data only.
 
     The future host must derive them independently, and read actual current
@@ -44,16 +48,79 @@ def review_plan(*,phase1,decision,expected_phase1_commitment,
     need((phase1.commitment,phase1.binding_sha,decision.decision_sha)==
          (expected_phase1_commitment,expected_binding_sha,expected_decision_sha))
     need(decision.decision_sha not in (phase1.commitment,phase1.binding_sha))
+    need(all(hexn(x,64) for x in (decision.fresh_identity_sha,decision.fresh_customer_session_sha,expected_fresh_identity_sha,expected_fresh_customer_session_sha)))
+    need((decision.fresh_identity_sha,decision.fresh_customer_session_sha)==(expected_fresh_identity_sha,expected_fresh_customer_session_sha))
+    need(len({phase1.commitment,phase1.binding_sha,decision.decision_sha,decision.fresh_identity_sha,decision.fresh_customer_session_sha})==5)
     need(type(phase1.a01_job)is str and 0<len(phase1.a01_job)<=64)
     need(type(phase1.deadline_us)is int and type(requested_until_us)is int and type(now_us)is int)
-    need(0<=now_us<requested_until_us<=min(phase1.deadline_us,now_us+120_000_000))
+    need(type(decision.expires_at) is int and 0<decision.expires_at*1_000_000<=phase1.deadline_us)
+    signed_until=decision.expires_at*1_000_000
+    need(0<=now_us<requested_until_us<=min(signed_until,now_us+120_000_000))
     return DormantPostStartPlan(phase1.commitment,phase1.binding_sha,decision.decision_sha,
-                                phase1.deadline_us,requested_until_us,phase1.a01_job)
+                                phase1.deadline_us,requested_until_us,signed_until,decision.fresh_identity_sha,
+                                decision.fresh_customer_session_sha,phase1.a01_job)
 
 def continue_post_start_a01(*,panel,plan):
     # Always HOLD before even reading panel or plan. No operational gate,
     # callback, role material, source access, DB read or future auto fallback.
     need(False)
+
+# Existing profile import needs only writer and approver. No reader login,
+# connection or role grant; the reader callable required by the constructor
+# is explicitly closed. Constructing this repository performs no I/O.
+def _deny_profile_reader():
+    raise ValueError("post-START profile reader unavailable")
+
+def _import_only_profiles(panel):
+    from internal.runtime.profile_repository import ProfileRepository
+    return ProfileRepository(_deny_profile_reader,writer=lambda:panel.tls("profile_writer"),
+        approver=lambda:panel.tls("profile_approver"),expected_database="smarton")
+
+def fresh_customer_session_commitment(*,binding,phase1,issuer_policy_sha,customer_identity_sha,
+                                      nonce_sha,session_digest_sha,expires_at):
+    """Hash-only final decision input from independently observed new MFA.
+
+    Not a session witness. Fresh native customer-only authentication must
+    be separately reviewed in the new issuer's unused customer slot; it
+    must never restore the original QUEUED SQLite/session or permit submit.
+    The issuer, customer MFA/nonce and PG session digest commitments must
+    come from that actual fresh app and independent protected observer.
+    """
+    from tests.deploy.current115_product_test_post_start_a01 import canonical,h
+    from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
+    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and phase1.binding_sha==binding.digest and phase1.execution_authorized is False)
+    hashes=(issuer_policy_sha,customer_identity_sha,nonce_sha,session_digest_sha)
+    need(all(hexn(x,64) for x in hashes) and len(set(hashes))==4)
+    need(type(expires_at) is int and 0<expires_at*1_000_000<=phase1.deadline_us)
+    b=binding.record()
+    return h(canonical(dict(purpose="SMARTON_POST_START_FRESH_CUSTOMER_SESSION_V1",
+        binding_sha=binding.digest,phase1_commitment=phase1.commitment,request_key=b["request_key"],
+        tenant=b["tenant"],customer_subject=b["actors"]["customer_subject"],issuer_policy_sha=issuer_policy_sha,
+        customer_identity_sha=customer_identity_sha,nonce_sha=nonce_sha,session_digest_sha=session_digest_sha,expires_at=expires_at)))
+
+def verify_post_start_customer_session(*,binding,phase1,decision,authority,session_digest,issuer_policy_sha,
+                                       customer_identity_sha,nonce_sha,expires_at):
+    """Future fixed customer-app-only revalidation; no token issue or submit.
+
+    Never enabled in the old customer app or preliminary reviewer-only run.
+    Reviewed host must derive the protected fresh session digest and native
+    MFA evidence on the same live scratch, not from caller fields.
+    """
+    from tests.deploy.current115_product_test_post_start_a01 import operational_gate
+    operational_gate()
+    from tests.deploy.current115_product_test_post_start_a01 import h
+    from internal.auth.session import PostgresSessionAuthority
+    from internal.contracts.service import Context
+    import time
+    need(type(decision) is PhaseTwoReviewedMetadata and decision.execution_authorized is False and type(authority) is PostgresSessionAuthority)
+    need(type(session_digest) is bytes and len(session_digest)==32 and type(decision.expires_at) is type(expires_at) is int and int(time.time())<decision.expires_at<=expires_at)
+    commitment=fresh_customer_session_commitment(binding=binding,phase1=phase1,issuer_policy_sha=issuer_policy_sha,
+        customer_identity_sha=customer_identity_sha,nonce_sha=nonce_sha,session_digest_sha=h(session_digest),expires_at=expires_at)
+    need(commitment==decision.fresh_customer_session_sha and commitment!=decision.fresh_identity_sha)
+    b=binding.record();context=authority.verify_digest(session_digest)
+    need(type(context) is Context and context==Context(b["tenant"],b["actors"]["customer_subject"],True,True) and int(time.time())<decision.expires_at)
+    # can_submit is observation of existing policy, NOT a submit grant.
+    return commitment
 
 # Review-only extraction from pinned historical owner bridge. Neither these
 # strings nor the SQL below are passed to compile/exec or a connection.
@@ -71,8 +138,8 @@ def review_canonical_tail_source():
     """Fixed, inert Python source excerpts only; no caller source input.
 
     Hard HOLDs represent three actual missing authorizations:
-    - independently protected fresh customer session and scoped profile_reader;
-      prior preliminary reviewer identity or old browser cannot supply these.
+    - independently protected fresh customer session; no profile_reader
+      activation. Prior preliminary reviewer identity or old browser cannot supply it.
     - verified existing synthetic budget/cap/vault plus exact independent
       config review (never seed or rotate as part of final-authorized claim).
     - separately authorized manifest gate and launch actor bindings,
@@ -87,9 +154,13 @@ def review_canonical_tail_source():
     profile=function(source["profiles"],"profiles_before_manifest")
     profile=swap(profile,"def profiles_before_manifest(panel,d,check):",
         "def profiles_before_manifest(panel,d,check,*,expires_at):")
-    profile=swap(profile,"    product_owner_current_guard()","    need(False)  # protected fresh customer session and exact profile_reader unresolved")
+    profile=swap(profile,"    product_owner_current_guard()","    need(False)  # protected fresh customer session unresolved")
+    profile=swap(profile,'    repo=ProfileRepository(lambda:panel.tls("profile_reader"),writer=lambda:panel.tls("profile_writer"),approver=lambda:panel.tls("profile_approver"),expected_database="smarton")','    repo=_import_only_profiles(panel)')
     profile=swap(profile,"    until=int(time.time())+3600;versions={}",
         "    need(type(expires_at) is int and int(time.time())<expires_at);until=expires_at;versions={}")
+
+    profile=swap(profile,'        check("prospective_independent_profile_approval_"+kind,repo.approve_import(d,aid,kind,source,value,until,300))',
+        '        ttl=until-int(time.time());need(1<=ttl<=120)\n        check("prospective_independent_profile_approval_"+kind,repo.approve_import(d,aid,kind,source,value,until,ttl))')
 
     prospective=function(source["prospective"],"prospective_setup")
     prospective=swap(prospective,"    product_owner_current_guard()","    need(False)  # independent reviewed configuration custody unresolved")

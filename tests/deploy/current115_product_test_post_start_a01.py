@@ -99,19 +99,26 @@ def _verify_phase1_public_record(rows,*,b,binding_sha,now,expected_deadline_us,e
 
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","phase1_commitment","original_deadline_us","a01_job","generation",
  "owner_actor","reviewer_actor","operator_actor","independent_authorizer_actor","phase1_permit_sha","retirement_sha",
- "fresh_identity_sha","source_policy_sha","public_sha","expires_at","owner_cap_micro","roles",
+ "fresh_identity_sha","fresh_customer_session_sha","source_policy_sha","public_sha","expires_at","owner_cap_micro","roles",
  "provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","request_resubmission","start_authorized"))
 @dataclass(frozen=True,slots=True,repr=False)
 class PhaseTwoReviewedMetadata:
     decision_sha:str
     execution_authorized:bool=False
+    expires_at:int|None=None
+    fresh_identity_sha:str|None=None
+    fresh_customer_session_sha:str|None=None
 
 def verify_phase2(*,raw,signature,public,expected_public_sha,expected_decision_sha,binding,phase1,
-                   phase1_permit_sha,retirement_sha,fresh_identity_sha,source_policy_sha,expected_authorizer,
+                   phase1_permit_sha,retirement_sha,fresh_identity_sha,fresh_customer_session_sha,
+                   fresh_identity_until,fresh_customer_session_until,source_policy_sha,expected_authorizer,
                    now,phase1_retired,decision_unused):
     """Only a signed metadata match; owner/reviewer actual authentication and
     decision non-replay must be independently established by a future host.
-    No signing/issuance/consumption here. Root synthetic decision is not actual
+    Fresh reviewer and fresh customer are independently observed *separate*
+    evidence commitments, with independently read expiry ceilings; never a
+    preliminary identity-only success or the retired customer session. No raw
+    tokens, signing/issuance/consumption here. Root synthetic decision is not
     production owner authentication; a native reviewer login is not consent.
     """
     need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and phase1.binding_sha==binding.digest and phase1.execution_authorized is False)
@@ -123,15 +130,16 @@ def verify_phase2(*,raw,signature,public,expected_public_sha,expected_decision_s
     need(type(v["original_deadline_us"]) is int and v["original_deadline_us"]==phase1.deadline_us and v["a01_job"]==phase1.a01_job and type(v["generation"]) is int and v["generation"]==0)
     need((v["owner_actor"],v["reviewer_actor"],v["operator_actor"])==(a["owner_actor"],a["metadata_reviewer_actor"],a["operator_actor"]))
     need(type(expected_authorizer) is str and bool(expected_authorizer) and expected_authorizer not in a.values() and v["independent_authorizer_actor"]==expected_authorizer)
-    for field,want in (("phase1_permit_sha",phase1_permit_sha),("retirement_sha",retirement_sha),("fresh_identity_sha",fresh_identity_sha),("source_policy_sha",source_policy_sha),("public_sha",expected_public_sha)):
+    for field,want in (("phase1_permit_sha",phase1_permit_sha),("retirement_sha",retirement_sha),("fresh_identity_sha",fresh_identity_sha),("fresh_customer_session_sha",fresh_customer_session_sha),("source_policy_sha",source_policy_sha),("public_sha",expected_public_sha)):
         need(hexn(want,64) and v[field]==want)
-    need(expected_decision_sha!=phase1_permit_sha and len({phase1_permit_sha,retirement_sha,fresh_identity_sha,source_policy_sha})==4)
+    need(expected_decision_sha!=phase1_permit_sha and len({phase1_permit_sha,retirement_sha,fresh_identity_sha,fresh_customer_session_sha,source_policy_sha})==5)
     need(type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=now+120 and v["expires_at"]*1000000<=phase1.deadline_us)
+    need(type(fresh_identity_until) is type(fresh_customer_session_until) is int and v["expires_at"]<=min(fresh_identity_until,fresh_customer_session_until))
     need(type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000 and v["roles"]==sorted(PHASE2_ROLES))
     need(all(v[k] is False for k in ("provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","request_resubmission","start_authorized")))
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,DOMAIN+raw)
     except Exception:raise ValueError("post-START A01 scope HOLD") from None
-    return PhaseTwoReviewedMetadata(expected_decision_sha)
+    return PhaseTwoReviewedMetadata(expected_decision_sha,expires_at=v["expires_at"],fresh_identity_sha=v["fresh_identity_sha"],fresh_customer_session_sha=v["fresh_customer_session_sha"])
 
 def operational_gate():
     # No integrated host or protected independent fresh identity/decision
