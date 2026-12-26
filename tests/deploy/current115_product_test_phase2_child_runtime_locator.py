@@ -1,0 +1,308 @@
+"""Dormant independent child read-only retired/current runtime locator.
+
+No in-process supervisor, LiveContext, credentials, generic RPC or work
+admission. A future fixed child must capture independently verified public
+history before old custody retirement and retain its own actual pre-observed
+START state. Process origin/WHEN barrier intentionally remains HARD HOLD.
+"""
+from dataclasses import dataclass
+from pathlib import Path
+from ipaddress import IPv4Network
+import fcntl,json,os,re,stat,sys,time
+import psycopg
+from tests.deploy.current115_product_test_phase2_public_history import PublicHistory
+from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation
+from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,SCRATCH_FIELDS,business_catalog,read_only,literal,verify_runtime_live,sha_scratch
+from tests.deploy.current115_product_test_native_scratch import LABEL,cmd,owned,inspect_resource,exact_network,no_ports
+from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
+from tests.deploy.current115_product_test_continued_phase_host import _hash_file,_read_config,_hashes,_docker_exec,temporary_role_state,INITIAL_IDENT,DIR,canonical,digest
+from tests.deploy.current115_product_test_continued_host import catalogue_fingerprint,ROOT_MAP
+from tests.deploy.current115_product_test_short_socket_path import short_socket_path
+from tests.deploy.current115_product_test_post_start_a01 import PHASE1_SQL,PhaseOne,_actor_rows_record,_verify_phase1_public_record
+from tests.deploy.current115_product_test_phase2_dual_topology_observer import _label_inventory
+from tests.deploy.current115_product_test_phase1_retired_revalidation import _container_ids
+from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
+ROOT=Path(__file__).resolve().parents[2]
+REVIEWED_CHILD_RUNTIME_LOCATOR_PINS=()
+PUBLIC_NAMES=frozenset(("binding.json","scratch.json","continued-host-approval.json","independent-owner-current-decision.json","reviewer-browser-witness.json","phase.lock"))
+NATIVE_PUBLIC_NAMES=frozenset(("operator-policy.json","approved-precursor.json"))
+
+def need(ok):
+    if ok is not True:raise ValueError("independent child runtime locator HOLD")
+def gate():
+    # Actual fixed child origin/process lifetime and WHEN barriers missing.
+    # Do not permit even metadata reads from a caller-shaped history.
+    need(False)
+
+@dataclass(frozen=True,slots=True,repr=False)
+class OwnedWork:
+    fd:int
+    path:Path
+    inode:tuple
+
+def _directory(fd,path,inode):
+    need(type(fd) is int and fd>=3 and path.is_absolute() and path.resolve()==path and Path(os.readlink("/proc/self/fd/"+str(fd)))==path)
+    a=os.fstat(fd);b=path.lstat()
+    need(fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY and stat.S_ISDIR(a.st_mode) and stat.S_ISDIR(b.st_mode)
+        and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,*inode)
+        and (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_dev,b.st_ino)==(0,0,0o700,*inode))
+    return a
+
+def _resolve_work(fd):
+    need(type(fd) is int and fd>=3)
+    path=Path(os.readlink("/proc/self/fd/"+str(fd)));a=os.fstat(fd);inode=(a.st_dev,a.st_ino)
+    _directory(fd,path,inode)
+    parent=path.parent;p=parent.lstat()
+    need(parent.parent==Path("/tmp") and re.fullmatch(r"smarton-prospective115-[a-f0-9]{12}-[a-z0-9_]{8}",parent.name) is not None and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",path.name) is not None
+        and parent.resolve()==parent and stat.S_ISDIR(p.st_mode) and (p.st_uid,p.st_gid,stat.S_IMODE(p.st_mode))==(0,0,0o700))
+    return OwnedWork(fd,path,inode)
+
+def _read_fixed(work,name,allowed=PUBLIC_NAMES):
+    need(type(work) is OwnedWork and name in allowed and allowed in (PUBLIC_NAMES,NATIVE_PUBLIC_NAMES))
+    _directory(work.fd,work.path,work.inode)
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=work.fd)
+    try:
+        a=os.fstat(fd);b=os.stat(name,dir_fd=work.fd,follow_symlinks=False)
+        stable=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1) and 0<a.st_size<=16384 and stable(a)==stable(b))
+        raw=os.pread(fd,16385,0)
+        need(len(raw)==a.st_size and stable(a)==stable(os.fstat(fd))==stable(os.stat(name,dir_fd=work.fd,follow_symlinks=False)))
+        _directory(work.fd,work.path,work.inode)
+        return raw
+    finally:os.close(fd)
+
+def _canonical_record(raw):
+    def pairs(items):
+        out={}
+        for k,v in items:need(k not in out);out[k]=v
+        return out
+    v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs);need(type(v) is dict and canonical(v)==raw)
+    return v
+
+def _verified_scope(work,history):
+    need(type(history) is PublicHistory and history.execution_authorized is False and type(history.public) is OldPublicCustodyObservation and history.public.execution_authorized is False and history.work_inode==work.inode)
+    from tests.deploy.current115_product_test_continued_phase_host import FIELDS as HOST_FIELDS
+    from tests.deploy.current115_product_test_owner_current_signer import FIELDS as ACTOR_FIELDS
+    raw=_read_fixed(work,"binding.json");need(digest(raw)==history.public.binding_sha);b=_canonical_record(raw)
+    sc=_canonical_record(_read_fixed(work,"scratch.json"));need(set(sc)==SCRATCH_FIELDS and sha_scratch(sc)==history.public.scratch_sha==b["scratch_identity_commitment_sha"])
+    raw=_read_fixed(work,"continued-host-approval.json");need(digest(raw)==history.public.host_approval_sha);h=_canonical_record(raw);need(set(h)==HOST_FIELDS)
+    raw=_read_fixed(work,"independent-owner-current-decision.json");need(digest(raw)==history.public.actor_decision_sha);a=_canonical_record(raw);need(set(a)==ACTOR_FIELDS)
+    need((h["binding_sha"],h["scratch_sha"],h["owner_permission_sha"],h["scratch_token"],h["runtime_id"],h["runtime_image"],h["network_id"],h["network_name"],h["source_archive_sha"])==
+        (history.public.binding_sha,history.public.scratch_sha,history.public.owner_permission_sha,work.path.name.rsplit("-",1)[1],sc["target_container_id"],sc["target_image_id"],sc["network_id"],sc["network_name"],sc["source_archive_sha"]))
+    need((a["binding_sha"],a["scratch_sha"],a["request_key"],a["actor_map"])==(history.public.binding_sha,history.public.scratch_sha,b["request_key"],b["actors"]))
+    need((a["native_identity_token"],a["native_ui_network_id"],a["native_issuer_container_id"],a["native_issuer_image_id"])==history.native_locator)
+    need((h["peers"]["customer"]["container_id"],h["peers"]["customer"]["image_id"])==(a["customer_container_id"],a["customer_image_id"]))
+    return b,sc,h,a
+
+def _business_item(kind,name,token):
+    item=inspect_resource(kind,name);need(item is not None)
+    labels=item["Config"]["Labels"] if kind in ("image","container") else item["Labels"]
+    need(labels.get(BUSINESS_LABEL)==token)
+    return item
+
+def _runtime(work,sc,h,*,retired):
+    token=h["scratch_token"];runtime=work.path.name+"-runtime"
+    r=_business_item("container",runtime,token);no_ports(r)
+    need((r["Id"],r["Image"],r["State"]["Running"])==(sc["target_container_id"],sc["target_image_id"],True) and set(r["NetworkSettings"]["Networks"])=={sc["network_name"]} and r["NetworkSettings"]["Networks"][sc["network_name"]]["IPAddress"]==sc["db_ip"])
+    vol=_business_item("volume",sc["target_volume"],token);need(vol["Name"]==sc["target_volume"])
+    mounts=r["Mounts"];need(len(mounts)==3)
+    want={("volume",sc["target_volume"],"/var/lib/postgresql/data",True),("bind",str(work.path/"runtime"),"/run/smarton-product-test-business-runtime",False),("bind",str(short_socket_path(work.path)),"/var/run/postgresql",True)}
+    actual={(m["Type"],m.get("Name") if m["Type"]=="volume" else m["Source"],m["Destination"],m["RW"]) for m in mounts};need(actual==want)
+    network=_business_item("network",sc["network_name"],token);need(network["Id"]==sc["network_id"] and network["Internal"] is True and network["Driver"]=="bridge" and network["IPAM"]["Config"]==[{"Subnet":sc["private_cidr"],"Gateway":str(IPv4Network(sc["private_cidr"]).network_address+1)}])
+    expected={runtime:sc["db_ip"]}
+    if not retired:
+        for peer in h["peers"].values():
+            item=_business_item("container",peer["name"],token);no_ports(item)
+            need((item["Id"],item["Image"],item["State"]["Running"])==(peer["container_id"],peer["image_id"],True))
+            expected[peer["name"]]=peer["ip"]
+    actual={x["Name"]:x["IPv4Address"].split("/")[0] for x in (network.get("Containers") or {}).values()};need(actual==expected)
+    need(verify_original_source_by_id(sc) is True and _hash_file(work.path/"source.tar")==sc["source_archive_sha"] and business_catalog(runtime)==(sc["cluster_identifier"],sc["journal_sha"],sc["plan_sha"]))
+    _directory(work.fd,work.path,work.inode)
+    return runtime
+
+def _phase1(runtime,b,binding_sha,expected=None):
+    args=(b["tenant"],b["actors"]["customer_subject"],b["request_key"],[x[0] for x in _actor_rows_record(b["actors"])])
+    t,s,k,actors=args;parts=PHASE1_SQL.split("%s");need(len(parts)==5)
+    vals=(literal(t),literal(s),literal(k),"ARRAY["+",".join(literal(a) for a in actors)+"]")
+    raw=read_only(runtime,"".join(p+v for p,v in zip(parts,vals))+parts[-1]);need(type(raw) is str and 0<len(raw)<=16384)
+    rows=json.loads(raw);need(type(rows) is dict and type(rows.get("run")) is list and len(rows["run"])==5 and type(rows["run"][4]) is int)
+    now=int(time.time());deadline=rows["run"][4] if expected is None else expected.deadline_us
+    phase=_verify_phase1_public_record(rows,b=b,binding_sha=binding_sha,now=now,expected_deadline_us=deadline,expected_commitment=None if expected is None else expected.commitment)
+    need(read_only(runtime,"SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding)||'|'||(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable)||'|'||(SELECT count(*) FROM snapshot_v1.production_dispatch)||'|'||(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0|0|0|0")
+    return phase
+
+def _business_containers(token):
+    raw=cmd("docker","container","ls","--all","--filter","label="+BUSINESS_LABEL+"="+token,"--format","{{.Names}}").decode("ascii")
+    names=raw.splitlines();need(len(names)==len(set(names)) and all(re.fullmatch(r"[a-z0-9][a-z0-9_.-]{1,127}",n) is not None for n in names))
+    return set(names)
+
+def _old_native(work,b,a,history):
+    token,ui_id,issuer_id,issuer_image=history.native_locator;prefix="smarton-product-native-"+token
+    root=Path("/tmp")/prefix
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd);native=OwnedWork(fd,root,(st.st_dev,st.st_ino));_directory(fd,root,native.inode)
+        approval_raw=_read_fixed(native,"approved-precursor.json",NATIVE_PUBLIC_NAMES)
+        need(digest(approval_raw)==b["identity_approval_sha"]);approval=_canonical_record(approval_raw)
+        policy=_canonical_record(_read_fixed(native,"operator-policy.json",NATIVE_PUBLIC_NAMES))
+        from tests.deploy.current115_product_test_native_scratch_operator import FIELDS as NATIVE_FIELDS,db_observation
+        need(set(policy)==NATIVE_FIELDS and (policy["token"],policy["work"],policy["db_name"],policy["db_network"],policy["ui_network"],policy["volume"],policy["ui_network_id"],policy["issuer_image_id"])==(token,str(root),prefix+"-db",prefix+"-dbnet",prefix+"-uinet",prefix+"-identity",ui_id,issuer_image))
+        need(all(policy[k]==approval[k] for k in ("tenant","actors","customer_external_sub","reviewer_external_sub","db_cidr","ui_cidr","db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip")))
+        need((approval["tenant"],approval["actors"],approval["customer_external_sub"],approval["reviewer_external_sub"])==(b["tenant"],b["actors"],b["customer_external_sub"],b["reviewer_external_sub"]))
+        expected={("image",prefix+x+":review") for x in ("-reader","-issuer","-app-base","-app","-reviewer-app","-phase-relay")}
+        expected|={("container",prefix+x) for x in ("-db","-issuer")}|{("network",prefix+x) for x in ("-dbnet","-uinet")}|{("volume",prefix+"-identity")}
+        need(_label_inventory(token)==expected)
+        items={(k,n):owned(k,n,token) for k,n in expected}
+        issuer=items[("container",prefix+"-issuer")];no_ports(issuer)
+        need((issuer["Id"],issuer["Image"],issuer["State"]["Running"])==(issuer_id,issuer_image,True) and set(issuer["NetworkSettings"]["Networks"])=={prefix+"-dbnet",prefix+"-uinet"})
+        need(db_observation(policy)==approval["identity_db_cluster"])
+        customer=work.path.name+"-customer";reviewer=work.path.name+"-reviewer";business_token=work.path.name.rsplit("-",1)[1]
+        c=_business_item("container",customer,business_token);r=_business_item("container",reviewer,business_token)
+        for item,want,img in ((c,a["customer_container_id"],a["customer_image_id"]),(r,a["reviewer_container_id"],a["reviewer_image_id"])):
+            no_ports(item);need((item["Id"],item["Image"],item["State"]["Running"])==(want,img,True))
+        need(set(c["NetworkSettings"]["Networks"])=={prefix+"-uinet","smarton-product-business-"+business_token+"-network"} and set(r["NetworkSettings"]["Networks"])=={prefix+"-uinet"})
+        exact_network(prefix+"-dbnet",policy["db_network_id"],token,approval["db_cidr"],{prefix+"-db":approval["db_ip"],prefix+"-issuer":approval["issuer_db_ip"]})
+        exact_network(prefix+"-uinet",ui_id,token,approval["ui_cidr"],{prefix+"-issuer":approval["issuer_ui_ip"],customer:b["customer_ui_ip"],reviewer:b["reviewer_ui_ip"]})
+        resources=tuple(sorted((k,n,item["Name"] if k=="volume" else item["Id"]) for (k,n),item in items.items()))
+        _directory(fd,root,native.inode)
+        return root,native.inode,resources
+    finally:os.close(fd)
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _BrowserPublicObservation:
+    pid:int
+    uid:int
+    start_ticks:int
+    plan:Path
+    plan_inode:tuple
+    plan_hash_recomputed:bool=False
+
+def _browser_public(work,a):
+    from tests.deploy.current115_product_test_owner_current_signer import BROWSER_FIELDS,BROWSER_PURPOSE
+    raw=_read_fixed(work,"reviewer-browser-witness.json");need(digest(raw)==a["reviewer_browser_witness_sha"])
+    v=_canonical_record(raw);need(set(v)==BROWSER_FIELDS and v["purpose"]==BROWSER_PURPOSE and v["binding_sha"]==a["binding_sha"] and v["reviewer_session_sha"]==a["reviewer_session_sha"])
+    plan=Path(v["browser_plan_path"]);need(plan==Path("/tmp")/(work.path.name+"-reviewer-browser")/"reviewer-plan.json" and plan.resolve()==plan)
+    p=plan.lstat();d=plan.parent.lstat()
+    need(stat.S_ISREG(p.st_mode) and (p.st_uid,stat.S_IMODE(p.st_mode),p.st_nlink)==(0,0o440,1) and stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,p.st_gid,0o750))
+    pid,uid,ticks=v["browser_pid"],v["browser_uid"],v["browser_start_ticks"]
+    need(type(pid) is int and pid>1 and type(uid) is int and uid not in (0,65534) and type(ticks) is int and ticks>0)
+    proc=Path("/proc")/str(pid);status=(proc/"status").read_text()
+    from tests.deploy.current115_product_test_owner_current_signer import _status_credentials
+    need(_status_credentials(status,uid,p.st_gid) and int((proc/"stat").read_text().rsplit(")",1)[1].split()[19])==ticks)
+    argv=(proc/"cmdline").read_bytes().rstrip(b"\0").split(b"\0");source=ROOT/"tests/deploy/current115_product_test_reviewer_initial_browser_child.py"
+    need(len(argv)==5 and Path(os.fsdecode(argv[0])).resolve()==Path(sys.executable).resolve() and argv[1:]==[b"-B",os.fsencode(source),os.fsencode(plan),v["browser_plan_sha"].encode("ascii")] and digest(source.read_bytes())==v["browser_source_sha"])
+    # Plan includes old password/OTP. NEVER read its bytes/hash here. Signed
+    # historical argv pin and observed inode/PID only, not fresh byte proof.
+    q=plan.lstat();need((q.st_dev,q.st_ino,q.st_mode,q.st_nlink)==(p.st_dev,p.st_ino,p.st_mode,p.st_nlink))
+    return _BrowserPublicObservation(pid,uid,ticks,plan,(p.st_dev,p.st_ino))
+
+def _lock_present(dev,ino):
+    major,minor=os.major(dev),os.minor(dev)
+    found=False
+    for line in Path("/proc/locks").read_text().splitlines():
+        values=re.findall(r"(?<![0-9A-Fa-f])([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9]+)(?![0-9])",line)
+        need(len(values)==1)
+        x,y,z=values[0]
+        if (int(x,16),int(y,16),int(z))==(major,minor,ino):found=True
+    return found
+
+def _socket(work,h):
+    sm=h["socket_mount"];p=short_socket_path(work.path);a=p.lstat();b=p.parent.lstat()
+    need(str(p)==sm["path"] and p.resolve()==p and (a.st_dev,a.st_ino,b.st_dev,b.st_ino)==(sm["device"],sm["inode"],sm["parent_device"],sm["parent_inode"]) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(70,70,0o700) and (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode))==(0,0,0o700) and stat.S_ISSOCK((p/".s.PGSQL.5432").lstat().st_mode))
+    return p
+
+def _ident(runtime_id):
+    return _docker_exec(runtime_id,"0","sh","-ec",'p="$1"; test -f "$p" && test ! -L "$p" && test "$(stat -c "%u:%g:%a:%h" "$p")" = "$(id -u postgres):$(id -g postgres):400:1" && cat "$p"',"sh",DIR+"/pg_ident.conf")
+
+def _before_start_roles(runtime):
+    rows=temporary_role_state(runtime);browser="browser_session_runtime"
+    for r in rows:
+        # Only START group temporary login/CONNECT; the existing browser
+        # role is unchanged. Every A01-only role remains dormant.
+        active=r[0] in START_ROLES or r[0]==browser
+        need(r[1:4]==[active,not active,active] and r[4:8]==[False]*4 and r[9] is False and r[11]==0)
+    need(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")==str(19+len(START_ROLES)))
+
+@dataclass(frozen=True,slots=True,repr=False)
+class PreRetirementObservation:
+    work:OwnedWork
+    history:PublicHistory
+    phase1:PhaseOne
+    native_root:Path
+    native_inode:tuple
+    native_resources:tuple
+    old_business_containers:tuple
+    browser:_BrowserPublicObservation
+    old_lock_inode:tuple
+    old_lock_was_held:bool
+    execution_authorized:bool=False
+
+def _observe_start_before_retirement(work_fd,history):
+    """Fixed trusted child internal use only, after actual START and round."""
+    gate();work=_resolve_work(work_fd);b,sc,h,a=_verified_scope(work,history)
+    runtime=_runtime(work,sc,h,retired=False);_socket(work,h)
+    need(_ident(sc["target_container_id"])==ROOT_MAP);_before_start_roles(runtime)
+    old=tuple(sorted((p["name"],p["container_id"]) for p in h["peers"].values()))+((work.path.name+"-reviewer",a["reviewer_container_id"]),)
+    need(_business_containers(h["scratch_token"])=={runtime}|{n for n,_ in old})
+    root,inode,resources=_old_native(work,b,a,history);browser=_browser_public(work,a)
+    lock=work.path/"phase.lock";st=lock.lstat();needle=(h["lock_dev"],h["lock_ino"])
+    need((st.st_dev,st.st_ino)==needle and _read_fixed(work,"phase.lock")==("SMARTON_CURRENT115_PRODUCT_TEST_PHASE_LOCK_V1\n"+history.public.binding_sha+"\n"+h["scratch_token"]+"\n").encode("ascii"))
+    held=_lock_present(*needle)
+    phase=_phase1(runtime,b,history.public.binding_sha)
+    return PreRetirementObservation(work,history,phase,root,inode,resources,old,browser,needle,held)
+
+@dataclass(frozen=True,slots=True,repr=False)
+class ChildRetirementObservation:
+    pre:PreRetirementObservation
+    phase1:PhaseOne
+    binding_sha:str
+    scratch_sha:str
+    retirement_sha:str
+    execution_authorized:bool=False
+    @property
+    def work(self):return self.pre.work
+    @property
+    def history(self):return self.pre.history
+
+def _observe_retired(work_fd,pre):
+    gate();need(type(pre) is PreRetirementObservation and pre.execution_authorized is False)
+    work=_resolve_work(work_fd);need(work==pre.work)
+    b,sc,h,a=_verified_scope(work,pre.history);runtime=_runtime(work,sc,h,retired=True)
+    need(verify_runtime_live(sc,h["scratch_token"]) is True and _business_containers(h["scratch_token"])=={runtime})
+    # Actual old fixed resources absent, including exact observed IDs, not
+    # just resource names or a caller's reserved-list declaration.
+    need(not _label_inventory(pre.history.native_locator[0]) and all(inspect_resource(k,n) is None for k,n,_ in pre.native_resources) and all(inspect_resource("container",n) is None for n,_ in pre.old_business_containers))
+    old_ids={v for k,n,v in pre.native_resources if k=="container"}|{v for n,v in pre.old_business_containers}
+    need(not (_container_ids()&old_ids) and not os.path.lexists(pre.native_root))
+    bp=pre.browser;proc=Path("/proc")/str(bp.pid)
+    if proc.exists():need(int((proc/"stat").read_text().rsplit(")",1)[1].split()[19])!=bp.start_ticks)
+    need(not os.path.lexists(bp.plan.parent) and not os.path.lexists(Path("/tmp")/(work.path.name+"-browser")))
+    need(not os.path.lexists(work.path/"phase.lock") and not _lock_present(*pre.old_lock_inode))
+    from tests.deploy.current115_product_test_continued_permit_issuer import CUSTODY
+    need(not os.path.lexists(CUSTODY) and not os.path.lexists(work.path/"continued-phase-pki"))
+    for name in ("customer","customer-state","customer-roles","reviewer","reviewer-state","ui-pki","pki","reviewer-browser-witness.json","operator-private.key"):
+        need(not os.path.lexists(work.path/name))
+    # Exact restored signed baseline, no old temporary or customer connections.
+    need(_hashes(_read_config(sc["target_container_id"]))==h["initial_hashes"])
+    ident=_ident(sc["target_container_id"]);need(ident==INITIAL_IDENT and digest(ident)==h["socket_mount"]["initial_ident_sha"])
+    need(digest(canonical(temporary_role_state(runtime)))==h["role_baseline_sha"] and catalogue_fingerprint(runtime)==h["catalogue_sha"])
+    need(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19" and read_only(runtime,"SELECT count(*) FROM pg_stat_activity WHERE datname='smarton' AND client_addr IS NOT NULL")=="0")
+    socket=_socket(work,h)
+    try:c=psycopg.connect(host=str(socket),port=5432,dbname="smarton",user="smarton_admin",connect_timeout=3)
+    except psycopg.Error:need(read_only(runtime,"SELECT (current_user='smarton_admin' AND session_user='smarton_admin' AND inet_client_addr() IS NULL)::text")=="true")
+    else:c.close();need(False)
+    after=_phase1(runtime,b,pre.history.public.binding_sha,pre.phase1);need(after==pre.phase1)
+    retirement=digest(canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_PHASE1_RESTORED_OBSERVATION_V1",binding_sha=pre.history.public.binding_sha,phase1_commitment=after.commitment,original_deadline_us=after.deadline_us,phase1_permit_sha=pre.history.public.owner_permission_sha,host_approval_sha=pre.history.public.host_approval_sha,initial_hashes=h["initial_hashes"],initial_ident_sha=h["socket_mount"]["initial_ident_sha"],role_baseline_sha=h["role_baseline_sha"],catalogue_sha=h["catalogue_sha"],external_custody_absent=True,execution_authorized=False)))
+    return ChildRetirementObservation(pre,after,pre.history.public.binding_sha,pre.history.public.scratch_sha,retirement)
+
+def verify_child_retired_current(work_fd,pre):
+    gate();return _observe_retired(work_fd,pre)
+
+def verify_child_current_again(work_fd,retired):
+    gate();need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False)
+    actual=_observe_retired(work_fd,retired.pre);need(actual==retired)
+    return actual
+
+def capture_child_locator(*,work_fd,read_barrier_fd,write_barrier_fd):
+    """Actual child process/origin and fixed WHEN protocol not yet wired."""
+    gate();need(False)

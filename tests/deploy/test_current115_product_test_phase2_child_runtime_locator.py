@@ -1,0 +1,42 @@
+"""Dormant fixed public locator source/local nonsecret FD tests only."""
+import inspect,os,tempfile,unittest
+from pathlib import Path
+from tests.deploy import current115_product_test_phase2_child_runtime_locator as m
+from tests.deploy import current115_product_test_post_start_a01 as post
+class Cases(unittest.TestCase):
+    def test_exact_local_readonly_dirfd_and_public_allowlist(self):
+        with tempfile.TemporaryDirectory(prefix="smarton-prospective115-"+"a"*12+"-",dir="/tmp") as td:
+            parent=Path(td);parent.chmod(0o700);work=parent/("smarton-product-business-"+"b"*12);work.mkdir(mode=0o700)
+            p=work/"binding.json";p.write_bytes(b"public synthetic");p.chmod(0o400)
+            fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                locator=m._resolve_work(fd)
+                self.assertEqual(locator.path,work)
+                self.assertEqual(m._read_fixed(locator,"binding.json"),b"public synthetic")
+                with self.assertRaises(ValueError):m._read_fixed(locator,"reviewer-plan.json")
+                with self.assertRaises(ValueError):m._read_fixed(locator,"../binding.json")
+                (work/"scratch.json").symlink_to(p)
+                with self.assertRaises(OSError):m._read_fixed(locator,"scratch.json")
+                work.rename(parent/"moved")
+                with self.assertRaises((ValueError,OSError)):m._read_fixed(locator,"binding.json")
+            finally:os.close(fd)
+    def test_exact_phase1_public_invariants_unchanged_non_authorizing(self):
+        from tests.deploy.test_current115_product_test_post_start_a01 import Cases as PhaseFixture
+        f=PhaseFixture(methodName="test_exact_five_planned_original_deadline_no_authority");f.setUp()
+        old=post.verify_phase1(f.rows,binding=f.binding,now=f.now,expected_deadline_us=f.deadline)
+        new=post._verify_phase1_public_record(f.rows,b=f.binding.record(),binding_sha=f.binding.digest,now=f.now,expected_deadline_us=f.deadline)
+        self.assertEqual(old,new);self.assertFalse(new.execution_authorized)
+        with self.assertRaises(ValueError):post._verify_phase1_public_record(f.rows,b=f.binding.record(),binding_sha=f.binding.digest,now=f.now,expected_deadline_us=f.deadline+1)
+        with self.assertRaises(ValueError):post.verify_phase1(f.rows,binding=f.binding.record(),now=f.now,expected_deadline_us=f.deadline)
+    def test_fixed_public_browser_no_plan_bytes_and_actual_retirement_source(self):
+        with self.assertRaises(ValueError):m.gate()
+        with self.assertRaises(ValueError):m.capture_child_locator(work_fd=3,read_barrier_fd=4,write_barrier_fd=5)
+        browser=inspect.getsource(m._browser_public)
+        self.assertIn("plan.lstat()",browser);self.assertIn('proc/"cmdline"',browser)
+        self.assertNotIn("plan.read_bytes()",browser);self.assertNotIn("open(plan",browser)
+        self.assertIn("plan_hash_recomputed:bool=False",inspect.getsource(m._BrowserPublicObservation))
+        pre=inspect.getsource(m._observe_start_before_retirement);after=inspect.getsource(m._observe_retired)
+        self.assertIn("_phase1(runtime,b,history.public.binding_sha)",pre)
+        for text in ("_label_inventory","_container_ids","_lock_present","_hashes(_read_config","temporary_role_state","catalogue_fingerprint","rolpassword IS NOT NULL","client_addr IS NOT NULL","INITIAL_IDENT","_phase1(runtime,b,pre.history.public.binding_sha,pre.phase1)"):
+            self.assertIn(text,after)
+        self.assertNotIn("set_config",after);self.assertNotIn("flock",after)

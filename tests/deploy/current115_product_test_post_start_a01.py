@@ -44,13 +44,14 @@ SELECT jsonb_build_object(
  (SELECT count(*) FROM snapshot_v1.role_attempt),(SELECT count(*) FROM snapshot_v1.reservation),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)))"""
 
 def h(raw):return sha256(raw).hexdigest()
-def actor_rows(binding):
-    a=binding.record()["actors"]
+def _actor_rows_record(a):
     return sorted([[a["owner_actor"],"customer_strategy_owner",True],
                    [a["operator_actor"],"customer_strategy_operator",True],
                    [a["worker_actor"],"artifact_producer_A01",True],
                    [a["configuration_reviewer_actor"],"artifact_reviewer_A15",True],
                    [a["launch_reviewer_actor"],"customer_strategy_launch_approver",True]])
+def actor_rows(binding):
+    return _actor_rows_record(binding.record()["actors"])
 def query_args(binding):
     need(type(binding) is ProductTestCanonicalBinding)
     b=binding.record()
@@ -71,7 +72,13 @@ def verify_phase1(rows,*,binding,now,expected_deadline_us,expected_commitment=No
     never from the new decision. No positive authorization returned.
     """
     need(type(binding) is ProductTestCanonicalBinding and type(now) is int and type(expected_deadline_us) is int)
-    b=binding.record();a=b["actors"];k=b["request_key"]
+    return _verify_phase1_public_record(rows,b=binding.record(),binding_sha=binding.digest,now=now,expected_deadline_us=expected_deadline_us,expected_commitment=expected_commitment)
+
+def _verify_phase1_public_record(rows,*,b,binding_sha,now,expected_deadline_us,expected_commitment=None):
+    # Pure invariants only, not authority. Fixed child locator must first
+    # independently authenticate the exact historical public binding record.
+    need(type(now) is int and type(expected_deadline_us) is int)
+    a=b["actors"];k=b["request_key"]
     need(type(rows) is dict and set(rows)=={"run","jobs","request_until","grant","policy","limit","principals","actors","counts"})
     r=rows["run"];need(type(r) is list and len(r)==5 and r[0]==a["operator_actor"] and all(type(v) is int for v in r[1:]))
     version,minutes,started,deadline=r[1:];need(version>0 and 6<=minutes<=240 and started<now*1000000<deadline==expected_deadline_us and deadline<=started+minutes*60000000)
@@ -80,7 +87,7 @@ def verify_phase1(rows,*,binding,now,expected_deadline_us,expected_commitment=No
     need(type(l) is list and len(l)==5 and all(type(l[i]) is int for i in (0,1,2,4)) and l[:4]==[1,1,1,a["owner_actor"]] and l[4]>=deadline)
     need(type(g) is list and len(g)==2 and g[0] is True and type(g[1]) is int and g[1]>=deadline and l[4]==g[1])
     need(type(rows["request_until"]) is int and rows["request_until"]>=deadline)
-    need(rows["principals"]==[["POLICY",a["owner_actor"],True],["START",a["operator_actor"],True]] and rows["actors"]==actor_rows(binding))
+    need(rows["principals"]==[["POLICY",a["owner_actor"],True],["START",a["operator_actor"],True]] and rows["actors"]==_actor_rows_record(a))
     need(type(rows["counts"]) is list and all(type(x) is int for x in rows["counts"]) and rows["counts"]==[1,1,5,5,0,0,0,0,0,0,0,0,0])
     expected=[]
     for stage in STAGES:
@@ -88,7 +95,7 @@ def verify_phase1(rows,*,binding,now,expected_deadline_us,expected_commitment=No
         expected.append([stage,job_key(k,stage),"PLANNED",0,0,None,None,None,True,deadline,job_key(k,predecessor) if predecessor else None])
     need(type(rows["jobs"]) is list and rows["jobs"]==expected and all(type(x[3]) is type(x[4]) is int and x[8] is True for x in rows["jobs"]))
     commitment=h(canonical(rows));need(expected_commitment is None or commitment==expected_commitment)
-    return PhaseOne(commitment,binding.digest,job_key(k,"A01"),deadline)
+    return PhaseOne(commitment,binding_sha,job_key(k,"A01"),deadline)
 
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","phase1_commitment","original_deadline_us","a01_job","generation",
  "owner_actor","reviewer_actor","operator_actor","independent_authorizer_actor","phase1_permit_sha","retirement_sha",
