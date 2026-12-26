@@ -1,0 +1,256 @@
+"""Protected actual host-side HBA/CA phase publisher, default HOLD.
+
+No SQL grants, login activation, certificate issuance, customer or provider.
+The separate owner/current panel owns exact role lifecycles. This adapter
+rechecks the signed host topology, original stopped source and current target;
+publishes only exact reviewed phase bytes, then independently verifies readback
+and reload. On failure restore previous bytes or fail closed for scratch teardown.
+"""
+from dataclasses import dataclass
+from hashlib import sha1,sha256
+from pathlib import Path
+from ipaddress import IPv4Network
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+import fcntl,json,os,re,stat,subprocess,time
+from internal.runtime.current115_metadata_review_scope import _read_fd
+from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
+from tests.deploy.current115_product_test_continued_runtime_profile import INITIAL,START,A01,PhaseProjection,protected_phase_projection,pure_projection
+from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
+from tests.deploy.current115_product_test_live_owner_current_continuation import reviewed_panel_type
+from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,SCRATCH_FIELDS,business_catalog,read_only
+from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports
+ROOT=Path(__file__).resolve().parents[2]
+REVIEWED_PHASE_HOST_PINS=()
+PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_V1"
+DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_SIGNATURE_V1\0"
+FILES=("pg_hba.conf","client-ca.pem","client-crl.pem")
+DIR="/run/smarton-product-test-business-volatile/private"
+FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","initial_hashes","role_baseline_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
+def need(ok):
+    if ok is not True:raise ValueError("continued phase host HOLD")
+def digest(v):return sha256(v).hexdigest()
+def canonical(v):return json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")+b"\n"
+def hexn(x,n):return type(x) is str and re.fullmatch(r"[a-f0-9]{"+str(n)+r"}",x) is not None
+def image_id(x):return type(x) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",x) is not None
+def pairs(items):
+    d={}
+    for k,v in items:need(k not in d);d[k]=v
+    return d
+def gate():
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_PHASE_HOST_PINS))
+    for path,want in REVIEWED_PHASE_HOST_PINS:
+        p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+@dataclass(frozen=True,slots=True,repr=False)
+class HostApproval:
+    raw:bytes
+    sha:str
+    def record(self):return json.loads(self.raw)
+def verify_host_approval(*,raw,expected_sha,signature,public,expected_public_sha,binding,scratch,expected_permission_sha,expected_authorizer,client_policy,now,retirement=False):
+    need(type(binding) is ProductTestCanonicalBinding and type(scratch) is dict and set(scratch)==SCRATCH_FIELDS and type(raw) is bytes and 0<len(raw)<=16384 and hexn(expected_sha,64) and digest(raw)==expected_sha and type(signature) is bytes and len(signature)==64 and type(public) is bytes and len(public)==32 and digest(public)==expected_public_sha)
+    v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs);need(type(v) is dict and set(v)==FIELDS and raw==canonical(v))
+    b=binding.record();need(v["purpose"]==PURPOSE and v["phase_config_only"] is True and all(v[k] is False for k in ("provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized")))
+    need((v["binding_sha"],v["scratch_sha"],v["owner_permission_sha"],v["independent_authorizer_actor"],v["public_sha"])==(binding.digest,b["scratch_identity_commitment_sha"],expected_permission_sha,expected_authorizer,expected_public_sha))
+    need(expected_authorizer not in b["actors"].values() and hexn(expected_permission_sha,64) and re.fullmatch(r"[A-Za-z0-9_-]{1,96}",expected_authorizer) is not None)
+    need(digest(canonical(scratch)[:-1])==v["scratch_sha"] and (v["runtime_id"],v["runtime_image"],v["network_id"],v["network_name"],v["source_archive_sha"])==(scratch["target_container_id"],scratch["target_image_id"],scratch["network_id"],scratch["network_name"],scratch["source_archive_sha"]))
+    token=v["scratch_token"];need(hexn(token,12) and hexn(v["runtime_id"],64) and image_id(v["runtime_image"]) and hexn(v["network_id"],64) and hexn(v["source_archive_sha"],64))
+    need(type(now) is int and type(v["expires_at"]) is int and 0<v["expires_at"]<=b["expires_at"] and (retirement is True or now<v["expires_at"]))
+    need(type(client_policy) is dict and set(client_policy)=={"start_client_ip","a01_client_ip","server_ca_sha","start_client_ca_sha","a01_client_ca_sha"} and (v["start_client_ca_sha"],v["a01_client_ca_sha"],v["server_ca_sha"])==(client_policy["start_client_ca_sha"],client_policy["a01_client_ca_sha"],client_policy["server_ca_sha"]) and all(hexn(v[k],64) for k in ("start_client_ca_sha","a01_client_ca_sha","server_ca_sha")))
+    need(type(v["lock_dev"]) is int and v["lock_dev"]>=0 and type(v["lock_ino"]) is int and v["lock_ino"]>0)
+    need(type(v["initial_hashes"]) is dict and set(v["initial_hashes"])==set(FILES) and all(hexn(x,64) for x in v["initial_hashes"].values()) and hexn(v["role_baseline_sha"],64))
+    peers=v["peers"];need(type(peers) is dict and set(peers)=={"customer","start","a01"})
+    ips={"customer":scratch["customer_business_ip"],"start":client_policy["start_client_ip"],"a01":client_policy["a01_client_ip"]}
+    names={"customer":"customer","start":"start-client","a01":"a01-client"}
+    for k,p in peers.items():
+        need(type(p) is dict and set(p)=={"name","container_id","image_id","ip"} and p["name"]=="smarton-product-business-"+token+"-"+names[k] and hexn(p["container_id"],64) and image_id(p["image_id"]) and p["ip"]==ips[k])
+    need(len({p["container_id"] for p in peers.values()}|{v["runtime_id"]})==4 and len(set(ips.values())|{scratch["db_ip"],scratch["reviewer_business_ip"]})==5)
+    try:Ed25519PublicKey.from_public_bytes(public).verify(signature,DOMAIN+raw)
+    except Exception:raise ValueError("continued phase host HOLD") from None
+    return HostApproval(raw,expected_sha)
+def protected_host_approval(*,approval_fd,signature_fd,public_fd,**expected):
+    gate()
+    return verify_host_approval(raw=_read_fd(approval_fd,16384),signature=_read_fd(signature_fd,64),public=_read_fd(public_fd,32),**expected)
+def _run(*args,data=None,timeout=10,limit=262144):
+    p=subprocess.run(args,input=data,capture_output=True,timeout=timeout)
+    need(p.returncode==0 and len(p.stdout)<=limit);return p.stdout
+def _docker_exec(runtime,user,*args,data=None,timeout=10,limit=262144):
+    need(hexn(runtime,64) and user in ("0","postgres"));return _run("docker","exec","-i","-u",user,runtime,*args,data=data,timeout=timeout,limit=limit)
+def _hash_file(path):
+    p=Path(path);a=p.lstat();need(p.is_absolute() and p.resolve()==p and stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
+    h=sha256()
+    with p.open("rb") as f:
+        before=os.fstat(f.fileno());need((a.st_dev,a.st_ino)==(before.st_dev,before.st_ino))
+        for chunk in iter(lambda:f.read(1048576),b""):h.update(chunk)
+        after=os.fstat(f.fileno());need((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns))
+    return h.hexdigest()
+def verify_live_host(approval,binding,scratch,source_archive):
+    """Actual fixed isolated topology, no network creation or mutable authority."""
+    gate();need(type(approval) is HostApproval and type(binding) is ProductTestCanonicalBinding and type(scratch) is dict)
+    a=approval.record();token=a["scratch_token"];runtime="smarton-product-business-"+token+"-runtime"
+    need(digest(canonical(scratch)[:-1])==a["scratch_sha"] and _hash_file(source_archive)==a["source_archive_sha"])
+    r=inspect_resource("container",runtime);need(r is not None and r["Id"]==a["runtime_id"] and r["Image"]==a["runtime_image"] and r["State"]["Running"] is True and r["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(r)
+    need(set(r["NetworkSettings"]["Networks"])=={a["network_name"]} and r["NetworkSettings"]["Networks"][a["network_name"]]["IPAddress"]==scratch["db_ip"])
+    vols=[x for x in r["Mounts"] if x["Type"]=="volume" and x["Destination"]=="/var/lib/postgresql/data"];need(len(vols)==1 and vols[0]["Name"]==scratch["target_volume"])
+    original=inspect_resource("container",scratch["source_container_id"]);need(original is not None and original["Id"]==scratch["source_container_id"] and original["Image"]==scratch["source_image_id"] and original["State"]["Running"] is False)
+    need(any(x["Type"]=="volume" and x["Name"]==scratch["source_volume"] for x in original["Mounts"]) and scratch["source_volume"]!=scratch["target_volume"])
+    mounts=[x for x in r["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["RW"] is False)
+    actual=_docker_exec(a["runtime_id"],"0","sha256sum","/run/smarton-product-test-business-runtime/approval.txt").decode("ascii").split()
+    need(len(actual)==2 and actual[0]==scratch["approval_mount_sha"])
+    n=inspect_resource("network",a["network_name"]);need(n is not None and n["Id"]==a["network_id"] and n["Internal"] is True and n["Labels"].get(BUSINESS_LABEL)==token)
+    need(n["IPAM"]["Config"]==[{"Subnet":scratch["private_cidr"],"Gateway":str(IPv4Network(scratch["private_cidr"]).network_address+1)}])
+    want={runtime:scratch["db_ip"]}
+    for k,p in a["peers"].items():
+        peer=inspect_resource("container",p["name"]);need(peer is not None and peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"] and peer["State"]["Running"] is True and peer["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(peer)
+        nets=peer["NetworkSettings"]["Networks"];need(a["network_name"] in nets and nets[a["network_name"]]["IPAddress"]==p["ip"])
+        if k!="customer":need(set(nets)=={a["network_name"]})
+        want[p["name"]]=p["ip"]
+    actual={p["Name"]:p["IPv4Address"].split("/")[0] for p in (n.get("Containers") or {}).values()}
+    need(actual==want and business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
+    return runtime
+def temporary_role_state(runtime):
+    """Read-only exact role flags/CONNECT/membership/session counts. No secret
+    hashes or role changes. Separate panel verifies complete ACL/body inventory.
+    """
+    roles=sorted(set(START_ROLES)|set(A01_ROLES));names=",".join("'"+x+"'" for x in roles)
+    raw=read_only(runtime,"SELECT json_agg(json_build_array(rolname,rolcanlogin,rolpassword IS NULL,has_database_privilege(oid,'smarton','CONNECT'),rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit,rolreplication,(SELECT count(*) FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid),(SELECT count(*) FROM pg_stat_activity s WHERE s.usename=r.rolname)) ORDER BY rolname)::text FROM pg_authid r WHERE rolname IN ("+names+")")
+    v=json.loads(raw);need(type(v) is list and len(v)==len(roles) and [x[0] for x in v]==roles and all(type(x) is list and len(x)==12 and all(type(y) is bool for y in x[1:10]) and all(type(y) is int and y>=0 for y in x[10:]) for x in v));return v
+def _projection_parts(project):
+    need(type(project) is PhaseProjection)
+    result={"pg_hba.conf":project.hba,"client-ca.pem":project.client_ca,"client-crl.pem":project.client_crl}
+    need(all(type(x) is bytes and 0<len(x)<=196608 for x in result.values()) and (digest(project.hba),digest(project.client_ca),digest(project.client_crl))==(project.hba_sha,project.ca_sha,project.crl_sha))
+    return result
+def _hashes(parts):return {k:digest(v) for k,v in parts.items()}
+def _read_config(runtime):
+    out={}
+    for name in FILES:
+        raw=_docker_exec(runtime,"0","sh","-ec",'p="$1"; test -f "$p" && test ! -L "$p" && test "$(stat -c "%u:%g:%a:%h" "$p")" = "$(id -u postgres):$(id -g postgres):400:1" && cat "$p"',"sh",DIR+"/"+name)
+        need(0<len(raw)<=196608);out[name]=raw
+    return out
+# Fixed byte writer in the exact owned runtime tmpfs only. No caller supplied
+# path/commands. Single file rename, no reload until all files verified. The
+# separate role lifecycle must not activate new roles before successful reload.
+PUBLISH='''set -eu
+umask 077
+case "$1" in pg_hba.conf|client-ca.pem|client-crl.pem) ;; *) exit 78;; esac
+dir=/run/smarton-product-test-business-volatile/private
+test -d "$dir" && test ! -L "$dir" && test "$(stat -c "%u:%g:%a" "$dir")" = "$(id -u postgres):$(id -g postgres):700"
+p="$dir/$1";test -f "$p" && test ! -L "$p" && test "$(stat -c "%u:%g:%a:%h" "$p")" = "$(id -u postgres):$(id -g postgres):400:1"
+tmp=$(mktemp "$dir/.phase.XXXXXX");trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+test "$(stat -c %s "$tmp")" -gt 0 && test "$(stat -c %s "$tmp")" -le 196608
+chown postgres:postgres "$tmp";chmod 0400 "$tmp"
+mv -f "$tmp" "$p"; trap - EXIT
+'''
+def _publish_parts(runtime,parts):
+    need(type(parts) is dict and set(parts)==set(FILES) and all(type(x) is bytes and 0<len(x)<=196608 for x in parts.values()))
+    # SSL CA/CRL first, HBA last. Until verified reload, prior loaded profile
+    # remains and all new phase roles must still be dormant.
+    for name in ("client-ca.pem","client-crl.pem","pg_hba.conf"):
+        _docker_exec(runtime,"0","sh","-ec",PUBLISH,"sh",name,data=parts[name])
+def _reload(runtime_name,runtime_id,parts):
+    need(_read_config(runtime_id)==parts)
+    before=read_only(runtime_name,"SELECT extract(epoch FROM pg_conf_load_time())::text")
+    need(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",before) is not None)
+    # Read-only parsed HBA rules before SIGHUP; reject any malformed rule.
+    need(read_only(runtime_name,"SELECT (count(*) FILTER (WHERE error IS NOT NULL))::text FROM pg_hba_file_rules")=="0")
+    need(read_only(runtime_name,"SELECT (current_setting('ssl')='on' AND current_setting('ssl_ca_file')='"+DIR+"/client-ca.pem' AND current_setting('ssl_crl_file')='"+DIR+"/client-crl.pem' AND current_setting('hba_file')='"+DIR+"/pg_hba.conf')::text")=="true")
+    _docker_exec(runtime_id,"postgres","pg_ctl","reload","-D","/var/lib/postgresql/data/pgdata")
+    until=time.monotonic()+5
+    while time.monotonic()<until:
+        now=read_only(runtime_name,"SELECT extract(epoch FROM pg_conf_load_time())::text")
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",now) and float(now)>float(before):break
+        time.sleep(.1)
+    else:need(False)
+    need(_read_config(runtime_id)==parts and read_only(runtime_name,"SELECT (count(*) FILTER (WHERE error IS NOT NULL))::text FROM pg_hba_file_rules")=="0")
+def _replace_with_rollback(runtime_name,runtime_id,previous,desired):
+    """Fixed private write/reload; caller MUST establish current authority and
+    no new role activation beforehand. Restore exact previous bytes on error.
+    """
+    gate();before=_projection_parts(previous);after=_projection_parts(desired)
+    need(_read_config(runtime_id)==before)
+    try:
+        _publish_parts(runtime_id,after);_reload(runtime_name,runtime_id,after)
+    except BaseException:
+        try:_publish_parts(runtime_id,before);_reload(runtime_name,runtime_id,before)
+        except BaseException:raise RuntimeError("continued phase restore HOLD; retire whole isolated scratch") from None
+        raise
+    return True
+
+def _lock(fd,binding,approval):
+    need(os.geteuid()==0 and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY)
+    a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
+    need((a.st_dev,a.st_ino)==(approval.record()["lock_dev"],approval.record()["lock_ino"]))
+    raw=os.pread(fd,256,0);need(raw==("SMARTON_CURRENT115_PRODUCT_TEST_PHASE_LOCK_V1\n"+binding.digest+"\n"+approval.record()["scratch_token"]+"\n").encode("ascii"))
+    fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+def _baseline(approval,baseline):
+    roles=sorted(set(START_ROLES)|set(A01_ROLES))
+    need(type(baseline) is list and len(baseline)==len(roles) and [x[0] for x in baseline]==roles)
+    need(all(type(x) is list and len(x)==12 and all(type(y) is bool for y in x[1:10]) and all(type(y) is int and y>=0 for y in x[10:]) and x[2] is True and x[3] is False and all(y is False for y in x[4:10]) and x[11]==0 for x in baseline))
+    need(digest(canonical(baseline))==approval.record()["role_baseline_sha"])
+def _phase_role_preflight(runtime,baseline,phase):
+    actual=temporary_role_state(runtime)
+    if phase==START:need(actual==baseline);return
+    need(phase==A01)
+    previous={x[0]:x for x in baseline}
+    for x in actual:
+        if x[0] in A01_ROLES:need(x==previous[x[0]])
+        else:
+            need(x[0] in START_ROLES and x[1:4]==[True,False,True] and x[4:11]==previous[x[0]][4:11])
+def apply_forward_phase(*,panel,binding,scratch,source_archive,phase,previous_phase,host_approval_fd,host_signature_fd,host_public_fd,expected_host_sha,owner_approval_fd,owner_signature_fd,owner_public_fd,expected_permission_sha,expected_public_sha,expected_authorizer,session_digest,client_policy,phase_material,baseline,lock_fd):
+    """Only current exact approved panel may apply forward config. No role
+    state changes occur here. One same protected lock FD remains held across
+    all forward phases, through separate panel role activation and retirement.
+    Panel activates only after return and actual role-specific identity proof.
+    """
+    gate();need(type(panel) is reviewed_panel_type() and type(binding) is ProductTestCanonicalBinding and type(session_digest) is bytes and len(session_digest)==32)
+    need((previous_phase,phase) in ((INITIAL,START),(START,A01)))
+    original=int(time.time())
+    params=dict(expected_sha=expected_host_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,expected_permission_sha=expected_permission_sha,expected_authorizer=expected_authorizer,client_policy=client_policy,now=original)
+    approval=protected_host_approval(approval_fd=host_approval_fd,signature_fd=host_signature_fd,public_fd=host_public_fd,**params)
+    _lock(lock_fd,binding,approval)
+    try:
+        runtime=verify_live_host(approval,binding,scratch,source_archive);record=approval.record()
+        need(panel.verify_fresh_product_test_customer_session_digest(binding.record()["request_key"])==session_digest)
+        permission=panel.verify_product_test_owner_current_permission();need(permission.approval_sha==expected_permission_sha and permission.binding_sha==binding.digest and permission.execution_authorized is False and int(time.time())<permission.expires_at)
+        _baseline(approval,baseline);_phase_role_preflight(runtime,baseline,phase)
+        now=int(time.time());need(now<record["expires_at"]<=permission.expires_at)
+        common=dict(binding=binding,scratch=scratch,client_policy=client_policy,now=now)
+        need(type(phase_material) is dict and set(phase_material)=={"server_ca","customer_ca","customer_crl","customer_ca_sha","start_ca","start_crl","a01_ca","a01_crl"})
+        initial=pure_projection(phase=INITIAL,**common,**phase_material);need(_hashes(_projection_parts(initial))==record["initial_hashes"])
+        before=pure_projection(phase=previous_phase,**common,**phase_material)
+        desired=protected_phase_projection(phase=phase,previous_phase=previous_phase,approval_fd=owner_approval_fd,signature_fd=owner_signature_fd,public_fd=owner_public_fd,expected_permission_sha=expected_permission_sha,expected_public_sha=expected_public_sha,session_digest=session_digest,expected_authorizer=expected_authorizer,**common,**phase_material)
+        # Check current time once more before any publication. Role changes are
+        # prohibited by this adapter; all NEW phase roles were dormant above.
+        need(int(time.time())<min(permission.expires_at,record["expires_at"]))
+        need(_replace_with_rollback(runtime,record["runtime_id"],before,desired) is True)
+        if int(time.time())>=min(permission.expires_at,record["expires_at"]):
+            # No expired forward config remains: restore exact prior bytes,
+            # or require outer scratch destruction if restoration fails.
+            need(_replace_with_rollback(runtime,record["runtime_id"],desired,before) is True);need(False)
+        try:_phase_role_preflight(runtime,baseline,phase)
+        except BaseException:
+            need(_replace_with_rollback(runtime,record["runtime_id"],desired,before) is True);raise
+        return desired
+    except BaseException:
+        # Retain the same protected lock until outer panel retirement; no
+        # concurrent phase can enter while separate role lifecycle is active.
+        raise
+def retire_host_phase(*,binding,scratch,source_archive,host_approval_fd,host_signature_fd,host_public_fd,expected_host_sha,expected_permission_sha,expected_public_sha,expected_authorizer,client_policy,baseline,initial,lock_fd):
+    """Expiry-independent restrictive retirement after separate panel has
+    restored original temporary role inventory and terminated sessions.
+    No new auth is granted. Initial bytes must match signed initial hashes.
+    If restoration fails, caller must retire the entire owned scratch.
+    """
+    gate();approval=protected_host_approval(approval_fd=host_approval_fd,signature_fd=host_signature_fd,public_fd=host_public_fd,expected_sha=expected_host_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,expected_permission_sha=expected_permission_sha,expected_authorizer=expected_authorizer,client_policy=client_policy,now=int(time.time()),retirement=True)
+    _lock(lock_fd,binding,approval)
+    try:
+        runtime=verify_live_host(approval,binding,scratch,source_archive);_baseline(approval,baseline)
+        need(temporary_role_state(runtime)==baseline and type(initial) is PhaseProjection and initial.phase==INITIAL)
+        parts=_projection_parts(initial);record=approval.record();need(_hashes(parts)==record["initial_hashes"])
+        target=record["runtime_id"]
+        if _read_config(target)!=parts:_publish_parts(target,parts)
+        # Always reload restrictive initial config; correct bytes alone do
+        # not prove an earlier partial retirement had applied its SIGHUP.
+        _reload(runtime,target,parts)
+        need(_read_config(target)==parts and temporary_role_state(runtime)==baseline)
+        return True
+    finally:fcntl.flock(lock_fd,fcntl.LOCK_UN)
