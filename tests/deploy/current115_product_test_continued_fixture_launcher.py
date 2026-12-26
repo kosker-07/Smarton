@@ -113,21 +113,50 @@ def identity_preliminary_intent(recipe_sha,now):
 class _IdentityIntentFDPair:
     directory:Path
     directory_inode:tuple
+    directory_fd:int
     intent_fd:int
     pin_fd:int
     intent_inode:tuple
     pin_inode:tuple
 
-def _intent_file(directory,name,raw):
-    p=directory/name;fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+_INTENT_NAMES=frozenset(("identity-intent.json","identity-intent.pin"))
+
+def _verify_intent_directory(directory,dirfd,inode):
+    a=os.fstat(dirfd);b=directory.lstat()
+    need(directory.parent==Path("/tmp") and directory.resolve()==directory and directory.name.startswith("smarton-preliminary-identity-intent-") and stat.S_ISDIR(a.st_mode) and stat.S_ISDIR(b.st_mode)
+        and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,*inode)
+        and (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_dev,b.st_ino)==(0,0,0o700,*inode)
+        and fcntl.fcntl(dirfd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY)
+    return a
+
+def _fixed_intent_stat(dirfd,name,inode):
+    need(name in _INTENT_NAMES)
+    a=os.stat(name,dir_fd=dirfd,follow_symlinks=False)
+    need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink,a.st_dev,a.st_ino)==(0,0,0o400,1,*inode))
+    return a
+
+def _intent_file(directory,dirfd,directory_inode,name,raw,created):
+    need(name in _INTENT_NAMES and name not in created)
+    _verify_intent_directory(directory,dirfd,directory_inode)
+    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=dirfd)
     try:
+        # Capture the actual created inode immediately, before any write or
+        # subsequent validation that can fail. Never infer ownership by name.
+        a=os.fstat(fd);created[name]=(a.st_dev,a.st_ino)
+        _verify_intent_directory(directory,dirfd,directory_inode)
+        _fixed_intent_stat(dirfd,name,created[name])
         with os.fdopen(fd,"wb",closefd=False) as f:f.write(raw);f.flush();os.fsync(f.fileno())
+        _verify_intent_directory(directory,dirfd,directory_inode)
+        _fixed_intent_stat(dirfd,name,created[name]);os.fsync(dirfd)
     finally:os.close(fd)
-    fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+    _verify_intent_directory(directory,dirfd,directory_inode)
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=dirfd)
     try:
-        a=os.fstat(fd);b=p.lstat();stable=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
-        need(fd>=3 and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY and stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1) and stable(a)==stable(b) and os.pread(fd,len(raw)+1,0)==raw and stable(a)==stable(os.fstat(fd))==stable(p.lstat()))
-        return fd,(a.st_dev,a.st_ino)
+        a=os.fstat(fd);b=_fixed_intent_stat(dirfd,name,created[name])
+        stable=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        need(fd>=3 and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY and stable(a)==stable(b) and os.pread(fd,len(raw)+1,0)==raw and stable(a)==stable(os.fstat(fd))==stable(_fixed_intent_stat(dirfd,name,created[name])))
+        _verify_intent_directory(directory,dirfd,directory_inode)
+        return fd,created[name]
     except BaseException:os.close(fd);raise
 
 def _prepare_identity_intent_pair():
@@ -135,40 +164,60 @@ def _prepare_identity_intent_pair():
     from tests.deploy.current115_product_test_post_start_a01_identity_custody import CUSTODY,validate_intent
     need(not os.path.lexists(CUSTODY))
     directory=Path(tempfile.mkdtemp(prefix="smarton-preliminary-identity-intent-",dir="/tmp"));directory.chmod(0o700)
-    a=directory.lstat();need(directory.parent==Path("/tmp") and directory.resolve()==directory and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
-    fds=[]
+    a=directory.lstat();inode=(a.st_dev,a.st_ino)
+    dirfd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    created={};fds=[]
     try:
+        _verify_intent_directory(directory,dirfd,inode)
         raw=identity_preliminary_intent(REVIEWED_PRELIMINARY_RECIPE_SHA,int(time.time()));pin=(digest(raw)+"\n").encode("ascii")
         validate_intent(raw,expected_intent_sha=digest(raw),expected_recipe_sha=REVIEWED_PRELIMINARY_RECIPE_SHA,now=int(time.time()))
-        fd,ino=_intent_file(directory,"identity-intent.json",raw);fds.append(fd)
-        pinfd,pinino=_intent_file(directory,"identity-intent.pin",pin);fds.append(pinfd)
-        need(fd!=pinfd and ino!=pinino)
-        return _IdentityIntentFDPair(directory,(a.st_dev,a.st_ino),fd,pinfd,ino,pinino)
+        fd,ino=_intent_file(directory,dirfd,inode,"identity-intent.json",raw,created);fds.append(fd)
+        pinfd,pinino=_intent_file(directory,dirfd,inode,"identity-intent.pin",pin,created);fds.append(pinfd)
+        need(fd!=pinfd and ino!=pinino and set(created)==_INTENT_NAMES)
+        _verify_intent_directory(directory,dirfd,inode)
+        return _IdentityIntentFDPair(directory,inode,dirfd,fd,pinfd,ino,pinino)
     except BaseException:
         for fd in fds:os.close(fd)
-        # Exact owned partial creation only; unknown inventory is HOLD.
-        _retire_intent_directory(directory,(a.st_dev,a.st_ino),None)
+        try:_retire_intent_directory(directory,dirfd,inode,created)
+        finally:os.close(dirfd)
         raise
 
-def _retire_intent_directory(directory,inode,pair):
-    a=directory.lstat();need(directory.parent==Path("/tmp") and directory.resolve()==directory and directory.name.startswith("smarton-preliminary-identity-intent-") and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,*inode))
-    names=set(os.listdir(directory));expected={"identity-intent.json","identity-intent.pin"}
-    need(names<=expected and (pair is None or names==expected))
-    expected_inodes={} if pair is None else {"identity-intent.json":pair.intent_inode,"identity-intent.pin":pair.pin_inode}
-    for name in sorted(names):
-        p=directory/name;b=p.lstat();need(stat.S_ISREG(b.st_mode) and (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_nlink)==(0,0,0o400,1))
-        if pair is not None:need((b.st_dev,b.st_ino)==expected_inodes[name])
-    for name in sorted(names):(directory/name).unlink()
-    directory.rmdir();need(not os.path.lexists(directory))
+def _retire_intent_directory(directory,dirfd,inode,created):
+    _verify_intent_directory(directory,dirfd,inode)
+    need(type(created) is dict and set(created)<=_INTENT_NAMES and all(type(v) is tuple and len(v)==2 for v in created.values()))
+    # An unrecorded name (including a partially created but unobserved
+    # inode) is foreign for cleanup purposes. Preserve HOLD, never guess.
+    need(set(os.listdir(dirfd))==set(created))
+    _verify_intent_directory(directory,dirfd,inode)
+    for name in sorted(created):
+        _verify_intent_directory(directory,dirfd,inode)
+        _fixed_intent_stat(dirfd,name,created[name])
+    for name in sorted(created):
+        _verify_intent_directory(directory,dirfd,inode)
+        _fixed_intent_stat(dirfd,name,created[name])
+        os.unlink(name,dir_fd=dirfd)
+        try:os.stat(name,dir_fd=dirfd,follow_symlinks=False)
+        except FileNotFoundError:pass
+        else:need(False)
+        _verify_intent_directory(directory,dirfd,inode);os.fsync(dirfd)
+    need(not os.listdir(dirfd));os.fsync(dirfd)
+    _verify_intent_directory(directory,dirfd,inode)
+    directory.rmdir()
+    need(not os.path.lexists(directory) and os.fstat(dirfd).st_nlink==0)
 
 def _retire_identity_intent_pair(pair,process):
     from tests.deploy.current115_product_test_post_start_a01_identity_custody import CUSTODY
     # No success or removal while the exact child remains live or actual new
     # custody is present. Unknown custody is never deleted by this launcher.
     need(type(pair) is _IdentityIntentFDPair and (process is None or process.poll() is not None) and not os.path.lexists(CUSTODY))
+    _verify_intent_directory(pair.directory,pair.directory_fd,pair.directory_inode)
+    created={"identity-intent.json":pair.intent_inode,"identity-intent.pin":pair.pin_inode}
     for fd,ino in ((pair.intent_fd,pair.intent_inode),(pair.pin_fd,pair.pin_inode)):
-        a=os.fstat(fd);need((a.st_dev,a.st_ino)==ino);os.close(fd)
-    _retire_intent_directory(pair.directory,pair.directory_inode,pair)
+        a=os.fstat(fd);need((a.st_dev,a.st_ino)==ino)
+    try:
+        for fd in (pair.intent_fd,pair.pin_fd):os.close(fd)
+        _retire_intent_directory(pair.directory,pair.directory_fd,pair.directory_inode,created)
+    finally:os.close(pair.directory_fd)
 
 def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=False):
     gate();need(type(phase1_only) is bool and type(retired_revalidation) is bool and type(identity_preliminary) is bool and (not retired_revalidation or phase1_only) and (not identity_preliminary or retired_revalidation))

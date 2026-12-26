@@ -1,5 +1,5 @@
 """Focused dormant source + actual local public intent FD tests only."""
-import inspect,json,os,tempfile,time,unittest
+import inspect,json,os,shutil,tempfile,time,unittest
 from unittest.mock import patch
 from pathlib import Path
 from tests.deploy import current115_product_test_continued_fixture_launcher as launcher
@@ -38,6 +38,41 @@ class Cases(unittest.TestCase):
         self.assertFalse(pair.directory.exists())
         for args in (["entry","--intent-fd","3","--intent-pin-fd","3"],["entry","--intent-fd","2","--intent-pin-fd","4"],["entry","--intent-fd","abc","--intent-pin-fd","4"],["entry","--intent-sha","3","--intent-pin-fd","4"]):
             with self.assertRaises(ValueError):entry.exact_fd_args(args)
+    def test_partial_created_inode_and_unknown_name_refusal(self):
+        original=launcher._intent_file;seen=[]
+        def fail_after_first(directory,dirfd,inode,name,raw,created):
+            seen.append(directory)
+            if name=="identity-intent.pin":raise OSError("synthetic failure before create")
+            return original(directory,dirfd,inode,name,raw,created)
+        with patch.object(launcher,"preliminary_gate",return_value=None),patch.object(launcher,"REVIEWED_PRELIMINARY_RECIPE_SHA","1"*64),patch.object(launcher,"_intent_file",side_effect=fail_after_first):
+            with self.assertRaises(OSError):launcher._prepare_identity_intent_pair()
+        self.assertTrue(seen);self.assertFalse(seen[0].exists())
+        seen=[]
+        def unobserved_create(directory,dirfd,inode,name,raw,created):
+            seen.append(directory)
+            if name=="identity-intent.pin":
+                fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=dirfd);os.close(fd)
+                raise OSError("synthetic failure before inode observation")
+            return original(directory,dirfd,inode,name,raw,created)
+        try:
+            with patch.object(launcher,"preliminary_gate",return_value=None),patch.object(launcher,"REVIEWED_PRELIMINARY_RECIPE_SHA","1"*64),patch.object(launcher,"_intent_file",side_effect=unobserved_create):
+                with self.assertRaises(ValueError):launcher._prepare_identity_intent_pair()
+            self.assertTrue((seen[0]/"identity-intent.json").exists())
+            self.assertTrue((seen[0]/"identity-intent.pin").exists())
+        finally:
+            if seen and seen[0].exists():shutil.rmtree(seen[0])
+    def test_inode_swap_refused_without_unlinking_foreign_file(self):
+        with patch.object(launcher,"preliminary_gate",return_value=None),patch.object(launcher,"REVIEWED_PRELIMINARY_RECIPE_SHA","1"*64):
+            pair=launcher._prepare_identity_intent_pair()
+        try:
+            # Replace name while the exact original fd still pins the inode.
+            os.unlink("identity-intent.pin",dir_fd=pair.directory_fd)
+            fd=os.open("identity-intent.pin",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=pair.directory_fd);os.close(fd)
+            with self.assertRaises(ValueError):launcher._retire_identity_intent_pair(pair,None)
+            self.assertTrue((pair.directory/"identity-intent.pin").exists())
+            self.assertTrue((pair.directory/"identity-intent.json").exists())
+        finally:
+            if pair.directory.exists():shutil.rmtree(pair.directory)
     def test_fixed_entry_and_old_route_deny_no_actual_invocation(self):
         src=inspect.getsource(launcher._launch_once)
         self.assertLess(src.index("require_preliminary_mode(False)"),src.index('"prepare"'))
