@@ -8,6 +8,15 @@ class Cases(unittest.TestCase):
         sha="a"*64
         self.assertEqual(m.browser_event_sha(sha),m.digest(EVENT+sha.encode("ascii")+bytes([10])))
         self.assertNotEqual(m.browser_event_sha(sha),m.digest(EVENT+sha.encode("ascii")+b"\\n"))
+        self.assertEqual(m._exact_event(EVENT+sha.encode("ascii")+bytes([10]),sha),m.browser_event_sha(sha))
+        for bad in (EVENT+sha.encode("ascii"),EVENT+sha.encode("ascii")+bytes([10,10]),EVENT+b"b"*64+bytes([10])):
+            with self.assertRaises(ValueError):m._exact_event(bad,sha)
+    def test_new_leaves_hold_before_actual_io(self):
+        with patch.object(m.os,"fstat") as fst,patch.object(m.os,"read") as rd:
+            with self.assertRaises(ValueError):m._actual_browser_pipe(None,None,None)
+            with self.assertRaises(ValueError):m._observe_or_read_final_browser_event(None,None,None,1)
+            with self.assertRaises(ValueError):m._observe_expanded_original_current(None,None)
+            fst.assert_not_called();rd.assert_not_called()
     def test_no_reads_before_final_gate(self):
         with patch.object(m.profile,"observe_final_intent") as intent,patch.object(m,"_observe_transport_and_current") as transport,patch.object(m,"_read_public_locator") as locator:
             with self.assertRaises(ValueError):m.observe_final_reviewer_session(5,3,4)

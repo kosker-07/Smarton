@@ -15,7 +15,7 @@ from tests.deploy import current115_product_test_post_start_a01_final_decision_c
 ROOT=Path(__file__).resolve().parents[2]
 PARENT=ROOT/"tests/deploy/current115_product_test_post_start_a01_final_entry.py"
 CHILD=ROOT/"tests/deploy/current115_product_test_post_start_a01_final_observer.py"
-FLAGS=("--final-intent-fd","--final-intent-pin-fd","--work-fd")
+FLAGS=("--final-intent-fd","--final-intent-pin-fd","--work-fd","--browser-event-fd")
 ENV="SMARTON_PRODUCT_TEST_POST_START_A01_FINAL_DECISION_ONLY"
 FINAL_SOURCE_MANIFEST="final-source-manifest.json"
 # The externally compiled protected manifest includes this profile itself.
@@ -40,6 +40,17 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_native_scratch_operator.py",
     "tests/deploy/current115_product_test_phase2_observer_process.py",
     "tests/deploy/current115_product_test_phase2_child_runtime_locator.py",
+    "tests/deploy/current115_product_test_phase2_public_history.py",
+    "tests/deploy/current115_product_test_old_public_custody.py",
+    "tests/deploy/current115_product_test_business_scratch.py",
+    "tests/deploy/current115_product_test_original_source.py",
+    "tests/deploy/current115_product_test_continued_phase_host.py",
+    "tests/deploy/current115_product_test_continued_host.py",
+    "tests/deploy/current115_product_test_short_socket_path.py",
+    "tests/deploy/current115_product_test_phase2_dual_topology_observer.py",
+    "tests/deploy/current115_product_test_phase1_retired_revalidation.py",
+    "tests/deploy/current115_product_test_owner_current_bridge.py",
+    "tests/deploy/current115_product_test_continued_permit_issuer.py",
     "tests/deploy/current115_product_test_owner_current_signer.py",
     "tests/deploy/current115_product_test_active_scope_contract.py",
     "internal/runtime/current115_metadata_review_scope.py",
@@ -66,14 +77,14 @@ def gate():
     need(False)
 
 def expected_argv(role,fds):
-    need(role in ("parent","child") and type(fds) is tuple and len(fds)==(2 if role=="parent" else 3))
+    need(role in ("parent","child") and type(fds) is tuple and len(fds)==(2 if role=="parent" else 4))
     need(all(type(x) is int and 3<=x<=999999999 for x in fds) and len(set(fds))==len(fds))
     source=PARENT if role=="parent" else CHILD
     return tuple(os.fsencode(x) for x in (sys.executable,"-B",str(source),*(y for flag,fd in zip(FLAGS,fds) for y in (flag,str(fd)))))
 
 def exact_args(raw,role):
     need(type(raw) is bytes and raw.endswith(b"\0"))
-    parts=tuple(raw[:-1].split(b"\0"));need(len(parts)==(7 if role=="parent" else 9) and role in ("parent","child"))
+    parts=tuple(raw[:-1].split(b"\0"));need(len(parts)==(7 if role=="parent" else 11) and role in ("parent","child"))
     numbers=parts[4::2];need(all(re.fullmatch(rb"[1-9][0-9]{0,8}",n) is not None for n in numbers))
     fds=tuple(int(x) for x in numbers);need(parts==expected_argv(role,fds))
     return fds
@@ -104,11 +115,12 @@ def observe_final_child_origin(work_fd,intent_fd,intent_pin_fd):
     need(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton")
     need(os.getenv("SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY") is None and os.getenv("SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY") is None)
     pid=os.getpid();(ppid,ticks),fds=_proc(pid,"child")
-    need(ppid==os.getppid() and fds==(intent_fd,intent_pin_fd,work_fd))
+    need(ppid==os.getppid() and fds[:3]==(intent_fd,intent_pin_fd,work_fd))
     (_,parent_ticks),parent_fds=_proc(ppid,"parent");need(parent_fds==fds[:2])
     for fd in fds[:2]:
         a=_fd_identity(fd,ppid);need(stat.S_ISREG(a.st_mode) and stat.S_IMODE(a.st_mode)==0o400 and a.st_nlink==1)
     a=_fd_identity(work_fd,ppid);need(stat.S_ISDIR(a.st_mode) and stat.S_IMODE(a.st_mode)==0o700)
+    event=_fd_identity(fds[3],ppid);need(stat.S_ISFIFO(event.st_mode) and fcntl.fcntl(fds[3],fcntl.F_GETFL)&os.O_NONBLOCK)
     work,inode=common._scope_fd(work_fd);need(inode==(a.st_dev,a.st_ino))
     need(_proc(pid,"child")==((ppid,ticks),fds) and _proc(ppid,"parent")[0][1]==parent_ticks and _proc(ppid,"parent")[1]==parent_fds)
     return FinalOrigin(pid,ppid,ticks,parent_ticks,fds,custody.primitives.DirectoryIdentity(work,*inode))
