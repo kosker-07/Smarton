@@ -228,6 +228,10 @@ class _FinalRetainedContext:
     retired:ChildRetirementObservation
     projection:object
     transport:object
+    binding:object
+    host_scope_sha:str
+    host_public_sha:str
+    native_token:str
     execution_authorized:bool=False
 
 def _retained_live_context(origin):
