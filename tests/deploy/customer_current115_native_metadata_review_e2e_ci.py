@@ -73,7 +73,7 @@ def launch_helper_source():
 def prospective_setup''')
     # Replace the old inner namespace hook with reviewed future reviewer
     # orchestration and preclaim operator setup; old launch itself unchanged.
-    source=source.replace('"capture_launch_context":capture_launch_context}', '"capture_launch_context":capture_metadata_review,"prepare_operator_before_claim":prepare_operator_before_claim}')
+    source=source.replace('"capture_launch_context":capture_launch_context}', '"capture_metadata_review":capture_metadata_review,"prepare_operator_before_claim":prepare_operator_before_claim}')
     # Insert exact source transforms of generated native clone, not edits
     # to historical installer/activation package/fixture.
     anchor='    ns={"__name__":"current115_native_prospective_launch_clone"'

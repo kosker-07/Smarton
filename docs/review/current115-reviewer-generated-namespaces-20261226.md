@@ -1,0 +1,5 @@
+# Generated reviewer namespace compatibility
+
+Actual full disposable test reached preclaim reviewer environment then failed on generated measured_claim's global callback lookup. The prior text transform changed the invocation to capture_metadata_review but inserted the callback under capture_launch_context at both generated namespace boundaries. Correct only that exact key spelling; callback function identity, app, policy, approval, lease, epoch, provider and transport are untouched.
+
+The offline preflight evaluates actual reviewed namespace dictionary expressions and exact text-transform prefixes, executes only module definitions under non-main names, checks actual callback object identity through all three nested namespaces and inspects owned functions' LOAD_GLOBAL references. Late globals are accepted only when the exact caller explicitly assigns them after definitions; they are not fabricated or invoked. A negative test reproduces the exact prior alias lookup error. All activation pins empty.
