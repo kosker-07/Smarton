@@ -1,0 +1,233 @@
+{
+  "purpose": "SMARTON_EXACT_ISOLATED_STRICT39_PRELIMINARY_IDENTITY_ONLY_FIXTURE",
+  "state": "UNPUSHED_INDEPENDENT_REVIEW_REQUIRED",
+  "prior_graph": "e71195e6f0bc282a3cb6bc3c3bb234d03428b9c4",
+  "dormant_source": "b9842b7a2a5f0a18394ca6a97d8955487f6b5f70",
+  "fixture_profile": "strict39",
+  "omitted_deliberate_test_only": "bridge_duplicate_START_closed",
+  "prior_actual_negative_proof": [
+    52005868603,
+    52012163635,
+    52014172725
+  ],
+  "production_duplicate_guard_unchanged": true,
+  "positive_start_round_and_five_jobs_retained": true,
+  "recipe_sha": "05cb324f16725c1abf2dfca804a054c088c47b631ae2cbfd682e530539b7ae7d",
+  "permit_recipe_sha": "b1d84fa0c3bb4dddca45f94a44dd235cdc3baf002f5d88dca2a0c372951ef1ad",
+  "recipe_pins": [
+    [
+      "deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile",
+      "d448ac9d1b292e5f4e25160b585a8da0993b4204"
+    ],
+    [
+      "internal/runtime/current115_metadata_review_scope.py",
+      "aff938afd2636c2cb44f0357f7e769678adc2fbb"
+    ],
+    [
+      "internal/runtime/current115_product_test_canonical_binding.py",
+      "57a67e7b2b406ca751d762984d65f80fa03e3e49"
+    ],
+    [
+      "internal/runtime/current115_product_test_native_identity.py",
+      "9948b02a3d11c03d9a7957a36516f38c8504b08d"
+    ],
+    [
+      "tests/deploy/current115_product_test_live_owner_current_continuation.py",
+      "eca88067a4be635a3ced35226f4b9c0cb79d3bd1"
+    ],
+    [
+      "tests/deploy/current115_product_test_native_scratch.py",
+      "a564d00767967352668c8d49e15d02eee58d181d"
+    ],
+    [
+      "tests/deploy/current115_product_test_old_public_custody.py",
+      "b12b846deb33fabc18ede9da4b705cd41314d9b9"
+    ],
+    [
+      "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py",
+      "d1a330c54c1e3586c2677ee2d856f9fe74130633"
+    ],
+    [
+      "tests/deploy/current115_product_test_phase2_strict40_container_profile.py",
+      "dc816740162deca34a1fa1dbd0de7438dd3c2385"
+    ],
+    [
+      "tests/deploy/current115_product_test_phase2_strict40_native_observation.py",
+      "5b0b9097dd95a139f9d3bfd3ef6638d6ecb92783"
+    ],
+    [
+      "tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py",
+      "467aa2a3ea0a7093598d86c3206ad2cf517e47ca"
+    ],
+    [
+      "tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py",
+      "c5d27f2f9e311890aa12209ab3d55fb2aa417f51"
+    ],
+    [
+      "tests/deploy/current115_product_test_post_start_a01.py",
+      "94344301abc0b722661c4369bab986f86023989a"
+    ],
+    [
+      "tests/deploy/current115_product_test_post_start_a01_identity.py",
+      "27eb1a2d691d553d9913797a070f5af506385669"
+    ],
+    [
+      "tests/deploy/current115_product_test_post_start_a01_identity_custody.py",
+      "d6659998ccd93d915cf0f8367f5a3b22bab222e3"
+    ],
+    [
+      "tests/deploy/current115_product_test_post_start_a01_native_host.py",
+      "ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"
+    ],
+    [
+      "tests/deploy/current115_product_test_post_start_a01_native_observer.py",
+      "e3451ad71de5486b4f7ff806e2a3b16f3cf26d33"
+    ],
+    [
+      "tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py",
+      "6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"
+    ]
+  ],
+  "permit_pins": [
+    [
+      "tests/deploy/current115_product_test_continued_diagnostic.py",
+      "e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"
+    ],
+    [
+      "tests/deploy/current115_product_test_continued_host.py",
+      "9373ec6e85bfb895444ab4a9e8a656176b2aae29"
+    ],
+    [
+      "tests/deploy/current115_product_test_continued_phase_host.py",
+      "cb918c4210dd6fa6313e3e48b5f8353107be8b84"
+    ],
+    [
+      "tests/deploy/current115_product_test_continued_session_witness.py",
+      "a3be074f0eedd1950575d8a999750388e160cfd0"
+    ],
+    [
+      "tests/deploy/current115_product_test_owner_current_adapter_manifest.json",
+      "a18a7817228f2e5724bc5f4fa1c9b32de803765d"
+    ],
+    [
+      "tests/deploy/current115_product_test_owner_current_bridge.py",
+      "067265cf8d4700a569fad3406c4e9ca772b07e90"
+    ],
+    [
+      "tests/deploy/current115_product_test_owner_current_lock.py",
+      "2d69f523e7877de5c6a647ba5d754173b1c02235"
+    ],
+    [
+      "tests/deploy/current115_product_test_owner_current_signer.py",
+      "99314d06f9644fc5edda8dfc41df4de7e7fac309"
+    ],
+    [
+      "tests/deploy/current115_product_test_reviewer_initial_browser_child.py",
+      "055d329b5335d73c15a5ad5230cf9718244780b9"
+    ],
+    [
+      "tests/deploy/current115_product_test_reviewer_native.py",
+      "fd33527f87cc88ee961146f8095a233d235db168"
+    ]
+  ],
+  "changes": {
+    "tests/deploy/current115_product_test_owner_current_bridge.py": {
+      "old": "9cfa5148828cb7314e9f93490e5e8e5442317041",
+      "new": "067265cf8d4700a569fad3406c4e9ca772b07e90"
+    },
+    "tests/deploy/current115_product_test_continued_runtime_profile.py": {
+      "old": "a958cdfe957bc2e252b474ca6e5d97c48d43c372",
+      "new": "a95609770cf6d77ecc95a20636382dc14ec76919"
+    },
+    "tests/deploy/current115_product_test_continued_phase_host.py": {
+      "old": "85bec5712f8b5b7717ce3b4acb1446938515debc",
+      "new": "cb918c4210dd6fa6313e3e48b5f8353107be8b84"
+    },
+    "tests/deploy/current115_product_test_continued_host.py": {
+      "old": "ebfc1bf976a923aca097839bd96740cb94e3344c",
+      "new": "9373ec6e85bfb895444ab4a9e8a656176b2aae29"
+    },
+    "tests/deploy/current115_product_test_owner_current_panel.py": {
+      "old": "648a762326602894fe6ac6e59fc2aa6b9faff570",
+      "new": "c113515ccc1e93cfde1d999242a624987bf06a12"
+    },
+    "tests/deploy/current115_product_test_live_owner_current_continuation.py": {
+      "old": "1530b430aebca27ad3f39d77cdedf7eedefd5abf",
+      "new": "eca88067a4be635a3ced35226f4b9c0cb79d3bd1"
+    },
+    "tests/deploy/current115_product_test_owner_current_signer.py": {
+      "old": "fcb0612ef96c0ff052d85b9269bc10e921c0e7d9",
+      "new": "99314d06f9644fc5edda8dfc41df4de7e7fac309"
+    },
+    "tests/deploy/current115_product_test_continued_permit_issuer.py": {
+      "old": "122916808a5e6d673e35bfbd80952b92b8e7e2e9",
+      "new": "075fec1bbb2cb9f40a5d0b2c3e899eaa89a86b78"
+    },
+    "tests/deploy/current115_product_test_continued_authorizer.py": {
+      "old": "d38f20c9a9b15d362a94d5cba31e105f2e2e4c8f",
+      "new": "aca9e3d10dd9018d782e0369a677664ef658df28"
+    },
+    "tests/deploy/current115_product_test_old_public_custody.py": {
+      "old": "de4949163897116789cfa3717574079ae8abec25",
+      "new": "b12b846deb33fabc18ede9da4b705cd41314d9b9"
+    },
+    "tests/deploy/current115_product_test_phase1_retired_revalidation.py": {
+      "old": "0708aaca3ac6a69d147de9b359153bb13bd2e6cd",
+      "new": "639daec6df9a2b85b541afb8e68fe26e3d78dd6d"
+    },
+    "tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py": {
+      "old": "6622ac803c88b70275d403ed4bda56585a1d848f",
+      "new": "a79c108579ec9ec88a5c34c86dfc6ab8f7cf0342"
+    },
+    "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py": {
+      "old": "1d2e5c81a222a00c3ba533290a108523fa6325ab",
+      "new": "d1a330c54c1e3586c2677ee2d856f9fe74130633"
+    },
+    "tests/deploy/current115_product_test_phase2_preliminary_parent.py": {
+      "old": "c4b1acd22a73d16dd44409da1675b7b04f3b25ff",
+      "new": "ab6fee61a6b21f298988300ce382a01d13320ca3"
+    },
+    "tests/deploy/current115_product_test_phase2_preliminary_observer.py": {
+      "old": "e77b700df5d48e870cefa1bf223e18a814a3f255",
+      "new": "ab68224c330faf87c54de2da472f802b46b7fff7"
+    },
+    "tests/deploy/current115_product_test_continued_signer_setup.py": {
+      "old": "9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67",
+      "new": "e4b1c34e91fed6dfab15a0577214674d49c2315e"
+    },
+    "tests/deploy/current115_product_test_phase2_preliminary_child_observers.py": {
+      "old": "b80bc0f76cd4a11a64f35eac4ff8e5816d7833af",
+      "new": "a3d1c17f2bb14c0ca2394b2e22173c943bcf3ca5"
+    },
+    "tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py": {
+      "old": "f3e6a9158f70623731cc3117b46696e080e00784",
+      "new": "297909f4fc9c9aaa1dc43dfa2b6070f95241d13d"
+    },
+    "tests/deploy/current115_product_test_phase2_preliminary_child_custody.py": {
+      "old": "abcdf0588f6e1689a4e7210e9971f1955e9b8974",
+      "new": "f7a0e9d68edbf961b55b4b11e46cc4ac6979a323"
+    },
+    "tests/deploy/current115_product_test_post_start_a01_identity_provenance.py": {
+      "old": "5da63833a3bf2dfcb9a93a1eabdb66c8ffa5cb8f",
+      "new": "f67a67b193ad907d8022653e166c5fc3b8df2365"
+    },
+    "tests/deploy/current115_product_test_continued_supervisor.py": {
+      "old": "0ae29f85a6b5dc289a729fd910ec9cea53eb4ad2",
+      "new": "e2b355277d95101966e59487859be126580a3341"
+    },
+    "tests/deploy/current115_product_test_continued_fixture_launcher.py": {
+      "old": "f213399e3669f21e0f5960d4ca5dbab4be0f786d",
+      "new": "5a95c5f0e9604b7ced88698731e4e1d3abe2fac3"
+    }
+  },
+  "source_evidence": {
+    "phase": 52017684900,
+    "profile": 52017917087
+  },
+  "identity_only": true,
+  "production_authorized": false,
+  "provider_authorized": false,
+  "a01_authorized": false,
+  "role_authorized": false,
+  "deadline_renewal": false
+}
