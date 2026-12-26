@@ -1,0 +1,8 @@
+SMARTON-CURRENT115-NATIVE-METADATA-REVIEWER-IDENTITY-FIXTURE-HOLD-V1
+issuer=https://identity.metadata-reviewer.smarton.invalid/realms/smarton-metadata-reviewers-fixture
+client=smarton-metadata-review-v1
+callback=https://metadata-reviewer.smarton.invalid/review/oidc/callback
+decision-ui=https://metadata-reviewer.smarton.invalid/review/metadata/decision
+identity-db=metadata-reviewer-idp-db.smarton.invalid/smarton_metadata_reviewer_fixture_identity
+initial-auth-and-distinct-step-up-auth-only; no-metadata-decision-from-token
+fixture-only; separate-reviewer-issuer; never-owner-customer-ga4-transport
