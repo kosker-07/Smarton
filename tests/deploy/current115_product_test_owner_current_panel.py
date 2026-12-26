@@ -34,6 +34,10 @@ ROLE_SQL="""SELECT a.rolcanlogin,a.rolpassword IS NULL,
  a.rolcreatedb,a.rolreplication,a.rolbypassrls,a.rolinherit,r.rolconfig,
  encode(sha256(convert_to(coalesce(a.rolpassword,''),'UTF8')),'hex')
  FROM pg_authid a JOIN pg_roles r ON r.oid=a.oid WHERE a.rolname=%s"""
+# Same exact role fields, with the role name added solely to prove complete
+# ordered membership. No additional privilege, no state retained across
+# phases; all baseline predicates are checked before any mutation.
+ROLE_VECTOR_SQL=ROLE_SQL.replace("SELECT a.rolcanlogin","SELECT a.rolname,a.rolcanlogin",1).replace("WHERE a.rolname=%s","WHERE a.rolname=ANY(%s) ORDER BY a.rolname",1)
 def need(ok):
     if ok is not True:raise ValueError("product-test current panel HOLD")
 def digest_file(path):
@@ -127,21 +131,26 @@ class ProductTestOwnerCurrentPanel:
     def _prepare_local_and_original_roles(self):
         mark_owner("owner_panel_baseline_gate")
         need(not self._prepared and self.host.catalogue_current() is True)
-        baseline={}
-        for role in sorted(TEMP_ROLES|{"snapshot_seed","snapshot_owner",BROWSER}):
-            mark_owner("owner_panel_baseline_role", role)
-            old=self._state(role);baseline[role]=old
-            mark_owner("owner_panel_baseline_flags", role)
-            need(not any(old[3:8]))
-            if role==BROWSER:
-                # Existing archived core customer role. NO LOGIN, CONNECT,
-                # verifier/password or configuration mutation at any point.
-                mark_owner("owner_panel_baseline_browser", role)
-                need(old[0] and not old[1] and old[2] and not old[8])
-            elif role in TEMP_ROLES:mark_owner("owner_panel_baseline_temp",role);need(old[1] and not old[2] and not old[8])
-            else:mark_owner("owner_panel_baseline_local",role);need(old[1])
-        mark_owner("owner_panel_baseline_count")
-        need(self.admin("SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")==[(19,)])
+        baseline={};roles=sorted(TEMP_ROLES|{"snapshot_seed","snapshot_owner",BROWSER})
+        # All exact role predicates and actual password count, same live
+        # authenticated root transaction, before any LOGIN/CONNECT mutation.
+        mark_owner("owner_panel_baseline_role")
+        with self.admin_connect("smarton") as c:
+            vector=c.execute(ROLE_VECTOR_SQL,(roles,)).fetchall()
+            need(len(vector)==len(roles) and all(len(row)==12 for row in vector) and [row[0] for row in vector]==roles)
+            for row in vector:
+                role=row[0];old=tuple(row[1:]);baseline[role]=old
+                mark_owner("owner_panel_baseline_flags", role)
+                need(not any(old[3:8]))
+                if role==BROWSER:
+                    # Existing archived core customer role. NO LOGIN, CONNECT,
+                    # verifier/password or configuration mutation at any point.
+                    mark_owner("owner_panel_baseline_browser", role)
+                    need(old[0] and not old[1] and old[2] and not old[8])
+                elif role in TEMP_ROLES:mark_owner("owner_panel_baseline_temp",role);need(old[1] and not old[2] and not old[8])
+                else:mark_owner("owner_panel_baseline_local",role);need(old[1])
+            mark_owner("owner_panel_baseline_count")
+            need(c.execute("SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL").fetchall()==[(19,)])
         self._initial=baseline
         self._touched.update(("snapshot_owner","snapshot_seed"))
         with self.admin_connect("smarton") as c:
@@ -155,14 +164,17 @@ class ProductTestOwnerCurrentPanel:
         mark_owner("owner_panel_enroll_scope")
         self._live();need(self.verify_product_test_owner_current_permission()==self._permission)
         a=self.product_test_binding.record()["actors"];t=self.tenant
-        mark_owner("owner_panel_enroll_policy")
-        need(self.admin("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,))==[("POLICY",a["owner_actor"],True)])
-        mark_owner("owner_panel_enroll_owner_membership")
-        need(self.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=%s",(t,a["owner_actor"]))==[(a["owner_actor"],"customer_strategy_owner",True)])
         rows=[(a["operator_actor"],"customer_strategy_operator"),(a["worker_actor"],"artifact_producer_A01"),
               (a["configuration_reviewer_actor"],"artifact_reviewer_A15"),(a["launch_reviewer_actor"],"customer_strategy_launch_approver")]
-        mark_owner("owner_panel_enroll_other_memberships")
-        need(len({x[0] for x in rows})==4 and self.admin("SELECT count(*) FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s)",(t,[x[0] for x in rows]))==[(0,)])
+        # Adjacent fixed read-only enrollment checks share the same live
+        # authenticated root peer; separate actual seed/owner writes unchanged.
+        with self.admin_connect("smarton") as c:
+            mark_owner("owner_panel_enroll_policy")
+            need(c.execute("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,)).fetchall()==[("POLICY",a["owner_actor"],True)])
+            mark_owner("owner_panel_enroll_owner_membership")
+            need(c.execute("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=%s",(t,a["owner_actor"])).fetchall()==[(a["owner_actor"],"customer_strategy_owner",True)])
+            mark_owner("owner_panel_enroll_other_memberships")
+            need(len({x[0] for x in rows})==4 and c.execute("SELECT count(*) FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s)",(t,[x[0] for x in rows])).fetchall()==[(0,)])
         # Exactly original archived fixture's tenant-scoped seed/owner
         # enrollment primitives; not request/queue/attempt/history insertion.
         mark_owner("owner_panel_enroll_seed", "snapshot_seed")
@@ -174,8 +186,9 @@ class ProductTestOwnerCurrentPanel:
             c.execute("SELECT set_config('smarton.tenant',%s,true)",(t,))
             c.execute("INSERT INTO snapshot_v1.customer_strategy_principal(duty,tenant_id,actor) VALUES('START',%s,%s)",(t,a["operator_actor"]))
         mark_owner("owner_panel_enroll_verify")
-        need(self.admin("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,))==[("POLICY",a["owner_actor"],True),("START",a["operator_actor"],True)])
-        need(self.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[x[0] for x in rows]))==sorted((x,y,True) for x,y in rows))
+        with self.admin_connect("smarton") as c:
+            need(c.execute("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,)).fetchall()==[("POLICY",a["owner_actor"],True),("START",a["operator_actor"],True)])
+            need(c.execute("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[x[0] for x in rows])).fetchall()==sorted((x,y,True) for x,y in rows))
     def _activate_phase(self,phase,roles):
         mark_owner("owner_panel_phase_entry")
         self._live();need(phase in ("START","A01") and roles==(START_ROLES if phase=="START" else A01_ROLES))
