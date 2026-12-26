@@ -1,0 +1,25 @@
+name: SMARTon dormant strict40 exact root parent profile static tests
+on:
+  push:
+    branches: [review/roky-strict40-parent-profile-source-2102]
+    paths: [.github/workflows/roky-strict40-parent-profile-source-2102.yml]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact dormant mock tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a76e4619ef80360b3d7cb8908c2ba732640ae137
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/fresh-evidence-test-venv"
+          "$RUNNER_TEMP/fresh-evidence-test-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/fresh-evidence-test-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_phase2_preliminary_parent
