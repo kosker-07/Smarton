@@ -47,6 +47,26 @@ class Cases(unittest.TestCase):
         fd=inspect.getsource(resources._remove_exact_tree)
         self.assertIn("os.listdir(fd)",fd);self.assertIn("shutil.rmtree(name,dir_fd=fd)",fd)
         self.assertIn("os.rmdir(path.name,dir_fd=parent)",fd)
+    def test_exact_separate_package_sources_and_prep_selection(self):
+        pins=resources.REVIEWED_STRICT40_PACKAGE_SOURCE_PINS
+        self.assertEqual(resources.validate_package_source_pins(pins),pins)
+        docker=resources.ROOT/resources.STRICT40_DOCKERFILE
+        sources={p for line in docker.read_text().splitlines() if line.startswith("COPY ") for p in line.split()[1:-1]}|{resources.STRICT40_DOCKERFILE}
+        self.assertEqual(sources,resources.REQUIRED_STRICT40_PACKAGE_SOURCE_PATHS)
+        profile="tests/deploy/current115_product_test_phase2_strict40_container_profile.py"
+        self.assertIn(profile,dict(pins))
+        self.assertNotIn("deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Dockerfile",dict(pins))
+        for bad in (pins[:-1],tuple(reversed(pins)),pins+(("internal/auth/session.py","a"*40),)):
+            with self.assertRaises(Exception):resources.validate_package_source_pins(bad)
+        with patch.object(resources,"gate"):
+            self.assertEqual(resources._verify_package_sources(),pins)
+            changed=tuple((p,"0"*40 if p==profile else sha) for p,sha in pins)
+            with patch.object(resources,"REVIEWED_STRICT40_PACKAGE_SOURCE_PINS",changed):
+                with self.assertRaises(Exception):resources._verify_package_sources()
+        code=inspect.getsource(resources.prepare_images_before_clock)
+        self.assertLess(code.index("package=_verify_package_sources()"),code.index("n.build("))
+        self.assertIn("n.build(reviewer,STRICT40_DOCKERFILE,ROOT)",code)
+        self.assertLess(code.index("n.build(reviewer,STRICT40_DOCKERFILE,ROOT)"),code.index("_verify_package_sources()==package"))
     def test_preparation_identity_and_registry_contract(self):
         s=inspect.getsource(resources.retire_prepared_images)
         held=inspect.getsource(resources._held)

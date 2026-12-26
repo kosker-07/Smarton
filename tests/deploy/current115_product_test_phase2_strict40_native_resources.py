@@ -5,15 +5,56 @@ prepared native resource object. No native removal while a preliminary child
 can still exist; no deadline/identity/permission renewal during cleanup.
 """
 from dataclasses import dataclass
+from hashlib import sha1
 from pathlib import Path
 import os,pwd,re,shutil,stat,subprocess
 from internal.runtime.current115_product_test_native_identity import need
 from tests.deploy.current115_product_test_native_scratch import ROOT,mkdir,owned,inspect_resource,cleanup_reserved
 from tests.deploy.current115_product_test_native_scratch_supervisor import Supervisor
-from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages,DOCKERFILE
+from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
 from tests.deploy.current115_product_test_phase2_dual_topology_observer import _label_inventory
 
 REVIEWED_STRICT40_NATIVE_RESOURCE_PINS=()
+STRICT40_DOCKERFILE="deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile"
+# Exact dormant package graph. A future reviewed compiler must explicitly
+# regenerate this tuple for the activated non-self container profile blob;
+# the outer launcher pins this resource module. No runtime fallback.
+REVIEWED_STRICT40_PACKAGE_SOURCE_PINS=(
+    ("deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile","d448ac9d1b292e5f4e25160b585a8da0993b4204"),
+    ("deploy/smarton/customer-current115-product-test-phase2-reviewer-native/entry.py","a8bb90d945e5ec68bddf8157905b9a558e265998"),
+    ("deploy/smarton/customer-current115-product-test-phase2-reviewer-native/requirements.txt","e038ef95051848e411dac3623efb5eb164854b10"),
+    ("internal/auth/oidc_identity.py","d1d4a63b40a0349ebbc5a4355d72d09b90184102"),
+    ("internal/runtime/current115_a01_metadata_review_intent.py","abb620301bee3044e024e0dc5c61aa3b6b0605a4"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","4dcfb7258851c602afe0b9b6d1b58a2f8ba76321"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_product_test_active_scope_contract.py","bac1b09d292102a1b005691da79e749400975698"),
+    ("tests/deploy/current115_product_test_intent.py","1412041f23c68feb99917da302dc5ca60dfa424e"),
+    ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","f781b106911320c774309d221fdc7dbe1f91c123"),
+    ("tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py","467aa2a3ea0a7093598d86c3206ad2cf517e47ca"),
+    ("tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py","c5d27f2f9e311890aa12209ab3d55fb2aa417f51"),
+    ("tests/deploy/current115_product_test_phase2_verified_identity_only.py","13ed5de04b3c009a49a3a8a1577910bf777aef6b"),
+    ("tests/deploy/current115_product_test_profile_compiler.py","51c831781446010b70c562c1ac820f3885eca264"),
+)
+REQUIRED_STRICT40_PACKAGE_SOURCE_PATHS=frozenset((
+    "deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile",
+    "deploy/smarton/customer-current115-product-test-phase2-reviewer-native/entry.py",
+    "deploy/smarton/customer-current115-product-test-phase2-reviewer-native/requirements.txt",
+    "internal/auth/oidc_identity.py",
+    "internal/runtime/current115_a01_metadata_review_intent.py",
+    "internal/runtime/current115_metadata_review_scope.py",
+    "internal/runtime/current115_product_test_canonical_binding.py",
+    "internal/runtime/current115_product_test_native_identity.py",
+    "internal/runtime/current115_product_test_profile.py",
+    "tests/deploy/current115_product_test_active_scope_contract.py",
+    "tests/deploy/current115_product_test_intent.py",
+    "tests/deploy/current115_product_test_phase2_strict40_container_profile.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py",
+    "tests/deploy/current115_product_test_phase2_verified_identity_only.py",
+    "tests/deploy/current115_product_test_profile_compiler.py",
+))
 _OWNED_PREPARATIONS={}
 
 @dataclass(slots=True,repr=False)
@@ -33,6 +74,21 @@ class _Preparation:
 
 def gate():
     need(False)
+
+def validate_package_source_pins(pins):
+    """Pure exact source set; actual source readback remains mandatory."""
+    need(type(pins) is tuple and len(pins)==len(REQUIRED_STRICT40_PACKAGE_SOURCE_PATHS) and all(type(x) is tuple and len(x)==2 and
+        type(x[0]) is str and type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==REQUIRED_STRICT40_PACKAGE_SOURCE_PATHS and tuple(sorted(pins))==pins)
+    return pins
+
+def _verify_package_sources():
+    """Fixed repository package inputs, including external profile blob."""
+    gate();pins=validate_package_source_pins(REVIEWED_STRICT40_PACKAGE_SOURCE_PINS)
+    for name,want in pins:
+        p=ROOT/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    return pins
 
 def _preclock(work):
     gate()
@@ -146,17 +202,17 @@ def _retire_exact(n,work,native_inode,browser):
 
 def prepare_images_before_clock(work):
     """Exact original registered NOT_ATTEMPTED work, only immutable images."""
-    gate();inode=_preclock(work);n=Supervisor()
+    gate();inode=_preclock(work);package=_verify_package_sources();n=Supervisor()
     need(not any(x.work==work for x in _OWNED_PREPARATIONS.values()))
     native_inode=None
     try:
         need(not os.path.lexists(n.work));mkdir(n.work);n.work_created=True;native_inode=_directory_inode(n.work,0,0,0o700)
         issuer=n.prefix+"-issuer:review";issuer_id=n.build(issuer,"deploy/smarton/customer-current115-product-test-native-idp/Dockerfile",ROOT/"deploy/smarton")
-        reviewer=n.prefix+"-app:review";reviewer_id=n.build(reviewer,DOCKERFILE,ROOT)
+        reviewer=n.prefix+"-app:review";reviewer_id=n.build(reviewer,STRICT40_DOCKERFILE,ROOT)
         need(owned("image",issuer,n.token)["Id"]==issuer_id and owned("image",reviewer,n.token)["Id"]==reviewer_id and issuer_id!=reviewer_id)
         _resource_scope(n,native_inode)
         need(set(n.reserved)=={("image",issuer),("image",reviewer)} and _label_inventory(n.token)==set(n.reserved) and not any(n.work.iterdir()))
-        need(_preclock(work)==inode and n.browser is None and not n.browser_created and not os.path.lexists(n.browser_dir))
+        need(_verify_package_sources()==package and _preclock(work)==inode and n.browser is None and not n.browser_created and not os.path.lexists(n.browser_dir))
         prepared=PreparedImages(n,issuer,issuer_id,reviewer,reviewer_id)
         _OWNED_PREPARATIONS[id(prepared)]=_Preparation(work,inode,native_inode,prepared)
         return prepared
