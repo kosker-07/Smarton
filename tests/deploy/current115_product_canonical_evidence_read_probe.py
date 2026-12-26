@@ -31,7 +31,7 @@ def examine(root,project,db,sql,dc,creds,profile,check):
     EXECUTE """+STMT+"""('absent-tenant','absent-subject',repeat('a',48),repeat('b',48),'absent-worker',1,repeat('c',64));
     SELECT 'AFTER_ABSENT';
     DEALLOCATE """+STMT+""";
-    SELECT 'DEALLOCATED|'||NOT EXISTS(SELECT FROM pg_prepared_statements WHERE name='"""+STMT+"""');
+    SELECT 'DEALLOCATED|'||(NOT EXISTS(SELECT FROM pg_prepared_statements WHERE name='"""+STMT+"""'))::text;
     ROLLBACK;"""
     rows=sql(admin,q).splitlines()
     check("product_query_actual_readonly_typed_prepare","READ_ONLY|on" in rows and "TYPED|true" in rows)
