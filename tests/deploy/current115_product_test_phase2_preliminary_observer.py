@@ -1,0 +1,680 @@
+"""Dormant distinct strict40 preliminary identity-only child lifecycle.
+Fixed preliminary intent and WHEN-only protocol; no evidence or authority
+from strict37 FRESH-only profile. Actual gate and observation adapters HOLD.
+"""
+from dataclasses import dataclass,field,replace
+from pathlib import Path
+from hashlib import sha1
+import errno,fcntl,json,os,re,select,stat,subprocess,sys,time
+from internal.runtime.current115_metadata_review_scope import _read_fd
+from tests.deploy.current115_product_test_owner_current_signer import canonical,digest,hexn,need,parse
+from tests.deploy import current115_product_test_phase2_observer_process as common
+
+ROOT=Path(__file__).resolve().parents[2]
+PARENT=ROOT/"tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py"
+CHILD=ROOT/"tests/deploy/current115_product_test_phase2_preliminary_observer.py"
+ENV="SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY"
+from tests.deploy import current115_product_test_post_start_a01_identity_provenance as provenance
+from tests.deploy import current115_product_test_post_start_a01_identity_custody as custody
+from tests.deploy import current115_product_test_post_start_a01_identity_custody_lock as operation_lock
+from tests.deploy import current115_product_test_post_start_a01_identity_custody_operations as operations
+
+def gate():
+    # New strict40 dedicated profile and pin graph not approved for execution.
+    # No strict37 evidence/fresh mode enables this gate.
+    need(False)
+
+def read_preliminary_intent_fds(intent_fd,intent_pin_fd):
+    gate()
+    intent=provenance.read_reviewed_intent_fds(intent_fd,intent_pin_fd)
+    need(type(intent) is custody.IntentMetadata and intent.execution_authorized is False)
+    return intent
+
+def _budget(intent):
+    return common._initial_budget(intent,*common._clock())
+
+FLAGS=common.FLAGS
+BOOT=b"PRELIM_ONLY_BOOT\n"
+WHEN=(b"PRELIM_ONLY_OLD_CAPTURED\n",b"PRELIM_ONLY_OBSERVE_STARTED\n",b"PRELIM_ONLY_OBSERVE_RETIRED\n",b"PRELIM_ONLY_ISSUE_IDENTITY_INSTRUCTION\n",b"PRELIM_ONLY_SEAL_STOPPED_IDENTITY_SCOPE\n")
+ACK=(WHEN[0],b"PRELIM_ONLY_STARTED_OBSERVED\n",b"PRELIM_ONLY_RETIRED_OBSERVED\n",b"PRELIM_ONLY_INSTRUCTION_PUBLISHED\n",b"PRELIM_ONLY_SCOPE_PRIVATE_RETIRED\n")
+FINAL_RELEASE=b"PRELIM_ONLY_FINAL_RELEASE\n"
+FINAL_RECEIVED=b"PRELIM_ONLY_FINAL_RECEIVED\n"
+FRAMES=frozenset(WHEN+ACK+(BOOT,FINAL_RELEASE,FINAL_RECEIVED))
+def exact_exchange(stage,request,ack):
+    need(type(stage) is int and 1<=stage<len(WHEN) and type(request) is type(ack) is bytes and request==WHEN[stage] and ack==ACK[stage])
+    return stage+1
+
+def _expected_argv(role,fds):
+    need(type(fds) is tuple and all(type(x) is int and 3<=x<=999999999 for x in fds) and len(set(fds))==len(fds))
+    if role=="child":need(len(fds)==5);source=CHILD;flags=FLAGS
+    elif role=="parent":need(len(fds)==2);source=PARENT;flags=FLAGS[:2]
+    else:need(False)
+    return tuple(os.fsencode(x) for x in (sys.executable,"-B",str(source),*(y for flag,fd in zip(flags,fds) for y in (flag,str(fd)))))
+
+def _self_profile():
+    # Actual kernel-reported command line, not caller-provided argv/role.
+    root=Path("/proc/self")
+    common._root_status((root/"status").read_bytes())
+    first=common._proc_stat((root/"stat").read_bytes(),os.getpid())
+    raw=(root/"cmdline").read_bytes()
+    parts=raw.split(b"\0");need(parts[-1]==b"" and len(parts) in (8,14))
+    argv=tuple(parts[:-1]);role="parent" if len(argv)==7 else "child"
+    numbers=argv[4::2]
+    need(all(re.fullmatch(rb"[1-9][0-9]{0,8}",n) is not None for n in numbers))
+    fds=tuple(int(n) for n in numbers)
+    need(argv==_expected_argv(role,fds) and common._proc_stat((root/"stat").read_bytes(),os.getpid())==first)
+    return role,fds,os.getpid(),first[1]
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class PreliminaryPeer:
+    pid:int
+    ppid:int
+    startticks:int
+    role:str
+    fds:tuple
+
+def _peer(pid,role,fds):
+    need(type(pid) is int and pid>1 and pid!=os.getpid())
+    p=Path("/proc")/str(pid);first=common._proc_stat((p/"stat").read_bytes(),pid)
+    common._root_status((p/"status").read_bytes())
+    need((p/"cmdline").read_bytes()==b"\0".join(_expected_argv(role,fds))+b"\0" and common._proc_stat((p/"stat").read_bytes(),pid)==first)
+    return PreliminaryPeer(pid,*first,role,fds)
+
+def _current(peer):
+    need(type(peer) is PreliminaryPeer and _peer(peer.pid,peer.role,peer.fds)==peer)
+    if peer.role=="parent":need(os.getppid()==peer.pid)
+    else:need(peer.role=="child" and peer.ppid==os.getpid())
+
+def _remote_flags(path):
+    vals=[x.split()[1:] for x in (path.parent.parent/"fdinfo"/path.name).read_bytes().splitlines() if x.startswith(b"flags:")]
+    need(len(vals)==1 and len(vals[0])==1 and re.fullmatch(rb"[0-7]+",vals[0][0]) is not None)
+    return int(vals[0][0],8)
+
+def _pipe(peer,fd,direction):
+    _current(peer);ident=common._pipe_metadata(fd,direction);need(direction in (os.O_RDONLY,os.O_WRONLY))
+    root=Path("/proc")/str(peer.pid)
+    entries=tuple((root/"fd").iterdir());need(len(entries)<=1024)
+    matched=[]
+    expected="pipe:["+str(ident[1])+"]"
+    fixed=peer.fds[3 if direction==os.O_WRONLY else 4] if peer.role=="child" else None
+    def verify(path):
+        need(os.readlink(path)==expected)
+        a=path.stat();flags=_remote_flags(path)
+        need(stat.S_ISFIFO(a.st_mode) and (a.st_dev,a.st_ino)==ident and (flags&os.O_ACCMODE)==(os.O_WRONLY if direction==os.O_RDONLY else os.O_RDONLY) and (flags&os.O_NONBLOCK)!=0)
+    for path in entries:
+        need(re.fullmatch(r"[0-9]{1,9}",path.name) is not None)
+        link=os.readlink(path) if int(path.name)==fixed else common._unclassified_fd_link(path)
+        if link!=expected:continue
+        verify(path);matched.append(int(path.name))
+    need(len(matched)==1)
+    if peer.role=="child":need(matched[0]==peer.fds[3 if direction==os.O_WRONLY else 4])
+    else:need(matched[0]>=3 and matched[0] not in peer.fds)
+    _current(peer);verify(root/"fd"/str(matched[0]));need(common._pipe_metadata(fd,direction)==ident);_current(peer);return ident
+
+def _local_child(parent,fds):
+    _current(parent);need(os.geteuid()==os.getegid()==0 and parent.role=="parent" and tuple(fds[:2])==parent.fds)
+    for fd in fds[:3]:
+        a=os.fstat(fd);p=Path("/proc")/str(parent.pid)/"fd"/str(fd);b=p.stat()
+        need((a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid)==(b.st_dev,b.st_ino,b.st_mode,b.st_uid,b.st_gid) and (a.st_uid,a.st_gid)==(0,0))
+        need((fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)==(_remote_flags(p)&os.O_ACCMODE)==os.O_RDONLY)
+        if fd==fds[2]:need(stat.S_ISDIR(a.st_mode) and stat.S_IMODE(a.st_mode)==0o700)
+        else:need(stat.S_ISREG(a.st_mode) and stat.S_IMODE(a.st_mode)==0o400 and a.st_nlink==1)
+    return common._scope_fd(fds[2])
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _ChildOrigin:
+    parent:PreliminaryPeer
+    fds:tuple
+    pid:int
+    startticks:int
+    work:Path
+    inode:tuple
+    pipes:tuple
+    budget:object
+    deadline:float
+    stage:int
+    old_expiry_wall_us:int|None=None
+    old_expiry_mono_ns:int|None=None
+
+_CHILD_ORIGIN=None
+_CHILD_ORIGIN_STATE="UNUSED"
+
+def _reobserve_child_origin(*,stage_deadline=True):
+    need(_CHILD_ORIGIN_STATE=="BOUND" and type(_CHILD_ORIGIN) is _ChildOrigin)
+    origin=_CHILD_ORIGIN
+    role,fds,pid,startticks=_self_profile()
+    need(role=="child" and (fds,pid,startticks)==(origin.fds,origin.pid,origin.startticks))
+    need(_local_child(origin.parent,origin.fds)==(origin.work,origin.inode))
+    need((_pipe(origin.parent,origin.fds[3],os.O_RDONLY),_pipe(origin.parent,origin.fds[4],os.O_WRONLY))==origin.pipes)
+    common._stage_check(origin.budget,origin.deadline if stage_deadline else common._stage_deadline(origin.budget))
+    if origin.stage==1:
+        wall,mono=common._clock()
+        need(type(origin.old_expiry_wall_us) is type(origin.old_expiry_mono_ns) is int and wall<origin.old_expiry_wall_us and mono<origin.old_expiry_mono_ns)
+    need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
+    return origin
+
+def require_preliminary_child_origin(*,stages,work_fd=None,work_path=None):
+    # An actual fixed child stage and owned work descriptor are mandatory;
+    # no caller-supplied observation or state can establish origin.
+    gate();need(type(stages) is tuple and bool(stages) and all(type(n) is int and 0<=n<=4 for n in stages))
+    origin=_reobserve_child_origin()
+    need(origin.stage in stages)
+    if work_fd is not None:need(type(work_fd) is int and work_fd==origin.fds[2])
+    if work_path is not None:need(type(work_path) is type(Path()) and work_path==origin.work)
+    return None
+
+def _bind_child_origin(parent,fds,work,inode,budget,deadline):
+    global _CHILD_ORIGIN,_CHILD_ORIGIN_STATE
+    need(_CHILD_ORIGIN_STATE=="STARTING" and _CHILD_ORIGIN is None)
+    role,actual,pid,startticks=_self_profile();need(role=="child" and actual==fds)
+    need(_local_child(parent,fds)==(work,inode))
+    pipes=(_pipe(parent,fds[3],os.O_RDONLY),_pipe(parent,fds[4],os.O_WRONLY));need(pipes[0]!=pipes[1])
+    common._stage_check(budget,deadline)
+    _CHILD_ORIGIN=_ChildOrigin(parent,fds,pid,startticks,work,inode,pipes,budget,deadline,0)
+    _CHILD_ORIGIN_STATE="BOUND"
+
+def _bind_historical_wait_cap(history):
+    # This is locally retained public history read by this exact child,
+    # never an externally supplied timeout or a new permission.
+    global _CHILD_ORIGIN
+    from tests.deploy.current115_product_test_phase2_public_history import PublicHistory
+    origin=_reobserve_child_origin()
+    need(origin.stage==0 and origin.old_expiry_wall_us is None and origin.old_expiry_mono_ns is None)
+    need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==origin.inode and
+        type(history.old_public_expiry) is type(history.original_binding_expiry) is type(history.capture_time) is int and
+        history.capture_time<history.old_public_expiry<=history.original_binding_expiry)
+    wall,mono=common._clock();expiry=history.old_public_expiry*1000000
+    common._budget_check(origin.budget,wall,mono)
+    need(history.capture_time*1000000<=wall<expiry)
+    # Paired wall/monotonic ceiling is fixed once at actual capture; a
+    # wall rollback cannot lengthen it, and the outer budget is unchanged.
+    _CHILD_ORIGIN=replace(origin,old_expiry_wall_us=min(expiry,origin.budget.wall_limit_us),
+        old_expiry_mono_ns=min(origin.budget.mono_limit_ns,mono+(expiry-wall)*1000))
+
+def _old_transfer_budget(origin):
+    # A temporary transfer-only projection, never stored as the outer
+    # lifecycle budget. Preserve canonical START identity fields.
+    need(type(origin) is _ChildOrigin and type(origin.budget) is common.ObserverBudget)
+    need(type(origin.old_expiry_wall_us) is type(origin.old_expiry_mono_ns) is int)
+    return replace(origin.budget,wall_limit_us=min(origin.budget.wall_limit_us,origin.old_expiry_wall_us),
+        mono_limit_ns=min(origin.budget.mono_limit_ns,origin.old_expiry_mono_ns))
+
+def _first_old_window_deadline(origin,*,passive):
+    need(type(passive) is bool and type(origin) is _ChildOrigin)
+    need(type(origin.old_expiry_wall_us) is type(origin.old_expiry_mono_ns) is int)
+    wall,mono=common._clock()
+    remaining=min(common._budget_check(origin.budget,wall,mono),
+        (origin.old_expiry_wall_us-wall)*1000,origin.old_expiry_mono_ns-mono,
+        100000000000 if passive else 40000000000)
+    need(remaining>0)
+    return (mono+remaining)/1000000000
+
+def _child_when(stage):
+    global _CHILD_ORIGIN
+    origin=_reobserve_child_origin(stage_deadline=False)
+    need(type(stage) is int and stage==origin.stage+1 and 1<=stage<=4)
+    deadline=_first_old_window_deadline(origin,passive=True) if stage==1 else common._stage_deadline(origin.budget)
+    transfer_budget=_old_transfer_budget(origin) if stage==1 else origin.budget
+    _exchange_frame(origin.parent,origin.fds[3],WHEN[stage],transfer_budget,deadline,False)
+    if stage==1:deadline=_first_old_window_deadline(origin,passive=False)
+    need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
+    _CHILD_ORIGIN=replace(origin,stage=stage,deadline=deadline)
+    _reobserve_child_origin();return deadline
+
+def _clip_child_started(phase):
+    global _CHILD_ORIGIN
+    origin=_reobserve_child_origin();need(origin.stage==1)
+    budget=common._clip_started(origin.budget,phase,*common._clock())
+    need(budget.wall_limit_us<=origin.budget.wall_limit_us and budget.mono_limit_ns<=origin.budget.mono_limit_ns)
+    _CHILD_ORIGIN=replace(origin,budget=budget);_reobserve_child_origin()
+    return budget
+
+
+def _read_frame(fd,frame,budget,deadline):
+    need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
+    raw=os.read(fd,max(map(len,FRAMES))+1);common._stage_check(budget,deadline);need(raw==frame)
+
+def _write_frame(fd,frame,budget,deadline):
+    need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLOUT,deadline,budget);common._stage_check(budget,deadline)
+    n=os.write(fd,frame);common._stage_check(budget,deadline);need(n==len(frame))
+
+def _exchange_frame(peer,fd,frame,budget,deadline,send):
+    gate();need(type(send) is bool);direction=os.O_WRONLY if send else os.O_RDONLY
+    common._stage_check(budget,deadline);before=_pipe(peer,fd,direction)
+    (_write_frame if send else _read_frame)(fd,frame,budget,deadline)
+    need(_pipe(peer,fd,direction)==before);common._stage_check(budget,deadline)
+
+def _child_boot(parent,fds,budget,deadline):
+    local=common._pipe_metadata(fds[3],os.O_RDONLY),common._pipe_metadata(fds[4],os.O_WRONLY);need(local[0]!=local[1])
+    for fd in fds:
+        fcntl.fcntl(fd,fcntl.F_SETFD,fcntl.fcntl(fd,fcntl.F_GETFD)|fcntl.FD_CLOEXEC);need((fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)!=0)
+    _current(parent);_read_frame(fds[3],BOOT,budget,deadline);_current(parent)
+    need((_pipe(parent,fds[3],os.O_RDONLY),_pipe(parent,fds[4],os.O_WRONLY))==local)
+    common._stage_check(budget,deadline)
+
+def _final_eof(parent,fd,budget,deadline):
+    _current(parent);common._stage_check(budget,deadline);ident=common._pipe_metadata(fd,os.O_RDONLY)
+    p=select.poll();p.register(fd,select.POLLIN|select.POLLHUP);remaining=common._remaining(deadline)
+    got=p.poll(max(1,int(remaining*1000)));common._stage_check(budget,deadline)
+    need(got in ([(fd,select.POLLHUP)],[(fd,select.POLLIN|select.POLLHUP)]))
+    common._stage_check(budget,deadline);need(os.read(fd,1)==b"")
+    common._stage_check(budget,deadline);_current(parent);need(common._pipe_metadata(fd,os.O_RDONLY)==ident)
+
+@dataclass(slots=True,repr=False)
+class PreliminaryObserverController:
+    process:object
+    peer:PreliminaryPeer
+    read_fd:int
+    write_fd:int
+    work_fd:int
+    budget:common.ObserverBudget
+    stage:int=1
+    phase1:object=None
+
+@dataclass(slots=True,repr=False)
+class _OwnedLaunch:
+    work:Path
+    inode:tuple
+    parent_pid:int
+    parent_start:int
+    state:str="NOT_ATTEMPTED"
+    launched:bool=False
+    fd_uncertain:bool=False
+    process:object=None
+    pid:int|None=None
+    startticks:int|None=None
+    peer:PreliminaryPeer|None=None
+    work_fd:int|None=None
+    owned:dict=field(default_factory=dict)
+    controller:PreliminaryObserverController|None=None
+    removal_verified:bool=False
+
+# Cooperative dedicated root parent only; no restart/recovery or arbitrary
+# same-process/root security assertion. A missing entry never proves absence.
+_OWNED_WORK={}
+
+@dataclass(slots=True,repr=False)
+class _OwnedInstallerRoot:
+    root:Path
+    inode:tuple
+    parent_pid:int
+    parent_start:int
+    work:Path|None=None
+
+_OWNED_ROOTS={}
+
+def _parent_identity():
+    pid=os.getpid();p=Path("/proc")/str(pid)
+    common._root_status((p/"status").read_bytes());return pid,common._proc_stat((p/"stat").read_bytes(),pid)[1]
+
+def _work_identity(work):
+    need(type(work) is type(Path()) and work.is_absolute())
+    fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        path,inode=common._scope_fd(fd);need(path==work);return inode
+    finally:os.close(fd)
+
+def _installer_identity(root):
+    need(type(root) is type(Path()) and root.is_absolute() and root.parent==Path("/tmp") and root.resolve()==root and re.fullmatch(r"smarton-prospective115-[a-f0-9]{12}-[a-z0-9_]{8}",root.name) is not None)
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        a=os.fstat(fd);b=root.lstat()
+        need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700) and (a.st_dev,a.st_ino,a.st_uid,a.st_gid,a.st_mode)==(b.st_dev,b.st_ino,b.st_uid,b.st_gid,b.st_mode))
+        need(Path(os.readlink("/proc/self/fd/"+str(fd)))==root and (fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)==os.O_RDONLY)
+        return a.st_dev,a.st_ino
+    finally:os.close(fd)
+
+def register_preliminary_installer_root(root):
+    gate();inode=_installer_identity(root);pid,start=_parent_identity()
+    need(root not in _OWNED_ROOTS)
+    _OWNED_ROOTS[root]=_OwnedInstallerRoot(root,inode,pid,start)
+
+def _root_entry(root):
+    need(root in _OWNED_ROOTS);entry=_OWNED_ROOTS[root]
+    need(type(entry) is _OwnedInstallerRoot and entry.root==root and entry.inode==_installer_identity(root) and (entry.parent_pid,entry.parent_start)==_parent_identity())
+    return entry
+
+def register_preliminary_work(work):
+    gate();owner=_root_entry(work.parent);need(owner.work is None and work not in _OWNED_WORK)
+    # A failed registration is retained as unknown rather than permitting
+    # outer Compose/root cleanup using a missing work record.
+    owner.work=work
+    inode=_work_identity(work);pid,start=_parent_identity();need((pid,start)==(owner.parent_pid,owner.parent_start))
+    _OWNED_WORK[work]=_OwnedLaunch(work,inode,pid,start)
+
+def _entry(work):
+    need(work in _OWNED_WORK);entry=_OWNED_WORK[work]
+    need(type(entry) is _OwnedLaunch and entry.work==work and entry.inode==_work_identity(work) and (entry.parent_pid,entry.parent_start)==_parent_identity())
+    root=_root_entry(work.parent);need(root.work==work and (root.parent_pid,root.parent_start)==(entry.parent_pid,entry.parent_start))
+    return entry
+
+def _controller_entry(c):
+    need(type(c) is PreliminaryObserverController)
+    entries=[x for x in _OWNED_WORK.values() if x.controller is c];need(len(entries)==1)
+    entry=_entry(entries[0].work);need(entry.controller is c and entry.process is c.process and entry.peer==c.peer)
+    return entry
+
+def _fd_ident(fd):
+    a=os.fstat(fd);return (a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid,fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)
+
+def _track(entry,fd):
+    need(type(fd) is int and fd>=3 and fd not in entry.owned)
+    # Preserve uncertainty even if fstat itself fails.
+    entry.owned[fd]=None;entry.owned[fd]=_fd_ident(fd)
+
+def _close_tracked(entry,fd):
+    need(fd in entry.owned and entry.owned[fd] is not None and _fd_ident(fd)==entry.owned[fd])
+    os.close(fd)
+    try:os.fstat(fd)
+    except OSError as exc:need(exc.errno==errno.EBADF)
+    else:need(False)
+    del entry.owned[fd]
+    if fd==entry.work_fd:entry.work_fd=None
+
+def _close_tracked_many(entry,fds):
+    errors=[]
+    for fd in fds:
+        try:_close_tracked(entry,fd)
+        except BaseException:errors.append(fd)
+    if errors:raise RuntimeError("fresh evidence owned FD retirement HOLD") from None
+
+def _spawn_ticks(pid):
+    return common._proc_stat((Path("/proc")/str(pid)/"stat").read_bytes(),pid)[1]
+
+def _exact_reaped(entry):
+    need(entry.launched is True and type(entry.process) is subprocess.Popen and type(entry.pid) is int and entry.pid==entry.process.pid and type(entry.startticks) is int and entry.startticks>0)
+    need(entry.process.poll() is not None)
+    # If PID has been recycled, never signal it. Original exact child must
+    # be reaped by its retained Popen, and original startticks absent.
+    path=Path("/proc")/str(entry.pid)/"stat"
+    try:raw=path.read_bytes()
+    except FileNotFoundError:return
+    need(common._proc_stat(raw,entry.pid)[1]!=entry.startticks)
+
+def _verify_entry_absence(entry):
+    need(type(entry) is _OwnedLaunch and not entry.owned and entry.work_fd is None and entry.fd_uncertain is False)
+    if entry.state in ("NOT_ATTEMPTED","CLOSED_NO_LAUNCH"):
+        need(entry.launched is False and entry.process is None and entry.pid is None and entry.startticks is None and entry.peer is None and entry.controller is None)
+    else:
+        need(entry.state=="REAPED");_exact_reaped(entry)
+        if entry.controller is not None:
+            c=entry.controller;need(c.process is entry.process and c.peer==entry.peer and (c.read_fd,c.write_fd,c.work_fd)==(-1,-1,-1))
+
+def verify_preliminary_child_absent(work):
+    gate();entry=_entry(work);_verify_entry_absence(entry)
+    # Record actual checked removal boundary; root guard later runs after
+    # inner work path is gone and must not infer absence from that fact alone.
+    entry.removal_verified=True;return True
+
+def verify_preliminary_installer_absent(root):
+    gate();owner=_root_entry(root)
+    associated=tuple(k for k in _OWNED_WORK if k.parent==root)
+    # No unknown remaining business scratch directory can be removed by
+    # enclosing Compose/root finally, even if no controller was returned.
+    need(not any(re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",p.name) is not None for p in root.iterdir()))
+    if owner.work is None:
+        need(not associated and _root_entry(root) is owner)
+        return True
+    need(associated==(owner.work,) and owner.work.parent==root and not os.path.lexists(owner.work))
+    entry=_OWNED_WORK[owner.work]
+    need(type(entry) is _OwnedLaunch and entry.work==owner.work and (entry.parent_pid,entry.parent_start)==(owner.parent_pid,owner.parent_start) and entry.removal_verified is True)
+    _verify_entry_absence(entry)
+    need(_root_entry(root) is owner and not os.path.lexists(owner.work))
+    return True
+
+def _retire_process(process,peer):
+    need(type(process) is subprocess.Popen and type(peer) is PreliminaryPeer and peer.role=="child" and process.pid==peer.pid)
+    if process.poll() is None:
+        _current(peer);process.terminate()
+        try:process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _current(peer);process.kill();process.wait(timeout=5)
+    need(process.poll() is not None)
+
+def _make_pipes(entry):
+    gate();fds=[]
+    for _ in range(2):
+        pair=os.pipe2(os.O_CLOEXEC|os.O_NONBLOCK);entry.fd_uncertain=True
+        # Reserve both exact returned numbers before per-FD observation.
+        for fd in pair:
+            need(type(fd) is int and fd>=3 and fd not in entry.owned)
+            entry.owned[fd]=None;fds.append(fd)
+        for fd in pair:entry.owned[fd]=_fd_ident(fd)
+        entry.fd_uncertain=False
+    need(len(set(fds))==4 and min(fds)>=3)
+    a=common._pipe_metadata(fds[0],os.O_RDONLY);b=common._pipe_metadata(fds[2],os.O_RDONLY)
+    need(a!=b and common._pipe_metadata(fds[1],os.O_WRONLY)==a and common._pipe_metadata(fds[3],os.O_WRONLY)==b)
+    return tuple(fds)
+
+def _finish_registry(entry):
+    # Work descriptor can be closed only after exact reaping proof.
+    _exact_reaped(entry)
+    need(set(entry.owned)<=({entry.work_fd} if entry.work_fd is not None else set()))
+    if entry.work_fd is not None:_close_tracked(entry,entry.work_fd)
+    need(not entry.owned and entry.work_fd is None and entry.fd_uncertain is False)
+    if entry.controller is not None:
+        entry.controller.read_fd=entry.controller.write_fd=entry.controller.work_fd=-1
+    entry.state="REAPED"
+
+def _failed_launch(entry):
+    # Retain uncertainty on any identity/close/reap failure. Never release
+    # work locator while an exact launched child may still be alive.
+    entry.state="HOLD"
+    try:_close_tracked_many(entry,tuple(fd for fd in entry.owned if fd!=entry.work_fd))
+    finally:
+        if entry.launched:
+            need(entry.process is not None)
+            if entry.peer is None:entry.process.wait(timeout=5)
+            else:_retire_process(entry.process,entry.peer)
+            _finish_registry(entry)
+        else:
+            need(entry.process is None and not (set(entry.owned)-{entry.work_fd}))
+            if entry.work_fd is not None:_close_tracked(entry,entry.work_fd)
+            need(not entry.owned and entry.fd_uncertain is False);entry.state="CLOSED_NO_LAUNCH"
+
+def start_preliminary_child(*,work_fd,intent_fd,intent_pin_fd):
+    gate();role,actual,_,_=_self_profile();need(role=="parent" and actual==(intent_fd,intent_pin_fd));need(len({intent_fd,intent_pin_fd,work_fd})==3 and all(type(x) is int and x>=3 for x in (intent_fd,intent_pin_fd,work_fd)))
+    original=common._scope_fd(work_fd);entry=_entry(original[0]);need(entry.inode==original[1] and entry.state=="NOT_ATTEMPTED")
+    entry.state="STARTING"
+    try:
+        owned_work=os.dup(work_fd);entry.fd_uncertain=True;entry.work_fd=owned_work;_track(entry,owned_work);entry.fd_uncertain=False
+        need(common._scope_fd(owned_work)==original and (fcntl.fcntl(owned_work,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)!=0)
+        fixed=(intent_fd,intent_pin_fd,owned_work)
+        budget=_budget(read_preliminary_intent_fds(intent_fd,intent_pin_fd));deadline=common._stage_deadline(budget)
+        child_read,parent_write,parent_read,child_write=_make_pipes(entry)
+        fds=(*fixed,child_read,child_write);need(len(set(fds))==5)
+        argv=[os.fsdecode(x) for x in _expected_argv("child",fds)]
+        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY":"yes",ENV:"yes"}
+        # Mark unknown before invoking Popen. A failure without a returned
+        # exact child is not proof that no child was created.
+        entry.launched=True;entry.state="LAUNCH_UNKNOWN"
+        entry.process=subprocess.Popen(argv,pass_fds=fds,close_fds=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,env=env)
+        entry.pid=entry.process.pid;entry.startticks=_spawn_ticks(entry.pid)
+        for fd in (child_read,child_write):_close_tracked(entry,fd)
+        peer=_peer(entry.pid,"child",fds);need(peer.startticks==entry.startticks);entry.peer=peer;_current(peer)
+        need(_pipe(peer,parent_write,os.O_WRONLY)!=_pipe(peer,parent_read,os.O_RDONLY))
+        _exchange_frame(peer,parent_write,BOOT,budget,deadline,True);_exchange_frame(peer,parent_read,ACK[0],budget,deadline,False)
+        result=PreliminaryObserverController(entry.process,peer,parent_read,parent_write,owned_work,budget)
+        entry.controller=result;entry.state="RUNNING";return result
+    except BaseException:
+        _failed_launch(entry);raise
+
+def _parent_scope(c,s):
+    entry=_controller_entry(c);work,inode=common._scope_fd(c.work_fd);need(entry.state=="RUNNING" and work==s.work==entry.work and inode==entry.inode)
+
+def _parent_stage(c,stage):
+    need(type(c) is PreliminaryObserverController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
+    need(_controller_entry(c).state=="RUNNING")
+    deadline=common._stage_deadline(c.budget)
+    _exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
+    _exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
+    c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
+
+def advance_preliminary_started(controller,*,s,binding,scratch,runtime):
+    gate();need(type(controller) is PreliminaryObserverController and controller.stage==1 and controller.phase1 is None)
+    from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
+    _parent_scope(controller,s)
+    actual=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime);controller.phase1=actual
+    controller.budget=common._clip_started(controller.budget,actual,*common._clock())
+    _parent_stage(controller,1)
+    need(observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)==actual)
+    common._same_started(controller.budget,actual,*common._clock())
+
+def advance_preliminary_retired(controller,*,s,binding,scratch,runtime,context):
+    gate();need(type(controller) is PreliminaryObserverController and controller.stage==2)
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
+    _parent_scope(controller,s)
+    actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
+    common._same_started(controller.budget,actual,*common._clock());_parent_stage(controller,2)
+    need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==actual)
+    common._same_started(controller.budget,actual,*common._clock())
+
+def _finish(c):
+    need(c.stage==len(WHEN));entry=_controller_entry(c);need(entry.state=="RUNNING")
+    deadline=common._stage_deadline(c.budget)
+    _exchange_frame(c.peer,c.write_fd,FINAL_RELEASE,c.budget,deadline,True)
+    _exchange_frame(c.peer,c.read_fd,FINAL_RECEIVED,c.budget,deadline,False)
+    common._stage_check(c.budget,deadline);entry.state="HOLD";_close_tracked(entry,c.write_fd);c.write_fd=-1
+    need(c.process.wait(timeout=min(5,common._remaining(deadline)))==0)
+    common._stage_check(c.budget,deadline);_exact_reaped(entry)
+    _close_tracked(entry,c.read_fd);c.read_fd=-1
+    _finish_registry(entry);c.stage+=1
+
+def verify_preliminary_retired_current(controller,*,s,binding,scratch,runtime,context):
+    gate();need(type(controller) is PreliminaryObserverController and controller.stage in (3,4))
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
+    _parent_scope(controller,s)
+    actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context)
+    need(actual==controller.phase1);common._same_started(controller.budget,actual,*common._clock())
+    return True
+
+def advance_preliminary_instruction(controller,*,s,binding,scratch,runtime,context,prepared,native):
+    gate();need(type(controller) is PreliminaryObserverController and controller.stage==3)
+    need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+    intent_fd,pin_fd=controller.peer.fds[:2]
+    before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)
+    _parent_stage(controller,3)
+    need(provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)==before)
+    need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+    # Publication must be independently read under actual parent operation
+    # lock; no hashes returned by child or this controller.
+
+def advance_preliminary_stopped_scope(controller,*,s,binding,scratch,runtime,context,prepared,native,dir,state):
+    gate();need(type(controller) is PreliminaryObserverController and controller.stage==4)
+    from tests.deploy.current115_product_test_post_start_a01_native_observer import observe_stopped_reviewer
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
+    need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+    intent_fd,pin_fd=controller.peer.fds[:2]
+    before=provenance.observe_stopped_before_scope(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,dir=dir,state=state,intent_fd=intent_fd,intent_pin_fd=pin_fd)
+    _parent_stage(controller,4)
+    actual=verify_retired_identity_only_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
+    need(observe_stopped_reviewer(native,dir,state,before.identity_public_sha,before.identity_instruction_sha)==before.stopped)
+    common._same_started(controller.budget,actual,*common._clock())
+    _finish(controller)
+    need(verify_preliminary_signer_absent(controller,s.work) is True)
+
+def verify_preliminary_public_quiescent(controller,work,*,sealed):
+    gate();need(type(sealed) is bool)
+    entry=_controller_entry(controller);need(entry.work==work)
+    lease=operation_lock._HELD_OPERATION.get()
+    need(type(lease) is operation_lock.OperationLock and lease.work.path==work and (lease.work.dev,lease.work.ino)==entry.inode)
+    operation_lock.assert_current(lease)
+    if sealed:
+        need(verify_preliminary_signer_absent(controller,work) is True)
+    else:
+        need(entry.state=="RUNNING" and controller.stage==4)
+        _current(controller.peer)
+        need(_pipe(controller.peer,controller.write_fd,os.O_WRONLY)!=_pipe(controller.peer,controller.read_fd,os.O_RDONLY))
+        # ACK/stage alone is not proof of child quiescence. Actual reviewed
+        # fixed child process exclusion adapter and kernel lock readback
+        # must be independently approved before positive unsealed read.
+        need(False)
+    operation_lock.assert_current(lease)
+    return True
+
+def verify_preliminary_signer_absent(controller,work):
+    gate();entry=_controller_entry(controller);need(entry.work==work and entry.state=="REAPED" and controller.stage==len(WHEN)+1)
+    need(verify_preliminary_child_absent(work) is True and not os.path.lexists(custody.CUSTODY/operations.PRIVATE))
+    return True
+
+def retire_preliminary_owned_custody(controller,*,s,binding,scratch,runtime):
+    gate();entry=_controller_entry(controller);need(entry.work==s.work and verify_preliminary_child_absent(s.work) is True)
+    if os.path.lexists(custody.CUSTODY):
+        operations.retire_owned_identity_custody(s=s,binding=binding,scratch=scratch,runtime=runtime)
+    need(not os.path.lexists(custody.CUSTODY))
+    return True
+
+def verify_preliminary_custody_absent(work):
+    gate();need(verify_preliminary_child_absent(work) is True and not os.path.lexists(custody.CUSTODY))
+    return True
+
+def retire_preliminary_child(controller):
+    gate();entry=_controller_entry(controller)
+    if entry.state=="REAPED":
+        need(verify_preliminary_child_absent(entry.work) is True);return
+    _failed_launch(entry)
+    need(verify_preliminary_child_absent(entry.work) is True)
+
+def run_preliminary_child(fds):
+    global _CHILD_ORIGIN_STATE,_CHILD_ORIGIN
+    gate();need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5 and _CHILD_ORIGIN_STATE=="UNUSED" and _CHILD_ORIGIN is None)
+    role,actual,_,_=_self_profile();need(role=="child" and actual==fds);_CHILD_ORIGIN_STATE="STARTING"
+    intent_fd,pin_fd,work_fd,read_fd,write_fd=fds;retired=None;finished=False
+    try:
+        from tests.deploy.current115_product_test_phase2_public_history import PublicHistory
+        from tests.deploy import current115_product_test_phase2_preliminary_child_observers as child_read
+        from tests.deploy import current115_product_test_phase2_preliminary_child_custody as child_custody
+        parent=_peer(os.getppid(),"parent",fds[:2]);work,inode=_local_child(parent,fds)
+        budget=_budget(read_preliminary_intent_fds(intent_fd,pin_fd));deadline=common._stage_deadline(budget)
+        _child_boot(parent,fds,budget,deadline);_bind_child_origin(parent,fds,work,inode,budget,deadline)
+        history=child_read.observe_preliminary_old_public(work_fd)
+        need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
+        _bind_historical_wait_cap(history)
+        need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[0],budget,deadline,True)
+        deadline=_child_when(1)
+        pre=child_read.observe_preliminary_start_current(work_fd,history);need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
+        budget=_clip_child_started(pre.phase1)
+        old_live=child_read.observe_preliminary_old_native_live(work_fd,history)
+        need(old_live.execution_authorized is False and old_live.old_secret_material_equality_proved is False and old_live.work_inode==pre.native_inode and old_live.resources==pre.native_resources)
+        old=child_custody.capture_old_public_policy(work_fd,history,old_live)
+        old_transfer=_old_transfer_budget(_reobserve_child_origin())
+        need(_local_child(parent,fds)==(work,inode));common._stage_check(old_transfer,deadline);_exchange_frame(parent,write_fd,ACK[1],old_transfer,min(deadline,common._stage_deadline(old_transfer)),True)
+        deadline=_child_when(2)
+        retired=child_read.verify_preliminary_child_retired_current(work_fd,pre)
+        need(retired.execution_authorized is False and child_read.verify_preliminary_child_current_again(work_fd,retired)==retired)
+        common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode));_exchange_frame(parent,write_fd,ACK[2],budget,deadline,True)
+        deadline=_child_when(3)
+        publication=child_custody.prepare_and_issue_child_instruction(work_fd,retired,old,intent_fd,pin_fd)
+        need(type(publication) is operations.PreliminaryInstructionPublication and publication.execution_authorized is False)
+        need(child_read.verify_preliminary_child_current_again(work_fd,retired)==retired)
+        common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
+        # Only fixed event; actual public inventory read by parent under lock.
+        _exchange_frame(parent,write_fd,ACK[3],budget,deadline,True)
+        deadline=_child_when(4)
+        scope=child_custody.issue_child_stopped_scope(work_fd,retired,old,intent_fd,pin_fd)
+        need(type(scope) is operations.PreliminaryScopePublication and scope.execution_authorized is False and (scope.identity_instruction_sha,scope.identity_public_sha)==(publication.identity_instruction_sha,publication.identity_public_sha))
+        need(not os.path.lexists(custody.CUSTODY/operations.PRIVATE) and child_read.verify_preliminary_child_current_again(work_fd,retired)==retired)
+        common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
+        _exchange_frame(parent,write_fd,ACK[4],budget,deadline,True)
+        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,FINAL_RELEASE,budget,deadline,False)
+        _exchange_frame(parent,write_fd,FINAL_RECEIVED,budget,deadline,True);_final_eof(parent,read_fd,budget,deadline)
+        finished=True
+    finally:
+        try:
+            if retired is not None and not finished:
+                # Exact expiry-independent child retirement. If it fails,
+                # parent still requires reaped child and separate actual
+                # custody retirement; process death alone proves nothing.
+                child_custody.retire_child_owned_custody(work_fd,retired)
+        finally:
+            _CHILD_ORIGIN_STATE="BURNED";_CHILD_ORIGIN=None;common._close_exact(fds)
+
+def _canonical_child_main():
+    try:run_preliminary_child(common.exact_fd_args(sys.argv))
+    except Exception:raise SystemExit(78) from None
+
+if __name__=="__main__":
+    # Sibling adapters import canonical module, never a second origin state.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _canonical_child_main
+    _canonical_child_main()

@@ -125,7 +125,7 @@ def _candidate(*,s,binding,scratch,runtime,customer_app,customer_pins,session_di
        binding=binding,scratch=scratch,session_digest=session_digest,now=int(time.time()))
 def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,customer_app,customer_pins,session_digest,native,reviewer_app,reviewer_state,
         reviewer_inode,reviewer_policy,reviewer_session_sha,reviewer_browser_witness,phase_pki,socket_dir,existing_browser_password,customer_operator_public_sha,
-        expires_at,relay_image,relay_image_id,capture_old_public=False,evidence_only=False,evidence_intent_fd=None,evidence_intent_pin_fd=None):
+        expires_at,relay_image,relay_image_id,capture_old_public=False,evidence_only=False,evidence_intent_fd=None,evidence_intent_pin_fd=None,preliminary_only=False,preliminary_intent_fd=None,preliminary_intent_pin_fd=None):
     """Exact proposed integrated host call; protected external policy required.
     No fallback and no issuance by the customer/browser supervisor.
     """
@@ -137,6 +137,11 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
         if evidence_only:
             need(capture_old_public is True and type(evidence_intent_fd) is int and type(evidence_intent_pin_fd) is int and evidence_intent_fd>=3 and evidence_intent_pin_fd>=3 and evidence_intent_fd!=evidence_intent_pin_fd)
         else:need(evidence_intent_fd is None and evidence_intent_pin_fd is None)
+        from tests.deploy.current115_product_test_phase2_preliminary_parent import require_parent_mode
+        require_parent_mode(preliminary_only)
+        if preliminary_only:
+            need(evidence_only is False and capture_old_public is True and type(preliminary_intent_fd) is int and type(preliminary_intent_pin_fd) is int and preliminary_intent_fd>=3 and preliminary_intent_pin_fd>=3 and preliminary_intent_fd!=preliminary_intent_pin_fd)
+        else:need(preliminary_intent_fd is None and preliminary_intent_pin_fd is None)
         work=s.work;mark("setup_custody");custody=_custody()
     except Exception as exc:
         remember_setup_failure(exc);raise
@@ -249,6 +254,16 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
                 finally:os.close(work_fd)
                 need(type(controller) is FreshEvidenceController)
                 result=FreshEvidenceSetupResult(result,controller)
+            elif preliminary_only:
+                from tests.deploy.current115_product_test_phase2_preliminary_observer import start_preliminary_child,PreliminaryObserverController
+                from tests.deploy.current115_product_test_phase2_preliminary_parent import PreliminarySetupResult
+                from tests.deploy.current115_product_test_old_public_custody import OldPublicSetupResult
+                need(type(result) is OldPublicSetupResult)
+                work_fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+                try:controller=start_preliminary_child(work_fd=work_fd,intent_fd=preliminary_intent_fd,intent_pin_fd=preliminary_intent_pin_fd)
+                finally:os.close(work_fd)
+                need(type(controller) is PreliminaryObserverController)
+                result=PreliminarySetupResult(result,controller)
             complete=True;return result
     except Exception as exc:
         remember_setup_failure(exc)
@@ -274,8 +289,12 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
         if not complete:
             if controller is not None:
                 try:
-                    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import retire_fresh_evidence_child
-                    retire_fresh_evidence_child(controller)
+                    if preliminary_only:
+                        from tests.deploy.current115_product_test_phase2_preliminary_observer import retire_preliminary_child
+                        retire_preliminary_child(controller)
+                    else:
+                        from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import retire_fresh_evidence_child
+                        retire_fresh_evidence_child(controller)
                 except BaseException:errors.append("evidence-child")
             if lock_fd is not None:
                 try:os.close(lock_fd)
