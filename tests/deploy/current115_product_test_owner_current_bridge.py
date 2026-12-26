@@ -13,6 +13,7 @@ from pathlib import Path
 import ast,json,os,secrets,sys,time
 from psycopg.types.json import Jsonb
 from internal.contracts.service import Context
+from internal.auth.session import VerifiedIdentity,PostgresSessionAuthority
 from internal.runtime.profile_repository import ProfileRepository
 from internal.runtime.openai_managed_preflight import OpenAIReviewedConfiguration
 from internal.skills.role_execution import _json
@@ -191,13 +192,19 @@ def run_product_test_owner_current(panel,binding,permission,check):
     need(type(binding) is ProductTestCanonicalBinding and type(permission) is ProductTestOwnerCurrentPermission)
     v=binding.record();key=v["request_key"];actors=v["actors"]
     need(panel.verify_fresh_product_test_queued_binding()==binding and panel.verify_product_test_owner_current_permission()==permission)
-    need(permission.binding_sha==binding.digest and permission.request_key==key and permission.owner_actor==actors["owner_actor"] and permission.operator_actor==actors["operator_actor"] and permission.owner_cap_micro==50000 and permission.execution_authorized is False and time.time()<permission.expires_at<=v["expires_at"])
+    need(type(permission.approval_sha) is str and len(permission.approval_sha)==64 and all(x in "0123456789abcdef" for x in permission.approval_sha) and type(permission.expires_at) is int and permission.binding_sha==binding.digest and permission.request_key==key and permission.owner_actor==actors["owner_actor"] and permission.operator_actor==actors["operator_actor"] and permission.owner_cap_micro==50000 and permission.execution_authorized is False and time.time()<permission.expires_at<=v["expires_at"])
     need((panel.tenant,panel.subject)==(v["tenant"],actors["customer_subject"]))
     need(panel.admin("""SELECT count(*) FROM snapshot_v1.customer_strategy_request r
       WHERE (r.tenant_id,r.subject,r.request_key)=(%s,%s,%s) AND r.valid_until>clock_timestamp()
       AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_run u WHERE (u.tenant_id,u.subject,u.request_key)=(r.tenant_id,r.subject,r.request_key))
       AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))""",(panel.tenant,panel.subject,key))==[(1,)])
     need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job),(SELECT count(*) FROM snapshot_v1.customer_strategy_manifest),(SELECT count(*) FROM snapshot_v1.role_attempt),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0,0)])
+    # Actual request session must independently reverify before START, not
+    # just a claimed QUEUED row. No raw token or issue() from a constructed identity.
+    d=panel.verify_fresh_product_test_customer_session_digest(key)
+    need(type(d) is bytes and len(d)==32)
+    auth=PostgresSessionAuthority(lambda:panel.tls("session_resolver"),lambda:panel.tls("session_issuer"),lambda:panel.tls("session_revoker"),expected_database="smarton")
+    need(auth.verify_digest(d)==Context(panel.tenant,panel.subject,True,True))
     panel.product_test_binding=binding
     sources=compile_owner_current_sources()
     common=dict(globals(),product_owner_current_guard=product_owner_current_guard)
@@ -219,7 +226,8 @@ def run_product_test_owner_current(panel,binding,permission,check):
         cfg=OpenAIReviewedConfiguration(panel.tenant,"openai","gpt-approved-test",d("tokenizer"),d("pricing"),4096,256,1,1,int(time.time())+1800)
         envelope[stage]={"provider":"openai","model":cfg.model,"config_sha":cfg.commitment(),"credential_ref":"ref-unbound-product-test-"+stage,"credential_generation":1,"source_version_sha":d("unattested"),"purpose":"strategy-draft:"+stage,"cap_micro":1000}
     # Genuine fresh reviewer identity readiness before lease acquisition.
-    need(panel.verify_fresh_product_test_reviewer_ready(binding) is True)
+    identity=panel.verify_fresh_product_test_reviewer_identity_before_claim(binding)
+    need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==(v["tenant"],actors["metadata_reviewer_actor"],True))
     ns["before_manifest"](panel,key,envelope,panel.cmd)
     envelope=common["prospective_setup"](panel,key,v["native_request_sha"],envelope,ns,check)
     with panel.tls(LIMIT) as c:

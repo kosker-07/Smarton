@@ -44,6 +44,7 @@ class ProductOwnerCurrentBridgeSourceTests(unittest.TestCase):
         self.assertNotIn("smarton-customer-db.railway.internal",process)
         self.assertIn("CustomerStrategyStart",process)
         self.assertIn("CustomerStrategyDispatch",process)
-        self.assertIn("sslmode","sslmode")
+        self.assertIn("verify-full",process)
+        self.assertIn("/proc/self/fd/5",process)
         self.assertIn("host="+PRODUCT_DB_HOST,fixture)
         self.assertIn("private_process.write_text",fixture)
