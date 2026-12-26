@@ -13,7 +13,7 @@ from pathlib import Path
 import ast,json,os,secrets,sys,time
 from psycopg.types.json import Jsonb
 from internal.contracts.service import Context
-from internal.auth.session import VerifiedIdentity,PostgresSessionAuthority
+from internal.auth.session import VerifiedIdentity
 from internal.runtime.profile_repository import ProfileRepository
 from internal.runtime.openai_managed_preflight import OpenAIReviewedConfiguration
 from internal.skills.role_execution import _json
@@ -37,7 +37,7 @@ STAGES=("A01","A02","A13","A14","GM")
 LIMIT="customer_strategy_limit_admin"
 OWNER_CURRENT_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1"
 START_ROLES=frozenset(("customer_strategy_starter","customer_strategy_dispatcher",LIMIT))
-A01_ROLES=frozenset(("a01_source_approver","a01_source_importer","a01_plan_reader","a01_source_reader","a01_hold_writer","vault_admin_issuer","vault_writer","owner_spend_approver","role_attempt_runtime","customer_strategy_manifest_gate","profile_writer","profile_approver","customer_strategy_launch_reviewer"))
+A01_ROLES=frozenset(("a01_source_approver","a01_source_importer","a01_plan_reader","a01_source_reader","a01_hold_writer","vault_admin_issuer","vault_writer","owner_spend_approver","role_attempt_runtime","customer_strategy_manifest_gate","profile_writer","profile_approver","customer_strategy_launch_reviewer","browser_session_runtime"))
 def need(ok):
     if ok is not True:raise ValueError("product-test owner/current bridge HOLD")
 def exact(path):
@@ -120,9 +120,12 @@ def compile_owner_current_sources():
     source=swap(source,old,new)
     # Vault browser session uses the genuine native customer session issued
     # for the exact actual request, never mint VerifiedIdentity from fields.
+    source=swap(source,'    authority=PostgresSessionAuthority(factory("session_resolver"),factory("session_issuer"),factory("session_revoker"),expected_database="smarton")\n',"")
     source=swap(source,"    token=authority.issue(VerifiedIdentity(t,s,True));d=session_digest(token)",'''    d=panel.verify_fresh_product_test_customer_session_digest(key)
     if type(d) is not bytes or len(d)!=32:raise ValueError("actual product customer session unavailable")
-    check("product_test_actual_request_session_reverified",authority.verify_digest(d),Context(t,s,True,True))''')
+    check("product_test_actual_request_session_reverified",panel.verify_fresh_product_test_customer_session_context(key,d),Context(t,s,True,True))''')
+    source=swap(source,'    gen=BrowserGenerations(factory("browser_session_runtime"),expected_database="smarton")','''    gen=BrowserGenerations(factory("browser_session_runtime"),expected_database="smarton")
+    check("product_test_browser_generation_exact_archived_RPC_no_table_access",gen.ready())''')
     # Existing reviewed independent profile import APIs and same manifest plan.
     anchor='    check("positive_private_synthetic_vault_cap",vault.handle(Context(t,s,True),"cap",{"monthlyCapMinor":100},vb),Response(200,{"configured":True}))'
     source=swap(source,anchor,anchor+'\n    STATE["profiles"]=prospective_profiles(panel,d)')
@@ -203,8 +206,10 @@ def run_product_test_owner_current(panel,binding,permission,check):
     # just a claimed QUEUED row. No raw token or issue() from a constructed identity.
     d=panel.verify_fresh_product_test_customer_session_digest(key)
     need(type(d) is bytes and len(d)==32)
-    auth=PostgresSessionAuthority(lambda:panel.tls("session_resolver"),lambda:panel.tls("session_issuer"),lambda:panel.tls("session_revoker"),expected_database="smarton")
-    need(auth.verify_digest(d)==Context(panel.tenant,panel.subject,True,True))
+    # Existing customer app's fixed witness revalidates the actual PG
+    # customer session and exact request. Never move its resolver TLS identity
+    # into root/A01 clients or infer Context from a digest alone.
+    need(panel.verify_fresh_product_test_customer_session_context(key,d)==Context(panel.tenant,panel.subject,True,True))
     panel.product_test_binding=binding
     sources=compile_owner_current_sources()
     common=dict(globals(),product_owner_current_guard=product_owner_current_guard)
