@@ -40,4 +40,21 @@ class FinalDecisionCustodyTest(unittest.TestCase):
             with self.assertRaises(ValueError):m._retire_directory(owned)
             private.assert_called_once_with(owned);unlink.assert_not_called()
 
+
+    def test_readback_exact_metadata_and_hard_hold(self):
+        scope=self._scope();public=b"p"*32;raw=m.unsigned_final_decision(scope,public,100);sig=b"s"*64
+        sha=m.digest(raw);pub=m.digest(public);common=dict(scope_sha=m._scope_sha(scope),intent_sha=scope.intent.sha,decision_sha=sha,public_sha=pub)
+        burn=m.canonical(dict(purpose=m.SIGN_PURPOSE,**common))
+        complete=m.canonical(dict(purpose=m.COMPLETE_PURPOSE,**common,signature_sha=m.digest(sig)))
+        with patch.object(m.primitives,"_verify_signature") as verify:
+            result=m.verify_completed_publication_metadata(scope,public,raw,sig,complete,burn,self._intent(),101)
+            self.assertFalse(result.execution_authorized);self.assertEqual(result.decision_sha,sha)
+            verify.assert_called_once_with(public,m.decision.DOMAIN,raw,sig)
+            for bad in (b"wrong",complete+b"x"):
+                with self.assertRaises(ValueError):m.verify_completed_publication_metadata(scope,public,raw,sig,bad,burn,self._intent(),101)
+            with self.assertRaises(ValueError):m.verify_completed_publication_metadata(replace(scope,customer_until=100),public,raw,sig,complete,burn,self._intent(),101)
+        with patch.object(m,"observe_exact_reaped_final_work") as reaped,patch.object(m,"observe_independent_publication_scope") as read:
+            with self.assertRaises(ValueError):m.observe_completed_final_publication(3,4,5)
+            reaped.assert_not_called();read.assert_not_called()
+
 if __name__=="__main__":unittest.main()
