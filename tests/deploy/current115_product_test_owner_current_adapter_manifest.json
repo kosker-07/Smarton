@@ -8,9 +8,9 @@
   "production_authorized": false,
   "purpose": "SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1",
   "dependency": {
-    "bridge_commit": "be29f9b6177a35c773f0e32683f8e311db0d46b3",
+    "bridge_commit": "e5bbe267d0562109f12eda5c7a7ac0d3cf087746",
     "bridge_path": "tests/deploy/current115_product_test_owner_current_bridge.py",
-    "bridge_blob": "ff4f328d2dea8e12e0b0b85fd6d10da1f89898cf",
+    "bridge_blob": "a839d14e3c5243f0f27884e2a12147fea5ac26a2",
     "native_business_purpose": "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_V1",
     "native_binding_purpose": "SMARTON_CURRENT115_PRODUCT_TEST_CANONICAL_CUSTOMER_BINDING_V1",
     "native_binding_path": "internal/runtime/current115_product_test_canonical_binding.py",
@@ -72,7 +72,8 @@
       "customer_strategy_manifest_gate",
       "profile_writer",
       "profile_approver",
-      "customer_strategy_launch_reviewer"
+      "customer_strategy_launch_reviewer",
+      "browser_session_runtime"
     ],
     "forbidden": "Any remaining role including customer_strategy_transport_broker, production_usage_reviewer, metadata allocator and provider/cipher/dispatch capability; no role/table grants in this manifest."
   },
@@ -82,7 +83,8 @@
     "Actual independent native reviewer VerifiedIdentity MFA actor bound to same fresh native policy before A01 lease. Login is not reviewer decision.",
     "Verify actual canonical POLICY principal and owner membership, START principal and operator membership (all active), exact current tenant; customer owner and operator different. Owner permission and start role setup separately reviewed, no synthetic insertion of request/run/history.",
     "Verify actual independent actor membership rows: worker artifact_producer_A01, configuration reviewer artifact_reviewer_A15, launch reviewer customer_strategy_launch_approver. Distinct actual enrolled identities; canonical reviewed owner/role enrollment interface must be established by host before bridge. No implicit admin enrollment or direct grants from caller.",
-    "All actual role original flags/login/password-null/CONNECT and effective ACL/body/ownership/config fingerprint measured against reviewed archived 115 catalogue before any separate scope. No privilege broadening beyond exact separately reviewed phase identity policy."
+    "All actual role original flags/login/password-null/CONNECT and effective ACL/body/ownership/config fingerprint measured against reviewed archived 115 catalogue before any separate scope. No privilege broadening beyond exact separately reviewed phase identity policy.",
+    "Narrow existing pre-manifest browser_session_runtime role only for actual BrowserGenerations bootstrap/begin/commit; independent role-specific private TLS client certificate, actual BrowserGenerations.ready verifies sole archived browser_session_apply(text,bytea,bigint,bytea) RPC and no table access. No customer-resolver network role expansion."
   ],
   "panel_methods": {
     "verify_fresh_product_test_queued_binding": "return exact ProductTestCanonicalBinding after fresh protected actual request and actual scratch checks",
@@ -92,7 +94,8 @@
     "activate_product_test_start_roles": "future closed separately reviewed exact phase only, effective ACL preflight and actual role mTLS identity; not implemented/authorized here",
     "activate_product_test_A01_roles": "same as above, separate exact A01 phase; forbid any additional authority",
     "invoke_product_test_root_operator": "fixed reviewed compiled private product-test process, one exact request, enumerated start/round mode and fixed negative controls; no generic source/DSN",
-    "retirement": "expiry-independent mandatory actual cleanup; restore every temporary phase identity, password/CONNECT/login/config and existing catalogue, remove private process/client material, retire exact scratch on success/failure; no authority recovery"
+    "retirement": "expiry-independent mandatory actual cleanup; restore every temporary phase identity, password/CONNECT/login/config and existing catalogue, remove private process/client material, retire exact scratch on success/failure; no authority recovery",
+    "verify_fresh_product_test_customer_session_context": "fixed existing actual customer app protected PG witness with exact same fresh request key and session digest, return real Context verified=True/can_submit=True; no root TLS customer role or inferred Context"
   },
   "expected_actual_proof": [
     "Exact original current115 catalogue before/after; source original remains stopped; actual target ID/volume/image/network/cluster/journal/plan and private approval mount match protected binding",
@@ -101,7 +104,8 @@
     "Actual A01 queue RUNNING generation1, original role attempt PRESEND and current, exact independent launch reviewer and unmodified owner envelope, remaining original lease; other four PLANNED; no reuse or renewal",
     "Actual zero broker binding/send enable/dispatch/usage/enrollment/epoch/provider calls and no synthetic acceptance; current capsule only not execution authorization",
     "Wrong binding, wrong/missing actor or membership, stale/expired permission, prior request/history, wrong target/CA/role, duplicate START and any unexpected role all closed before further transition",
-    "Partial failure retirement proof: restore exact prior role state/config and catalogue (apart from legitimate new canonical business rows), terminate all temporary sessions and remove temporary client/private process material, destroy target scratch and verify original unchanged. No provider or production."
+    "Partial failure retirement proof: restore exact prior role state/config and catalogue (apart from legitimate new canonical business rows), terminate all temporary sessions and remove temporary client/private process material, destroy target scratch and verify original unchanged. No provider or production.",
+    "Browser generation actual archived RPC-only/no table access, same verified actual customer request session digest; no customer role TLS outside private customer app."
   ],
   "limitations": [
     "No role activation implementation or historical grant in this manifest.",
