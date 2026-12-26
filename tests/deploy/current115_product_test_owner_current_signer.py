@@ -347,9 +347,11 @@ def sign_actual_reserved_host(*,work,decision_fd,decision_signature_fd,approval_
     No phase start, configuration write, role access, provider or receipt."""
     mark("host_contract")
     gate();_require_actual_host_contract();work=Path(work)
+    mark("input")
     decision=_read_fd(decision_fd,16384);signature=_read_fd(decision_signature_fd,64);public=_read_fd(approval_public_fd,32)
     session=_read_fd(customer_session_fd,32);customer_public=_read_fd(customer_public_fd,32);need(len(session)==len(customer_public)==32)
     binding,scratch,identity=_reconstruct(work,decision,session)
+    mark("scope_decision")
     auth=verify_actor_authorization(raw=decision,expected_sha=expected_decision_sha,signature=signature,public=public,expected_public_sha=expected_approval_public_sha,
         expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=int(time.time()))
     a=auth.record();need(protected_read(work/"owner-current-sign-once",64)==auth.sha.encode("ascii"))
