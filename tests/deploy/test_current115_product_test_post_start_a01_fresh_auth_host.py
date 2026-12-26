@@ -90,4 +90,16 @@ class Cases(unittest.TestCase):
         self.assertEqual(result[0],12);self.assertTrue(m.hex64(result[1]))
         for bad in (leaf("customer_strategy_requester",role_key,[ExtendedKeyUsageOID.CLIENT_AUTH]),leaf(role,other_key,[ExtendedKeyUsageOID.CLIENT_AUTH]),leaf(role,role_key,[ExtendedKeyUsageOID.SERVER_AUTH]),leaf(role,role_key,[ExtendedKeyUsageOID.CLIENT_AUTH],signer=other_key)):
             with self.assertRaises(Exception):m._verify_auth_leaf(role=role,cert_raw=bad,key_raw=key_raw,client_ca=ca_raw,now=int(now.timestamp()))
+    def test_material_file_named_inode_rebind_holds(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import stat
+        def row(ino):
+            return SimpleNamespace(st_dev=7,st_ino=ino,st_uid=0,st_gid=0,st_mode=stat.S_IFREG|0o400,st_nlink=1,st_size=3,st_mtime_ns=10,st_ctime_ns=11)
+        for before,after,accepted in ((row(3),row(3),True),(row(4),row(3),False),(row(3),row(4),False)):
+            with patch.object(m.os,"stat",side_effect=[before,after]),patch.object(m.os,"open",return_value=55),patch.object(m.os,"fstat",return_value=row(3)),patch.object(m.os,"pread",return_value=b"abc"),patch.object(m.os,"close") as close:
+                if accepted:self.assertEqual(m._stable_material_file(9,"client-ca.pem",65536,0,0,0o400),b"abc")
+                else:
+                    with self.assertRaises(ValueError):m._stable_material_file(9,"client-ca.pem",65536,0,0,0o400)
+                close.assert_called_once_with(55)
 if __name__=="__main__":unittest.main()

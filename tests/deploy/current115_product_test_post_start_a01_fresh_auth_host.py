@@ -119,23 +119,36 @@ def verify_restored_projection(projection,*,actual_config,actual_ident,actual_ro
     need(type(actual_password_count) is int and actual_password_count==19 and type(actual_network_client_count) is int and actual_network_client_count==0 and actual_fresh_peer_absent is True)
     return True
 
+def _file_identity(x):
+    return (x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+
 def _stable_material_file(fd,name,limit,uid,gid,mode):
+    pre=os.stat(name,dir_fd=fd,follow_symlinks=False)
     f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=fd)
     try:
-        a=os.fstat(f);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(uid,gid,mode,1) and 0<a.st_size<=limit)
-        raw=os.pread(f,limit+1,0);b=os.fstat(f)
-        ident=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
-        need(len(raw)==a.st_size and ident(a)==ident(b));return raw
+        a=os.fstat(f);need(_file_identity(pre)==_file_identity(a) and stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(uid,gid,mode,1) and 0<a.st_size<=limit)
+        raw=os.pread(f,limit+1,0);b=os.fstat(f);post=os.stat(name,dir_fd=fd,follow_symlinks=False)
+        need(len(raw)==a.st_size and _file_identity(a)==_file_identity(b)==_file_identity(post));return raw
     finally:os.close(f)
+
+def _directory_identity(fd,path,uid,gid,mode):
+    need(type(path) is type(Path()) and path.is_absolute() and path.resolve()==path)
+    a=os.fstat(fd);b=path.lstat()
+    need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(uid,gid,mode) and _file_identity(a)==_file_identity(b))
+    return _file_identity(a)
 
 def _protected_dir(path,uid,gid,mode):
     need(type(path) is type(Path()) and path.is_absolute() and path.resolve()==path)
     fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-    try:
-        a=os.fstat(fd);b=path.lstat()
-        need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(uid,gid,mode) and (a.st_dev,a.st_ino)==(b.st_dev,b.st_ino))
-        return fd
+    try:_directory_identity(fd,path,uid,gid,mode);return fd
     except BaseException:os.close(fd);raise
+
+def _inventory(fd,path,uid,gid,mode,names):
+    d=_directory_identity(fd,path,uid,gid,mode)
+    need(set(os.listdir(fd))==names)
+    files=tuple((name,_file_identity(os.stat(name,dir_fd=fd,follow_symlinks=False))) for name in sorted(names))
+    need(set(os.listdir(fd))==names and _directory_identity(fd,path,uid,gid,mode)==d)
+    return d,files
 
 def _actual_initial_config(*,s,binding,scratch,runtime,facts):
     # Initial projection retains the original customer CA/CRL after the old
@@ -158,7 +171,9 @@ def _actual_initial_config(*,s,binding,scratch,runtime,facts):
     p=s.work/"runtime"
     need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["Source"]==str(p) and mounts[0]["RW"] is False)
     fd=_protected_dir(p,0,0,0o700)
-    try:server_ca=_stable_material_file(fd,"server-ca.pem",65536,0,0,0o400)
+    try:
+        d=_directory_identity(fd,p,0,0,0o700);server_ca=_stable_material_file(fd,"server-ca.pem",65536,0,0,0o400)
+        need(_directory_identity(fd,p,0,0,0o700)==d)
     finally:os.close(fd)
     return initial,old_spki,server_ca
 
@@ -182,25 +197,31 @@ def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,identity,
     gate()
     from internal.runtime.current115_metadata_review_scope import _read_fd
     from tests.deploy.current115_product_test_business_scratch import read_only
-    _,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    initial,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
     names=",".join("'"+r+"'" for r in sorted(AUTH_ROLES))
-    role_count=read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolname IN ("+names+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid)")
-    need(role_count=="4")
-    ca_dir=_protected_dir(s.work/"fresh-customer-auth-ca",0,0,0o700)
+    role_query="SELECT count(*) FROM pg_authid WHERE rolname IN ("+names+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid)"
+    need(read_only(runtime,role_query)=="4")
+    ca_path=s.work/"fresh-customer-auth-ca";ca_names={"client-ca.pem","client-crl.pem"}
+    ca_dir=_protected_dir(ca_path,0,0,0o700)
     try:
-        need(set(os.listdir(ca_dir))=={"client-ca.pem","client-crl.pem"})
+        ca_before=_inventory(ca_dir,ca_path,0,0,0o700,ca_names)
         ca=_stable_material_file(ca_dir,"client-ca.pem",65536,0,0,0o400)
         crl=_stable_material_file(ca_dir,"client-crl.pem",65536,0,0,0o400)
+        need(_inventory(ca_dir,ca_path,0,0,0o700,ca_names)==ca_before)
     finally:os.close(ca_dir)
-    roles_dir=_protected_dir(s.work/"fresh-customer-auth",0,65534,0o750)
+    roles_path=s.work/"fresh-customer-auth";role_names={"role-material.json","db-ca.pem"}|{r+suffix for r in AUTH_ROLES for suffix in (".crt",".key",".password")}
+    roles_dir=_protected_dir(roles_path,0,65534,0o750)
     try:
-        need(set(os.listdir(roles_dir))=={"role-material.json","db-ca.pem"}|{r+suffix for r in AUTH_ROLES for suffix in (".crt",".key",".password")})
+        roles_before=_inventory(roles_dir,roles_path,0,65534,0o750,role_names)
         material=_stable_material_file(roles_dir,"role-material.json",16384,0,65534,0o440)
         need(_stable_material_file(roles_dir,"db-ca.pem",65536,0,65534,0o440)==server_ca)
         now=int(time.time())
-        projection=verify_signed_projection(raw=_read_fd(approval_fd,16384),signature=_read_fd(signature_fd,64),public=_read_fd(public_fd,32),
+        def signed_bytes():return (_read_fd(approval_fd,16384),_read_fd(signature_fd,64),_read_fd(public_fd,32))
+        signed=signed_bytes()
+        def check_signed(at):return verify_signed_projection(raw=signed[0],signature=signed[1],public=signed[2],
             expected_sha=expected_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,phase1=facts.phase1.phase1,
-            facts=facts,identity=identity,native_policy_sha=native_policy_sha,material_raw=material,server_ca=server_ca,client_ca=ca,client_crl=crl,now=now)
+            facts=facts,identity=identity,native_policy_sha=native_policy_sha,material_raw=material,server_ca=server_ca,client_ca=ca,client_crl=crl,now=at)
+        projection=check_signed(now)
         need(projection.old_client_spki==old_spki and projection.server_ca_sha==digest(server_ca))
         record=parse_auth_material(material,expected_sha=projection.material_sha,binding=binding,phase1=facts.phase1.phase1,identity=identity,native_policy_sha=native_policy_sha,expires_at=projection.expires_at)
         serials=set();spkis={old_spki,_server_ca(server_ca,projection.server_ca_sha,now),root_client_ca(ca,crl,expected_sha=digest(ca),expected_cn=CLIENT_CN,now=now)}
@@ -215,6 +236,16 @@ def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,identity,
             need(serial not in serials and spki not in spkis);serials.add(serial);spkis.add(spki)
             need(x509.load_pem_x509_certificate(crt).not_valid_after_utc.timestamp()>=projection.expires_at)
             del crt,key,pw
+        # Reobserve actual original PG topology, baseline and signed scope
+        # after all material reads. Staged peer image is metadata only; an
+        # actual independently inspected peer is not present in this observer.
+        need(_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)==(initial,old_spki,server_ca))
+        need(read_only(runtime,role_query)=="4" and signed_bytes()==signed)
+        need(check_signed(int(time.time()))==projection)
+        ca_dir=_protected_dir(ca_path,0,0,0o700)
+        try:need(_inventory(ca_dir,ca_path,0,0,0o700,ca_names)==ca_before)
+        finally:os.close(ca_dir)
+        need(_inventory(roles_dir,roles_path,0,65534,0o750,role_names)==roles_before)
         need(int(time.time())<projection.expires_at)
         return projection
     finally:os.close(roles_dir)
