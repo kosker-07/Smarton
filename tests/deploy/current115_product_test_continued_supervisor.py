@@ -229,7 +229,7 @@ def _strict40_checkpoint(enabled,label,started,old_until=None,original=None):
         print(json.dumps(row,sort_keys=True),flush=True)
     except Exception:pass
 
-def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False):
+def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False,fixture_profile="strict40"):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
     by this supervisor or browser. Root phase and panel guards remain HOLD.
@@ -241,6 +241,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or identity_preliminary is True))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
     require_evidence_mode(evidence_only);need(not evidence_only or (retired_revalidation is True and identity_preliminary is False))
     # Only exact separately reviewed signer setup implementation may supply
@@ -306,7 +307,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         stage="owner_current";evidence_checkpoint="start_prefix";reset_owner_host_diagnostic()
         if phase1_only:
             from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
-            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
+            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code,fixture_profile=fixture_profile)
             evidence_checkpoint="parent_projection"
             phase1_before=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)
             check("actual_phase1_canonical_readonly_projection",True)
@@ -403,10 +404,10 @@ def continue_fresh_phase1_revalidation(*,s,binding,scratch,native,runtime,app,se
     revalidation_gate()
     return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True)
 
-def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,fixture_profile="strict40"):
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate,run_preliminary_identity_only
     preliminary_gate()
-    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True)
+    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True,fixture_profile=fixture_profile)
     # The completed old frame is gone. Do not pass its session/credential
     # material into the new fixed preliminary host entry.
     del native,session_digest,creds,exact_pins,approved_native,braw,rca,rcert,rkey
@@ -426,7 +427,7 @@ def continue_fresh_issuer_evidence(*,s,binding,scratch,native,runtime,app,sessio
     need(run_fresh_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_evidence_images,controller=s.fresh_evidence_controller,check=check) is None)
     del context
 
-def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None,evidence_only=False):
+def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None,evidence_only=False,fixture_profile="strict40"):
     gate();need(type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
     require_mode(phase1_only)
@@ -434,6 +435,7 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or identity_preliminary is True))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
     require_evidence_mode(evidence_only);need(not evidence_only or (retired_revalidation is True and identity_preliminary is False))
     if evidence_only:
@@ -452,6 +454,10 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
     c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_issuer_evidence if evidence_only else continue_fresh_identity_preliminary if identity_preliminary else continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     if identity_preliminary:
+        if fixture_profile=="strict39":
+            from functools import partial
+            c["prepare_owner_current_code"]=partial(prepare_owner_current_code,fixture_profile="strict39")
+            c["continue_fresh"]=partial(continue_fresh_identity_preliminary,fixture_profile="strict39")
         from tests.deploy.current115_product_test_phase2_strict40_native_resources import prepare_images_before_clock as prepare_identity_images_before_clock,retire_prepared_images as retire_prepared_identity_images
         from tests.deploy.current115_product_test_phase2_preliminary_observer import register_preliminary_work,retire_preliminary_child,verify_preliminary_child_absent,verify_preliminary_custody_absent
         c["prepare_identity_images_before_clock"]=prepare_identity_images_before_clock;c["retire_prepared_identity_images"]=retire_prepared_identity_images;c["preliminary_intent_fd"]=intent_fd;c["preliminary_intent_pin_fd"]=intent_pin_fd
@@ -481,11 +487,11 @@ def main_two_phase_revalidation():
     revalidation_gate()
     return _main(True,retired_revalidation=True)
 
-def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None):
+def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None,fixture_profile="strict40"):
     """Dormant distinct same-live preliminary identity-only route; HOLD."""
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate
     preliminary_gate()
-    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
+    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd,fixture_profile=fixture_profile)
 
 def main_fresh_issuer_evidence(*,intent_fd=None,intent_pin_fd=None):
     """Separate evidence-only route, no preliminary signing or reviewer."""

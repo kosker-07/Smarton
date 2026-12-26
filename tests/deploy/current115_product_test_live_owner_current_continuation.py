@@ -102,7 +102,7 @@ def reviewed_panel_type():
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     return ProductTestOwnerCurrentPanel
 
-def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,phase1_only):
+def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,phase1_only,fixture_profile="strict40"):
     """Call only in the SAME live new scratch supervisor after browser QUEUED.
 
     No callback registry, no persisted capsule or old fixture replay. The
@@ -110,6 +110,7 @@ def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dig
     enrollments; permission is independently consumed by the canonical bridge.
     The outer integrated host must retire the exact scratch even on error.
     """
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or phase1_only is True))
     begin_owner();mark_owner("owner_continue_gate")
     expires=permission.expires_at if type(permission) is ProductTestOwnerCurrentPermission else None
     try:
@@ -136,7 +137,7 @@ def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dig
             (binding.record()["tenant"],binding.record()["actors"]["metadata_reviewer_actor"],True))
         mark_owner("owner_continue_bridge")
         if phase1_only is True:
-            run_product_test_start_only(panel,binding,permission,check,prepared_code=prepared_code)
+            run_product_test_start_only(panel,binding,permission,check,prepared_code=prepared_code,fixture_profile=fixture_profile)
             return None
         need(phase1_only is False)
         capsule=run_product_test_owner_current(panel,binding,permission,check,prepared_code=prepared_code)
@@ -159,7 +160,7 @@ def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dig
 def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code=None):
     return _continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=False)
 
-def continue_new_product_test_start_only(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code):
+def continue_new_product_test_start_only(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,fixture_profile="strict40"):
     from tests.deploy.current115_product_test_phase1_handoff import gate
     gate()
-    need(_continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=True) is None)
+    need(_continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=True,fixture_profile=fixture_profile) is None)

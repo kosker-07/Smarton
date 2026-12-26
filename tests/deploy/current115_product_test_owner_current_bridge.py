@@ -77,8 +77,9 @@ def compile_product_test_operator_sources():
     fixture=swap(fixture,anchor,anchor+"\n        private_process=app/'internal/runtime/customer_strategy_operator_process.py'\n        private_process.write_text("+repr(process)+",encoding='utf-8')")
     return process,fixture
 
-def compile_owner_current_sources():
+def compile_owner_current_sources(*,fixture_profile="strict40"):
     """Return fixed source strings only. No role activation, DB or exec."""
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39"))
     claim=exact(CLAIM);pos=exact(POS);launch=exact(LAUNCH);handoff=exact(HANDOFF);exact(OP)
     compile_product_test_operator_sources()
     operator="""def operator(panel,mode,key,variant="normal"):
@@ -113,6 +114,12 @@ def compile_owner_current_sources():
     # after owner window approval, immediately before actual START only.
     start=swap(start,'    mark_owner("owner_bridge_actual_start")\n    check("bridge_actual_signed_root_START"',
         '    mark_owner("owner_panel_business_entitlement")\n    check("product_test_fresh_business_entitlement_before_start",panel.verify_business_entitlement_before_start(panel.product_test_binding))\n    mark_owner("owner_bridge_actual_start")\n    check("bridge_actual_signed_root_START"')
+    if fixture_profile=="strict39":
+        # Only the already-proven deliberate historical duplicate negative
+        # test is omitted in this explicit preliminary-only fixture variant.
+        # The actual START operator/production refusal remains unchanged.
+        start=swap(start,'    mark_owner("owner_bridge_duplicate_start")\n    check("bridge_duplicate_START_closed",operator(panel,"start",key)=="ALREADY")\n',"")
+        need("bridge_duplicate_START_closed" not in start and "owner_bridge_duplicate_start" not in start)
     # Original root operator script untouched, product scope checked outside.
     profile=function(launch,"profiles_before_manifest")
     profile=swap(profile,"    guard()","    product_owner_current_guard()")
@@ -177,25 +184,40 @@ _BRIDGE_CODE_LABELS=("<reviewed-product-test-start>","<reviewed-product-test-pro
 @dataclass(frozen=True,slots=True,repr=False,init=False)
 class _PreparedOwnerCurrentCode:
     _code:tuple
-    def __init__(self):
-        sources=compile_owner_current_sources()
+    _fixture_profile:str
+    def __init__(self,fixture_profile="strict40"):
+        sources=compile_owner_current_sources() if fixture_profile=="strict40" else compile_owner_current_sources(fixture_profile=fixture_profile)
+        labels=_bridge_code_labels(fixture_profile)
+        object.__setattr__(self,"_fixture_profile",fixture_profile)
         need(set(sources)==set(_BRIDGE_CODE_NAMES))
-        object.__setattr__(self,"_code",tuple(compile(sources[name],label,"exec") for name,label in zip(_BRIDGE_CODE_NAMES,_BRIDGE_CODE_LABELS)))
+        object.__setattr__(self,"_code",tuple(compile(sources[name],label,"exec") for name,label in zip(_BRIDGE_CODE_NAMES,labels)))
     def code(self,name):
         need(name in _BRIDGE_CODE_NAMES)
         return self._code[_BRIDGE_CODE_NAMES.index(name)]
 
-def prepare_owner_current_code():
+def _bridge_code_labels(fixture_profile):
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39"))
+    return _BRIDGE_CODE_LABELS if fixture_profile=="strict40" else ("<reviewed-product-test-start-strict39-preliminary>",)+_BRIDGE_CODE_LABELS[1:]
+
+def _require_fixture_profile(fixture_profile):
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39"))
+    if fixture_profile=="strict39":
+        from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+        _profile_preconditions(roles=("parent",))
+
+def prepare_owner_current_code(*,fixture_profile="strict40"):
     """Compile pinned source only, before either permission/identity clock."""
     product_owner_current_guard()
-    return _PreparedOwnerCurrentCode()
+    _require_fixture_profile(fixture_profile)
+    return _PreparedOwnerCurrentCode(fixture_profile)
 
-def verify_prepared_owner_current_code(prepared):
+def verify_prepared_owner_current_code(prepared,*,fixture_profile="strict40"):
     """Recheck original live source guard and all original historical pins."""
     product_owner_current_guard()
+    _require_fixture_profile(fixture_profile)
     for path in PINS:exact(path)
-    need(type(prepared) is _PreparedOwnerCurrentCode and type(prepared._code) is tuple and len(prepared._code)==len(_BRIDGE_CODE_NAMES))
-    need(all(type(code) is CodeType and code.co_filename==label for code,label in zip(prepared._code,_BRIDGE_CODE_LABELS)))
+    need(type(prepared) is _PreparedOwnerCurrentCode and prepared._fixture_profile==fixture_profile and type(prepared._code) is tuple and len(prepared._code)==len(_BRIDGE_CODE_NAMES))
+    need(all(type(code) is CodeType and code.co_filename==label for code,label in zip(prepared._code,_bridge_code_labels(fixture_profile))))
     return prepared
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -229,7 +251,7 @@ def capture_product_test_current(panel,key,envelope,a,request,attempt,repo,state
     need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0)])
     return ProductTestCurrentCapsule(a,request,attempt,repo,state["plan"],dict(envelope),dict(state["profiles"]))
 
-def _run_product_test_start_prefix(panel,binding,permission,check,*,prepared_code):
+def _run_product_test_start_prefix(panel,binding,permission,check,*,prepared_code,fixture_profile="strict40"):
     """Future exact reviewed fresh canonical bridge, never called in this source.
 
     Adapter must independently verify actual protected customer request and
@@ -267,18 +289,18 @@ def _run_product_test_start_prefix(panel,binding,permission,check,*,prepared_cod
     need(context==Context(panel.tenant,panel.subject,True,True))
     panel.product_test_binding=binding
     mark_owner("owner_bridge_compile")
-    prepared=verify_prepared_owner_current_code(prepared_code)
+    prepared=verify_prepared_owner_current_code(prepared_code,fixture_profile=fixture_profile)
     common=dict(globals(),product_owner_current_guard=product_owner_current_guard)
     exec(prepared.code("start"),common)
     mark_owner("owner_bridge_start")
     common["run_start"](panel,key,check)
     return v,actors,key,prepared,common
 
-def run_product_test_start_only(panel,binding,permission,check,*,prepared_code):
+def run_product_test_start_only(panel,binding,permission,check,*,prepared_code,fixture_profile="strict40"):
     """Canonical START/round only. No A01 code execution or role activation."""
     from tests.deploy.current115_product_test_phase1_handoff import gate
     gate()
-    _run_product_test_start_prefix(panel,binding,permission,check,prepared_code=prepared_code)
+    _run_product_test_start_prefix(panel,binding,permission,check,prepared_code=prepared_code,fixture_profile=fixture_profile)
 
 def run_product_test_owner_current(panel,binding,permission,check,*,prepared_code):
     v,actors,key,prepared,common=_run_product_test_start_prefix(panel,binding,permission,check,prepared_code=prepared_code)
