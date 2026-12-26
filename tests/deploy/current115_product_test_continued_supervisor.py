@@ -13,7 +13,7 @@ import json,os,pwd,re,select,shutil,sqlite3,stat,subprocess,sys,time
 from internal.runtime.current115_product_test_native_identity import canonical,digest,need
 from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
-from tests.deploy.current115_product_test_continued_host import prepare_phase_pki,private_write,LiveContext,ProductTestContinuedHost
+from tests.deploy.current115_product_test_continued_host import prepare_phase_pki,private_write,LiveContext,ProductTestContinuedHost,reset_owner_host_diagnostic
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
 from tests.deploy.current115_product_test_native_scratch import cmd,mkdir,write,mount,protected_read,check_cert,inspect_resource,no_ports,wait
 from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
@@ -151,6 +151,16 @@ def consume_exact_setup_live_host_observation():
         from tests.deploy.current115_product_test_continued_signer_setup import consume_setup_live_host_observation,validate_setup_live_host_observation
         value=consume_setup_live_host_observation();return value if validate_setup_live_host_observation(value) is True else None
     except Exception:return None
+def consume_exact_owner_current_diagnostic():
+    try:
+        from tests.deploy.current115_product_test_owner_current_diagnostic import consume_owner_current_diagnostic,validate_owner_current_diagnostic
+        v=consume_owner_current_diagnostic();return v if validate_owner_current_diagnostic(v) is True else None
+    except Exception:return None
+def consume_exact_owner_host_diagnostic():
+    try:
+        from tests.deploy.current115_product_test_continued_host import consume_owner_host_diagnostic,validate_owner_host_diagnostic
+        v=consume_owner_host_diagnostic();return v if validate_owner_host_diagnostic(v) is True else None
+    except Exception:return None
 def continued_check_adapter(installer_check):
     """Preserve exact historical check(n,actual,expected=True) equality.
     Root installer records only a passed boolean, never a raw result.
@@ -198,13 +208,14 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         host=ProductTestContinuedHost(live);permission=host.verify_owner_current_permission(binding,scratch,session_digest)
         continued_check=continued_check_adapter(check)
         panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
-        stage="owner_current"
+        stage="owner_current";reset_owner_host_diagnostic()
         capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check)
         need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
     except Exception as exc:
         from tests.deploy.current115_product_test_business_scratch import failure_category
         category,err=failure_category(exc);result={"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False}
         if stage=="independent_owner_host_signatures":result.update(setup_diagnostic=consume_exact_setup_diagnostic(),setup_live_host_before_cleanup=consume_exact_setup_live_host_observation(),setup_observation=setup_failure_observation(s))
+        if stage=="owner_current":result.update(owner_current_diagnostic=consume_exact_owner_current_diagnostic(),owner_host_diagnostic=consume_exact_owner_host_diagnostic())
         print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
         try:
