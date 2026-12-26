@@ -118,7 +118,7 @@ class Cases(unittest.TestCase):
         with patch.object(m,"_server_ca",return_value="5"*64),patch.object(m,"root_client_ca",return_value="6"*64):
             stage_projection=verify(scoped,app_material_raw=stage_manifest)
         stage_origin=SimpleNamespace(work=SimpleNamespace(path=Path("/synthetic")))
-        stage_intent=FinalIntent("a"*64,"b"*64,now+90,m.digest(public))
+        stage_intent=FinalIntent("a"*64,"b"*64,now+90,m.digest(public,"fe"*32))
         stage_context=(stage_origin,None,binding,scratch,old,hist,pre,None,capture,stage_intent)
         with patch.object(final_history,"require_final_history_origin",return_value=stage_origin),patch.object(final_history,"retained_baseline",return_value=stage_context,create=True),patch.object(m,"_final_retired_facts",return_value=(exact_facts,"fixture")),patch.object(m,"_protected_dir",return_value=77),patch.object(m,"_inventory",return_value=("same",)),patch.object(m,"_stable_material_file",side_effect=lambda fd,name,*args:stage_data[name]),patch.object(m.os,"close"),patch.object(m,"_observe_material_core",return_value=stage_projection) as observed:
             self.assertEqual(m.observe_final_staged_auth_only_material(9),(stage_projection,m.digest(stage_scope),m.digest(public)))
@@ -236,7 +236,7 @@ class Cases(unittest.TestCase):
         from tests.deploy import current115_product_test_post_start_a01_final_history as history
         from tests.deploy.current115_product_test_post_start_a01_final_decision_custody import FinalIntent
         # Companion final intent required field, not mounted self-sign trust.
-        intent=FinalIntent("a"*64,"b"*64,int(time.time())+60,"c"*64)
+        intent=FinalIntent("a"*64,"b"*64,int(time.time())+60,"c"*64,"fe"*32)
         origin=SimpleNamespace(work=SimpleNamespace(path=Path("/synthetic")))
         context=(origin,None,None,None,None,None,None,None,None,intent)
         with patch.object(history,"require_final_history_origin",return_value=origin),patch.object(history,"retained_baseline",return_value=context,create=True),patch.object(m,"_final_retired_facts",return_value=(None,"fixture")),patch.object(m,"_protected_dir",return_value=77),patch.object(m,"_inventory",return_value=("same",)),patch.object(m,"_stable_material_file",side_effect=lambda fd,name,*args:{"auth-scope.json":b"scope","auth-scope.sig":b"s"*64,"auth-scope-public.key":b"k"*32}[name]),patch.object(m.os,"close"),patch.object(m,"_observe_material_core") as observe:

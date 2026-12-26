@@ -27,7 +27,7 @@ PREPARE_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_FINAL_DECISION_PREPARE_ATTEMPT_
 SIGN_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_FINAL_DECISION_SIGN_ATTEMPT_V1"
 COMPLETE_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_FINAL_DECISION_COMPLETE_V1"
 FALSE_FLAGS=("reviewer_consent","product_owner_authenticated","source_authorized","funding_authorized","claim_authorized","launch_authorized","role_activation_authorized","request_resubmission","start_authorized","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","execution_authorized")
-INTENT_FIELDS=frozenset(("purpose","action","reviewed_recipe_sha","fresh_auth_host_public_sha","independent_authorizer_actor","tenant","expires_at","fixture_only","metadata_only","generation","owner_cap_micro","roles",*FALSE_FLAGS))
+INTENT_FIELDS=frozenset(("purpose","action","reviewed_recipe_sha","fresh_auth_host_public_sha","fresh_source_policy_public_sha","independent_authorizer_actor","tenant","expires_at","fixture_only","metadata_only","generation","owner_cap_micro","roles",*FALSE_FLAGS))
 WORK_BURN="phase2-final-a01-prepare-attempt-once"
 WORK_OWNER="phase2-final-a01-custody-owner.json"
 WORK_LOCK="phase2-final-a01-custody.lock"
@@ -42,6 +42,7 @@ class FinalIntent:
     recipe_sha:str
     expires_at:int
     fresh_auth_host_public_sha:str
+    fresh_source_policy_public_sha:str
     execution_authorized:bool=False
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -84,8 +85,9 @@ def validate_final_intent(raw,*,expected_sha,expected_recipe_sha,now):
     need(hexn(expected_recipe_sha,64) and v["reviewed_recipe_sha"]==expected_recipe_sha and type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=now+900)
     # Root protected final intent precommits the independent fresh host
     # signer before staging; never infer trust from the mounted public key.
-    need(hexn(v["fresh_auth_host_public_sha"],64) and v["fresh_auth_host_public_sha"]!=expected_recipe_sha)
-    return FinalIntent(expected_sha,expected_recipe_sha,v["expires_at"],v["fresh_auth_host_public_sha"])
+    pins=(expected_recipe_sha,v["fresh_auth_host_public_sha"],v["fresh_source_policy_public_sha"])
+    need(all(hexn(x,64) for x in pins) and len(set(pins))==3)
+    return FinalIntent(expected_sha,expected_recipe_sha,v["expires_at"],v["fresh_auth_host_public_sha"],v["fresh_source_policy_public_sha"])
 
 def _scope_record(scope):
     need(type(scope) is FinalObservedScope and scope.execution_authorized is False and type(scope.intent) is FinalIntent and scope.intent.execution_authorized is False)
