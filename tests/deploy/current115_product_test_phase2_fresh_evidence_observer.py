@@ -773,17 +773,23 @@ def _finish(c):
     _close_tracked(entry,c.read_fd);c.read_fd=-1
     _finish_registry(entry);c.stage+=1
 
-def advance_fresh_evidence_issuer(controller,*,s,binding,scratch,runtime,context,prepared,native):
+def advance_fresh_evidence_issuer(controller,*,s,binding,scratch,runtime,context,prepared,native,expected_observation):
     gate();need(type(controller) is FreshEvidenceController and controller.stage==3)
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import verify_evidence_retired_current
     from tests.deploy.current115_product_test_phase2_fresh_issuer_only_run import observe_evidence_dual_issuer_only
+    from tests.deploy.current115_product_test_phase2_dual_topology_observer import DualTopologyObservation,ISSUER_ONLY
+    # Caller observation is a comparison target only, never a substitute
+    # for either independently observed actual pre/post state.
+    need(type(expected_observation) is DualTopologyObservation and expected_observation.stage==ISSUER_ONLY and expected_observation.execution_authorized is False)
     _parent_scope(controller,s)
     actual=verify_evidence_retired_current(s,binding,scratch,runtime,context);need(actual==controller.phase1)
-    fresh=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native);need(fresh.execution_authorized is False)
+    fresh=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native);need(type(fresh) is DualTopologyObservation and fresh.execution_authorized is False and fresh==expected_observation)
     common._same_started(controller.budget,actual,*common._clock());_parent_stage(controller,3);_finish(controller)
-    need(observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)==fresh and verify_evidence_retired_current(s,binding,scratch,runtime,context)==actual)
+    post=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+    need(type(post) is DualTopologyObservation and post.execution_authorized is False and post==fresh==expected_observation and verify_evidence_retired_current(s,binding,scratch,runtime,context)==actual)
     common._same_started(controller.budget,actual,*common._clock())
-    # No observation facts, hashes, signatures or authority returned.
+    # Last actual post-child observation is bound to the initial one and
+    # still immediately precedes wrapper cleanup. No authority returned.
 
 def retire_fresh_evidence_child(controller):
     gate();entry=_controller_entry(controller)

@@ -227,12 +227,12 @@ def run_fresh_issuer_only(*,s,binding,scratch,runtime,context,prepared,controlle
         last=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
         stage="wrapper_public_locator"
         publish_evidence_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,observed=last)
-        # Fixed controller independently observes fresh actual issuer, then
-        # checks terminal receipt/EOF/exit. No caller facts/returned hashes.
+        # Fixed controller independently observes actual issuer before and
+        # after exact child receipt/EOF/exit, comparing both to last. Its
+        # post-child read is the final actual observation before cleanup;
+        # do not repeat that identical full read again in the wrapper.
         stage="wrapper_child_advance"
-        need(advance_fresh_evidence_issuer(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native) is None)
-        stage="wrapper_final_observation"
-        need(observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)==last)
+        need(advance_fresh_evidence_issuer(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,expected_observation=last) is None)
     except Exception:
         adapter._diagnostic_native_failure(stage,started_ns);raise
     finally:

@@ -72,6 +72,28 @@ class Cases(unittest.TestCase):
         self.assertLess(source.index("verify_evidence_retired_current(s,binding,scratch,runtime,context)"),source.index("network_pairs()"))
         self.assertNotIn("_retire_resource(s)",source)
         self.assertIn("except BaseException:",source)
+    def test_final_controller_read_binds_initial_and_actual_before_after(self):
+        from tests.deploy import current115_product_test_phase2_fresh_evidence_observer as ctrl
+        from tests.deploy import current115_product_test_phase2_fresh_issuer_evidence as retired
+        phase=object()
+        expected=evidence.dual.DualTopologyObservation(evidence.dual.ISSUER_ONLY,phase,self.fixture(),"synthetic",(),False)
+        changed=replace(expected,identity_token="different")
+        for case,reads,want_send in (("positive",(expected,expected),True),("pre_mismatch",(changed,),False),("post_mismatch",(expected,changed),True)):
+            with self.subTest(case=case):
+                controller=ctrl.FreshEvidenceController(None,None,1,2,3,None,stage=3,phase1=phase)
+                with patch.object(ctrl,"gate"),patch.object(ctrl,"_parent_scope"),patch.object(retired,"verify_evidence_retired_current",return_value=phase) as original,patch.object(evidence,"observe_evidence_dual_issuer_only",side_effect=reads) as observation,patch.object(ctrl.common,"_same_started"),patch.object(ctrl,"_parent_stage") as send,patch.object(ctrl,"_finish") as finish:
+                    args=dict(s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None,expected_observation=expected)
+                    if case=="positive":
+                        self.assertIsNone(ctrl.advance_fresh_evidence_issuer(controller,**args))
+                        self.assertEqual(original.call_count,2)
+                    else:
+                        with self.assertRaises(Exception):ctrl.advance_fresh_evidence_issuer(controller,**args)
+                    self.assertEqual(observation.call_count,len(reads))
+                    self.assertEqual(send.called,want_send);self.assertEqual(finish.called,want_send)
+        code=inspect.getsource(evidence.run_fresh_issuer_only)
+        self.assertEqual(code.count("observe_evidence_dual_issuer_only("),1)
+        self.assertIn("expected_observation=last",code)
+
     def test_dual_failure_diagnostics_are_fixed_and_stop_before_next_read(self):
         a=evidence.adapter
         with patch("builtins.print") as out,patch.object(a.time,"monotonic_ns",return_value=62000000000):
