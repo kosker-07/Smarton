@@ -10,7 +10,7 @@ from dataclasses import asdict
 from hashlib import sha1,sha256
 from ipaddress import IPv4Address,IPv4Network
 from pathlib import Path
-import base64,json,os,pwd,re,secrets,shutil,stat,subprocess,sys,tempfile,time,uuid
+import base64,json,os,pwd,re,secrets,shutil,signal,stat,subprocess,sys,tempfile,time,uuid
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
@@ -80,24 +80,78 @@ def operator_process(path,args,*,fds=(),timeout=30):
     need(p.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",p.stdout) is not None)
     return p.stdout.decode().strip()
 
+def cleanup_steps(actions):
+    """Run every exact reserved cleanup even if earlier operations fail.
+    No broad discovery/delete and never report cleanup success after failure.
+    """
+    failed=[]
+    for label,action in actions:
+        try:action()
+        except Exception:failed.append(label)
+    if failed:
+        print(json.dumps({"reviewer_fixture_cleanup_failed_steps":failed}),flush=True)
+        raise Hold("reviewer fixture cleanup incomplete")
+def inspect_resource(kind,name):
+    args=["docker","inspect",name] if kind=="container" else ["docker",kind,"inspect",name]
+    r=subprocess.run(args,capture_output=True,timeout=10)
+    if r.returncode==0:
+        rows=json.loads(r.stdout);need(len(rows)==1);return rows[0]
+    need(r.returncode==1 and (b"No such" in r.stderr or b"no such" in r.stderr))
+    return None
+def remove_labeled(cmd,kind,name,key,value):
+    item=inspect_resource(kind,name)
+    if item is None:return
+    labels=item["Config"]["Labels"] if kind in ("container","image") else item["Labels"]
+    need(labels.get(key)==value)
+    args={"container":["docker","rm","-f","-v",name],"volume":["docker","volume","rm",name],"network":["docker","network","rm",name],"image":["docker","image","rm",name]}[kind]
+    cmd(*args)
+    need(inspect_resource(kind,name) is None)
+def terminate_browser_group(process):
+    if process is None:return
+    # The supervisor started exactly this process in a NEW session/group.
+    # Refuse an unrelated/reused leader; never use global process names.
+    pid=process.pid
+    if process.poll() is None:
+        try:
+            need(os.getpgid(pid)==pid and os.getsid(pid)==pid)
+            os.killpg(pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+        try:process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            need(os.getpgid(pid)==pid and os.getsid(pid)==pid)
+            os.killpg(pid,signal.SIGKILL);process.wait(timeout=5)
+    # The wrapper can exit first. If its original group still has children,
+    # retire that group only while no replacement leader exists at this PID.
+    try:os.killpg(pid,0)
+    except ProcessLookupError:return
+    need(not (Path("/proc")/str(pid)).exists())
+    try:os.killpg(pid,signal.SIGKILL)
+    except ProcessLookupError:pass
+def remove_reserved_dir(path):
+    if path is None or not os.path.lexists(path):return
+    st=Path(path).lstat();need(stat.S_ISDIR(st.st_mode) and not Path(path).is_symlink() and st.st_uid==0)
+    shutil.rmtree(path);need(not os.path.lexists(path))
+
 class ReviewerEnvironment:
     def __init__(self,panel,key,request_sha,work,check):
         require_reviewed_e2e()
         self.panel=panel;self.key=key;self.request_sha=request_sha;self.check=check
-        self.work=directory(work/"reviewer-e2e")
+        self.work=work/"reviewer-e2e";self.work_reserved=False
         self.token=secrets.token_hex(6);self.prefix="smarton-reviewer-"+self.token
         self.containers=[];self.networks=[];self.browser=None;self.active_tag=None;self.browser_dir=None;self.checks=[]
-        self.role_prepared=False;self.operator_setup=None
+        self.role_prepared=False;self.operator_setup=None;self.expected_scope_sha=None
     def inspect(self,name):return json.loads(self.panel.cmd("docker","inspect",name))[0]
     def make_network(self,suffix,n):
         name=self.prefix+"-"+suffix
-        self.panel.cmd("docker","network","create","--internal","--subnet",str(n),"--label","smarton.scratch.reviewer-token="+self.token,name);self.networks.append(name);return name
+        need(inspect_resource("network",name) is None);self.networks.append(name) # reserve before create
+        self.panel.cmd("docker","network","create","--internal","--subnet",str(n),"--label","smarton.scratch.reviewer-token="+self.token,name);return name
     def start(self,name,args,kind):
+        need(inspect_resource("container",name) is None);self.containers.append(name) # reserve before run
         self.panel.cmd("docker","run","-d","--name",name,"--label","smarton.scratch.reviewer-token="+self.token,"--label","smarton.scratch.metadata-reviewer-identity="+kind,*args)
-        self.containers.append(name);return self.inspect(name)
+        return self.inspect(name)
     def prepare(self):
         require_reviewed_e2e()
-        p=self.panel
+        p=self.panel;need(not os.path.lexists(self.work));self.work_reserved=True;directory(self.work)
         # Current POLICY/START actors from actual native scratch; fixed worker
         # and independent launch/A15 names from exact reviewed signed fixture.
         principals=p.admin("SELECT duty,actor FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s AND active ORDER BY duty",(p.tenant,))
@@ -152,7 +206,7 @@ class ReviewerEnvironment:
         mountdir,active_realm,projection=prepare_protected_issuer_mount(work=self.work,approval=approved,active_realm=realm,db_password=dbpw,db_ca_pem=dbc[0].read_bytes(),db_cert_pem=dbc[1].read_bytes(),issuer_ca_pem=ic[0].read_bytes(),issuer_cert_pem=ic[1].read_bytes(),issuer_key_pem=ic[2].read_bytes())
         av=approved.record()
         need(av["reviewer_db_cluster"]!=av["parent_cluster"] and av["issuer_ui_ip"]==issuer_ui_ip)
-        self.active_tag=self.prefix+"-issuer:review"
+        self.active_tag=self.prefix+"-issuer:review";need(inspect_resource("image",self.active_tag) is None)
         p.cmd("docker","build","-q","--label","smarton.scratch.reviewer-token="+self.token,"-f",str(ROOT/"deploy/smarton/customer-metadata-reviewer-fixture-active/Dockerfile"),"-t",self.active_tag,str(ROOT/"deploy/smarton"))
         issuer=self.prefix+"-issuer"
         self.start(issuer,["--network",self.dbnet,"--ip",issuer_db_ip,"--cap-drop","ALL","--security-opt","no-new-privileges:true","--sysctl","net.ipv4.ip_unprivileged_port_start=0",
@@ -235,7 +289,7 @@ class ReviewerEnvironment:
             "GITHUB_ACTIONS=true","GITHUB_REPOSITORY=kosker-07/Smarton","SMARTON_CURRENT115_NATIVE_A01_METADATA_REVIEW_DISPOSABLE_ONLY=yes",
             "PLAYWRIGHT_BROWSERS_PATH="+os.environ["PLAYWRIGHT_BROWSERS_PATH"],
             "SMARTON_REVIEWER_BROWSER_IPC_ROOT="+str(self.browser_dir),"SMARTON_REVIEWER_BROWSER_PLAN_SHA256="+sha(raw),
-            sys.executable,"-B",str(ROOT/"tests/deploy/current115_native_reviewer_browser_child.py")],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            sys.executable,"-B",str(ROOT/"tests/deploy/current115_native_reviewer_browser_child.py")],stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
         self.event("INITIAL_AUTHENTICATED",until);need(self.counts()==[(0,0,0,0,0,0,0)])
         self.ack("INITIAL_AUTHENTICATED");self.check("actual_native_reviewer_initial_auth_no_action_decision",True)
         # Browser deliberately waits for a fresh OTP counter BEFORE claim.
@@ -260,7 +314,7 @@ class ReviewerEnvironment:
         from current115_metadata_operator_setup import invoke_independent_operator
         from current115_metadata_review_scope_host import register_review_scope
         p=self.panel;need(self.operator_setup is not None)
-        signed=invoke_independent_operator(self.operator_setup)
+        signed=invoke_independent_operator(self.operator_setup);self.expected_scope_sha=signed.scope_sha
         paths=(p.native_approval_path,signed.scope_path,signed.signature_path,signed.public_path,signed.policy_path)
         fds=[root_fd(x) for x in paths]
         try:
@@ -295,8 +349,9 @@ class ReviewerEnvironment:
         from current115_metadata_review_scope_host import temporary_review_only_acl
         from current115_metadata_review_ui_positive_hook import run_actual_native_review
         from internal.runtime.current115_metadata_application_repository import MetadataAllocationRepository
-        p=self.panel;scope=self.registered_scope(a)
+        p=self.panel
         try:
+            scope=self.registered_scope(a)
             with self.reviewer_role():
                 with temporary_review_only_acl(p,candidate=scope,check=self.check):
                     with p.tls("role_attempt_runtime") as c:
@@ -323,30 +378,38 @@ class ReviewerEnvironment:
                         need(result["actual_native_reviewer_browser_ui_response"] is True and result["requiresIndependentDurableDbConfirmation"] is True and result["brokerEpoch"] is result["transport"] is False)
                     run_actual_native_review(p,runtime=runtime,authority=a,native_request=self.key,request_sha=request.request_sha256,protected_scope=scope,bind_projection_path=path,browser_driver=driver,check=self.check)
         finally:
-            # Even a service preparation/ACL failure cannot leave the signed
-            # reviewer-only scope open; no legacy callback/transport grant.
-            if p.admin("SELECT count(*) FROM current115_metadata_review_scope_v1.revoked")==[(0,)]:
-                with p.connect("snapshot_owner") as c:
-                    need(c.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
-                    need(c.execute("SELECT current115_metadata_review_scope_v1.revoke_approved_scope(%s)",(scope.digest,)).fetchone()==(True,));c.commit()
-                need(p.admin("SELECT count(*) FROM current115_metadata_review_scope_v1.revoked")==[(1,)])
+            self.retire_registered_scope()
+    def retire_registered_scope(self):
+        # Also handles ambiguous register commit before candidate return.
+        # Only exact independently signed expected digest, never arbitrary scope.
+        if self.expected_scope_sha is None:return
+        p=self.panel
+        rows=p.admin("SELECT approval_sha FROM current115_metadata_review_scope_v1.approved_scope WHERE slot")
+        if not rows:return
+        need(rows==[(self.expected_scope_sha,)])
+        if p.admin("SELECT count(*) FROM current115_metadata_review_scope_v1.revoked")==[(0,)]:
+            with p.connect("snapshot_owner") as c:
+                need(c.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
+                need(c.execute("SELECT current115_metadata_review_scope_v1.revoke_approved_scope(%s)",(self.expected_scope_sha,)).fetchone()==(True,));c.commit()
+        need(p.admin("SELECT count(*) FROM current115_metadata_review_scope_v1.revoked")==[(1,)])
     def close(self):
         p=self.panel
+        actions=[("registered_scope",self.retire_registered_scope)]
         if self.operator_setup is not None:
             from current115_metadata_operator_setup import retire_operator_private
-            retire_operator_private(self.operator_setup)
-        if self.browser and self.browser.poll() is None:self.browser.kill();self.browser.wait(timeout=10)
+            actions.append(("private_operator_key",lambda:retire_operator_private(self.operator_setup)))
+        actions.append(("browser_group",lambda:terminate_browser_group(self.browser)))
         for name in reversed(self.containers):
-            d=self.inspect(name);need(d["Config"]["Labels"]["smarton.scratch.reviewer-token"]==self.token)
-            p.cmd("docker","rm","-f","-v",name)
+            actions.append(("container:"+name,lambda n=name:remove_labeled(p.cmd,"container",n,"smarton.scratch.reviewer-token",self.token)))
         for name in reversed(self.networks):
-            d=json.loads(p.cmd("docker","network","inspect",name))[0];need(d["Labels"]["smarton.scratch.reviewer-token"]==self.token)
-            p.cmd("docker","network","rm",name)
-        if self.active_tag and subprocess.run(["docker","image","inspect",self.active_tag],capture_output=True).returncode==0:
-            d=json.loads(p.cmd("docker","image","inspect",self.active_tag))[0];need(d["Config"]["Labels"]["smarton.scratch.reviewer-token"]==self.token)
-            p.cmd("docker","image","rm",self.active_tag)
-        if self.browser_dir:shutil.rmtree(self.browser_dir)
-        shutil.rmtree(self.work)
+            actions.append(("network:"+name,lambda n=name:remove_labeled(p.cmd,"network",n,"smarton.scratch.reviewer-token",self.token)))
+        if self.active_tag:
+            actions.append(("issuer_image",lambda:remove_labeled(p.cmd,"image",self.active_tag,"smarton.scratch.reviewer-token",self.token)))
+        if self.browser_dir:
+            actions.append(("browser_custody",lambda:remove_reserved_dir(self.browser_dir)))
+        if self.work_reserved:
+            actions.append(("reviewer_custody",lambda:remove_reserved_dir(self.work)))
+        cleanup_steps(actions)
         self.check("actual_reviewer_isolated_resources_retired",True)
 
 @contextmanager

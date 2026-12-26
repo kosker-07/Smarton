@@ -1,7 +1,8 @@
 """Static integrated actual reviewer-only fixture source preflight.
 No native/browser/DB/Docker/role/approval execution, no enabling guards.
 """
-import ast,json,time,unittest
+import ast,inspect,json,os,signal,subprocess,sys,tempfile,time,unittest
+from unittest.mock import patch
 from hashlib import sha256
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -11,7 +12,9 @@ from internal.runtime.current115_metadata_reviewer_native_identity import Review
 from internal.runtime.current115_metadata_reviewer_identity import native_policy_commitment
 from internal.runtime import current115_metadata_reviewer_fixture_http as app
 from customer_current115_native_metadata_review_e2e_ci import launch_helper_source,exact,swap,CLAIM,CLAIM_BLOB
-from current115_native_reviewer_e2e_host import require_reviewed_e2e,Hold
+import current115_native_reviewer_e2e_host as host
+from current115_native_reviewer_e2e_host import require_reviewed_e2e,Hold,cleanup_steps,remove_labeled,terminate_browser_group,remove_reserved_dir
+from tests.postgres.current115_metadata_review_ui_positive_hook import run_actual_native_review
 from current115_native_reviewer_app_child import parse_config,Hold as ChildHold
 from current115_native_reviewer_browser_child import PHASES
 
@@ -38,6 +41,10 @@ class IntegratedSourceTest(unittest.TestCase):
         self.assertIn("with reviewer_environment(panel,key,request_sha,work,check)",code)
         self.assertIn("prepare_operator_before_claim",code)
         self.assertIn("metadata_e2e_one_decision_zero_epoch_scope_retired",code)
+        self.assertIn("cleanup_steps(actions)",code)
+        self.assertIn("native_original_source_unchanged",code)
+        self.assertIn("volume_created=True\n        cmd",code)
+        self.assertIn("container_created=True\n        cmd",code)
         self.assertNotIn("SMARTON_CURRENT115_NATIVE_PROSPECTIVE_A01_ACCEPT_DISPOSABLE_V1",code)
     def test_preclaim_operator_hook_after_manifest_before_actual_claim(self):
         source=launch_helper_source();tree=ast.parse(source)
@@ -67,6 +74,57 @@ class IntegratedSourceTest(unittest.TestCase):
         for fields in ({"db_ip":"10.31.0.12","db_cidr":"10.31.0.0/24"},{"db_client_dn":"/CN=snapshot_owner"},{"identity_policy_sha":"0"*64},{"fixture_only":False}):
             raw=canon(dict(v,**fields))
             with self.assertRaises((ChildHold,ValueError)):parse_config(raw,sha256(raw).hexdigest())
+    def test_exact_shared_reviewed_bind_projection_hook_api(self):
+        sig=inspect.signature(run_actual_native_review)
+        self.assertEqual(tuple(sig.parameters),("panel","runtime","authority","native_request","request_sha","protected_scope","bind_projection_path","browser_driver","check"))
+        source=inspect.getsource(run_actual_native_review)
+        self.assertIn("bind_projection_path=bind_projection_path",source)
+        self.assertIn("bind_projection_sha=bind_sha",source)
+    def test_partial_resource_reservation_and_label_checked_cleanup(self):
+        class FakePanel:
+            def cmd(self,*args):raise RuntimeError("simulated partial create")
+        # Only test the pure reservation ordering. No actual Docker command.
+        fixture=object.__new__(host.ReviewerEnvironment)
+        fixture.panel=FakePanel();fixture.prefix="smarton-fixture-test";fixture.token="test-label";fixture.containers=[];fixture.networks=[]
+        with patch.object(host,"inspect_resource",return_value=None):
+            with self.assertRaises(RuntimeError):fixture.make_network("test", "10.1.0.0/24")
+            with self.assertRaises(RuntimeError):fixture.start("smarton-fixture-test-app",[],"app")
+        self.assertEqual(fixture.networks,["smarton-fixture-test-test"])
+        self.assertEqual(fixture.containers,["smarton-fixture-test-app"])
+        calls=[]
+        with patch.object(host,"inspect_resource",return_value={"Config":{"Labels":{"fixture":"wrong"}}}):
+            with self.assertRaises(Hold):remove_labeled(lambda *args:calls.append(args),"container","smarton-fixture-test-app","fixture","expected")
+        self.assertEqual(calls,[])
+        with patch.object(host,"inspect_resource",side_effect=[{"Config":{"Labels":{"fixture":"expected"}}},None]):
+            remove_labeled(lambda *args:calls.append(args),"container","smarton-fixture-test-app","fixture","expected")
+        self.assertEqual(calls,[("docker","rm","-f","-v","smarton-fixture-test-app")])
+    def test_cleanup_continues_after_exception_and_distinct_actual_local_process_group(self):
+        actions=[]
+        with tempfile.TemporaryDirectory() as t:
+            scratch=Path(t)/"reserved";scratch.mkdir(mode=0o700)
+            def fail():
+                actions.append("first-fails");raise RuntimeError("synthetic injected cleanup failure")
+            def after():actions.append("second")
+            with self.assertRaises(Hold):cleanup_steps([("synthetic-failure",fail),("reserved-dir",lambda:remove_reserved_dir(scratch)),("later",after)])
+            self.assertEqual(actions,["first-fails","second"]);self.assertFalse(scratch.exists())
+        # Real harmless local synthetic subprocess group, NO browser/DB/host.
+        code="import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); print(p.pid,flush=True); time.sleep(60)"
+        p=subprocess.Popen([sys.executable,"-c",code],stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+        try:
+            child=int(p.stdout.readline())
+            terminate_browser_group(p)
+            self.assertIsNotNone(p.poll())
+            deadline=time.time()+3
+            proc=Path("/proc")/str(child)/"stat"
+            while time.time()<deadline:
+                try:status=proc.read_text().rsplit(")",1)[1].split()[0]
+                except FileNotFoundError:break
+                if status=="Z":break
+                time.sleep(.02)
+            try:self.assertEqual(proc.read_text().rsplit(")",1)[1].split()[0],"Z")
+            except FileNotFoundError:pass
+        finally:
+            if p.poll() is None:terminate_browser_group(p)
     def test_exact_browser_phase_order_and_closed_activation(self):
         self.assertEqual(PHASES,("INITIAL_AUTHENTICATED","READY_FOR_NATIVE_CLAIM","FORM_OPENED","ACTION_STORED","REVIEW_CALLBACK","CALLBACK_REPLAY_REFUSED","FORM_REPLAY_REFUSED"))
         with self.assertRaises(Hold):require_reviewed_e2e()

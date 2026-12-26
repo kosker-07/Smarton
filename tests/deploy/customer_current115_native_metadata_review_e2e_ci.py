@@ -6,7 +6,7 @@ browser guards remain independently closed in this source candidate.
 """
 from hashlib import sha1
 from pathlib import Path
-from current115_native_reviewer_e2e_host import require_reviewed_e2e,reviewer_environment
+from current115_native_reviewer_e2e_host import require_reviewed_e2e,reviewer_environment,cleanup_steps,remove_labeled,remove_reserved_dir,inspect_resource
 ROOT=Path(__file__).resolve().parents[2]
 LAUNCH="tests/deploy/customer_current115_native_prospective_launch_ci.py"
 LAUNCH_BLOB="2b5654206693dc23f9bc93869397522065402716"
@@ -82,9 +82,53 @@ def prospective_setup''')
     code=swap(code,'        run_start(panel,key,check)\n        job=measured_claim(panel,key,check,request_sha)\n','        install_metadata_overlay(panel,check)\n        run_start(panel,key,check)\n        with reviewer_environment(panel,key,request_sha,work,check) as reviewer:\n            panel.reviewer_environment=reviewer\n            job=measured_claim(panel,key,check,request_sha)\n')
     code=swap(code,'        panel.retire()\n','        check("metadata_e2e_one_decision_zero_epoch_scope_retired",panel.admin("SELECT (SELECT count(*) FROM current115_metadata_admission_v1.review_decision),(SELECT count(*) FROM current115_metadata_ui_v1.action_receipt),(SELECT count(*) FROM current115_metadata_admission_v1.enrollment),(SELECT count(*) FROM current115_metadata_review_scope_v1.revoked),to_regrole(\'customer_strategy_metadata_review_service\') IS NULL")==[(1,1,0,1,True)])\n        panel.retire()\n')
 '''
+    cleanup_extra=r'''    # Reserve fresh resources before create/run, so partial failure remains cleanup-owned.
+    code=swap(code,'        assert subprocess.run(["docker","volume","inspect",target_volume],capture_output=True).returncode!=0','        assert inspect_resource("volume",target_volume) is None')
+    code=swap(code,'        assert subprocess.run(["docker","network","inspect",net],capture_output=True).returncode!=0','        assert inspect_resource("network",net) is None')
+    code=swap(code,'        assert subprocess.run(["docker","inspect",target],capture_output=True).returncode!=0','        assert inspect_resource("container",target) is None')
+    code=swap(code,"""    custody=work/"source.tar";digest,manifest=backup_file(origin["Image"],volume,custody)
+    record={"purpose":"native_signed_business_claim","source":volume,"image":origin["Image"],"cluster":approvals[1],"archive":custody,"sha256":digest,"manifest":manifest}
+    check("bridge_source_archive_exact_verified_private",verified_record(record,record["purpose"],digest))""","""    custody=work/"source.tar"
+    try:
+        digest,manifest=backup_file(origin["Image"],volume,custody)
+        record={"purpose":"native_signed_business_claim","source":volume,"image":origin["Image"],"cluster":approvals[1],"archive":custody,"sha256":digest,"manifest":manifest}
+        check("bridge_source_archive_exact_verified_private",verified_record(record,record["purpose"],digest))
+    except BaseException:
+        remove_reserved_dir(work)
+        raise""")
+    code=swap(code,'        cmd("docker","volume","create",','        volume_created=True\n        cmd("docker","volume","create",')
+    code=swap(code,';volume_created=True','')
+    code=swap(code,'        cmd("docker","network","create",','        network_created=True\n        cmd("docker","network","create",')
+    code=swap(code,';network_created=True','')
+    code=swap(code,'        cmd("docker","run","-d","--name",target,','        container_created=True\n        cmd("docker","run","-d","--name",target,')
+    code=swap(code,';container_created=True','')
+    code=swap(code,"""    finally:
+        if old_hosts is not None:Path("/etc/hosts").write_bytes(old_hosts)
+        if container_created:
+            d=inspect(cmd,target);assert d["Config"]["Labels"]["smarton.scratch.native-a01-metadata-review"]==token
+            cmd("docker","rm","-f",target)
+        if volume_created:
+            d=json.loads(cmd("docker","volume","inspect",target_volume))[0];assert d["Labels"]["smarton.scratch.native-a01-metadata-review"]==token
+            cmd("docker","volume","rm",target_volume)
+        if network_created:
+            d=json.loads(cmd("docker","network","inspect",net))[0];assert d["Labels"]["smarton.scratch.native-a01-metadata-review"]==token
+            cmd("docker","network","rm",net)
+        shutil.rmtree(work)""","""    finally:
+        actions=[]
+        if old_hosts is not None:actions.append(("native_local_alias_restore",lambda:Path("/etc/hosts").write_bytes(old_hosts)))
+        if container_created:actions.append(("native_target_container",lambda:remove_labeled(cmd,"container",target,"smarton.scratch.native-a01-metadata-review",token)))
+        if volume_created:actions.append(("native_target_volume",lambda:remove_labeled(cmd,"volume",target_volume,"smarton.scratch.native-a01-metadata-review",token)))
+        if network_created:actions.append(("native_target_network",lambda:remove_labeled(cmd,"network",net,"smarton.scratch.native-a01-metadata-review",token)))
+        def verify_original():
+            assert all(not inspect(cmd,i)["State"]["Running"] for i in ids) and archive_digest(custody)==digest
+        actions.append(("native_original_source_unchanged",verify_original))
+        actions.append(("native_custody",lambda:remove_reserved_dir(work)))
+        cleanup_steps(actions)""")
+'''
+    extra+=cleanup_extra
     assert source.count(anchor)==1
     source=source.replace(anchor,extra+anchor,1)
-    source=swap(source,'"prepare_operator_before_claim":prepare_operator_before_claim}\n    exec(compile(code','"prepare_operator_before_claim":prepare_operator_before_claim,"install_metadata_overlay":install_metadata_overlay,"reviewer_environment":reviewer_environment}\n    exec(compile(code')
+    source=swap(source,'"prepare_operator_before_claim":prepare_operator_before_claim}\n    exec(compile(code','"prepare_operator_before_claim":prepare_operator_before_claim,"install_metadata_overlay":install_metadata_overlay,"reviewer_environment":reviewer_environment,"cleanup_steps":cleanup_steps,"remove_labeled":remove_labeled,"remove_reserved_dir":remove_reserved_dir,"inspect_resource":inspect_resource}\n    exec(compile(code')
     return source
 
 def bridge(**kwargs):
@@ -92,5 +136,5 @@ def bridge(**kwargs):
     source=launch_helper_source()
     ns={"__name__":"current115_native_metadata_review_only_launch_helper","__file__":str(ROOT/LAUNCH),
         "capture_metadata_review":capture_metadata_review,"prepare_operator_before_claim":prepare_operator_before_claim,
-        "install_metadata_overlay":install_metadata_overlay,"reviewer_environment":reviewer_environment}
+        "install_metadata_overlay":install_metadata_overlay,"reviewer_environment":reviewer_environment,"cleanup_steps":cleanup_steps,"remove_labeled":remove_labeled,"remove_reserved_dir":remove_reserved_dir,"inspect_resource":inspect_resource}
     exec(compile(source,ns["__file__"],"exec"),ns);ns["bridge"](**kwargs)
