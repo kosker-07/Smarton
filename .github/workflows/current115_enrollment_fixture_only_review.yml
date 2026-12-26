@@ -1,0 +1,41 @@
+name: SMARTon isolated fixture enrollment proof
+on:
+  push:
+    branches: [smarton-current115-enrollment-fixture-only-review]
+permissions:
+  contents: read
+jobs:
+  synthetic-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run fixed fixture only in private PostgreSQL16
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          f=tests/postgres/current115_post_presend_enrollment_fixture_only.sql
+          test "$(git hash-object "$f")" = fe2e6888ca8e1871db8f7e2ebc832b4698b854c5
+          echo "EXACT_FIXTURE_SOURCE $(git hash-object "$f")"
+          pg=/usr/lib/postgresql/16/bin
+          test -x "$pg/initdb" && test -x "$pg/pg_ctl" && test -x "$pg/psql" && test -x "$pg/createdb"
+          "$pg/postgres" --version | grep -E '^postgres \(PostgreSQL\) 16\.'
+          d="$(mktemp -d "$RUNNER_TEMP/enrollment-fixture.XXXXXX")"
+          trap 'rm -rf -- "$d"' EXIT
+          sudo unshare --net --fork -- runuser -u "$(id -un)" -- env -i PATH=/usr/bin:/bin HOME="$d" PG="$pg" D="$d" SQL="$PWD/$f" /bin/bash -eu -o pipefail -c '
+            umask 077
+            mkdir "$D/socket"
+            "$PG/initdb" -D "$D/data" -A trust --no-locale >/dev/null
+            "$PG/pg_ctl" -D "$D/data" -l "$D/server.log" -o "-k $D/socket -c listen_addresses= -p 55433" -w start
+            trap '"'"'"$PG/pg_ctl" -D "$D/data" -w stop >/dev/null 2>&1 || true'"'"' EXIT
+            export PGHOST="$D/socket" PGPORT=55433
+            "$PG/createdb" smarton_enrollment_fixture_only
+            "$PG/psql" -X -v ON_ERROR_STOP=1 -d smarton_enrollment_fixture_only -f "$SQL"
+            result=$("$PG/psql" -X -At -v ON_ERROR_STOP=1 -d smarton_enrollment_fixture_only -c "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname IN ('"'"'snapshot_v1'"'"','"'"'a01_enrollment_fixture'"'"')) || '"'"'|'"'"' || (SELECT count(*) FROM pg_roles WHERE rolname IN ('"'"'a01_fixture_owner'"'"','"'"'a01_fixture_verifier'"'"','"'"'a01_fixture_enroller'"'"'))")
+            test "$result" = "0|0"
+            echo "FIXTURE_ROLLBACK_SCHEMAS_ROLES $result"
+          '
