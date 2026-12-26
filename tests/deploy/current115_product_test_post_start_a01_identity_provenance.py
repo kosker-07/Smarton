@@ -39,6 +39,7 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01_identity_custody.py",
     "tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py",
     "tests/deploy/current115_product_test_post_start_a01_native_observer.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_observation.py",
     "tests/deploy/current115_product_test_post_start_a01_native_host.py",
     "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py"))
 PREPARE_MARKER_NAME="phase2-identity-only-prepare-attempt-once"
@@ -110,7 +111,8 @@ def observe_before_instruction(*,s,binding,scratch,runtime,retired,native,intent
     """
     observation_gate()
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import RetiredIdentityOnlyContext,verify_retired_identity_only_current
-    from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation,observe_preliminary_issuer
+    from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_preliminary_issuer
     need(type(binding) is ProductTestCanonicalBinding and type(retired) is RetiredIdentityOnlyContext and retired.execution_authorized is False
          and type(retired.old_public) is OldPublicCustodyObservation and type(retired.old_identity) is NativePrecursorApproval)
     intent=read_reviewed_intent_fds(intent_fd,intent_pin_fd)
@@ -175,7 +177,8 @@ def observe_stopped_before_scope(*,s,binding,scratch,runtime,retired,native,dir,
     """
     observation_gate()
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
-    from tests.deploy.current115_product_test_post_start_a01_native_observer import StoppedReviewerObservation,observe_stopped_reviewer
+    from tests.deploy.current115_product_test_post_start_a01_native_observer import StoppedReviewerObservation
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_stopped_reviewer
     before=observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=retired,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
     seen,raw=_read_issued_instruction(s,before,retired.old_public)
     stopped=observe_stopped_reviewer(native,dir,state,seen.public_sha,seen.instruction_sha)

@@ -210,17 +210,55 @@ def _first_old_window_deadline(origin,*,passive):
     need(remaining>0)
     return (mono+remaining)/1000000000
 
+def _retired_passive_deadline(origin):
+    # After exact START observation/ACK, passive retirement wait uses
+    # only the already retained original phase1/intent paired ceiling.
+    # It grants nothing, changes no deadline, and never starts observation.
+    need(type(origin) is _ChildOrigin and origin.stage==1)
+    budget=origin.budget
+    need(type(budget) is common.ObserverBudget and type(budget.phase1_deadline_us) is int
+        and type(budget.phase1_commitment) is str and re.fullmatch(r"[a-f0-9]{64}",budget.phase1_commitment) is not None
+        and budget.wall_limit_us<=budget.phase1_deadline_us)
+    wall,mono=common._clock()
+    remaining=min(common._budget_check(budget,wall,mono),100000000000)
+    need(remaining>0)
+    return (mono+remaining)/1000000000
+
+def _fresh_passive_deadline(origin):
+    # Fresh DB (45s readiness) and issuer (90s readiness) are fixed
+    # preceding parent work. Passive wait cannot confer authority or
+    # exceed the original paired phase1/intent, nor start observation.
+    need(type(origin) is _ChildOrigin and origin.stage==2)
+    budget=origin.budget
+    need(type(budget) is common.ObserverBudget and type(budget.phase1_deadline_us) is int
+        and type(budget.phase1_commitment) is str and re.fullmatch(r"[a-f0-9]{64}",budget.phase1_commitment) is not None
+        and budget.wall_limit_us<=budget.phase1_deadline_us)
+    wall,mono=common._clock()
+    remaining=min(common._budget_check(budget,wall,mono),180000000000)
+    need(remaining>0)
+    return (mono+remaining)/1000000000
+
 def _child_when(stage):
     global _CHILD_ORIGIN
     origin=_reobserve_child_origin(stage_deadline=False)
     need(type(stage) is int and stage==origin.stage+1 and 1<=stage<=4)
-    deadline=_first_old_window_deadline(origin,passive=True) if stage==1 else common._stage_deadline(origin.budget)
+    # Reuse measured strict37 paired passive START/retirement/fresh-parent
+    # windows only; actual observation stays max40s and clipped to the same
+    # original immutable phase1/intent. Stage4 remains the existing 40s.
+    if stage==1:deadline=_first_old_window_deadline(origin,passive=True)
+    elif stage==2:deadline=_retired_passive_deadline(origin)
+    elif stage==3:deadline=_fresh_passive_deadline(origin)
+    else:deadline=common._stage_deadline(origin.budget)
     transfer_budget=_old_transfer_budget(origin) if stage==1 else origin.budget
     _exchange_frame(origin.parent,origin.fds[3],WHEN[stage],transfer_budget,deadline,False)
     if stage==1:deadline=_first_old_window_deadline(origin,passive=False)
+    elif stage in (2,3):
+        common._stage_check(origin.budget,deadline)
+        deadline=common._stage_deadline(origin.budget)
     need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
     _CHILD_ORIGIN=replace(origin,stage=stage,deadline=deadline)
     _reobserve_child_origin();return deadline
+
 
 def _clip_child_started(phase):
     global _CHILD_ORIGIN
@@ -562,7 +600,7 @@ def advance_preliminary_instruction(controller,*,s,binding,scratch,runtime,conte
 
 def advance_preliminary_stopped_scope(controller,*,s,binding,scratch,runtime,context,prepared,native,dir,state):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==4)
-    from tests.deploy.current115_product_test_post_start_a01_native_observer import observe_stopped_reviewer
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_stopped_reviewer
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
     need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
     intent_fd,pin_fd=controller.peer.fds[:2]
