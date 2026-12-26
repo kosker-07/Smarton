@@ -13,7 +13,9 @@ from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_ORI
 from internal.runtime.current115_product_test_native_identity import SyntheticUser,compile_realm,identity_db_plan,parse_approval,issuer_projection,FIXED_ACTORS,IDENTITY_DB_NAME,IDENTITY_DB_ADMIN,IDENTITY_DB_ROLE,need,canonical,digest
 from current115_product_test_native_scratch import ROOT,LABEL,PG,root_guard,cmd,mkdir,write,protected_read,mount,wait,network_pairs,owned,no_ports,cert_pair,check_cert,cleanup_reserved,inspect_resource
 from current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
-from current115_product_test_native_browser_child import PHASES
+from current115_product_test_native_browser_child import PHASES,ERRORS,ERRNOS
+from current115_product_test_native_browser import DIAGNOSTIC_STAGES,HTTP_CATEGORIES,HTTP_STATES
+from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
 def independent_operator(mode,path,sha,approval=None):
     args=[sys.executable,"-B",str(ROOT/"tests/deploy/current115_product_test_native_scratch_operator.py"),mode,"--policy",str(path),"--sha",sha]
     if approval is not None:args+=["--approval-sha",approval]
@@ -40,11 +42,41 @@ def observed_phase(path,phase,actors):
     need(tuple(x[0] for x in precursors)==want_actions)
     need(forms==(("customer",) if i==0 else ("reviewer",) if i==2 else ()))
     return True
+def browser_failure_diagnostic(process,line,phase,path,actors):
+    # One fixed allowlisted child record and actual local read-only counts.
+    # No raw stdout/URL/body/secret, no retry, no deadline changes.
+    report={"product_test_precursor_browser_diagnostic":True,"expected_phase":phase if phase in (*PHASES,"terminal","before_browser") else "unknown","child_exit":process.poll() if process is not None else None,"stage":"unobserved","category":"unobserved","errno":"unobserved","network":"unobserved","http":{},"local_counts":None,"production":False,"productConsentReceipt":False}
+    try:
+        lines=[line]
+        if process is not None and process.poll() is not None and process.stdout is not None:
+            fd=process.stdout.fileno();os.set_blocking(fd,False)
+            try:lines.extend(os.read(fd,4096).splitlines())
+            except BlockingIOError:pass
+        prefix=b"PRODUCT_TEST_PRECURSOR_DIAGNOSTIC "
+        candidates=[]
+        for raw in lines:
+            if type(raw) is not bytes or len(raw)>4096 or not raw.startswith(prefix):continue
+            try:d=json.loads(raw[len(prefix):])
+            except Exception:continue
+            if type(d) is not dict or set(d)!={"stage","category","errno","network","http"}:continue
+            if d["stage"] not in DIAGNOSTIC_STAGES or d["category"] not in ERRORS or d["errno"] not in ERRNOS or d["network"] not in NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}:continue
+            rows=d["http"]
+            if type(rows) is not dict or not set(rows)<=HTTP_CATEGORIES or not all(type(x) is list and len(x)==2 and type(x[0]) is int and 100<=x[0]<=599 and x[1] in HTTP_STATES for x in rows.values()):continue
+            candidates.append(d)
+        if len(candidates)==1:report.update(candidates[0])
+        elif len(candidates)>1:report["category"]="ambiguous"
+    except Exception:pass
+    try:
+        auth,sessions,forms,precursors=local_counts(path,actors)
+        report["local_counts"]={"auth":len(auth),"auth_verified":sum(x[1]=="VERIFIED" for x in auth),"sessions":len(sessions),"pending_form":len(forms),"customer_precursor":sum(x[0]=="customer" for x in precursors),"reviewer_precursor":sum(x[0]=="reviewer" for x in precursors)}
+    except Exception:pass
+    print(json.dumps(report,sort_keys=True),flush=True)
+
 class Supervisor:
     def __init__(self):
         root_guard();self.token=secrets.token_hex(6);self.prefix="smarton-product-native-"+self.token
         self.work=Path("/tmp")/self.prefix;self.browser_dir=Path("/tmp")/(self.prefix+"-browser")
-        self.reserved=[];self.browser=None;self.work_created=False;self.browser_created=False;self.checks=[]
+        self.reserved=[];self.browser=None;self.work_created=False;self.browser_created=False;self.checks=[];self.browser_expected_phase='before_browser';self.browser_last_line=b''
     def check(self,name,value):need(value is True and name not in self.checks);self.checks.append(name)
     def reserve(self,kind,name):
         need(inspect_resource(kind,name) is None);self.reserved.append((kind,name))
@@ -119,6 +151,11 @@ class Supervisor:
         until=min(time.time()+25,self.expires_at);wait(health,until);preauth_network_stability(operator_until=self.expires_at,preparation_until=until,health=health)
         self.ui_cidr=str(uin);self.check("actual_private_app_no_business_network_and_two_https_origins",True)
     def browser_test(self):
+        try:self._browser_test()
+        except Exception:
+            browser_failure_diagnostic(self.browser,self.browser_last_line,self.browser_expected_phase,self.state/"precursor.sqlite",self.actors)
+            raise
+    def _browser_test(self):
         pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,65534))
         need(not os.path.lexists(self.browser_dir));mkdir(self.browser_dir,0o750,0,pw.pw_gid);self.browser_created=True
         v=dict(purpose="SMARTON_CURRENT115_PRODUCT_NATIVE_PRECURSOR_BROWSER_V1",issuer_ip=self.issuer_ip,app_ip=self.app_ip,ui_cidr=self.ui_cidr,issuer_pin=self.issuer_pin,ui_pin=self.ui_pin,customer=asdict(self.customer),reviewer=asdict(self.reviewer),expires_at=self.expires_at)
@@ -126,12 +163,15 @@ class Supervisor:
         path=self.state/"precursor.sqlite";need(local_counts(path,self.actors)==((),(),(),()))
         self.browser=subprocess.Popen(["setpriv","--reuid",str(pw.pw_uid),"--regid",str(pw.pw_gid),"--clear-groups",sys.executable,"-B",str(ROOT/"tests/deploy/current115_product_test_native_browser_child.py"),str(p),digest(raw)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres")})
         for phase in PHASES:
+            self.browser_expected_phase=phase
             remaining=max(0,self.expires_at-time.time());need(remaining>0 and bool(select.select([self.browser.stdout],[],[],remaining)[0]))
-            raw=self.browser.stdout.readline(256);need(raw==("PRODUCT_TEST_PRECURSOR_EVENT "+phase+"\n").encode("ascii"))
+            raw=self.browser.stdout.readline(4096);self.browser_last_line=raw;need(raw==("PRODUCT_TEST_PRECURSOR_EVENT "+phase+"\n").encode("ascii"))
             self.check("actual_"+phase.lower(),observed_phase(path,phase,self.actors))
             self.browser.stdin.write(("ACK "+phase+"\n").encode("ascii"));self.browser.stdin.flush()
+        self.browser_expected_phase="terminal"
         remaining=max(0,self.expires_at-time.time());need(remaining>0 and bool(select.select([self.browser.stdout],[],[],remaining)[0]))
-        need(self.browser.stdout.readline(256)==b"PRODUCT_TEST_PRECURSOR_BROWSER_TERMINAL\n" and self.browser.wait(timeout=5)==0)
+        raw=self.browser.stdout.readline(4096);self.browser_last_line=raw
+        need(raw==b"PRODUCT_TEST_PRECURSOR_BROWSER_TERMINAL\n" and self.browser.wait(timeout=5)==0)
         self.check("actual_two_local_precursors_only_no_product_receipt",observed_phase(path,PHASES[-1],self.actors))
     def cleanup(self):
         failed=False
