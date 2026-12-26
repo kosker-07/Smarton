@@ -54,9 +54,9 @@ class BrowserDiagnostic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"absent"
             for message,want in [
-                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"playwright_timeout","network_category":"ERR_TIMED_OUT","action_http_status":None,"action_state":"unobserved"},("initial_otp_submit","playwright_timeout","ERR_TIMED_OUT")),
-                ({"reviewer_browser_child_diagnostic":True,"stage":"raw-secret-url","category":"raw-secret","network_category":"raw-secret","action_http_status":None,"action_state":"unobserved"},("unobserved","unobserved","unobserved")),
-                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"guard_hold","network_category":"not_playwright","action_http_status":None,"action_state":"unobserved","raw":"raw-secret"},("unobserved","unobserved","unobserved"))]:
+                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"playwright_timeout","errno_category":"not_os_error","network_category":"ERR_TIMED_OUT","action_http_status":None,"action_state":"unobserved"},("initial_otp_submit","playwright_timeout","ERR_TIMED_OUT")),
+                ({"reviewer_browser_child_diagnostic":True,"stage":"raw-secret-url","category":"raw-secret","errno_category":"other","network_category":"raw-secret","action_http_status":None,"action_state":"unobserved"},("unobserved","unobserved","unobserved")),
+                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"guard_hold","errno_category":"not_os_error","network_category":"not_playwright","action_http_status":None,"action_state":"unobserved","raw":"raw-secret"},("unobserved","unobserved","unobserved"))]:
                 proc=subprocess.Popen([sys.executable,"-c","import json,sys;print('raw-secret');print(sys.argv[1]);print('raw-secret-stderr',file=sys.stderr);raise SystemExit(78)",json.dumps(message)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 try:
                     proc.wait(timeout=5)

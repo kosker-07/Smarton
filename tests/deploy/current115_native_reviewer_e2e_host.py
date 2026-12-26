@@ -15,6 +15,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from psycopg import sql
+from current115_native_reviewer_ipc import publish_phase
 from internal.runtime.current115_metadata_reviewer_native_identity import ReviewerBinding,ISSUER
 from internal.runtime.current115_metadata_reviewer_identity import native_policy_commitment
 from internal.runtime.current115_metadata_application_repository import MetadataAllocationRepository,REVIEW_ROLE
@@ -237,7 +238,7 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
     categories=("guard_hold","playwright_timeout","timeout","import_error","os_error","value_error","playwright_error","other")
     from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
     network_categories=NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}
-    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","network_category":"unobserved","action_http_status":None,"action_state":"unobserved","production":False}
+    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","errno_category":"unobserved","network_category":"unobserved","action_http_status":None,"action_state":"unobserved","production":False}
     if state["event_present"]:
         try:state["event_verified"]=read_phase(path,uid,gid)==phase
         except Exception:pass
@@ -250,10 +251,30 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
                 if not line.startswith(b"{"):continue
                 try:d=json.loads(line)
                 except Exception:continue
-                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","network_category","action_http_status","action_state"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["network_category"] in network_categories and (d["action_http_status"] is None or type(d["action_http_status"]) is int and 100<=d["action_http_status"]<=599) and d["action_state"] in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD","missing","other","unobserved"):
-                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["network_category"]=d["network_category"];state["action_http_status"]=d["action_http_status"];state["action_state"]=d["action_state"]
+                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","errno_category","network_category","action_http_status","action_state"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["errno_category"] in ("not_os_error","EACCES","ENOENT","EPERM","EEXIST","ELOOP","EIO","ENOTDIR","other") and d["network_category"] in network_categories and (d["action_http_status"] is None or type(d["action_http_status"]) is int and 100<=d["action_http_status"]<=599) and d["action_state"] in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD","missing","other","unobserved"):
+                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["errno_category"]=d["errno_category"];state["network_category"]=d["network_category"];state["action_http_status"]=d["action_http_status"];state["action_state"]=d["action_state"]
         except Exception:pass
     print(json.dumps(state,sort_keys=True),flush=True)
+
+def private_post_hold_diagnostic(app):
+    # Extract only one exact finite marker; never forward container output.
+    allowed={"request_host_target","request_target_parse","request_cookie_operator_expiry","request_session_lookup","action_preconditions","action_no_session","action_no_scope","action_origin_mismatch","action_origin_null","action_origin_missing","action_content_type_mismatch","action_current_scope","action_form_validation","action_durable_ui","action_stepup_open","action_stepup_redirect"}
+    result={"reviewer_private_post_hold_diagnostic":True,"category":"unobserved","kind":"unobserved","sent_redirect":"unobserved","sent_referrer_policy":"unobserved","sent_csp":"unobserved","production":False}
+    try:
+        q=subprocess.run(["docker","logs","--tail","40",app],capture_output=True,timeout=3)
+        matches=[];responses=[]
+        if q.returncode==0 and len(q.stdout)+len(q.stderr)<=65536:
+            for line in (q.stdout+b"\n"+q.stderr).splitlines():
+                m=re.fullmatch(rb"REVIEWER_PRIVATE_POST_HOLD ([a-z_]+) (guard|exception)",line)
+                if m and m[1].decode() in allowed:matches.append((m[1].decode(),m[2].decode()))
+                p=re.fullmatch(rb"REVIEWER_PRIVATE_POST_RESPONSE (issuer_exact|same_action|none|other) (referrer_same_origin) (csp_exact_issuer_auth)",line)
+                if p:responses.append(tuple(x.decode() for x in p.groups()))
+        if len(matches)==1:result["category"],result["kind"]=matches[0]
+        elif len(matches)>1:result["category"]="ambiguous"
+        if len(responses)==1:result["sent_redirect"],result["sent_referrer_policy"],result["sent_csp"]=responses[0]
+        elif len(responses)>1:result["sent_redirect"]="ambiguous"
+    except Exception:pass
+    print(json.dumps(result,sort_keys=True),flush=True)
 
 def private_ui_health_diagnostic(app,ui_ip,ca_path):
     # Fixed unauthenticated root path only; no action, cookies or TLS bypass.
@@ -561,9 +582,10 @@ class ReviewerEnvironment:
         except Exception:
             browser_phase_diagnostic(self.browser,path,phase,self.browser_uid,self.browser_gid,until)
             private_ui_health_diagnostic(self.app,self.ui_ip,self.ui_ca_path)
+            if phase=="ACTION_STORED":private_post_hold_diagnostic(self.app)
             raise
     def ack(self,phase,**extra):
-        private_write(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),gid=self.browser_gid,mode=0o440)
+        publish_phase(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),uid=0,gid=self.browser_gid,mode=0o440)
     def counts(self):
         return self.panel.admin("""SELECT (SELECT count(*) FROM current115_metadata_ui_v1.pending_state),(SELECT count(*) FROM current115_metadata_ui_v1.action_receipt),(SELECT count(*) FROM current115_metadata_admission_v1.review_decision),(SELECT count(*) FROM current115_metadata_admission_v1.enrollment),(SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)""")
     def prepare_operator_policy(self,authority):

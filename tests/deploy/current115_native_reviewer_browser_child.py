@@ -7,7 +7,8 @@ independent reviewed profile pins; no actual browser execution in source CI.
 """
 from hashlib import sha1,sha256
 from pathlib import Path
-import json,os,re,stat,sys,time
+import errno,json,os,re,stat,sys,time
+from current115_native_reviewer_ipc import publish_phase
 from current115_native_metadata_reviewer_browser import BrowserPlan,CurrentScopeReady,run_browser,DIAGNOSTIC_STAGES,Hold as BrowserHold
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -40,6 +41,10 @@ def failure_network_category(exc):
     if not matches:return "unclassified"
     if len(matches)!=1:return "ambiguous"
     code=next(iter(matches));return code if code in NETWORK_CATEGORIES else "other"
+
+def failure_errno_category(exc):
+    if not isinstance(exc,OSError):return "not_os_error"
+    return {errno.EACCES:"EACCES",errno.ENOENT:"ENOENT",errno.EPERM:"EPERM",errno.EEXIST:"EEXIST",errno.ELOOP:"ELOOP",errno.EIO:"EIO",errno.ENOTDIR:"ENOTDIR"}.get(exc.errno,"other")
 
 def failure_category(exc):
     if isinstance(exc,(Hold,BrowserHold)):return "guard_hold"
@@ -80,10 +85,7 @@ def main():
         until=plan.operator_until if lease is None else lease
         need(time.time()<until)
         path=events/phase
-        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-        try:
-            os.write(fd,canonical({"phase":phase}));os.fchmod(fd,0o400)
-        finally:os.close(fd)
+        publish_phase(path,canonical({"phase":phase}),uid=os.geteuid(),gid=os.getegid(),mode=0o400)
         ack=acks/phase
         while not ack.exists():
             need(time.time()<until);time.sleep(.025)
@@ -101,5 +103,5 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception as exc:
-        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc),"network_category":failure_network_category(exc),"action_http_status":ACTION_HTTP_STATUS,"action_state":ACTION_STATE},sort_keys=True),flush=True)
+        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc),"errno_category":failure_errno_category(exc),"network_category":failure_network_category(exc),"action_http_status":ACTION_HTTP_STATUS,"action_state":ACTION_STATE},sort_keys=True),flush=True)
         print("REVIEWER_BROWSER_IPC_HOLD",flush=True);raise SystemExit(78)
