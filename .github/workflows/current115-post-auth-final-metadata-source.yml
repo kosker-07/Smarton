@@ -1,0 +1,27 @@
+name: Current115 final post-auth metadata source only
+on:
+  push:
+    branches: [review/roky-current115-post-auth-final-metadata-source-20261226]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned Python
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Isolated synthetic post-auth comparison tests
+        run: |
+          test "$(git rev-parse HEAD^)" = 6054c663406de3b4cd5a3e80e57ff7314983e642
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_metadata.Cases
+          echo 'post_auth_final_metadata_source_only=true actual_identity=false actual_mfa=false actual_pg=false actual_retirement=false actual_custody=false actual_preliminary_signature=false actual_signing=false actual_issuance=false role_activation=false claim=false provider=false production=false'
