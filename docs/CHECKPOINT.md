@@ -1,5 +1,24 @@
 # SMARTon — current checkpoint
 
+## Release status — 26 December 2026, 03:34 TRT (review branch only)
+
+**Goal:** working, authenticated TR/EN marketing SaaS with PostgreSQL, real read-only GA4, authorized GPT strategy draft, no ads/publication. Current release is **not live-ready**, and no real provider calls or credit spend are authorized by this status.
+
+| Gate | Verified evidence | Status |
+|---|---|---|
+| Customer panel + native login | [combined scratch 165](https://github.com/kosker-07/Smarton/actions/runs/51859763371), [restart 208](https://github.com/kosker-07/Smarton/actions/runs/51862645232) | controlled PASS |
+| Three database backup/restore, exact synthetic issuer keys and request | [215 checks](https://github.com/kosker-07/Smarton/actions/runs/51865009031) | controlled PASS |
+| Optimized separate native identity/consent services, TLS, decline and restart | [200 checks](https://github.com/kosker-07/Smarton/actions/runs/51870465337) | controlled PASS |
+| GM→8 additional GPT specialists + independent A15 (incl. final A03/A11) | [strict positive + expired negative](https://github.com/kosker-07/Smarton/actions/runs/51869537709) | controlled PASS, mixed PG16 |
+| GM→A06→media + six GPT specialists; overall 14/16 | [strict 32 projection + media 46](https://github.com/kosker-07/Smarton/actions/runs/51863227186) | controlled PASS, mixed PG16 |
+| All 16 together, including both media agents; final independent acceptance | [final composite](https://github.com/kosker-07/Smarton/actions/runs/51870885120) | running — not accepted |
+| Latest fresh115 signed customer request→authorized A01 claim/worker and full chain | current signed request is QUEUED; scoped fixture/activation bridge underway | HOLD |
+| Real production host, public TLS, real customer, actual GA4 aggregate, authorized GPT result & cost | old owner service remains live; target domain unverified, distinct customer service and actual provider access not yet verified | HOLD |
+
+**Current integration branch:** `review/roky-postfreeze-broker-1427`. Final release SHA not selected; do not treat source-only branch or different exact CI sources as one independently green final bundle. Keep source changes in reviewed order, D03 plus independent D02 (non-author) / D12 evidence reviewer, no self-review. Main merge/release require exact candidate and acceptance. No unreviewed new features, new paid resources, credentials, publication or DNS. OpenCode alternative remains default-off and not a release dependency; white-label spec recorded. 
+
+**Work routing:** [32 fresh non-key cards and local PC handoff](https://github.com/kosker-07/Smarton/issues/1#issuecomment-8079717652); [PC board sync confirmed](https://github.com/kosker-07/Smarton/issues/1#issuecomment-8080127241) 03:22, seven workers newly running tasks at 03:27, zero newly completed at report, not verified twelve simultaneous. [Release focus and second reviewer](https://github.com/kosker-07/Smarton/issues/1#issuecomment-8080270898). See [technical evidence history](review/SMARTON-technical-checkpoint-20261225.md) and [current queue](MVP_WORKER_QUEUE.json).
+
 ## 25 December 2026, 17:26 TRT — existing complete managed five-role DeepSeek test regression PASS
 
 Same exact prior product tree b180f33f (before new GA4 execution source), CI-only `37e9c7a6139dbbfea3ad89dd486cda447b8143c1` [run51798261968/job160135216846](https://github.com/kosker-07/Smarton/actions/runs/51798261968/job/160135216846) SUCCESS: **931 recorded assertions, 906 distinct labels, failed0**, actual PG16, exact user request/five managed stages, 4 actual synthetic role wire callbacks + 1 GM local TLS callback, six actual back-links, final independent review/read, actual Chromium final screens; owner window and customer status READY verified. Required case steps green; optional unrelated hold-desk/customer-image steps skipped by matrix, not counted. Fixed provider names mapped to local mock TLS only; external provider calls0, canonical adopted=false, no actual DeepSeek API key or commercial GPT/Higgsfield calls. This regression proves existing managed fixture chain and locally simulated provider responses, not new broker-exclusive live path, not all 15 agent roles, not the three-product v4 database combined with the full strategy schema. User requested temporary DeepSeek tests; actual desktop key/funded test access unavailable. Current source remains c9401504 + docs; no CI workflow joined. Continue broker authorization and product integration; external access/funds separate.
