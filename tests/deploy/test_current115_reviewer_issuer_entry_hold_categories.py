@@ -26,7 +26,7 @@ def require_probe():
 class EntryDiagnostic(unittest.TestCase):
     def test_only_fixed_hold_categories_no_condition_changes(self):
         original=subprocess.run(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show",BASE+":"+ENTRY],check=True,capture_output=True).stdout
-        self.assertEqual(hashlib.sha1(b"blob "+str(len(original)).encode()+b"\0"+original).hexdigest(),"ae36ea899773d107c8db8b321cce4517c55d33b3")
+        self.assertEqual(hashlib.sha1(b"blob "+str(len(original)).encode()+b"\0"+original).hexdigest(),"ae36ea899773d107c8db8b321cce4517c55f33b3")
         current=(ROOT/ENTRY).read_text()
         self.assertEqual(tuple(re.findall(r"\|\| hold ([A-Z_]+)(?=;|$)",current,re.M)),CATS)
         stripped=re.sub(r"\|\| hold [A-Z_]+(?=;|$)","|| hold",current,flags=re.M)
@@ -48,7 +48,8 @@ class EntryDiagnostic(unittest.TestCase):
         default=subprocess.run(["docker","run","--rm","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user","1000:0",tag],capture_output=True,timeout=30)
         self.assertEqual(default.returncode,78)
         self.assertIn((MARK+"FIXTURE_GATE").encode(),default.stderr.splitlines())
-        def exercise(case):
+        toolchain="postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
+        def exercise(case,image):
             with tempfile.TemporaryDirectory(prefix="smarton-issuer-entry-offline-") as td:
                 work=Path(td);root=work/"files";root.mkdir();os.chown(root,0,0);root.chmod(0o750)
                 realm=work/"realm.json";write(realm,b'{"offline_shape_only":true}\n')
@@ -81,7 +82,7 @@ class EntryDiagnostic(unittest.TestCase):
                 for k,v in env.items():args+=["-e",k+"="+v]
                 args+=["--mount","type=bind,source="+str(root)+",target="+ROOT_MOUNT+("" if case=="READONLY_MOUNTS" else ",readonly"),
                        "--mount","type=bind,source="+str(realm)+",target="+REALM_MOUNT+",readonly",
-                       "--mount","type=bind,source="+str(script)+",target=/offline-entry-prefix.sh,readonly",tag,"/offline-entry-prefix.sh"]
+                       "--mount","type=bind,source="+str(script)+",target=/offline-entry-prefix.sh,readonly",image,"/offline-entry-prefix.sh"]
                 if case=="ENTRY_IDENTITY":args.append("offline-arg")
                 q=subprocess.run(args,capture_output=True,timeout=30)
                 # Print no raw output; only exact fixed diagnostic tags or
@@ -89,10 +90,35 @@ class EntryDiagnostic(unittest.TestCase):
                 tags=[k for k in CATS if (MARK+k).encode() in q.stderr.splitlines()]
                 reached=b"OFFLINE_PREFIX_REACHED_NO_ISSUER" in q.stderr.splitlines()
                 self.assertEqual(q.returncode,78,(case,q.returncode,tags,reached))
-                if case=="BASELINE":self.assertTrue(reached and not tags,(case,tags,reached))
+                if case=="KEYCLOAK_BASELINE":
+                    self.assertEqual(tags,["READONLY_MOUNTS"]);self.assertFalse(reached)
+                    # Same actual image and two actual ro mounts. Bash reads
+                    # mountinfo directly to distinguish missing awk from a
+                    # genuinely non-readonly or missing mount. Never print
+                    # mount paths or full mountinfo.
+                    diagnostic=r'''a=0; r=0; f=0
+command -v awk >/dev/null 2>&1 && a=1
+while IFS=' ' read -r -a fields; do
+  case ",${fields[5]}," in
+    *,ro,*) case "${fields[4]}" in
+      /run/smarton-metadata-reviewer-active) r=1;;
+      /opt/keycloak/data/import/smarton-metadata-reviewers-fixture-realm.json) f=1;;
+    esac;;
+  esac
+done < /proc/self/mountinfo
+printf 'AWK_PRESENT=%s ROOT_RO=%s REALM_RO=%s\n' "$a" "$r" "$f"
+'''
+                    diag=subprocess.run(args[:-1]+["-c",diagnostic],capture_output=True,timeout=30)
+                    self.assertEqual(diag.returncode,0)
+                    self.assertEqual(diag.stdout.strip(),b"AWK_PRESENT=0 ROOT_RO=1 REALM_RO=1")
+                    print("ACTUAL_ISSUER_IMAGE_READONLY_MOUNTS_TRUE_AWK_MISSING",flush=True)
+                elif case=="BASELINE":self.assertTrue(reached and not tags,(case,tags,reached))
                 else:self.assertEqual(tags,[case],(case,tags,reached));self.assertFalse(reached)
-        exercise("BASELINE")
+        exercise("KEYCLOAK_BASELINE",tag)
+        # A distinct offline pinned toolchain supplies the existing awk
+        # executable; same unchanged conditions, terminal exec still removed.
+        exercise("BASELINE",toolchain)
         for cat in CATS:
-            with self.subTest(category=cat):exercise(cat)
+            with self.subTest(category=cat):exercise(cat,toolchain)
         print("ACTUAL_OFFLINE_ISSUER_ENTRY_ALL_20_FIXED_HOLD_CATEGORIES_NO_EXEC",flush=True)
 if __name__=="__main__":unittest.main(verbosity=2)
