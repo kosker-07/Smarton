@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
+import stat
 import threading
 import time
 from internal.runtime.current115_native_a01_binding_scope import binding_from_root_fd
@@ -47,7 +48,9 @@ def _state(c,v):
       (SELECT count(*) FROM snapshot_v1.production_dispatch),
       (SELECT count(*) FROM snapshot_v1.production_usage_receipt),
       (SELECT count(*) FROM snapshot_v1.manifest_launch_observed),
-      (SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable)""",_keys(v))
+      (SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable),
+      (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),
+      (SELECT count(*) FROM snapshot_v1.manifest_broker_request)""",_keys(v))
 def _catalog(c):
     return c.execute("""SELECT p.oid::regprocedure::text,p.prosrc,p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl
      FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace ORDER BY p.oid""").fetchall()
@@ -78,14 +81,19 @@ def _locked_actual(c,v,native):
       JOIN snapshot_v1.customer_strategy_run_job x ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key)
       JOIN snapshot_v1.customer_strategy_manifest m ON (m.tenant_id,m.subject,m.request_key)=(x.tenant_id,x.subject,x.request_key)
       JOIN snapshot_v1.manifest_launch_approval l ON (l.tenant_id,l.subject,l.job_id,l.request_key)=(x.tenant_id,x.subject,x.job_key,x.request_key)
+      JOIN snapshot_v1.customer_strategy_request n ON (n.tenant_id,n.subject,n.request_key)=(m.tenant_id,m.subject,m.request_key)
+      JOIN snapshot_v1.production_provider_approval p ON (p.tenant_id,p.subject,p.job_id,p.lease_generation)=(a.tenant_id,a.subject,a.job_id,a.lease_generation)
       WHERE (q.tenant_id,q.subject,q.request_key,x.request_key,x.stage,l.stage)=(%s,%s,%s,%s,'A01','A01')
-      AND a.lease_generation=1 AND q.lease_until>clock_timestamp() AND l.expires_at>clock_timestamp()
+      AND a.lease_generation=1 AND q.lease_until>clock_timestamp() AND l.expires_at>clock_timestamp() AND m.expires_at>clock_timestamp()
+      AND encode(sha256(convert_to(n.request_key,'UTF8')),'hex')=%s
+      AND (p.request_sha256,p.payload_sha256,p.configuration_sha256)=(l.request_sha,l.payload_sha,l.configuration_sha)
+      AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_manifest_revoked r WHERE (r.tenant_id,r.subject,r.request_key)=(m.tenant_id,m.subject,m.request_key))
       AND NOT EXISTS(SELECT FROM snapshot_v1.manifest_launch_revoked r WHERE (r.tenant_id,r.subject,r.job_id)=(l.tenant_id,l.subject,l.job_id))
-      FOR SHARE OF q,a,g,m,l""",_keys(v)+(v["request_key"],))
+      FOR SHARE OF q,a,g,m,l,n,p""",_keys(v)+(v["request_key"],v["native_request_sha"]))
     _need(row[:11]==("RUNNING",1,v["worker_actor"],"PRESEND",v["worker_actor"],v["request_sha"],True,False,"gpt-approved-test","A01",True))
     _need(row[12:20]==tuple(v[k] for k in ("owner_actor","operator_actor","manifest_sha","launch_reviewer_actor","request_sha","payload_sha","configuration_sha","launch_sha")))
     _need(row[21]<v["expires_at"]<=min(row[11],row[20]))
-    _need(_state(c,v)==(1,0,0,0,0))
+    _need(_state(c,v)==(1,0,0,0,0,0,0))
     _pins(c)
     return row[11],row[20]
 
@@ -130,9 +138,13 @@ def _denied(panel,v,op,overrides=None,preset=False):
     with panel.tls(RUNTIME) as c:
         _need(_one(c,"SELECT current_user,session_user")== (RUNTIME,RUNTIME))
         c.execute("SELECT set_config('smarton.tenant',%s,true),set_config('smarton.attempt_worker',%s,true)",(v["tenant_id"],v["worker_actor"]))
+        scope_names=("smarton.run_tenant","smarton.request_subject","smarton.launch_job","smarton.launch_request","smarton.broker_job")
+        before=tuple(_one(c,"SELECT nullif(current_setting(%s,true),'')",(name,))[0] for name in scope_names)
         if preset:c.execute("SELECT set_config('smarton.current115_a01_tenant','wrong',true)")
         _need(_one(c,"SELECT "+SCHEMA+".wire_step("+",".join(["%s"]*11)+")",tuple(args.values()))==(False,))
         _need(_one(c,"SELECT current_setting('smarton.current115_a01_tenant',true)") == ("wrong",) if preset else _clean(c))
+        after=tuple(_one(c,"SELECT nullif(current_setting(%s,true),'')",(name,))[0] for name in scope_names)
+        _need(before==after)
         c.rollback()
 
 def _revoke_race(panel,v,check):
@@ -193,12 +205,17 @@ def run_bound_negatives(panel,*,approval_fd,expected_approval_sha,native_approva
     _need(case in ("expiry","revocation"))
     native_approval=approval_from_root_fd(native_approval_fd,expected_sha256=expected_native_sha,
         expected_archive_plan_sha256=PLAN,expected_request_sha256=expected_native_request_sha,now=int(time.time()))
+    path=panel.native_approval_path
+    mounted=path.lstat();actual=os.fstat(native_approval_fd)
+    _need(stat.S_ISREG(mounted.st_mode) and (mounted.st_dev,mounted.st_ino)==(actual.st_dev,actual.st_ino)
+          and panel.native_approval_sha==expected_native_sha)
     d=json.loads(panel.cmd("docker","inspect",panel.container))[0]
+    _need(sum(1 for m in d["Mounts"] if m["Type"]=="bind" and m["Source"]==str(path.parent) and m["RW"] is False)==1)
     nets=d["NetworkSettings"]["Networks"]
     _need(d["Id"]==panel.container and d["State"]["Running"] is True and not d["HostConfig"]["PortBindings"]
           and str(native_approval.cidr)==panel.cidr and len(nets)==1
           and next(iter(nets.values()))["IPAddress"]==panel.ip
-          and d["Config"]["Labels"].get("smarton.scratch.a01") is not None)
+          and d["Config"]["Labels"].get("smarton.scratch.native-a01-launch") is not None)
     net=next(iter(nets))
     network=json.loads(panel.cmd("docker","network","inspect",net))[0]
     _need(network["Internal"] is True and network["IPAM"]["Config"][0]["Subnet"]==panel.cidr)
@@ -229,5 +246,5 @@ def run_bound_negatives(panel,*,approval_fd,expected_approval_sha,native_approva
             _denied(panel,v,"current");_denied(panel,v,"unknown")
             check("bound_negative_revoked_current_scope_and_unknown_without_durable_send",True)
     with panel.admin_connect("smarton") as c:
-        _need(_state(c,v)==(1,0,0,0,0))
+        _need(_state(c,v)==(1,0,0,0,0,0,0))
     check("bound_negative_zero_dispatch_usage_send_enable_and_observation",True)
