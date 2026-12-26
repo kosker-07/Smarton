@@ -3,11 +3,15 @@ from dataclasses import asdict
 from pathlib import Path
 import errno,json,os,stat,sys
 from internal.runtime.current115_product_test_native_identity import SyntheticUser,activation_guard,need,canonical,digest
-from current115_product_test_native_browser import BrowserPlan,run_native_precursors,DIAGNOSTIC_STAGES,HTTP_CATEGORIES,HTTP_STATES
+from current115_product_test_native_browser import BrowserPlan,run_native_precursors,DIAGNOSTIC_STAGES,HTTP_CATEGORIES,HTTP_STATES,PAGE_CATEGORIES
 from internal.runtime.current115_product_test_native_identity import Hold
 from current115_native_reviewer_browser_child import failure_network_category,NETWORK_CATEGORIES
 STAGE="child_guard"
 HTTP={}
+PAGE_CATEGORY="unobserved"
+def record_page(value):
+    global PAGE_CATEGORY
+    if value in PAGE_CATEGORIES:PAGE_CATEGORY=value
 ERRNOS=frozenset(("not_os_error","EACCES","ENOENT","EPERM","EEXIST","ELOOP","EIO","ENOTDIR","other"))
 ERRORS=frozenset(("guard_hold","playwright_timeout","playwright_error","timeout","os_error","value_error","other"))
 def stage(name):
@@ -26,7 +30,7 @@ def errno_category(e):
     if not isinstance(e,OSError):return "not_os_error"
     return {errno.EACCES:"EACCES",errno.ENOENT:"ENOENT",errno.EPERM:"EPERM",errno.EEXIST:"EEXIST",errno.ELOOP:"ELOOP",errno.EIO:"EIO",errno.ENOTDIR:"ENOTDIR"}.get(e.errno,"other")
 def failure_record(e):
-    return {"stage":STAGE,"category":error_category(e),"errno":errno_category(e),"network":failure_network_category(e),"http":dict(HTTP)}
+    return {"stage":STAGE,"category":error_category(e),"errno":errno_category(e),"network":failure_network_category(e),"http":dict(HTTP),"native_page":PAGE_CATEGORY}
 PHASES=("customer_INITIAL_NATIVE_AUTHENTICATED_NO_NEW_PRECURSOR","customer_EXPLICIT_PRECURSOR_STORED","reviewer_INITIAL_NATIVE_AUTHENTICATED_NO_NEW_PRECURSOR","reviewer_EXPLICIT_PRECURSOR_STORED")
 def read_plan(path,want):
     need(os.geteuid()!=0 and path.is_absolute() and path.resolve()==path)
@@ -47,7 +51,7 @@ def main():
         print("PRODUCT_TEST_PRECURSOR_EVENT "+phase,flush=True)
         need(sys.stdin.readline()=="ACK "+phase+"\n");seen.append(phase)
     def check(name,ok):need(ok is True and name not in names);names.append(name)
-    result=run_native_precursors(plan,checkpoint=checkpoint,check=check,diagnostic_stage=stage,diagnostic_http=record_http)
+    result=run_native_precursors(plan,checkpoint=checkpoint,check=check,diagnostic_stage=stage,diagnostic_http=record_http,diagnostic_page=record_page)
     need(seen==list(PHASES) and len(names)==4 and result["nativeCustomerAndReviewerUI"] is True and result["productConsentReceipt"] is result["executionAuthorized"] is False)
     print("PRODUCT_TEST_PRECURSOR_BROWSER_TERMINAL",flush=True)
 if __name__=="__main__":

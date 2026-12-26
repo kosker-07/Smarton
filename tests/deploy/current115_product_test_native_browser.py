@@ -12,6 +12,27 @@ AUTH=ISSUER+"/protocol/openid-connect/auth"
 STATE_HEADER="x-smarton-product-test-state"
 DIAGNOSTIC_STAGES=frozenset(("child_guard","plan_read","browser_guard","browser_launch","customer_context","customer_health","customer_login_navigation","customer_authorize_wait","customer_authorize_exact","customer_username","customer_password_submit","customer_otp_wait","customer_otp_submit","customer_callback_wait","customer_form_check","customer_auth_checkpoint","customer_action_submit","customer_action_checkpoint","reviewer_context","reviewer_health","reviewer_login_navigation","reviewer_authorize_wait","reviewer_authorize_exact","reviewer_username","reviewer_password_submit","reviewer_otp_wait","reviewer_otp_submit","reviewer_callback_wait","reviewer_form_check","reviewer_auth_checkpoint","reviewer_action_submit","reviewer_action_checkpoint","complete"))
 HTTP_CATEGORIES=frozenset(("customer_health","customer_login","customer_callback","customer_form","customer_post","reviewer_health","reviewer_login","reviewer_callback","reviewer_form","reviewer_post","issuer_authorize","issuer_login"))
+PAGE_CATEGORIES=frozenset(("unobserved","issuer_otp_rejected","issuer_otp_error","issuer_otp_form","issuer_required_action","issuer_username_error","issuer_username_form","issuer_error_page","issuer_other","app_callback","app_action","app_login","other"))
+def native_login_page_category(page,*,site,callback,action):
+    """Only finite native page category; never emit text/URL/credential values."""
+    try:
+        u=urlsplit(page.url);issuer=urlsplit(ISSUER);app=urlsplit(site)
+        if (u.scheme,u.netloc)==(issuer.scheme,issuer.netloc):
+            if u.path.startswith(issuer.path+"/login-actions/required-action") or any(page.locator(x).count()>0 for x in ("#kc-totp-settings-form","#kc-update-profile-form","#kc-passwd-update-form")):return "issuer_required_action"
+            if page.locator("input[name=otp]").count()>0:
+                if any(page.get_by_text(x,exact=True).count()>0 for x in ("Invalid authenticator code.","Invalid authenticator code","Invalid one-time password.")):return "issuer_otp_rejected"
+                if any(page.locator(x).count()>0 for x in ("#input-error-otp-code","#input-error",".kc-feedback-text[aria-live]","[role=alert]")):return "issuer_otp_error"
+                return "issuer_otp_form"
+            if page.locator("input[name=username]").count()>0:
+                return "issuer_username_error" if any(page.locator(x).count()>0 for x in ("#input-error","#input-error-username","[role=alert]")) else "issuer_username_form"
+            if page.locator("#kc-error-message").count()>0:return "issuer_error_page"
+            return "issuer_other"
+        if (u.scheme,u.netloc)==(app.scheme,app.netloc):
+            if u.path==urlsplit(callback).path:return "app_callback"
+            if u.path==action:return "app_action"
+            if u.path=="/login":return "app_login"
+        return "other"
+    except Exception:return "unobserved"
 HTTP_STATES=frozenset(("INITIAL_NATIVE_LOGIN_REQUIRED","NATIVE_IDENTITY_VERIFIED","EXPLICIT_PRECURSOR_REQUIRED","TEST_PRECURSOR_RECORDED_NO_AUTHORITY","HOLD","unobserved","other"))
 def classify_response(response,*,mode,site,action,callback):
     """Only numeric status and finite route/state category; no raw URL/header."""
@@ -54,9 +75,9 @@ def exact_authorize(url,*,audience,callback):
     v={k:x[0] for k,x in p.items()};need((v["client_id"],v["response_type"],v["scope"],v["redirect_uri"],v["code_challenge_method"],v["acr_values"],v["prompt"])==(audience,"code","openid",callback,"S256","2","login"))
     need(all(re.fullmatch(r"[A-Za-z0-9_-]{43}",v[k]) is not None for k in ("state","nonce","code_challenge")) and len({v[k] for k in ("state","nonce","code_challenge")})==3)
 def otp(secret,counter):
-    raw=hmac.digest(bytes.fromhex(secret),struct.pack(">Q",counter),"sha1");offset=raw[-1]&15
+    raw=hmac.digest(secret.encode("ascii"),struct.pack(">Q",counter),"sha1");offset=raw[-1]&15
     return "%06d"%((int.from_bytes(raw[offset:offset+4],"big")&0x7fffffff)%1000000)
-def run_native_precursors(plan,*,checkpoint,check,diagnostic_stage=None,diagnostic_http=None):
+def run_native_precursors(plan,*,checkpoint,check,diagnostic_stage=None,diagnostic_http=None,diagnostic_page=None):
     def stage(name):
         if diagnostic_stage is not None:diagnostic_stage(name)
     stage("browser_guard");activation_guard();need(type(plan) is BrowserPlan and callable(checkpoint) and callable(check) and time.time()<plan.expires_at)
@@ -96,6 +117,11 @@ def run_native_precursors(plan,*,checkpoint,check,diagnostic_stage=None,diagnost
                         form.locator("button[name=choice][value='"+choice+"']").click(no_wait_after=True)
                     r=response.value;check(mode+"_explicit_native_precursor",r.status==200 and r.headers.get(STATE_HEADER)=="TEST_PRECURSOR_RECORDED_NO_AUTHORITY" and not blocked)
                     stage(mode+"_action_checkpoint");checkpoint(mode+"_EXPLICIT_PRECURSOR_STORED")
+                except Exception:
+                    try:
+                        if diagnostic_page is not None:diagnostic_page(native_login_page_category(page,site=site,callback=callback,action=action))
+                    except Exception:pass
+                    raise
                 finally:ctx.close()
             stage("complete");return {"nativeCustomerAndReviewerUI":True,"requiresIndependentLocalPrecursorCount":True,"productConsentReceipt":False,"executionAuthorized":False,"providerCalls":0}
         finally:browser.close()
