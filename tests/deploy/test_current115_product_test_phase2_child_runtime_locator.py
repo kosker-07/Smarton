@@ -40,3 +40,29 @@ class Cases(unittest.TestCase):
         for text in ("_label_inventory","_container_ids","_lock_present","_hashes(_read_config","temporary_role_state","catalogue_fingerprint","rolpassword IS NOT NULL","client_addr IS NOT NULL","INITIAL_IDENT","_phase1(runtime,b,pre.history.public.binding_sha,pre.phase1)"):
             self.assertIn(text,after)
         self.assertNotIn("set_config",after);self.assertNotIn("flock",after)
+
+    def test_old_history_link_full_public_config_and_fixed_start_seam(self):
+        old=inspect.getsource(m._old_native)
+        for text in ("history.native_public","historical.work_inode","historical.public_map_sha","historical.public_spki","historical.dual_policy_sha","_app(business_token","reviewer_state_dev","db_observation(policy)","issuer-tls-key","exact_network"):
+            if text=="issuer-tls-key":self.assertNotIn(text,old)
+            else:self.assertIn(text,old)
+        self.assertNotIn("parse_witness",old);self.assertNotIn("sqlite3",old);self.assertNotIn("realm.json",old.replace('str(root/"active-realm.json")',''))
+        scope=inspect.getsource(m._runtime)
+        self.assertIn("_relay_peer(item,peer,h[\"network_name\"],retirement=True)",scope)
+        self.assertIn("approval_mount_sha",scope)
+        cfg=inspect.getsource(m._verify_start_config)
+        for text in ("_render_hba(customer,start,a01,INITIAL)","_render_hba(customer,start,a01,START)","not roles&A01_ROLES","initial_hashes","root_client_ca","customer_ca+start_ca","customer_crl+start_crl"):
+            self.assertIn(text,cfg)
+        self.assertIn("_verify_start_config(work,sc,h,a)",inspect.getsource(m._observe_start_before_retirement))
+        with self.assertRaises(ValueError):m.observe_child_start_current(3,None)
+    def test_fixed_nested_public_path_no_private_key(self):
+        with tempfile.TemporaryDirectory(prefix="smarton-prospective115-"+"c"*12+"-",dir="/tmp") as td:
+            parent=Path(td);parent.chmod(0o700);work=parent/("smarton-product-business-"+"d"*12);work.mkdir(mode=0o700);runtime=work/"runtime";runtime.mkdir(mode=0o700)
+            p=runtime/"server-ca.pem";p.write_bytes(b"public synthetic ca");p.chmod(0o400)
+            fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                locator=m._resolve_work(fd)
+                self.assertEqual(m._phase_public(locator,("runtime",),"server-ca.pem"),b"public synthetic ca")
+                with self.assertRaises(ValueError):m._phase_public(locator,("runtime",),"server.key")
+                with self.assertRaises(ValueError):m._phase_public(locator,("..",),"server-ca.pem")
+            finally:os.close(fd)
