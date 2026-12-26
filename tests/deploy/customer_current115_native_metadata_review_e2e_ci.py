@@ -13,7 +13,7 @@ LAUNCH_BLOB="2b5654206693dc23f9bc93869397522065402716"
 CLAIM="tests/deploy/customer_current115_native_signed_a01_claim_ci.py"
 CLAIM_BLOB="a5d2e970eccacacad9d9d56e1f1fc86cd4162f8d"
 REVIEW_SQL={
-"internal/db/current115_metadata_owner_decision_v1.proposal.sql":"a9ee7536053247b8c4a5ad9d26b55ac2ecf189b4",
+"internal/db/current115_metadata_owner_decision_v1.proposal.sql":"262c8f288acafeae591587c42e28ee3762d96450",
 "internal/db/current115_metadata_admission_v1.proposal.sql":"d0b0e8e9673226f2c59251506a682e5152c60b75",
 "internal/db/current115_metadata_ui_v1.proposal.sql":"f53a76bee52efc23fe97ccec24215def25520b2c",
 "internal/db/current115_metadata_review_scope_sandbox_v1.proposal.sql":"f194a8b36907ea3e5944fdc45df6e9fafb8c8d42",

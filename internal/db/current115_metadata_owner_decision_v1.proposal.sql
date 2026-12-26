@@ -188,7 +188,7 @@ BEGIN
  IF snapshot_v1.customer_strategy_manifest_map_exact(principal.tenant_id,s,k) IS DISTINCT FROM true
  OR snapshot_v1.customer_strategy_run_open(principal.tenant_id,s,k) IS DISTINCT FROM true THEN RETURN;END IF;
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key)=(principal.tenant_id,s,k);
- IF NOT FOUND OR (m.owner_actor,m.operator_actor,m.policy_version) IS DISTINCT FROM (principal.actor,run.operator,run.policy_version)
+ IF NOT FOUND OR (m.owner_actor,m.operator_actor,m.run_policy_version) IS DISTINCT FROM (principal.actor,run.operator,run.policy_version)
  OR snapshot_v1.customer_strategy_manifest_valid(m.envelope,m.total_cap_micro) IS DISTINCT FROM true
  OR encode(sha256(convert_to(m.envelope::text,'UTF8')),'hex') IS DISTINCT FROM expected_manifest
  OR (m.envelope->'A01'->>'provider',m.envelope->'A01'->>'model') IS DISTINCT FROM ('openai','gpt-approved-test')
