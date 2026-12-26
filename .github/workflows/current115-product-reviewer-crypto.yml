@@ -1,0 +1,20 @@
+name: Current115 product reviewer cryptographic contract
+on:
+  push:
+    branches: [review/roky-current115-product-reviewer-crypto]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and isolated generated key tests
+        run: |
+          test "$(git rev-parse HEAD^)" = 8d11097f39caa728551d2c1d855d522969c8b8dd
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_reviewer_verifier tests.unit.test_current115_product_metadata_identity_receipt tests.unit.test_current115_metadata_application_repository
+          echo 'product_crypto_observation_only=true generated_keys=true actual_identity=false durable_product_receipt=false enrollment=false provider=false production=false'
