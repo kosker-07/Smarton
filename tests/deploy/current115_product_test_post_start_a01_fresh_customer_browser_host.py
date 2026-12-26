@@ -13,6 +13,7 @@ from tests.deploy.current115_product_test_post_start_a01 import PhaseOne,need,he
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from tests.deploy import current115_product_test_post_start_a01_fresh_customer_browser as browser
 from tests.deploy import current115_product_test_post_start_a01_final_customer_observer as witness
+from tests.deploy import current115_product_test_post_start_a01_final_observer as final
 from tests.deploy import current115_product_test_post_start_a01_final_observer_profile as profile
 from tests.deploy import current115_product_test_post_start_a01_fresh_auth_host as auth_host
 
@@ -106,27 +107,48 @@ def _wait_prelogin_ack(*,fd,child,binding_sha,phase1_commitment,scope_sha,until)
     # Parent retains the independently bound read end until final child reap.
     return None
 
+def _customer_event_origin(*,read_fd,write_fd,child,writer_pid=None):
+    """Exact precreated event pipe, inherited by final child before ACK."""
+    gate();need(type(read_fd) is int and read_fd>=3 and type(child) is subprocess.Popen and child.poll() is None)
+    observed,fds=profile._proc(child.pid,"child");need(observed[0]==os.getpid() and len(fds)==6)
+    a=os.fstat(read_fd);target=Path("/proc")/str(child.pid)/"fd"/str(fds[4]);b=target.stat()
+    flags=fcntl.fcntl(read_fd,fcntl.F_GETFL);other=profile._remote_flags(target)
+    need(stat.S_ISFIFO(a.st_mode) and stat.S_ISFIFO(b.st_mode) and (a.st_uid,a.st_gid,b.st_uid,b.st_gid)==(0,0,0,0) and (a.st_dev,a.st_ino)==(b.st_dev,b.st_ino))
+    need(flags&os.O_ACCMODE==os.O_RDONLY and other&os.O_ACCMODE==os.O_RDONLY and flags&os.O_NONBLOCK and other&os.O_NONBLOCK and os.readlink(target)=="pipe:["+str(a.st_ino)+"]")
+    pipe=(a.st_dev,a.st_ino)
+    if writer_pid is None:
+        need(type(write_fd) is int and write_fd>=3 and read_fd!=write_fd)
+        w=os.fstat(write_fd);need(stat.S_ISFIFO(w.st_mode) and (w.st_dev,w.st_ino)==pipe and fcntl.fcntl(write_fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_WRONLY)
+        need(final._pipe_writer_inventory(pipe)==((os.getpid(),write_fd),))
+    else:
+        need(write_fd is None and type(writer_pid) is int and writer_pid>1 and final._pipe_writer_inventory(pipe)==((writer_pid,1),))
+    need(profile._proc(child.pid,"child")== (observed,fds) and child.poll() is None)
+    return observed,fds,pipe
+
 @contextmanager
-def launch_customer_only(*,work_fd,native_token,binding,phase1,identity,projection,scope_sha,customer,issuer_pin,customer_pin,uid,gid,final_child,prelogin_read_fd):
+def launch_customer_only(*,work_fd,native_token,binding,phase1,identity,projection,scope_sha,customer,issuer_pin,customer_pin,uid,gid,final_child,prelogin_read_fd,customer_event_read_fd,customer_event_write_fd):
     """Future exact same-live root parent. No browser/event read by launcher."""
     gate();need(os.geteuid()==os.getegid()==0)
     work=profile.common._scope_fd(work_fd);need(type(native_token) is str and re.fullmatch(r"[a-f0-9]{12}",native_token) is not None)
+    initial_event=_customer_event_origin(read_fd=customer_event_read_fd,write_fd=customer_event_write_fd,child=final_child)
     _wait_prelogin_ack(fd=prelogin_read_fd,child=final_child,binding_sha=binding.digest,phase1_commitment=phase1.commitment,scope_sha=scope_sha,until=projection.expires_at)
+    need(_customer_event_origin(read_fd=customer_event_read_fd,write_fd=customer_event_write_fd,child=final_child)==initial_event)
     raw=plan_bytes(binding=binding,phase1=phase1,identity=identity,projection=projection,scope_sha=scope_sha,customer=customer,issuer_pin=issuer_pin,customer_pin=customer_pin,now=int(time.time()))
     pin=digest(raw);directory=Path("/tmp")/("smarton-product-native-"+native_token+"-customer-browser")
     need(not os.path.lexists(directory));os.mkdir(directory,0o750);os.chown(directory,0,gid);os.chmod(directory,0o750)
     df=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC);before=os.fstat(df)
-    proc=None;ticks=None;rd=None;wr=None;timer=None;locator=None;ps=None;ls=None
+    proc=None;ticks=None;rd=customer_event_read_fd;wr=customer_event_write_fd;timer=None;locator=None;ps=None;ls=None
     try:
         need((before.st_uid,before.st_gid,stat.S_IMODE(before.st_mode))==(0,gid,0o750) and _identity(before)==_identity(directory.lstat()) and not os.listdir(df))
         ps=_write_exclusive(df,"fresh-customer-plan.json",raw,gid=gid,mode=0o440);del raw
         ds=os.fstat(df);need((ds.st_dev,ds.st_ino)==(before.st_dev,before.st_ino) and _identity(ds)==_identity(directory.lstat()))
-        rd,wr=os.pipe2(os.O_CLOEXEC);os.set_blocking(rd,False)
+        need(_customer_event_origin(read_fd=rd,write_fd=wr,child=final_child)==initial_event)
         plan=directory/"fresh-customer-plan.json";script=profile.ROOT/"tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser.py"
         env=_fixed_env(uid,gid);need(time.time()<projection.expires_at)
         try:proc=subprocess.Popen((sys.executable,"-B",str(script),str(plan),pin),stdin=subprocess.PIPE,stdout=wr,stderr=subprocess.DEVNULL,env=env,close_fds=True,pass_fds=(),user=uid,group=gid,extra_groups=(),start_new_session=True)
         finally:os.close(wr);wr=None
         ticks=_start_ticks(proc)
+        need(_customer_event_origin(read_fd=rd,write_fd=None,child=final_child,writer_pid=proc.pid)==initial_event)
         # Parent enforces absolute scope deadline rather than relying only on
         # per-I/O browser/Python timeouts. The final observer owns the stdout read.
         timer=threading.Timer(max(0,projection.expires_at-time.time()),_terminate_owned,args=(proc,ticks));timer.daemon=True;timer.start()
@@ -150,7 +172,7 @@ def launch_customer_only(*,work_fd,native_token,binding,phase1,identity,projecti
             try:
                 if proc is not None and proc.stdin is not None:proc.stdin.close()
             finally:
-                if rd is not None:os.close(rd)
+                # Root parent retains its read end until final child reap.
                 if wr is not None:os.close(wr)
                 os.close(df)
         # Separate reviewed fixture cleanup owns the protected locator/plan

@@ -13,7 +13,10 @@ class Case(unittest.TestCase):
             with self.assertRaises(Exception):m.locator_bytes(**(kw|edit))
     def test_prelogin_ack_required_before_plan_or_spawn(self):
         src=inspect.getsource(m.launch_customer_only)
+        self.assertLess(src.index("_customer_event_origin("),src.index("_wait_prelogin_ack("))
         self.assertLess(src.index("_wait_prelogin_ack("),src.index("plan_bytes("))
+        self.assertNotIn("os.pipe2(",src)
+        self.assertIn("writer_pid=proc.pid",src)
         self.assertLess(src.index("_wait_prelogin_ack("),src.index("os.mkdir("))
         self.assertLess(src.index("_wait_prelogin_ack("),src.index("subprocess.Popen("))
         self.assertEqual(m.witness.prelogin_ack_frame("a"*64,"b"*64,"c"*64),m.witness.PRELOGIN_ACK+("a"*64+" "+"b"*64+" "+"c"*64+"\n").encode())
@@ -21,6 +24,6 @@ class Case(unittest.TestCase):
         trap=Mock()
         with patch.object(m.os,"mkdir") as mkdir,patch.object(m.subprocess,"Popen") as spawn:
             with self.assertRaises(Exception):
-                with m.launch_customer_only(work_fd=trap,native_token=trap,binding=trap,phase1=trap,identity=trap,projection=trap,scope_sha=trap,customer=trap,issuer_pin=trap,customer_pin=trap,uid=trap,gid=trap,final_child=trap,prelogin_read_fd=trap):pass
+                with m.launch_customer_only(work_fd=trap,native_token=trap,binding=trap,phase1=trap,identity=trap,projection=trap,scope_sha=trap,customer=trap,issuer_pin=trap,customer_pin=trap,uid=trap,gid=trap,final_child=trap,prelogin_read_fd=trap,customer_event_read_fd=trap,customer_event_write_fd=trap):pass
             mkdir.assert_not_called();spawn.assert_not_called();self.assertFalse(trap.mock_calls)
 if __name__=="__main__":unittest.main()
