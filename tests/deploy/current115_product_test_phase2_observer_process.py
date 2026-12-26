@@ -78,8 +78,15 @@ def _current(peer):
 def _pipe_metadata(fd,direction):
     need(type(fd) is int and fd>=3 and direction in (os.O_RDONLY,os.O_WRONLY))
     s=os.fstat(fd);flags=fcntl.fcntl(fd,fcntl.F_GETFL)
-    need(stat.S_ISFIFO(s.st_mode) and (flags&os.O_ACCMODE)==direction and flags&os.O_NONBLOCK)
+    need(stat.S_ISFIFO(s.st_mode) and (flags&os.O_ACCMODE)==direction and (flags&os.O_NONBLOCK)!=0)
     return s.st_dev,s.st_ino
+
+def _unclassified_fd_link(path):
+    # A numeric FD may vanish while the peer interpreter starts. Only a
+    # not-yet-classified entry may disappear; exact matching endpoints
+    # must remain present and identical until the final recheck.
+    try:return os.readlink(path)
+    except FileNotFoundError:return None
 
 def _peer_pipe(peer,local_fd,direction):
     _current(peer)
@@ -88,20 +95,25 @@ def _peer_pipe(peer,local_fd,direction):
     root=Path("/proc")/str(peer.pid)
     entries=tuple((root/"fd").iterdir());need(len(entries)<=1024)
     matched=[]
-    for path in entries:
-        if not re.fullmatch(r"[0-9]{1,9}",path.name):need(False)
-        if os.readlink(path)!="pipe:["+str(ident[1])+"]":continue
+    expected="pipe:["+str(ident[1])+"]"
+    fixed=peer.fds[3 if direction==os.O_WRONLY else 4] if peer.role=="child" else None
+    def verify(path):
+        need(os.readlink(path)==expected)
         s=path.stat();need(stat.S_ISFIFO(s.st_mode) and (s.st_dev,s.st_ino)==ident)
         info=(root/"fdinfo"/path.name).read_bytes()
         vals=[x.split()[1:] for x in info.splitlines() if x.startswith(b"flags:")]
         need(len(vals)==1 and len(vals[0])==1 and re.fullmatch(rb"[0-7]+",vals[0][0]) is not None)
         flags=int(vals[0][0],8)
-        need((flags&os.O_ACCMODE)==(os.O_WRONLY if direction==os.O_RDONLY else os.O_RDONLY) and flags&os.O_NONBLOCK)
-        matched.append(int(path.name))
+        need((flags&os.O_ACCMODE)==(os.O_WRONLY if direction==os.O_RDONLY else os.O_RDONLY) and (flags&os.O_NONBLOCK)!=0)
+    for path in entries:
+        if not re.fullmatch(r"[0-9]{1,9}",path.name):need(False)
+        link=os.readlink(path) if int(path.name)==fixed else _unclassified_fd_link(path)
+        if link!=expected:continue
+        verify(path);matched.append(int(path.name))
     need(len(matched)==1)
     if peer.role=="child":need(matched[0]==peer.fds[3 if direction==os.O_WRONLY else 4])
     else:need(matched[0] not in peer.fds and matched[0]>=3)
-    _current(peer);need(_pipe_metadata(local_fd,direction)==ident)
+    _current(peer);verify(root/"fd"/str(matched[0]));need(_pipe_metadata(local_fd,direction)==ident);_current(peer)
     return ident
 
 def _validate_child_local_fds(fds,parent):
@@ -119,7 +131,7 @@ def _validate_child_local_fds(fds,parent):
     first=_pipe_metadata(fds[3],os.O_RDONLY);second=_pipe_metadata(fds[4],os.O_WRONLY);need(first!=second)
     for fd in fds:
         fcntl.fcntl(fd,fcntl.F_SETFD,fcntl.fcntl(fd,fcntl.F_GETFD)|fcntl.FD_CLOEXEC)
-        need(fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)
+        need((fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)!=0)
     _current(parent)
     need(_pipe_metadata(fds[3],os.O_RDONLY)==first and _pipe_metadata(fds[4],os.O_WRONLY)==second)
     return first,second

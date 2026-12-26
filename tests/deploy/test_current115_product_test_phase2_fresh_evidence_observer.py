@@ -7,6 +7,31 @@ class FreshEvidenceObserverTest(unittest.TestCase):
     def _intent(self,**changes):
         value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,observer_actor=m.INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha="a"*64,expires_at=900,fixture_only=True,read_only_evidence_only=True,**{k:False for k in m.FALSE_FIELDS})
         value.update(changes);return m.canonical(value)
+    def test_child_boot_cloexec_real_local_descriptors_only(self):
+        import os,fcntl
+        a,b=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC);c,d=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC);extras=[os.dup(a) for _ in range(3)]
+        fds=tuple(extras)+(a,d)
+        try:
+            for fd in fds:fcntl.fcntl(fd,fcntl.F_SETFD,0)
+            with patch.object(m,"_current"),patch.object(m,"_read_frame"),patch.object(m,"_pipe",side_effect=[m.common._pipe_metadata(a,os.O_RDONLY),m.common._pipe_metadata(d,os.O_WRONLY)]),patch.object(m.common,"_stage_check"):
+                m._child_boot(Mock(),fds,None,1.0)
+            self.assertTrue(all((fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)!=0 for fd in fds))
+        finally:
+            for fd in (a,b,c,d,*extras):os.close(fd)
+
+    def test_work_dup_real_cloexec_reaches_protected_intent_mock(self):
+        import os,tempfile
+        entry=Mock(state="NOT_ATTEMPTED",inode=(1,2))
+        with tempfile.TemporaryDirectory() as td:
+            work_fd=os.open(td,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                with patch.object(m,"gate"),patch.object(m.common,"_scope_fd",return_value=(m.Path(td),(1,2))),patch.object(m,"_entry",return_value=entry),patch.object(m,"_track"),patch.object(m,"_failed_launch"),patch.object(m,"read_fresh_evidence_intent_fds",side_effect=ValueError("mock after dup")) as intent,patch.object(m.subprocess,"Popen") as spawn:
+                    with self.assertRaisesRegex(ValueError,"mock after dup"):m.start_fresh_evidence_child(work_fd=work_fd,intent_fd=901,intent_pin_fd=902)
+                    intent.assert_called_once_with(901,902);spawn.assert_not_called()
+            finally:
+                if isinstance(entry.work_fd,int):os.close(entry.work_fd)
+                os.close(work_fd)
+
     def test_child_origin_hard_gate_and_missing_state_before_reads(self):
         with patch.object(m,"gate"),patch.object(m,"_CHILD_ORIGIN_STATE","UNUSED"),patch.object(m,"_self_profile") as profile,patch.object(m,"_local_child") as local:
             with self.assertRaises(ValueError):m.require_fresh_evidence_child_origin(stages=(0,),work_path=m.Path("/mock"))

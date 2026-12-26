@@ -128,18 +128,24 @@ def _remote_flags(path):
 
 def _pipe(peer,fd,direction):
     _current(peer);ident=common._pipe_metadata(fd,direction);need(direction in (os.O_RDONLY,os.O_WRONLY))
-    entries=tuple((Path("/proc")/str(peer.pid)/"fd").iterdir());need(len(entries)<=1024)
+    root=Path("/proc")/str(peer.pid)
+    entries=tuple((root/"fd").iterdir());need(len(entries)<=1024)
     matched=[]
+    expected="pipe:["+str(ident[1])+"]"
+    fixed=peer.fds[3 if direction==os.O_WRONLY else 4] if peer.role=="child" else None
+    def verify(path):
+        need(os.readlink(path)==expected)
+        a=path.stat();flags=_remote_flags(path)
+        need(stat.S_ISFIFO(a.st_mode) and (a.st_dev,a.st_ino)==ident and (flags&os.O_ACCMODE)==(os.O_WRONLY if direction==os.O_RDONLY else os.O_RDONLY) and (flags&os.O_NONBLOCK)!=0)
     for path in entries:
         need(re.fullmatch(r"[0-9]{1,9}",path.name) is not None)
-        if os.readlink(path)!="pipe:["+str(ident[1])+"]":continue
-        a=path.stat();flags=_remote_flags(path)
-        need(stat.S_ISFIFO(a.st_mode) and (a.st_dev,a.st_ino)==ident and (flags&os.O_ACCMODE)==(os.O_WRONLY if direction==os.O_RDONLY else os.O_RDONLY) and flags&os.O_NONBLOCK)
-        matched.append(int(path.name))
+        link=os.readlink(path) if int(path.name)==fixed else common._unclassified_fd_link(path)
+        if link!=expected:continue
+        verify(path);matched.append(int(path.name))
     need(len(matched)==1)
     if peer.role=="child":need(matched[0]==peer.fds[3 if direction==os.O_WRONLY else 4])
     else:need(matched[0]>=3 and matched[0] not in peer.fds)
-    _current(peer);need(common._pipe_metadata(fd,direction)==ident);return ident
+    _current(peer);verify(root/"fd"/str(matched[0]));need(common._pipe_metadata(fd,direction)==ident);_current(peer);return ident
 
 def _local_child(parent,fds):
     _current(parent);need(os.geteuid()==os.getegid()==0 and parent.role=="parent" and tuple(fds[:2])==parent.fds)
@@ -234,7 +240,7 @@ def _exchange_frame(peer,fd,frame,budget,deadline,send):
 def _child_boot(parent,fds,budget,deadline):
     local=common._pipe_metadata(fds[3],os.O_RDONLY),common._pipe_metadata(fds[4],os.O_WRONLY);need(local[0]!=local[1])
     for fd in fds:
-        fcntl.fcntl(fd,fcntl.F_SETFD,fcntl.fcntl(fd,fcntl.F_GETFD)|fcntl.FD_CLOEXEC);need(fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)
+        fcntl.fcntl(fd,fcntl.F_SETFD,fcntl.fcntl(fd,fcntl.F_GETFD)|fcntl.FD_CLOEXEC);need((fcntl.fcntl(fd,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)!=0)
     _current(parent);_read_frame(fds[3],BOOT,budget,deadline);_current(parent)
     need((_pipe(parent,fds[3],os.O_RDONLY),_pipe(parent,fds[4],os.O_WRONLY))==local)
     common._stage_check(budget,deadline)
@@ -465,7 +471,7 @@ def start_fresh_evidence_child(*,work_fd,intent_fd,intent_pin_fd):
     entry.state="STARTING"
     try:
         owned_work=os.dup(work_fd);entry.fd_uncertain=True;entry.work_fd=owned_work;_track(entry,owned_work);entry.fd_uncertain=False
-        need(common._scope_fd(owned_work)==original and fcntl.fcntl(owned_work,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)
+        need(common._scope_fd(owned_work)==original and (fcntl.fcntl(owned_work,fcntl.F_GETFD)&fcntl.FD_CLOEXEC)!=0)
         fixed=(intent_fd,intent_pin_fd,owned_work)
         budget=_budget(read_fresh_evidence_intent_fds(intent_fd,intent_pin_fd));deadline=common._stage_deadline(budget)
         child_read,parent_write,parent_read,child_write=_make_pipes(entry)

@@ -1,6 +1,8 @@
-"""Mock-only fixed process protocol tests: no process, pipe, FD or authority."""
+"""Mock and harmless local pipe protocol tests: no child, service or authority."""
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace as NS
+import os,stat,fcntl
 from tests.deploy import current115_product_test_phase2_observer_process as m
 
 class ObserverProcessTest(unittest.TestCase):
@@ -9,6 +11,41 @@ class ObserverProcessTest(unittest.TestCase):
             for call in (m._new_pipes,lambda:m.run_parent_observer(intent_fd=3,intent_pin_fd=4,work_fd=5),lambda:m.run_child_observer((3,4,5,6,7)),lambda:m._validate_child_local_fds((3,4,5,6,7),None)):
                 with self.assertRaises(ValueError):call()
             pipe.assert_not_called();fstat.assert_not_called();spawn.assert_not_called()
+
+    def test_real_local_nonblocking_pipe_flag_and_wrong_direction(self):
+        r,w=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC)
+        try:
+            self.assertEqual(m._pipe_metadata(r,os.O_RDONLY),m._pipe_metadata(w,os.O_WRONLY))
+            self.assertNotEqual(fcntl.fcntl(r,fcntl.F_GETFD)&fcntl.FD_CLOEXEC,0)
+            with self.assertRaises(ValueError):m._pipe_metadata(r,os.O_WRONLY)
+            fcntl.fcntl(r,fcntl.F_SETFL,fcntl.fcntl(r,fcntl.F_GETFL)&~os.O_NONBLOCK)
+            with self.assertRaises(ValueError):m._pipe_metadata(r,os.O_RDONLY)
+        finally:os.close(r);os.close(w)
+
+    def test_both_peer_scans_tolerate_only_unclassified_disappearance(self):
+        from tests.deploy import current115_product_test_phase2_fresh_evidence_observer as fresh
+        for module,method in ((m,m._peer_pipe),(fresh,fresh._pipe)):
+            for case in ("unclassified","permission","fixed_missing","identified_missing","duplicate","blocking","recheck_drift"):
+                with self.subTest(module=module.__name__,case=case):
+                    peer=NS(pid=100,role="child",fds=(3,4,5,9,10))
+                    entries=[m.Path("/proc/100/fd/8"),m.Path("/proc/100/fd/9")]
+                    counts={}
+                    def link(path):
+                        name=path.name;counts[name]=counts.get(name,0)+1
+                        if name=="8":
+                            if case=="duplicate":return "pipe:[2]"
+                            if case=="permission":raise PermissionError("mock unrelated denied")
+                            raise FileNotFoundError("mock unclassified close")
+                        if case=="fixed_missing" or case=="identified_missing" and counts[name]==2:raise FileNotFoundError("mock known endpoint close")
+                        if case=="recheck_drift" and counts[name]==3:return "pipe:[3]"
+                        return "pipe:[2]"
+                    flags=0 if case=="blocking" else os.O_NONBLOCK|os.O_RDONLY
+                    info=("flags: "+format(flags,"o")+"\n").encode("ascii")
+                    with patch.object(module,"_current"),patch.object(m,"_pipe_metadata",return_value=(1,2)),patch.object(m.Path,"iterdir",return_value=entries),patch.object(m.Path,"stat",return_value=NS(st_mode=stat.S_IFIFO,st_dev=1,st_ino=2)),patch.object(m.Path,"read_bytes",return_value=info),patch.object(os,"readlink",side_effect=link):
+                        if case=="unclassified":
+                            self.assertEqual(method(peer,12,os.O_WRONLY),(1,2));self.assertEqual(counts["9"],3)
+                        else:
+                            with self.assertRaises((ValueError,FileNotFoundError,PermissionError)):method(peer,12,os.O_WRONLY)
 
     def test_fd_shape_and_exact_argv(self):
         argv=["fixed",*(y for f,n in zip(m.FLAGS,range(3,8)) for y in (f,str(n)))]
