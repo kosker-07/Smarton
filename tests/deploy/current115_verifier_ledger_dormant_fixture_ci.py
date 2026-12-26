@@ -33,13 +33,13 @@ def after_install(root,project,db,sql,dc,creds,profile,check):
      AND c.relrowsecurity AND c.relforcerowsecurity AND pg_get_userbyid(c.relowner)='snapshot_owner'
      AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner);
     SELECT 'roles_absent|'||(to_regrole('current115_synthetic_enrollment_verifier') IS NULL)::text;
-    SELECT 'owner_deny|'||snapshot_v1.current115_record_verified_enrollment(decode('00','hex'),decode(repeat('00',64),'hex'))::text||'|'||snapshot_v1.current115_enroll_verified_a01(repeat('a',64))::text;
+    SELECT 'admin_deny|'||snapshot_v1.current115_record_verified_enrollment(decode('00','hex'),decode(repeat('00',64),'hex'))::text||'|'||snapshot_v1.current115_enroll_verified_a01(repeat('a',64))::text;
     SELECT 'empty_ledgers|'||(SELECT count(*) FROM snapshot_v1.current115_verified_enrollment_pin)||'|'||(SELECT count(*) FROM snapshot_v1.current115_verified_enrollment_decision)||'|'||(SELECT count(*) FROM snapshot_v1.current115_consumed_enrollment_decision);
     """+query+""";
     ROLLBACK;""")
     lines=set(result.splitlines())
     for label,want in (("private_functions","private_functions|2"),("private_tables","private_tables|3"),
-       ("roles_absent","roles_absent|true"),("owner_deny","owner_deny|false|false"),("empty_ledgers","empty_ledgers|0|0|0"),
+       ("roles_absent","roles_absent|true"),("admin_deny","admin_deny|false|false"),("empty_ledgers","empty_ledgers|0|0|0"),
        ("old_canonical_guards_unchanged",before)):
         check("verifier_ledger_"+label,want in lines)
     check("verifier_ledger_rollback_removes_objects",sql(m.ADMIN,"SELECT (to_regclass('snapshot_v1.current115_verified_enrollment_pin') IS NULL AND to_regclass('snapshot_v1.current115_verified_enrollment_decision') IS NULL AND to_regclass('snapshot_v1.current115_consumed_enrollment_decision') IS NULL AND to_regprocedure('snapshot_v1.current115_record_verified_enrollment(bytea,bytea)') IS NULL AND to_regprocedure('snapshot_v1.current115_enroll_verified_a01(text)') IS NULL)::text")=="true")
