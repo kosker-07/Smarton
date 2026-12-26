@@ -1,0 +1,27 @@
+name: SMARTon dormant old native public source only
+on:
+  push:
+    branches: [smarton-old-native-public-source-b89926bf]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact reviewed source tests in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = b89926bfb25cf6c668109e47a74a65d355fc7d38
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_phase2_old_native_live_observer.Cases
+          echo 'source_only=true actual_old_tls=false actual_old_db=false actual_old_issuer=false actual_public_key_read=false actual_old_secret_equality=false actual_identity=false actual_role=false actual_provider=false production=false'
