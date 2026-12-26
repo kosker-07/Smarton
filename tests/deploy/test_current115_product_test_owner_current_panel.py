@@ -33,4 +33,16 @@ class Tests(unittest.TestCase):
         self.assertNotIn("ALTER ROLE {} SET",source)
         for denied in ("resolve_customer_key_cipher(","consume_production_dispatch(","INSERT INTO snapshot_v1.queue_job","INSERT INTO snapshot_v1.customer_strategy_request","GRANT SELECT","GRANT EXECUTE"):
             self.assertNotIn(denied,source)
+    def test_private_operator_pins_exact_start_peer_and_server(self):
+        from tests.deploy.current115_product_test_peer_root_operator import compile_peer_operator
+        args=dict(start_peer_ip="10.234.30.5",db_ip="10.234.30.10",private_cidr="10.234.30.0/28",issuer_dn="/CN=synthetic-start-ca")
+        process,fixture=compile_peer_operator(**args)
+        compile(process,"<private-root-operator>","exec");compile(fixture,"<private-fixture>","exec")
+        self.assertIn("need(d['hostaddr']==START_PEER)",process)
+        self.assertIn("CLIENT_ISSUER,START_PEER,SERVER_IP",process)
+        self.assertIn("host=business.product-test.smarton.invalid hostaddr=10.234.30.5",fixture)
+        self.assertIn("sslmode=verify-full",fixture)
+        self.assertIn("CustomerStrategyStart",process)
+        for bad in ({"start_peer_ip":"8.8.8.8"},{"db_ip":args["start_peer_ip"]},{"private_cidr":"8.8.8.0/24"},{"issuer_dn":"invalid"}):
+            with self.assertRaises(ValueError):compile_peer_operator(**(args|bad))
 if __name__=="__main__":unittest.main(verbosity=2)
