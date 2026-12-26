@@ -78,7 +78,7 @@ def validate_effective_config(item,image,*,kind,image_id,image_ref,network,envir
     """
     need(kind in ("db","issuer","reviewer") and type(item) is dict and type(image) is dict
         and type(image_id) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",image_id) is not None and image["Id"]==image_id
-        and item["Image"]==image_id and type(image_ref) is str and type(network) is str and network)
+        and item["Image"]==image_id and type(image_ref) is str and type(network) is str and bool(network))
     base=image["Config"];cfg=item["Config"];host=item["HostConfig"]
     need(type(base) is dict and type(cfg) is dict and type(host) is dict and cfg["Image"]==image_ref)
     entry=string_sequence(base["Entrypoint"]);base_cmd=string_sequence(base.get("Cmd"),allow_empty=True)
