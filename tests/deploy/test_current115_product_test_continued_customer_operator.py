@@ -22,7 +22,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(os.geteuid(),0)
         token=secrets.token_hex(6);prefix="smarton-product-business-"+token;image=prefix+"-mount-test:review";vol=prefix+"-mount-data";names=[]
         with tempfile.TemporaryDirectory() as td:
-            work=Path(td)/prefix;work.mkdir(mode=0o700);runtime=work/"runtime";runtime.mkdir(mode=0o700);parent=work/"socket-parent";parent.mkdir(mode=0o700);sock=parent/"socket";sock.mkdir(mode=0o700);os.chown(sock,70,70)
+            work=Path(td)/prefix;work.mkdir(mode=0o700);runtime=work/"runtime";runtime.mkdir(mode=0o700);parent=work/"p";parent.mkdir(mode=0o700);sock=parent/"s";sock.mkdir(mode=0o700);os.chown(sock,70,70)
             wrong=work/"wrong-socket";wrong.mkdir(mode=0o700);os.chown(wrong,70,70)
             extra=work/"extra";extra.mkdir(mode=0o700)
             image_created=False;volume_created=False

@@ -9,7 +9,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(c.count("continue_fresh(s=s,binding=binding"),1)
         self.assertLess(c.index("actual_exact_one_canonical_queued_no_execution_or_receipt"),c.index("continue_fresh(s=s,binding=binding"))
         self.assertLess(c.index("continue_fresh(s=s,binding=binding"),c.index("del session_digest"))
-        self.assertIn('socket_dir=mkdir(socket_parent/"socket",0o700,70,70)',c)
+        self.assertIn('socket_dir=short_socket_path(s.work);socket_parent=mkdir(socket_dir.parent,0o700,0,0);socket_dir=mkdir(socket_dir,0o700,70,70)',c)
         self.assertIn('mount(socket_dir,"/var/run/postgresql",False)',c)
         self.assertIn("tests/deploy/current115_product_test_continued_customer_operator.py",c)
         self.assertIn("SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1",c)

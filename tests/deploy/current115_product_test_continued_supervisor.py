@@ -15,6 +15,7 @@ from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
 from tests.deploy.current115_product_test_continued_host import prepare_phase_pki,private_write,LiveContext,ProductTestContinuedHost,reset_owner_host_diagnostic
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
+from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 from tests.deploy.current115_product_test_native_scratch import cmd,mkdir,write,mount,protected_read,check_cert,inspect_resource,no_ports,wait
 from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
 from cryptography.hazmat.primitives.serialization import load_der_public_key
@@ -49,7 +50,7 @@ def compile_continued_sources():
     customer=swap(customer,'SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1','SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1')
     customer=swap(customer,'image=s.prefix+"-runtime:review";image_id=s.build(image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")','base_image=s.prefix+"-runtime-base:review";s.build(base_image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")\n        image,image_id=build_continued_runtime(s,base_image)')
     customer=swap(customer,'        check("actual_independent_signed_customer_only_business_binding",True)','        write(s.work/"customer-only-public.key",pub)\n        need(protected_read(s.work/"customer-only-public.key",32)==pub and digest(pub)==pubsha)\n        check("actual_independent_signed_customer_only_business_binding",True)')
-    customer=swap(customer,'runtime=s.prefix+"-runtime"\n        ri=s.create','runtime=s.prefix+"-runtime"\n        socket_parent=mkdir(s.work/"socket-parent",0o700,0,0);socket_dir=mkdir(socket_parent/"socket",0o700,70,70)\n        ri=s.create')
+    customer=swap(customer,'runtime=s.prefix+"-runtime"\n        ri=s.create','runtime=s.prefix+"-runtime"\n        socket_dir=short_socket_path(s.work);socket_parent=mkdir(socket_dir.parent,0o700,0,0);socket_dir=mkdir(socket_dir,0o700,70,70)\n        ri=s.create')
     customer=swap(customer,'"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),image],start=False)','"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),"--mount",mount(socket_dir,"/var/run/postgresql",False),image],start=False)')
     customer=swap(customer,'        # Customer-only positive ends here. No owner/START/claim or reuse in\n        # another scratch; session digest never logged or exported.','        # Fresh exact same-live continuation requires separate independent owner scope.\n        # Session digest remains private in this root process, never reused across scratch.')
     customer=swap(customer,'        del session_digest\n        s.stage="original_integrity"','        continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=pubsha,until=until,check=check)\n        del session_digest\n        s.stage="original_integrity"')
@@ -240,7 +241,7 @@ def main():
     gate();identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 if __name__=="__main__":
