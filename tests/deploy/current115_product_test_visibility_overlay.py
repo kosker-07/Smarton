@@ -90,6 +90,7 @@ BEGIN
   OR d->'visibility_only' IS DISTINCT FROM 'true'::jsonb OR d->'receipt_authorized' IS DISTINCT FROM 'false'::jsonb
   OR d->'enrollment_authorized' IS DISTINCT FROM 'false'::jsonb OR d->'transport_authorized' IS DISTINCT FROM 'false'::jsonb
   OR d->>'policy_map_sha' IS DISTINCT FROM '{POLICY_MAP_SHA}'
+  OR jsonb_typeof(d->'operator_until') IS DISTINCT FROM 'number'
   OR (d->>'operator_actor'~'^[A-Za-z0-9][A-Za-z0-9_-]{{0,95}}$' AND d->>'operator_until'~'^[1-9][0-9]{{0,11}}$') IS DISTINCT FROM true THEN RETURN false;END IF;
   SELECT * INTO b FROM {S}.approved_scope x WHERE x.approval_sha=d->>'scope_approval_sha';
   IF NOT FOUND THEN RETURN false;END IF;
@@ -129,6 +130,13 @@ CREATE OR REPLACE FUNCTION {S}.proof_enabled() RETURNS boolean LANGUAGE sql VOLA
  AND EXISTS(SELECT FROM pg_roles r WHERE r.rolname=session_user AND r.rolcanlogin
   AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication)
   AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
+ AND has_function_privilege(session_user,'{S}.observe_current()','EXECUTE')
+ AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE (n.nspname IN ('snapshot_v1','profile_v1','current115_metadata_owner_v1','current115_metadata_admission_v1','current115_metadata_ui_v1','current115_product_stepup_v1','{S}') OR n.nspname LIKE 'gm_%')
+   AND p.oid<>'{S}.observe_current()'::regprocedure AND has_function_privilege(session_user,p.oid,'EXECUTE'))
+ AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE (n.nspname IN ('snapshot_v1','profile_v1','current115_metadata_owner_v1','current115_metadata_admission_v1','current115_metadata_ui_v1','current115_product_stepup_v1','{S}') OR n.nspname LIKE 'gm_%')
+   AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))
  AND EXISTS(SELECT FROM {S}.visibility_approval a JOIN {S}.approved_scope b ON a.scope_approval_sha=b.approval_sha
   WHERE (a.intent_sha,a.identity_policy_sha,a.scratch_sha)=(b.intent_sha,b.identity_policy_sha,b.scratch_sha)
   AND a.policy_map_sha='{POLICY_MAP_SHA}' AND a.operator_until>extract(epoch FROM clock_timestamp())
