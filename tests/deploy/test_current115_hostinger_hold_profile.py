@@ -88,7 +88,22 @@ def actual_compose_config():
         check("actual_previous_optimized_topology_reference_parses",old.returncode==0)
         t=json.loads(proposed.stdout);prior=json.loads(old.stdout)
         svc=t["services"];other=prior["services"]
-        check("actual_same_eight_slots_and_private_network_matrix",set(svc)==set(other)==set(top["slots"]) and all(svc[k]["networks"]==other[k]["networks"] for k in svc))
+        def network_matrix(services):
+            result={}
+            for slot,service in services.items():
+                entries={}
+                for name,raw in service["networks"].items():
+                    cfg=raw or {}
+                    # Short syntax may normalize to null instead of {}.
+                    # Keep exact aliases; refuse static addressing or extra
+                    # per-service network authority rather than hiding drift.
+                    assert set(cfg)<={"aliases","priority","gw_priority"} and all(cfg.get(k) in (None,0) for k in ("priority","gw_priority"))
+                    entries[name]=tuple(sorted(cfg.get("aliases") or []))
+                result[slot]=entries
+            return result
+        left,right=network_matrix(svc),network_matrix(other)
+        if left!=right:print(json.dumps({"network_matrix_mismatch_slots":sorted(k for k in set(left)|set(right) if left.get(k)!=right.get(k))}))
+        check("actual_same_eight_slots_and_private_network_matrix",set(svc)==set(other)==set(top["slots"]) and left==right==network_matrix({k:{"networks":v} for k,v in top["privateAliases"].items()}))
         check("actual_three_distinct_external_readonly_stores",set(t["volumes"])==set(other["volumes"])==set(top["volumeVariables"]) and all(v["external"] is True for v in t["volumes"].values()) and len({v["name"] for v in t["volumes"].values()})==3 and all(v["read_only"] is True for s in svc.values() for v in s.get("volumes",[]) if v["type"]=="volume"))
         check("actual_seven_external_network_refs_no_create",set(t["networks"])==set(other["networks"])==set(top["networkVariables"]) and all(v["external"] is True for v in t["networks"].values()) and len({v["name"] for v in t["networks"].values()})==7)
         check("actual_hold_entrypoints_no_ports_envfile_or_build",all(s["entrypoint"]==["/bin/sh","-ec",o.HOLD_COMMAND] and not s.get("ports") and not s.get("env_file") and not s.get("build") and s.get("restart")=="no" and s["read_only"] is True for s in svc.values()))
