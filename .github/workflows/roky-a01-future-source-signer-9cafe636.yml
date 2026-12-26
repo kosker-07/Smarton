@@ -1,0 +1,32 @@
+name: SMARTon future source scope and final signer end bracket source only
+on:
+  push:
+    branches: [review/roky-a01-future-source-signer-9cafe636]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact separate future source custody and end bracket tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9cafe636c0ab3f023eabe3264aeb29719969c936
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_expanded_native.py)" = 45d15de0a2dc827af1ab834c0c27a44f3247e934
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_history.py)" = 701bdc67177a1bc53281c1576c3388673cfe5a9a
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_signer_process.py)" = 66f0271b61ddf0cfea68edd46f04ed8728a71de6
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_history.py)" = 09c2b086d8d7ebbabd2f488ec56c50d4d5790c08
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_source_publisher.py)" = 2d2ed47a142b86edad42164377b00545d4020a70
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_source_publisher.py)" = 97779666b10a10184556a0a0ef4d44ca06a201d5
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer_profile.py)" = d7e9396bd348260fa8a4338e250a83183d54edc0
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-scope-bracket-venv"
+          "$RUNNER_TEMP/a01-scope-bracket-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-scope-bracket-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_source_policy tests.deploy.test_current115_product_test_post_start_a01_final_source_publisher tests.deploy.test_current115_product_test_post_start_a01_final_signer_process tests.deploy.test_current115_product_test_post_start_a01_final_decision_custody tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_host tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_final_history tests.deploy.test_current115_product_test_post_start_a01_final_expanded_native tests.deploy.test_current115_product_test_post_start_a01_final_outer
+          echo 'FUTURE_DORMANT_SOURCE_SCOPE_SIGNER_END_BRACKET_SOURCE_ONLY actual_signer=false actual_native=false actual_browser=false actual_role=false production=false'
