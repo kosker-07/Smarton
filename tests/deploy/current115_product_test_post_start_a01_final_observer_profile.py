@@ -117,6 +117,16 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01_source_import.py",
     "tests/deploy/current115_product_test_private_phase_relay.py",
     "tests/deploy/current115_product_test_profile_compiler.py",
+    "tests/deploy/current115_product_test_post_start_a01_final_source_policy.py",
+    "tests/deploy/current115_product_test_post_start_a01_final_signer_process.py",
+    "tests/deploy/current115_product_test_post_start_a01_prepare_existing.py",
+    "internal/runtime/a01_atomic_hold.py",
+    "internal/runtime/a01_claim.py",
+    "internal/runtime/worker.py",
+    "internal/runtime/worker_authority.py",
+    "internal/skills/openai_transport.py",
+    "internal/budget/report.py",
+    "internal/skills/role_rules.py",
 ))
 
 @dataclass(frozen=True,slots=True,repr=False)
