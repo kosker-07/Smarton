@@ -1,0 +1,27 @@
+name: Product test current panel lifecycle source
+on:
+  push:
+    branches: [review/roky-product-current-panel-lifecycle]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Isolated exact source only
+        run: |
+          test "$(git rev-parse HEAD^)" = 597ca91f3556c6ca1f9cc573bb1154c7e792f641
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_owner_current_panel tests.unit.test_current115_product_test_owner_current_bridge tests.deploy.test_current115_product_test_live_owner_current_continuation
+          echo 'source_only=true actual_request=false actual_identity=false grant=false claim=false receipt=false epoch=false provider=false production=false'
