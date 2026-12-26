@@ -75,7 +75,7 @@ def _validate_actor_decision_scope(*,raw,expected_sha,expected_public_sha,expect
     need(hexn(expected_public_sha,64) and expected_public_sha==v["approval_public_sha"])
     need(hexn(expected_signer_public_sha,64) and v["signer_public_sha"]==expected_signer_public_sha!=expected_public_sha)
     actor=v["independent_authorizer_actor"];need(type(actor) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,96}",actor) is not None and actor not in b["actors"].values())
-    need(hexn(v["business_entitlement_sha"],64) and type(v["business_entitlement_until"]) is int and b["expires_at"]<v["business_entitlement_until"]<=now+600)
+    need(type(now) is int and hexn(v["business_entitlement_sha"],64) and type(v["business_entitlement_until"]) is int and b["expires_at"]<v["business_entitlement_until"]<=now+600)
     need(type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=b["expires_at"] and type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000)
     need(v["start_roles"]==sorted(START_ROLES) and v["a01_roles"]==sorted(A01_ROLES))
     client=v["client_policy"];need(type(client) is dict and set(client)=={"start_client_ip","a01_client_ip","server_ca_sha","start_client_ca_sha","a01_client_ca_sha"})
