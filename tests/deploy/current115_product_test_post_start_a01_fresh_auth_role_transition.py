@@ -9,7 +9,8 @@ cannot be established, retire the entire owned disposable scratch.
 """
 from dataclasses import dataclass
 from hashlib import sha256
-import base64,json,re
+import base64,json,re,secrets,hmac
+from hashlib import pbkdf2_hmac
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from tests.deploy.current115_product_test_post_start_a01_fresh_auth_host import AUTH_ROLES,AuthOnlyProjection,hex64,canonical
 
@@ -116,8 +117,89 @@ def verify_sealed_synthetic_fixture(projection,baseline,fixture,*,key):
     del raw,values
     return True
 
+SEED_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_FRESH_AUTH_PRESEED_V1\0"
+
+@dataclass(frozen=True,slots=True,repr=False)
+class SyntheticRoleSetup:
+    # Ephemeral generated fixture values for the original synthetic setup
+    # ONLY, before source archive; caller must discard after old app bootstrap.
+    roles:tuple
+    execution_authorized:bool=False
+
+@dataclass(frozen=True,slots=True,repr=False)
+class SyntheticPreseedCustody:
+    scratch_token:str
+    verifier_hashes:tuple
+    nonce:bytes
+    ciphertext:bytes
+    execution_authorized:bool=False
+
+def _seed_aad(token,hashes):
+    need(type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None)
+    need(type(hashes) is tuple and len(hashes)==4 and all(type(x) is tuple and len(x)==2 and hex64(x[1]) for x in hashes) and tuple(x[0] for x in hashes)==ROLES and len({x[1] for x in hashes})==4)
+    return SEED_DOMAIN+canonical(dict(scratch_token=token,verifier_hashes=[list(x) for x in hashes],fixture_only=True,execution_authorized=False))
+
+def _generated_scram(password,salt):
+    # Construct PostgreSQL SCRAM format from newly generated synthetic
+    # fixture password only. Never accepts a database verifier/hash to crack.
+    need(type(password) is str and re.fullmatch(r"[A-Za-z0-9_-]{64}",password) is not None and type(salt) is bytes and len(salt)==16)
+    salted=pbkdf2_hmac("sha256",password.encode("ascii"),salt,4096)
+    stored=sha256(hmac.new(salted,b"Client Key",sha256).digest()).digest()
+    server=hmac.new(salted,b"Server Key",sha256).digest()
+    b64=lambda raw:base64.b64encode(raw).decode("ascii")
+    return _scram_verifier("SCRAM-SHA-256$4096:"+b64(salt)+"$"+b64(stored)+":"+b64(server))
+
+def prepare_synthetic_preseed_fixture(*,scratch_token):
+    """New in-memory synthetic seed only; no real input, DB or host access.
+
+    Setup must install these precomputed verifier strings (not ask PG to
+    generate a random salt from plaintext). Preserve only encrypted custody
+    and the private in-memory key after old app bootstrap, discard setup
+    passwords. Hash-only independent DB readback is mandatory before any
+    source archive use and later before fresh-role transition. This function
+    does not provision any role or establish authority.
+    """
+    need(type(scratch_token) is str and re.fullmatch(r"[a-f0-9]{12}",scratch_token) is not None)
+    rows=[];seen_passwords=set();seen_salts=set();verifiers={}
+    for role in ROLES:
+        password=secrets.token_urlsafe(48);salt=secrets.token_bytes(16)
+        need(password not in seen_passwords and salt not in seen_salts)
+        seen_passwords.add(password);seen_salts.add(salt)
+        verifier=_generated_scram(password,salt);rows.append((role,password,verifier));verifiers[role]=verifier
+    hashes=_exact_verifier_hashes(verifiers);key=secrets.token_bytes(32);nonce=secrets.token_bytes(12)
+    need(type(key) is bytes and len(key)==32 and type(nonce) is bytes and len(nonce)==12)
+    encrypted=AESGCM(key).encrypt(nonce,canonical(verifiers),_seed_aad(scratch_token,hashes))
+    # Key stays within exact future root fixture process; never log/export.
+    # Setup object contains synthetic old password only until initial app is
+    # bootstrapped; preseed custody stores only authenticated ciphertext.
+    return SyntheticRoleSetup(tuple(rows)),SyntheticPreseedCustody(scratch_token,hashes,nonce,encrypted),key
+
+def verify_preseeded_original(*,scratch_token,custody,key,actual_target_hashes):
+    """Exact independently observed hash-only baseline comparison; no raw return."""
+    need(type(custody) is SyntheticPreseedCustody and custody.execution_authorized is False and custody.scratch_token==scratch_token)
+    need(type(key) is bytes and len(key)==32 and type(custody.nonce) is bytes and len(custody.nonce)==12 and type(custody.ciphertext) is bytes and 16<len(custody.ciphertext)<=2048)
+    need(actual_target_hashes==custody.verifier_hashes)
+    aad=_seed_aad(scratch_token,custody.verifier_hashes)
+    try:raw=AESGCM(key).decrypt(custody.nonce,custody.ciphertext,aad)
+    except Exception:raise ValueError("fresh auth preseed custody HOLD") from None
+    values=json.loads(raw.decode("ascii"))
+    need(canonical(values)==raw and _exact_verifier_hashes(values)==actual_target_hashes)
+    del raw,values
+    return True
+
+def seed_original_synthetic_auth_roles(*,work_fd,lock_fd):
+    # Actual setup adapter still HOLD. New preseed only for exact disposable
+    # fixture upstream before source archive. Existing source clone's salt
+    # cannot be reconstructed; never read a raw original DB verifier.
+    # Requires separate reviewed fixed quiet stdin transaction (no caller
+    # SQL or role names), matching exact four generated verifier strings and
+    # independent hash-only readback before archive/old application creation.
+    gate()
+
 def install_fresh_auth_role_credentials(*,work_fd,lock_fd,approval_fd,signature_fd,public_fd):
-    # HOLD before actual verifier capture/SQL. Existing old-panel peer admin
+    # HOLD before actual transition. Never capture raw DB verifiers; use
+    # original preseed ciphertext plus exact independent hash-only match.
+    # Existing old-panel peer admin
     # is retired and argv SQL bridge cannot carry credentials. Require a
     # separately reviewed root-only fixed stdin transaction + no server logs,
     # fixed lock, exact same-live baseline, atomic four-password-only update,
