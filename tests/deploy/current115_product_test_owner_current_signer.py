@@ -160,6 +160,30 @@ def _reconstruct(work,decision,session):
     binding=parse_binding(braw,expected_sha=a["binding_sha"],native=native,identity=identity,
         expected_native_policy_sha=b0["native_key_policy_sha"],expected_reviewer_policy_sha=a["identity_policy_sha"],expected_scratch_sha=a["scratch_sha"],now=int(time.time()))
     return binding,scratch,identity
+EXPECTED_CANONICAL_POLICY_VECTOR=(1,1,0,1,1,1,19)
+def canonical_policy_queries(binding):
+    need(type(binding) is ProductTestCanonicalBinding)
+    from tests.deploy.current115_product_test_business_scratch import literal
+    b=binding.record();t=literal(b["tenant"]);s=literal(b["actors"]["customer_subject"]);o=literal(b["actors"]["owner_actor"])
+    # Exact historical seven owner/current read-only counts, unchanged
+    # predicates and order; labels safely quoted by same fixed literal helper.
+    return (
+        "SELECT count(*) FROM snapshot_v1.customer_strategy_request WHERE tenant_id="+t+" AND subject="+s+" AND request_key="+literal(b["request_key"])+" AND valid_until>clock_timestamp()",
+        "SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE tenant_id="+t+" AND duty='POLICY' AND actor="+o+" AND active",
+        "SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE duty='START'",
+        "SELECT count(*) FROM snapshot_v1.membership WHERE tenant_id="+t+" AND subject="+o+" AND member_role='customer_strategy_owner' AND active",
+        "SELECT count(*) FROM snapshot_v1.queue_grant WHERE tenant_id="+t+" AND subject="+s+" AND active",
+        "SELECT count(*) FROM snapshot_v1.customer_strategy_limit WHERE tenant_id="+t+" AND set_by="+o+" AND max_open=1 AND max_day=1",
+        "SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL",
+    )
+def canonical_policy_vector_sql(binding):
+    return "SELECT json_build_array("+",".join("("+q+")" for q in canonical_policy_queries(binding))+")::text"
+def canonical_policy_vector_current(raw):
+    if type(raw) is not str or not 0<len(raw)<=256:return False
+    try:
+        counts=json.loads(raw)
+        return type(counts) is list and len(counts)==len(EXPECTED_CANONICAL_POLICY_VECTOR) and all(type(x) is int for x in counts) and tuple(counts)==EXPECTED_CANONICAL_POLICY_VECTOR
+    except Exception:return False
 def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     mark("witness_runtime")
     gate();a=auth.record();b=binding.record();token=work.name.rsplit("-",1)[1];runtime=work.name+"-runtime"
@@ -179,15 +203,10 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     need(digest(packet)==a["customer_only_packet_sha"] and digest(customer_public)==a["customer_only_public_sha"])
     need(verify_operator_packet(raw=packet,signature=sig,public=customer_public,expected_public_sha=a["customer_only_public_sha"],binding=binding,scratch=scratch,now=int(time.time())).binding==binding)
     mark("witness_policy")
-    from tests.deploy.current115_product_test_business_scratch import literal
-    t=literal(b["tenant"]);s=literal(b["actors"]["customer_subject"]);o=literal(b["actors"]["owner_actor"])
-    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_request WHERE tenant_id="+t+" AND subject="+s+" AND request_key="+literal(b["request_key"])+" AND valid_until>clock_timestamp()")=="1")
-    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE tenant_id="+t+" AND duty='POLICY' AND actor="+o+" AND active")=="1")
-    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE duty='START'")=="0")
-    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.membership WHERE tenant_id="+t+" AND subject="+o+" AND member_role='customer_strategy_owner' AND active")=="1")
-    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.queue_grant WHERE tenant_id="+t+" AND subject="+s+" AND active")=="1")
-    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_limit WHERE tenant_id="+t+" AND set_by="+o+" AND max_open=1 AND max_day=1")=="1")
-    need(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
+    # Each separate issuer/authorizer/signer still independently observes
+    # every original count under its own held request lock. One root read-only
+    # SELECT vector, not a cached earlier witness or omitted predicate.
+    need(canonical_policy_vector_current(read_only(runtime,canonical_policy_vector_sql(binding))))
     mark("witness_native_issuer")
     i=identity.record();native_prefix="smarton-product-native-"+a["native_identity_token"];ui_name=native_prefix+"-uinet"
     ui=inspect_resource("network",ui_name);need(ui is not None and ui["Id"]==a["native_ui_network_id"] and ui["Internal"] is True and ui["Labels"].get(NATIVE_LABEL)==a["native_identity_token"] and ui["IPAM"]["Config"][0]["Subnet"]==i["ui_cidr"])
