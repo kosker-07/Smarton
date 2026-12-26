@@ -2,7 +2,8 @@
 No requester, role mutation, strategy, provider, or live production operation.
 Actual exact independent host/profile must be separately reviewed. Gate closed.
 """
-from dataclasses import asdict
+from dataclasses import asdict,dataclass
+from http.server import HTTPServer
 from hashlib import sha256
 from pathlib import Path
 from datetime import datetime,timezone
@@ -119,23 +120,33 @@ def _inventory(fd,names):
     need(set(os.listdir(fd))==names)
     return {name:_identity(os.stat(name,dir_fd=fd,follow_symlinks=False)) for name in sorted(names)}
 
+@dataclass(frozen=True)
+class _MaterialSnapshot:
+    directory:tuple
+    files:tuple
+
+def _snapshot(fd,first):
+    names=FILES|SCOPE_FILES|{MANIFEST}
+    need(_identity(first)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()))
+    return _MaterialSnapshot(_identity(first),tuple(_inventory(fd,names).items()))
+
 def _read_material(*,scope_sha,public_sha):
     gate();need(os.geteuid()==os.getegid()==65534)
     _mount(MOUNT,True);fd,start=_directory(MOUNT,uid=0,gid=65534,mode=0o750)
     try:
-        names=FILES|SCOPE_FILES|{MANIFEST};initial_inventory=_inventory(fd,names)
+        initial_snapshot=_snapshot(fd,start)
         scope_raw=_read(fd,"auth-scope.json",16384);sig=_read(fd,"auth-scope.sig",64);pub=_read(fd,"auth-scope-public.key",32);manifest=_read(fd,MANIFEST,16384)
         v,m=verify_app_scope(scope_raw,sig,pub,expected_scope_sha=scope_sha,expected_public_sha=public_sha,manifest_raw=manifest,now=int(time.time()))
         material={k:_read(fd,k,65536) for k in sorted(FILES)}
         need({k:digest(x) for k,x in material.items()}==m["files"])
         need(all(_read(fd,k,65536)==x for k,x in {"auth-scope.json":scope_raw,"auth-scope.sig":sig,"auth-scope-public.key":pub,MANIFEST:manifest}.items()))
-        need(_inventory(fd,names)==initial_inventory and _identity(start)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()))
+        need(_snapshot(fd,start)==initial_snapshot)
         _mount(MOUNT,True)
         need(verify_app_scope(scope_raw,sig,pub,expected_scope_sha=scope_sha,expected_public_sha=public_sha,manifest_raw=manifest,now=int(time.time()))==(v,m))
-        return v,m,material
+        return v,m,material,initial_snapshot
     finally:os.close(fd)
 
-def _tls_context(material,identity,fresh_fingerprints):
+def _tls_context(material,identity,fresh_fingerprints,snapshot):
     gate()
     r=identity.record();ca_raw=material["customer-ui-ca.pem"];leaf_raw=material["customer-ui-cert.pem"];key_raw=material["customer-ui-key.pem"]
     need((digest(ca_raw),digest(leaf_raw))==(r["ui_ca_sha"],r["ui_cert_sha"]))
@@ -154,12 +165,12 @@ def _tls_context(material,identity,fresh_fingerprints):
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     _mount(MOUNT,True);fd,first=_directory(MOUNT,uid=0,gid=65534,mode=0o750)
     try:
-        names=set(os.listdir(fd));identity=_inventory(fd,names)
+        need(type(snapshot) is _MaterialSnapshot and _snapshot(fd,first)==snapshot)
         expected=(leaf_raw,key_raw)
         need((_read(fd,"customer-ui-cert.pem",65536),_read(fd,"customer-ui-key.pem",65536))==expected)
         ctx.load_cert_chain(str(MOUNT/"customer-ui-cert.pem"),str(MOUNT/"customer-ui-key.pem"))
         need((_read(fd,"customer-ui-cert.pem",65536),_read(fd,"customer-ui-key.pem",65536))==expected)
-        need(_inventory(fd,names)==identity and _identity(first)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()));_mount(MOUNT,True)
+        need(_snapshot(fd,first)==snapshot);_mount(MOUNT,True)
     finally:os.close(fd)
     return ctx
 
@@ -167,7 +178,7 @@ def load_protected_auth_only(*,scope_sha,public_sha):
     # Actual distinct host profile and independent current observation MUST
     # be established before this gate may ever be opened.
     gate()
-    v,m,data=_read_material(scope_sha=scope_sha,public_sha=public_sha)
+    v,m,data,snapshot=_read_material(scope_sha=scope_sha,public_sha=public_sha)
     # Historical capture timestamp is signed by the separate host intent.
     # It reconstructs the exact old binding only as historical comparison,
     # never as current permission or a renewed old expiry.
@@ -188,7 +199,7 @@ def load_protected_auth_only(*,scope_sha,public_sha):
     keys={}
     for k,val in encoded.items():
         der=base64.b64decode(val,validate=True);need(base64.b64encode(der).decode("ascii")==val);keys[k]=load_der_public_key(der)
-    ctx=_tls_context(data,fresh,_list(data["fresh-tls-fingerprints.json"]))
+    ctx=_tls_context(data,fresh,_list(data["fresh-tls-fingerprints.json"]),snapshot)
     app=PostStartFreshCustomerApp(binding=binding,phase1=phase1,identity=fresh,old_identity=old,native_policy_sha=m["fresh_native_policy_sha"],keys=keys,
         issuer_ca=data["issuer-ca.pem"],issuer_cert=data["issuer-cert.pem"],customer_client_secret=data["customer-client-secret"].decode("ascii"),cookie_key=data["cookie-key"],expected_material_sha=v["material_sha"],
         old_key_fingerprints=_list(data["old-key-fingerprints.json"]),old_tls_fingerprints=_list(data["old-tls-fingerprints.json"]),fresh_tls_fingerprints=_list(data["fresh-tls-fingerprints.json"]),old_public_until=m["old_public_until"],expires_at=m["expires_at"])
@@ -212,14 +223,37 @@ def publish_callback(app):
         need(STATE.resolve()==STATE and (STATE.lstat().st_dev,STATE.lstat().st_ino)==(start.st_dev,start.st_ino));return None
     finally:os.close(fd)
 
+def _remaining_timeout(until):
+    left=until-time.time()
+    if left<=0:raise TimeoutError("fresh auth scope expired")
+    return min(8,left)
+
+class _BoundedTLSHTTPServer(HTTPServer):
+    """Never wrap the listening socket; handshake each accepted peer within scope."""
+    def __init__(self,address,handler,*,context,until):
+        self._context=context;self._until=until
+        super().__init__(address,handler)
+    def get_request(self):
+        raw,address=super().get_request();peer=None
+        try:
+            raw.settimeout(_remaining_timeout(self._until))
+            peer=self._context.wrap_socket(raw,server_side=True,do_handshake_on_connect=False)
+            peer.settimeout(_remaining_timeout(self._until));peer.do_handshake()
+            peer.settimeout(_remaining_timeout(self._until));return peer,address
+        except BaseException:
+            try:
+                if peer is not None:peer.close()
+            finally:raw.close()
+            raise
+
 def serve_private(*,scope_sha,public_sha):
     gate()
-    from http.server import BaseHTTPRequestHandler,HTTPServer
+    from http.server import BaseHTTPRequestHandler
     app,ctx,ip,until=load_protected_auth_only(scope_sha=scope_sha,public_sha=public_sha)
     failed_callback=False
     class Handler(BaseHTTPRequestHandler):
         protocol_version="HTTP/1.1"
-        def setup(self):self.request.settimeout(8);super().setup()
+        def setup(self):self.request.settimeout(_remaining_timeout(until));super().setup()
         def log_message(self,*args):pass
         def log_request(self,*args):pass
         def log_error(self,*args):pass
@@ -229,13 +263,14 @@ def serve_private(*,scope_sha,public_sha):
             nonlocal failed_callback
             claimed_callback=False
             try:
+                self.request.settimeout(_remaining_timeout(until))
                 need(not self.single("Transfer-Encoding") and self.single("Content-Length") in (None,"0") and not any(k.lower().startswith("x-forwarded-") or k.lower() in ("forwarded","authorization") for k in self.headers))
                 reply=app.handle(host=self.single("Host"),scheme="https",method="GET",target=self.path,cookie_header=self.single("Cookie") or "",origin=self.single("Origin"),content_type=self.single("Content-Type"),body=b"")
                 need(type(reply) is Reply)
                 if reply.state=="FRESH_CUSTOMER_AUTHENTICATED":
                     claimed_callback=True;publish_callback(app);need(int(time.time())<until)
                 if reply.location:need(reply.location==CURRENT or reply.location.startswith(AUTH+"?"))
-                raw=reply.body.encode("utf-8");self.send_response(reply.status)
+                self.request.settimeout(_remaining_timeout(until));raw=reply.body.encode("utf-8");self.send_response(reply.status)
                 for k,x in (("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("Referrer-Policy","same-origin"),("X-Content-Type-Options","nosniff"),("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'"),("X-SMARTON-PRODUCT-TEST-STATE",reply.state),("Connection","close")):self.send_header(k,x)
                 if reply.location:self.send_header("Location",reply.location)
                 for x in reply.cookies:self.send_header("Set-Cookie",x)
@@ -246,7 +281,7 @@ def serve_private(*,scope_sha,public_sha):
             finally:self.close_connection=True
     server=None
     try:
-        server=HTTPServer((ip,443),Handler);server.socket=ctx.wrap_socket(server.socket,server_side=True)
+        server=_BoundedTLSHTTPServer((ip,443),Handler,context=ctx,until=until)
         while not failed_callback and time.time()<until:
             server.timeout=min(1,max(.01,until-time.time()));server.handle_request()
     finally:
