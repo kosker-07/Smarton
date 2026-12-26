@@ -44,7 +44,7 @@ services:
     networks: [stack-reader-ingress]
   stack-identity-edge:
     profiles: [current115-native-stack-review]
-    image: smarton-two-realm-edge-stack:review
+    image: smarton-two-realm-edge-optimized:review
     restart: "no"
     read_only: true
     cap_drop: [ALL]

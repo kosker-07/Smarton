@@ -48,7 +48,15 @@ def main():
             cancel.wait_for()
             check(label+"_optimized_consent_MFA_stops_at_explicit_review",urlsplit(page.url).netloc==IDP and not observed and accept.is_visible() and cancel.is_visible())
             check(label+"_optimized_consent_exact_fixture_scope_presentation",PRESENTATION in page.locator("body").inner_text())
-            with page.expect_request(lambda r:r.url.startswith(REDIRECT+"?")):cancel.click(no_wait_after=True)
+            form=urlsplit(cancel.evaluate("e=>e.form.action"))
+            action_path="/realms/smarton-ga4-consent/login-actions/consent"
+            check(label+"_optimized_consent_actual_form_action_fixed_realm_client",form.scheme=="https" and form.netloc==IDP and form.path==action_path and parse_qs(form.query).get("client_id")==[CLIENT] and not form.fragment)
+            with page.expect_response(lambda r:urlsplit(r.url).path==action_path and r.request.method=="POST") as action_event:
+                cancel.click(no_wait_after=True)
+            response=action_event.value
+            location=response.header_value("location") or ""
+            target=urlsplit(location);params=parse_qs(target.query)
+            check(label+"_optimized_consent_actual_POST_decline_redirect",response.status in (302,303) and target._replace(query="").geturl()==REDIRECT and not target.fragment and params.get("state")==[state] and params.get("iss")==[ISSUER] and params.get("error")==["access_denied"] and "code" not in params)
             deadline=time.time()+5
             while not observed and time.time()<deadline:page.wait_for_timeout(100)
             check(label+"_optimized_consent_native_decline_no_code_no_callback_wire",observed=={"exact":True,"state":True,"issuer":True,"denied":True,"no_code":True})

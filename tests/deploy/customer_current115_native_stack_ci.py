@@ -17,6 +17,7 @@ STACK=ROOT/"deploy/smarton/compose.customer-current115-native-stack-review.yaml"
 OPTIMIZED_STACK=ROOT/"deploy/smarton/compose.customer-current115-optimized-native-stack-review.yaml"
 HTTPS=ROOT/"deploy/smarton/customer-stack-https"
 EDGE=ROOT/"deploy/smarton/customer-two-realm-edge"
+OPT_EDGE=ROOT/"deploy/smarton/customer-two-realm-edge-optimized"
 def before(sql,profile,check,root,db):
     m=profile.core;seed="snapshot_seed";limit="customer_strategy_limit_admin"
     assert os.geteuid()==0 and os.getenv("SMARTON_CURRENT115_NATIVE_STACK_FIXTURE_ONLY")=="yes"
@@ -84,6 +85,12 @@ def certificate_pin(p):
 def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,issue,creds,check):
     assert os.getenv("SMARTON_CURRENT115_NATIVE_STACK_FIXTURE_ONLY")=="yes"
     assert len(CUSTOMER_ROLES)==19
+    optimized=os.getenv("SMARTON_CURRENT115_OPTIMIZED_ISSUER_FIXTURE_ONLY")=="yes"
+    stack_spec=OPTIMIZED_STACK if optimized else STACK
+    if optimized:
+        from customer_current115_optimized_issuer_ci import SPECS,ADMIN,prepare_kind,disabled_pair,attest_active
+        assert os.getenv("SMARTON_CURRENT115_BACKUP_FIXTURE_ONLY")!="yes"
+    edge_spec=OPT_EDGE if optimized else EDGE
     stack=root/"native-stack";stack.mkdir(mode=0o700)
     pki=root/"native-pki";pki.mkdir(mode=0o700)
     identities={who:{"sub":str(uuid.uuid4()),"username":"fixture-"+who,"password":secrets.token_urlsafe(28)+"-Az1!","otp":secrets.token_hex(20)} for who in SUBJECTS}
@@ -91,13 +98,8 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
     write(stack/"public-identity-ca.pem",public_id[0].read_bytes(),0o444)
     edge=stack/"identity-edge";edge.mkdir(mode=0o750);os.chown(edge,0,101)
     gateway=stack/"customer-https";gateway.mkdir(mode=0o750);os.chown(gateway,0,101)
-    for d,pair,scope in ((edge,public_id,EDGE/"activation-scope.txt"),(gateway,public_app,HTTPS/"activation-scope.txt")):
+    for d,pair,scope in ((edge,public_id,edge_spec/"activation-scope.txt"),(gateway,public_app,HTTPS/"activation-scope.txt")):
         for src,name in ((pair[1],"public.pem"),(pair[2],"public.key"),(scope,"activation-scope.txt")):write(d/name,src.read_bytes(),0o440,101)
-    optimized=os.getenv("SMARTON_CURRENT115_OPTIMIZED_ISSUER_FIXTURE_ONLY")=="yes"
-    stack_spec=OPTIMIZED_STACK if optimized else STACK
-    if optimized:
-        from customer_current115_optimized_issuer_ci import SPECS,ADMIN,prepare_kind,disabled_pair,attest_active
-        assert os.getenv("SMARTON_CURRENT115_BACKUP_FIXTURE_ONLY")!="yes"
     opt_configs={}
     base=json.loads((ROOT/"deploy/smarton/customer-idp/smarton-customers-realm.json").read_text())
     secret=secrets.token_urlsafe(32)
@@ -134,8 +136,11 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
     # Compose config initially sees an inert reader environment, replaced only
     # after actual native JWKS verified and synthetic bindings compiled.
     envfile(stack/"reader.env",{"SMARTON_RAILWAY_CUSTOMER_EDGE_ENABLE":"0"})
-    cmd("docker","build","-q","-t","smarton-two-realm-edge:review",str(EDGE))
-    cmd("docker","build","-q","-f",str(HTTPS/"Dockerfile.identity-edge"),"-t","smarton-two-realm-edge-stack:review",str(HTTPS))
+    if optimized:
+        cmd("docker","build","-q","-f",str(OPT_EDGE/"Dockerfile"),"-t","smarton-two-realm-edge-optimized:review",str(ROOT/"deploy/smarton"))
+    else:
+        cmd("docker","build","-q","-t","smarton-two-realm-edge:review",str(EDGE))
+        cmd("docker","build","-q","-f",str(HTTPS/"Dockerfile.identity-edge"),"-t","smarton-two-realm-edge-stack:review",str(HTTPS))
     cmd("docker","build","-q","-t","smarton-stack-customer-https:review",str(HTTPS))
     check("stack_customer_https_cold_HOLD",subprocess.run(["docker","run","--rm","--network","none","smarton-stack-customer-https:review"],capture_output=True,timeout=20).returncode==78)
     baseenv={**env,**opts,"SMARTON_CURRENT115_STACK_ROOT":str(stack)}
@@ -179,6 +184,13 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         else:raise AssertionError("native stack identity readiness")
         check("stack_both_native_branded_discovery",True)
         check("stack_master_admin_denied",curl(identity_ip,IDP,public_id[0],"/admin/")[0]==404)
+        if optimized:
+            def consent_edge_status(method,path,ctype):
+                p=subprocess.run(["curl","--noproxy","*","--silent","--show-error","--max-time","8","--cacert",str(public_id[0]),"--resolve",IDP+":443:"+identity_ip,"-X",method,"-H","Content-Type: "+ctype,"-o","/dev/null","-w","%{http_code}","https://"+IDP+path],capture_output=True,timeout=12)
+                return int(p.stdout) if p.returncode==0 and re.fullmatch(rb"[0-9]{3}",p.stdout) else 0
+            action="/realms/smarton-ga4-consent/login-actions/consent?client_id="
+            form="application/x-www-form-urlencoded"
+            check("optimized_edge_consent_form_wrong_method_client_type_and_customer_path_denied",consent_edge_status("GET",action+"smarton-ga4-consent",form)==403 and consent_edge_status("POST",action+"smarton-customer-panel",form)==403 and consent_edge_status("POST",action+"smarton-ga4-consent","application/json")==415 and consent_edge_status("POST","/realms/smarton-customers/login-actions/consent?client_id=smarton-customer-panel",form)==404)
         dbids=[]
         for kind in ("customer","consent"):
             dbx=info("stack-"+kind+"-identity-db");issuer=info("stack-"+kind+"-issuer")
@@ -272,7 +284,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
                     print(json.dumps({"optimized_consent_browser_exit":p.returncode,"label":label,"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),""),"assertion":next((s.split("AssertionError: ",1)[1] for s in reversed(lines) if s.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",s.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines)}),flush=True)
                     raise AssertionError("optimized_consent_browser_rejected")
                 result=json.loads(p.stdout)
-                check("optimized_"+label+"_native_consent_decline_all_checks",result["actual_optimized_native_consent_decline"] and result["label"]==label and result["passed"]==len(set(result["checks"]))==5 and result["failed"]==result["external"]==0 and result["collection_authorized"] is False)
+                check("optimized_"+label+"_native_consent_decline_all_checks",result["actual_optimized_native_consent_decline"] and result["label"]==label and result["passed"]==len(set(result["checks"]))==7 and result["failed"]==result["external"]==0 and result["collection_authorized"] is False)
                 print(json.dumps(result,sort_keys=True),flush=True)
         if optimized:consent_decline("initial",identity_ip)
         if os.getenv("SMARTON_CURRENT115_RESTART_FIXTURE_ONLY")=="yes":
