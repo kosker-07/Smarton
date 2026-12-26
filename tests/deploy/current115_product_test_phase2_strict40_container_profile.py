@@ -24,12 +24,25 @@ REQUIRED_SOURCE_PATHS=frozenset((
     "/app/tests/deploy/current115_product_test_active_scope_contract.py","/app/tests/deploy/current115_product_test_profile_compiler.py",
     "/app/tests/deploy/current115_product_test_intent.py","/app/tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py",
     "/app/tests/deploy/current115_product_test_reviewer_native.py","/deployment/phase2-reviewer-entry.py"))
-REVIEWED_STRICT40_CONTAINER_PINS=()
+REVIEWED_STRICT40_CONTAINER_PINS=(
+    ("/app/internal/auth/oidc_identity.py","d1d4a63b40a0349ebbc5a4355d72d09b90184102"),
+    ("/app/internal/auth/session.py","13ed5de04b3c009a49a3a8a1577910bf777aef6b"),
+    ("/app/internal/runtime/current115_a01_metadata_review_intent.py","abb620301bee3044e024e0dc5c61aa3b6b0605a4"),
+    ("/app/internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("/app/internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("/app/internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("/app/internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("/app/tests/deploy/current115_product_test_active_scope_contract.py","bac1b09d292102a1b005691da79e749400975698"),
+    ("/app/tests/deploy/current115_product_test_intent.py","1412041f23c68feb99917da302dc5ca60dfa424e"),
+    ("/app/tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","467aa2a3ea0a7093598d86c3206ad2cf517e47ca"),
+    ("/app/tests/deploy/current115_product_test_profile_compiler.py","51c831781446010b70c562c1ac820f3885eca264"),
+    ("/app/tests/deploy/current115_product_test_reviewer_native.py","c5d27f2f9e311890aa12209ab3d55fb2aa417f51"),
+    ("/deployment/phase2-reviewer-entry.py","a8bb90d945e5ec68bddf8157905b9a558e265998"),
+)
 
 def gate():
-    # Actual image-relative graph, protected scope and entry are not yet
-    # independently approved. Never activate via a host preliminary flag.
-    need(False)
+    # Only the exact separately reviewed disposable image recipe is eligible.
+    validate_pin_metadata(REVIEWED_STRICT40_CONTAINER_PINS)
 
 def validate_pin_metadata(pins):
     """Pure exact installed destination list; not runtime evidence."""
