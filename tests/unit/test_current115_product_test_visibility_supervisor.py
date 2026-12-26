@@ -1,11 +1,12 @@
 """Offline generated Ed25519 signature contract, not actual operator approval."""
 from dataclasses import replace
-import json,unittest
+import json,unittest,os,tempfile
+from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from tests.deploy.current115_product_test_visibility_supervisor import (
  POLICY_PURPOSE,PURPOSE,POLICY_MAP_SHA,SIGNATURE_DOMAIN,RegisteredScopeWitness,
- canonical,digest,verify_signature_contract,REVIEWED_SUPERVISOR_PINS,REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS,
+ canonical,digest,verify_signature_contract,protected_candidate_from_fds,REVIEWED_SUPERVISOR_PINS,REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS,REVIEWED_VISIBILITY_POLICY_CATALOG_SHA,
 )
 NOW=1700000000
 class VisibilitySupervisorTests(unittest.TestCase):
@@ -31,7 +32,7 @@ class VisibilitySupervisorTests(unittest.TestCase):
     def test_exact_generated_signature_only_hold(self):
         value=self.check_candidate();self.assertFalse(value.receipt_authorized);self.assertFalse(value.execution_authorized)
         self.assertEqual(value.state,"HOLD_INDEPENDENT_VISIBILITY_ACTIVATION_REQUIRED")
-        self.assertEqual(REVIEWED_SUPERVISOR_PINS,());self.assertEqual(REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS,())
+        self.assertEqual(REVIEWED_SUPERVISOR_PINS,());self.assertEqual(REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS,());self.assertIsNone(REVIEWED_VISIBILITY_POLICY_CATALOG_SHA)
     def test_wrong_scope_operator_expiry_tamper_and_purpose(self):
         for a in (dict(self.a,scope_approval_sha="0"*64),dict(self.a,receipt_authorized=True),
                   dict(self.a,operator_until=NOW),dict(self.a,operator_until=NOW+45),dict(self.a,purpose="other"),
@@ -41,3 +42,22 @@ class VisibilitySupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.check_candidate(witness=replace(self.w,intent_sha="0"*64))
         with self.assertRaises(ValueError):self.check_candidate(expected_identity_profile_sha="0"*64)
         with self.assertRaises(ValueError):self.check_candidate(expected_topology_sha="0"*64)
+
+    @unittest.skipUnless(os.geteuid()==0,"protected root FD test")
+    def test_protected_exact_readonly_fds_and_wrong_mode(self):
+        p=canonical(self.p);a=canonical(self.a);sig=self.key.sign(SIGNATURE_DOMAIN+a)
+        with tempfile.TemporaryDirectory() as d:
+            files=[Path(d)/x for x in ("policy","approval","signature","public")]
+            for file,data in zip(files,(p,a,sig,self.public)):
+                file.write_bytes(data);file.chmod(0o400)
+            fds=[os.open(file,os.O_RDONLY|os.O_NOFOLLOW) for file in files]
+            try:
+                args=dict(policy_fd=fds[0],approval_fd=fds[1],signature_fd=fds[2],public_fd=fds[3],
+                    expected_policy_sha=digest(p),expected_approval_sha=digest(a),expected_public_sha=digest(self.public),
+                    witness=self.w,expected_identity_profile_sha="1"*64,expected_source_tree_sha="2"*40,
+                    expected_installer_tree_sha="3"*40,expected_topology_sha="4"*64,now=NOW)
+                self.assertFalse(protected_candidate_from_fds(**args).execution_authorized)
+                files[1].chmod(0o600)
+                with self.assertRaises(ValueError):protected_candidate_from_fds(**args)
+            finally:
+                for fd in fds:os.close(fd)

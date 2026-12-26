@@ -19,6 +19,7 @@ POLICY_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_VISIBILITY_OPERATOR_POLICY_V1"
 SIGNATURE_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_VISIBILITY_SIGNATURE_V1\0"
 REVIEWED_SUPERVISOR_PINS=()
 REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS=()
+REVIEWED_VISIBILITY_POLICY_CATALOG_SHA=None
 POLICY_FIELDS=frozenset(("purpose","scope_approval_sha","intent_sha","identity_policy_sha","scratch_sha","policy_map_sha",
  "native_request_sha","manifest_sha","native_identity_profile_sha","source_tree_sha","installer_tree_sha","topology_sha",
  "operator_actor","operator_max_until","signing_public_sha"))
@@ -100,7 +101,7 @@ def protected_candidate_from_fds(*,policy_fd,approval_fd,signature_fd,public_fd,
 def require_reviewed_supervisor():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
          and os.getenv("SMARTON_PRODUCT_TEST_VISIBILITY_SCOPE_DISPOSABLE_ONLY")=="yes")
-    need(bool(REVIEWED_SUPERVISOR_PINS) and bool(REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS))
+    need(bool(REVIEWED_SUPERVISOR_PINS) and bool(REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS) and hexn(REVIEWED_VISIBILITY_POLICY_CATALOG_SHA,64))
     for path,want in REVIEWED_SUPERVISOR_PINS+REVIEWED_NATIVE_IDENTITY_ADAPTER_PINS:
         raw=(ROOT/path).read_bytes()
         need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
@@ -138,7 +139,7 @@ def fixed_policy_inventory(panel):
     """
     require_reviewed_supervisor()
     return tuple(panel.admin("""
-      SELECT n.nspname,c.relname,p.polname,p.polcmd,p.polpermissive,p.polroles::text,
+      SELECT n.nspname,c.relname,p.polname,p.polcmd,p.polpermissive,(SELECT string_agg(r.rolname::text,',' ORDER BY r.rolname) FROM pg_roles r WHERE r.oid=ANY(p.polroles)),
        encode(sha256(convert_to(coalesce(pg_get_expr(p.polqual,p.polrelid),''),'UTF8')),'hex'),
        encode(sha256(convert_to(coalesce(pg_get_expr(p.polwithcheck,p.polrelid),''),'UTF8')),'hex')
       FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -180,6 +181,8 @@ def exercise_reviewed_visibility(panel,*,approval,witness,expected_server,client
     need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==(current.tenant_id,current.reviewer_actor,True))
     rows=panel.admin("SELECT approval_sha,scope_approval_sha,intent_sha,identity_policy_sha,scratch_sha FROM "+S+".visibility_approval WHERE slot AND NOT EXISTS(SELECT FROM "+S+".visibility_revoked) AND operator_until>extract(epoch FROM clock_timestamp())")
     need(rows==[(approval.digest,current.scope_approval_sha,current.intent_sha,current.identity_policy_sha,current.scratch_sha)])
+    need(digest(canonical(fixed_policy_inventory(panel)))==REVIEWED_VISIBILITY_POLICY_CATALOG_SHA)
+    check("product_visibility_actual_pinned_policy_inventory",True)
     check("product_visibility_actual_wrong_session_denied",panel.admin("SELECT "+S+".observe_current()")==[(False,)])
     def observe():
         with panel.tls("customer_strategy_metadata_review_service") as c:
