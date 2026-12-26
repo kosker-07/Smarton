@@ -7,7 +7,14 @@ protected fixture approval are required before any future installation.
 from dataclasses import dataclass
 from hashlib import sha256
 from ipaddress import IPv4Address,IPv4Network
-import json,re
+import json,re,os,stat,time
+from pathlib import Path
+from datetime import datetime,timezone
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+from cryptography.hazmat.primitives.asymmetric.padding import PKCS1v15
+from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_pem_private_key
+from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,DB_HOST
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval
@@ -64,6 +71,8 @@ class AuthOnlyProjection:
     client_ca:bytes
     client_crl:bytes
     expires_at:int
+    old_client_spki:str
+    server_ca_sha:str
     roles:frozenset=AUTH_ROLES
     execution_authorized:bool=False
 
@@ -98,7 +107,7 @@ def verify_signed_projection(*,raw,signature,public,expected_sha,expected_public
     need(len({server_spki,fresh_spki,v["old_client_spki"]})==3)
     material=parse_auth_material(material_raw,expected_sha=v["material_sha"],binding=binding,phase1=phase1,identity=identity,native_policy_sha=native_policy_sha,expires_at=until)
     need(material["db_ca_sha"]==v["server_ca_sha"] and material["client_issuer_dn"]=="/CN="+CLIENT_CN and set(material["roles"])==AUTH_ROLES)
-    return AuthOnlyProjection(binding.digest,phase1.commitment,identity.digest,native_policy_sha,v["material_sha"],peer,v["peer_image_id"],tuple(sorted(v["initial_hashes"].items())),v["initial_ident_sha"],v["role_baseline_sha"],v["catalogue_sha"],_render_hba(peer),client_ca,client_crl,until)
+    return AuthOnlyProjection(binding.digest,phase1.commitment,identity.digest,native_policy_sha,v["material_sha"],peer,v["peer_image_id"],tuple(sorted(v["initial_hashes"].items())),v["initial_ident_sha"],v["role_baseline_sha"],v["catalogue_sha"],_render_hba(peer),client_ca,client_crl,until,v["old_client_spki"],v["server_ca_sha"])
 
 def verify_restored_projection(projection,*,actual_config,actual_ident,actual_role_baseline_sha,actual_catalogue_sha,actual_password_count,actual_network_client_count,actual_fresh_peer_absent):
     """Pure comparison only; host must independently read all actual values."""
@@ -109,6 +118,125 @@ def verify_restored_projection(projection,*,actual_config,actual_ident,actual_ro
     need((actual_role_baseline_sha,actual_catalogue_sha)==(projection.role_baseline_sha,projection.catalogue_sha))
     need(type(actual_password_count) is int and actual_password_count==19 and type(actual_network_client_count) is int and actual_network_client_count==0 and actual_fresh_peer_absent is True)
     return True
+
+def _stable_material_file(fd,name,limit,uid,gid,mode):
+    f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=fd)
+    try:
+        a=os.fstat(f);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(uid,gid,mode,1) and 0<a.st_size<=limit)
+        raw=os.pread(f,limit+1,0);b=os.fstat(f)
+        ident=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        need(len(raw)==a.st_size and ident(a)==ident(b));return raw
+    finally:os.close(f)
+
+def _protected_dir(path,uid,gid,mode):
+    need(type(path) is type(Path()) and path.is_absolute() and path.resolve()==path)
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        a=os.fstat(fd);b=path.lstat()
+        need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(uid,gid,mode) and (a.st_dev,a.st_ino)==(b.st_dev,b.st_ino))
+        return fd
+    except BaseException:os.close(fd);raise
+
+def _actual_initial_config(*,s,binding,scratch,runtime,facts):
+    # Initial projection retains the original customer CA/CRL after the old
+    # private peer/material is retired. Reobserve it, never trust signed SPKI.
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import _revalidate
+    from tests.deploy.current115_product_test_continued_phase_host import _read_config_frames
+    from tests.deploy.current115_product_test_continued_runtime_profile import CUSTOMER_CN
+    from tests.deploy.current115_product_test_native_scratch import inspect_resource
+    gate();need(os.geteuid()==0 and type(facts) is RetiredPhaseOneFacts and facts.execution_authorized is False)
+    phase1=_revalidate(s,binding,scratch,runtime,facts)
+    need(phase1==facts.phase1.phase1 and phase1.execution_authorized is False)
+    target=scratch["target_container_id"]
+    initial=_read_config_frames(target,"peer")
+    ident=initial.pop("pg_ident.conf")
+    need(ident==INITIAL_IDENT and digest(ident)==facts.initial_ident_sha and set(initial)==CONFIG_NAMES and {k:digest(v) for k,v in initial.items()}==dict(facts.initial_hashes))
+    old_spki=root_client_ca(initial["client-ca.pem"],initial["client-crl.pem"],expected_sha=dict(facts.initial_hashes)["client-ca.pem"],expected_cn=CUSTOMER_CN,now=int(time.time()))
+    # Immutable original runtime seed mount survives old private pki deletion.
+    item=inspect_resource("container",runtime);need(item is not None and item["Id"]==target and item["Image"]==scratch["target_image_id"] and item["State"]["Running"] is True)
+    mounts=[x for x in item["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"]
+    p=s.work/"runtime"
+    need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["Source"]==str(p) and mounts[0]["RW"] is False)
+    fd=_protected_dir(p,0,0,0o700)
+    try:server_ca=_stable_material_file(fd,"server-ca.pem",65536,0,0,0o400)
+    finally:os.close(fd)
+    return initial,old_spki,server_ca
+
+def _verify_auth_leaf(*,role,cert_raw,key_raw,client_ca,now):
+    need(role in AUTH_ROLES and type(now) is int)
+    cert=x509.load_pem_x509_certificate(cert_raw);ca=x509.load_pem_x509_certificate(client_ca);key=load_pem_private_key(key_raw,password=None)
+    name=cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME);at=datetime.fromtimestamp(now,timezone.utc)
+    need(len(cert.subject)==len(name)==1 and name[0].value==role and cert.issuer==ca.subject and cert.not_valid_before_utc<=at<cert.not_valid_after_utc)
+    need(cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is False and set(cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value)=={ExtendedKeyUsageOID.CLIENT_AUTH})
+    pub=cert.public_key();issuer=ca.public_key();need(isinstance(pub,RSAPublicKey) and pub.key_size>=2048 and isinstance(issuer,RSAPublicKey))
+    spki=lambda x:x.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
+    need(spki(key.public_key())==spki(pub) and spki(pub)!=spki(issuer))
+    issuer.verify(cert.signature,cert.tbs_certificate_bytes,PKCS1v15(),cert.signature_hash_algorithm)
+    return cert.serial_number,digest(spki(pub))
+
+def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,identity,native_policy_sha,approval_fd,signature_fd,public_fd,expected_sha,expected_public_sha):
+    """Direct original PG and protected four-role staged fixture observation.
+    No HBA writes, role grants, password rotation, peer creation or auth action.
+    Independent signature roots and exact combined caller are still HOLD.
+    """
+    gate()
+    from internal.runtime.current115_metadata_review_scope import _read_fd
+    from tests.deploy.current115_product_test_business_scratch import read_only
+    _,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    names=",".join("'"+r+"'" for r in sorted(AUTH_ROLES))
+    role_count=read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolname IN ("+names+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid)")
+    need(role_count=="4")
+    ca_dir=_protected_dir(s.work/"fresh-customer-auth-ca",0,0,0o700)
+    try:
+        need(set(os.listdir(ca_dir))=={"client-ca.pem","client-crl.pem"})
+        ca=_stable_material_file(ca_dir,"client-ca.pem",65536,0,0,0o400)
+        crl=_stable_material_file(ca_dir,"client-crl.pem",65536,0,0,0o400)
+    finally:os.close(ca_dir)
+    roles_dir=_protected_dir(s.work/"fresh-customer-auth",0,65534,0o750)
+    try:
+        need(set(os.listdir(roles_dir))=={"role-material.json","db-ca.pem"}|{r+suffix for r in AUTH_ROLES for suffix in (".crt",".key",".password")})
+        material=_stable_material_file(roles_dir,"role-material.json",16384,0,65534,0o440)
+        need(_stable_material_file(roles_dir,"db-ca.pem",65536,0,65534,0o440)==server_ca)
+        now=int(time.time())
+        projection=verify_signed_projection(raw=_read_fd(approval_fd,16384),signature=_read_fd(signature_fd,64),public=_read_fd(public_fd,32),
+            expected_sha=expected_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,phase1=facts.phase1.phase1,
+            facts=facts,identity=identity,native_policy_sha=native_policy_sha,material_raw=material,server_ca=server_ca,client_ca=ca,client_crl=crl,now=now)
+        need(projection.old_client_spki==old_spki and projection.server_ca_sha==digest(server_ca))
+        record=parse_auth_material(material,expected_sha=projection.material_sha,binding=binding,phase1=facts.phase1.phase1,identity=identity,native_policy_sha=native_policy_sha,expires_at=projection.expires_at)
+        serials=set();spkis={old_spki,_server_ca(server_ca,projection.server_ca_sha,now),root_client_ca(ca,crl,expected_sha=digest(ca),expected_cn=CLIENT_CN,now=now)}
+        need(len(spkis)==3)
+        for role in sorted(AUTH_ROLES):
+            crt=_stable_material_file(roles_dir,role+".crt",65536,65534,65534,0o400)
+            key=_stable_material_file(roles_dir,role+".key",65536,65534,65534,0o400)
+            pw=_stable_material_file(roles_dir,role+".password",120,65534,65534,0o400)
+            need(re.fullmatch(rb"[A-Za-z0-9_-]{43,120}",pw) is not None)
+            need(record["roles"][role]=={"cert_sha":digest(crt),"key_sha":digest(key),"password_sha":digest(pw)})
+            serial,spki=_verify_auth_leaf(role=role,cert_raw=crt,key_raw=key,client_ca=ca,now=now)
+            need(serial not in serials and spki not in spkis);serials.add(serial);spkis.add(spki)
+            need(x509.load_pem_x509_certificate(crt).not_valid_after_utc.timestamp()>=projection.expires_at)
+            del crt,key,pw
+        need(int(time.time())<projection.expires_at)
+        return projection
+    finally:os.close(roles_dir)
+
+def observe_fresh_auth_restoration(*,s,binding,scratch,runtime,facts,projection):
+    """Recheck actual baseline after separately reviewed cleanup, no writes."""
+    gate()
+    from tests.deploy.current115_product_test_business_scratch import read_only
+    from tests.deploy.current115_product_test_native_scratch import inspect_resource
+    from tests.deploy.current115_product_test_continued_host import catalogue_fingerprint
+    from tests.deploy.current115_product_test_continued_phase_host import temporary_role_state,canonical as archived_canonical
+    need(type(projection) is AuthOnlyProjection and projection.execution_authorized is False and projection.binding_sha==binding.digest and projection.phase1_commitment==facts.phase1.phase1.commitment)
+    initial,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    need(old_spki==projection.old_client_spki and digest(server_ca)==projection.server_ca_sha)
+    need(not os.path.lexists(s.work/"fresh-customer-auth") and not os.path.lexists(s.work/"fresh-customer-auth-ca"))
+    peer=s.prefix+"-post-start-customer"
+    # _actual_initial_config also proves exact old-runtime-only business network.
+    return verify_restored_projection(projection,actual_config=initial,actual_ident=INITIAL_IDENT,
+        actual_role_baseline_sha=digest(archived_canonical(temporary_role_state(runtime))),actual_catalogue_sha=catalogue_fingerprint(runtime),
+        actual_password_count=int(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")),
+        actual_network_client_count=int(read_only(runtime,"SELECT count(*) FROM pg_stat_activity WHERE datname='smarton' AND client_addr IS NOT NULL")),
+        actual_fresh_peer_absent=inspect_resource("container",peer) is None)
 
 def install_fresh_auth_only_host(*,work_fd,approval_fd,signature_fd,public_fd):
     # No actual material, peer, role, HBA or host change until independent

@@ -14,9 +14,11 @@ class Cases(unittest.TestCase):
     def test_actual_paths_hard_hold(self):
         with self.assertRaises(ValueError):m.install_fresh_auth_only_host(work_fd=None,approval_fd=None,signature_fd=None,public_fd=None)
         with self.assertRaises(ValueError):m.restore_fresh_auth_only_host(work_fd=None)
+        with self.assertRaises(ValueError):m.observe_fresh_auth_only_material(s=None,binding=None,scratch=None,runtime=None,facts=None,identity=None,native_policy_sha=None,approval_fd=None,signature_fd=None,public_fd=None,expected_sha=None,expected_public_sha=None)
+        with self.assertRaises(ValueError):m.observe_fresh_auth_restoration(s=None,binding=None,scratch=None,runtime=None,facts=None,projection=None)
     def test_restoration_exact_full_comparison(self):
         parts={"pg_hba.conf":b"hba","client-ca.pem":b"ca","client-crl.pem":b"crl"}
-        p=m.AuthOnlyProjection("a","b","c","d","e","10.20.30.4","sha256:"+"a"*64,tuple(sorted((k,m.digest(v)) for k,v in parts.items())),m.digest(m.INITIAL_IDENT),"r","c",b"x",b"y",b"z",100)
+        p=m.AuthOnlyProjection("a","b","c","d","e","10.20.30.4","sha256:"+"a"*64,tuple(sorted((k,m.digest(v)) for k,v in parts.items())),m.digest(m.INITIAL_IDENT),"r","c",b"x",b"y",b"z",100,"4"*64,"5"*64)
         args=dict(actual_config=parts,actual_ident=m.INITIAL_IDENT,actual_role_baseline_sha="r",actual_catalogue_sha="c",actual_password_count=19,actual_network_client_count=0,actual_fresh_peer_absent=True)
         self.assertTrue(m.verify_restored_projection(p,**args))
         for field,value in (("actual_config",{**parts,"client-ca.pem":b"changed"}),("actual_password_count",20),("actual_network_client_count",1),("actual_fresh_peer_absent",False),("actual_catalogue_sha","other")):
@@ -61,10 +63,31 @@ class Cases(unittest.TestCase):
         with patch.object(m,"_server_ca",return_value="5"*64),patch.object(m,"root_client_ca",return_value="6"*64):
             result=verify()
             self.assertFalse(result.execution_authorized);self.assertEqual(result.roles,m.AUTH_ROLES)
+            self.assertEqual(result.old_client_spki,data['old_client_spki']);self.assertEqual(result.server_ca_sha,data['server_ca_sha'])
             for flag in ("execution_authorized","requester_authorized","start_authorized","provider_authorized","production_authorized"):
                 with self.subTest(flag=flag),self.assertRaises(ValueError):verify(data|{flag:True})
             for changes in (dict(phase1=replace(phase,execution_authorized=True),facts=replace(facts,phase1=replace(retired,phase1=replace(phase,execution_authorized=True)))),dict(facts=replace(facts,phase1=replace(retired,execution_authorized=True))),dict(identity=old)):
                 with self.assertRaises(ValueError):verify(**changes)
             for field,bad in (("old_client_spki","6"*64),("peer_ip",scratch["db_ip"]),("original_deadline_us",phase.deadline_us+1),("fresh_identity_sha",old.digest),("expires_at",now+121)):
                 with self.subTest(field=field),self.assertRaises(ValueError):verify(data|{field:bad})
+    def test_distinct_actual_leaf_chain_and_key(self):
+        from datetime import datetime,timezone,timedelta
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,NoEncryption
+        from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
+        now=datetime.now(timezone.utc); ca_key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        role_key=rsa.generate_private_key(public_exponent=65537,key_size=2048);other_key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        name=lambda x:x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,x)])
+        ca_name=name(m.CLIENT_CN)
+        ca=x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key()).serial_number(11).not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(minutes=2)).add_extension(x509.BasicConstraints(ca=True,path_length=0),critical=True).sign(ca_key,hashes.SHA256())
+        def leaf(role,key,ekus,signer=ca_key):
+            return x509.CertificateBuilder().subject_name(name(role)).issuer_name(ca_name).public_key(key.public_key()).serial_number(12).not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(minutes=1)).add_extension(x509.BasicConstraints(ca=False,path_length=None),critical=True).add_extension(x509.ExtendedKeyUsage(ekus),critical=False).sign(signer,hashes.SHA256()).public_bytes(Encoding.PEM)
+        ca_raw=ca.public_bytes(Encoding.PEM);key_raw=role_key.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())
+        role="session_issuer";crt=leaf(role,role_key,[ExtendedKeyUsageOID.CLIENT_AUTH])
+        result=m._verify_auth_leaf(role=role,cert_raw=crt,key_raw=key_raw,client_ca=ca_raw,now=int(now.timestamp()))
+        self.assertEqual(result[0],12);self.assertTrue(m.hex64(result[1]))
+        for bad in (leaf("customer_strategy_requester",role_key,[ExtendedKeyUsageOID.CLIENT_AUTH]),leaf(role,other_key,[ExtendedKeyUsageOID.CLIENT_AUTH]),leaf(role,role_key,[ExtendedKeyUsageOID.SERVER_AUTH]),leaf(role,role_key,[ExtendedKeyUsageOID.CLIENT_AUTH],signer=other_key)):
+            with self.assertRaises(Exception):m._verify_auth_leaf(role=role,cert_raw=bad,key_raw=key_raw,client_ca=ca_raw,now=int(now.timestamp()))
 if __name__=="__main__":unittest.main()
