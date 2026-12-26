@@ -14,6 +14,7 @@ from internal.runtime.current115_metadata_review_scope import _read_fd
 from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,remember_child,remember_setup_failure,consume_setup_diagnostic,current_stage
 from tests.deploy.current115_product_test_continued_live_setup_diagnostic import reset_setup_live_host_observation,capture_setup_live_host_observation,consume_setup_live_host_observation,validate_setup_live_host_observation
 from tests.deploy.current115_product_test_continued_authorizer import verify_external_policy
+from tests.deploy.current115_product_test_business_entitlement import load_verified_entitlement
 from tests.deploy.current115_product_test_continued_permit_issuer import read_prepared_key_policy,CUSTODY,PREPARED_FILES
 from tests.deploy.current115_product_test_owner_current_signer import (
  AUTH_PURPOSE,_validate_actor_decision_scope,verify_actor_authorization,canonical,digest,need,_write_once
@@ -80,9 +81,11 @@ def _candidate(*,s,binding,scratch,runtime,customer_app,customer_pins,session_di
     observation=observe_initial_identity(reviewer_state,reviewer_policy,reviewer_session_sha,file_identity=reviewer_inode,now=int(time.time()))
     until=min(expires_at,b["expires_at"],observation.expires_at,policy["expires_at"]);need(int(time.time())+12<until)
     packet=protected_read(work/"customer-only-packet.json",8192)
+    entitlement_raw=protected_read(work/"continued-entitlement.json",8192)
+    entitlement=load_verified_entitlement(work=work,binding=binding,scratch=scratch,expected_sha=digest(entitlement_raw),expected_public_sha=digest(customer_pub),now=int(time.time()))
     value=dict(purpose=AUTH_PURPOSE,binding_sha=binding.digest,scratch_sha=b["scratch_identity_commitment_sha"],native_approval_sha=b["native_approval_sha"],
         identity_policy_sha=b["product_identity_policy_sha"],request_key=b["request_key"],actor_map=b["actors"],independent_authorizer_actor=policy["independent_authorizer_actor"],
-        approval_public_sha=digest(authorizer_pub),signer_public_sha=digest(signer_pub),customer_only_packet_sha=digest(packet),customer_only_public_sha=digest(customer_pub),
+        approval_public_sha=digest(authorizer_pub),signer_public_sha=digest(signer_pub),customer_only_packet_sha=digest(packet),customer_only_public_sha=digest(customer_pub),business_entitlement_sha=entitlement.sha,business_entitlement_until=entitlement.entitlement_until,
         customer_container_id=cu["Id"],customer_image_id=cu["Image"],customer_material_sha=customer_pins[-1],reviewer_container_id=rv["Id"],reviewer_image_id=rv["Image"],
         reviewer_state_dev=reviewer_inode[0],reviewer_state_ino=reviewer_inode[1],relay_image_id=relay_image_id,native_identity_token=n.token,native_ui_network_id=ui["Id"],
         native_issuer_container_id=issuer["Id"],native_issuer_image_id=issuer["Image"],reviewer_browser_witness_sha=digest(protected_read(reviewer_browser_witness,16384)),

@@ -25,6 +25,7 @@ from internal.runtime.current115_product_test_canonical_binding import ProductTe
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES,ProductTestOwnerCurrentPermission
 from tests.deploy.current115_product_test_owner_current_panel import PhaseRoleMaterial,ProductTestOwnerCurrentPanel
 from tests.deploy.current115_product_test_operator_prestage import PreparedOperatorStage,verify_prepared_operator_stage
+from tests.deploy.current115_product_test_business_entitlement import load_entitlement_from_signed_current_decision,verify_actual_entitlement_rows
 from tests.deploy.current115_product_test_live_owner_current_continuation import verify_owner_current_permission_fds
 from tests.deploy.current115_product_test_continued_runtime_profile import INITIAL,START,A01,START_CN,A01_CN,SERVER_CN,pure_projection,PhaseProjection
 from tests.deploy import current115_product_test_continued_phase_host as h
@@ -242,6 +243,11 @@ class ProductTestContinuedHost:
         # Full immutable archive/socket/peer/catalog verification occurs at
         # construction and each protected phase application/retirement.
         return True
+    def verify_business_entitlement_before_start(self,binding):
+        gate();need(binding==self.binding and self.verify_live_scope(binding,self._l.scratch,self._permission,self._l.session_digest) is True)
+        l=self._l
+        entitlement=load_entitlement_from_signed_current_decision(work=l.work,binding=binding,scratch=l.scratch,session_digest=l.session_digest,expected_signer_public_sha=l.owner.public_sha,expected_authorizer=l.owner.authorizer,expected_permission_until=self._permission.expires_at,now=int(time.time()))
+        return verify_actual_entitlement_rows(l.runtime_name,binding,entitlement) is True
     def verify_fresh_queued(self,binding):
         need(binding==self.binding)
         return read_request(self._l.runtime_name,binding,1)

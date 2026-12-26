@@ -22,7 +22,7 @@ class Tests(unittest.TestCase):
         self.client_policy=dict(start_client_ip="10.234.23.5",a01_client_ip="10.234.23.6",server_ca_sha="1"*64,start_client_ca_sha="2"*64,a01_client_ca_sha="3"*64)
         self.value=dict(purpose=s.AUTH_PURPOSE,binding_sha=self.binding.digest,scratch_sha=sha,native_approval_sha=native.digest,
           identity_policy_sha=v["product_identity_policy_sha"],request_key=v["request_key"],actor_map=v["actors"],independent_authorizer_actor="synthetic-independent-operator",
-          approval_public_sha=s.digest(self.public),signer_public_sha=s.digest(self.signer_pub),customer_only_packet_sha="a"*64,customer_only_public_sha="b"*64,
+          approval_public_sha=s.digest(self.public),signer_public_sha=s.digest(self.signer_pub),customer_only_packet_sha="a"*64,customer_only_public_sha="b"*64,business_entitlement_sha="c"*64,business_entitlement_until=self.now+600,
           customer_container_id="1"*64,customer_image_id="sha256:"+"1"*64,customer_material_sha="c"*64,reviewer_container_id="2"*64,reviewer_image_id="sha256:"+"2"*64,
           reviewer_state_dev=1,reviewer_state_ino=2,relay_image_id="sha256:"+"3"*64,native_identity_token="4"*12,native_ui_network_id="5"*64,
           native_issuer_container_id="6"*64,native_issuer_image_id="sha256:"+"4"*64,reviewer_browser_witness_sha="7"*64,reviewer_session_sha="8"*64,reviewer_nonce_sha="9"*64,
@@ -41,7 +41,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(p.execution_authorized);self.assertEqual(p.owner_cap_micro,50000)
     def test_wrong_actor_policy_session_peer_and_key_denials(self):
         changes=dict(purpose=s.OWNER_PURPOSE,session_commitment_sha="e"*64,independent_authorizer_actor=self.value["actor_map"]["owner_actor"],
-          signer_public_sha=s.digest(self.public),customer_only_public_sha=s.digest(self.public),expires_at=self.now,owner_cap_micro=50001,
+          signer_public_sha=s.digest(self.public),customer_only_public_sha=s.digest(self.public),business_entitlement_sha="wrong",business_entitlement_until=self.now+240,expires_at=self.now,owner_cap_micro=50001,
           start_roles=[],a01_roles=self.value["a01_roles"]+["customer_strategy_transport_broker"],actor_map={},provider_authorized=True,receipt_authorized=True,
           enrollment_authorized=True,transport_authorized=True,client_policy=self.client_policy|{"start_client_ip":self.scratch["customer_business_ip"]})
         for k,v in changes.items():

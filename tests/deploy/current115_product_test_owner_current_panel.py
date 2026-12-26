@@ -251,6 +251,11 @@ class ProductTestOwnerCurrentPanel:
         except BaseException:c.close();raise
     def invoke(self,role,statement,args=()):
         with self.tls(role) as c:return c.execute(statement,args).fetchone()[0]
+    def verify_business_entitlement_before_start(self,binding):
+        # New continued-only exact read-only proof, same current owner scope.
+        self._live();mark_owner("owner_panel_business_entitlement")
+        need(binding==self.product_test_binding)
+        return self.host.verify_business_entitlement_before_start(binding) is True
     def invoke_product_test_root_operator(self,mode,key,variant="normal"):
         self._live();need(mode in ("start","round") and key==self._permission.request_key and variant in ("normal","wrong_uid"))
         role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher"

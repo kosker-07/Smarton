@@ -4,7 +4,8 @@ Original customer-only independent operator intentionally allows two
 non-tmpfs mounts. New continued runtime has one additional fixed protected
 root-only local PostgreSQL socket bind. Compile only that precise profile
 difference and distinct prep policy purpose; old operator remains immutable.
-Signs the SAME customer-only limited packet, no owner/START/claim/provider.
+Signs the SAME customer-only limited packet plus distinct initial synthetic
+business entitlement; no owner/START/claim/provider or real customer.
 """
 from hashlib import sha1
 from pathlib import Path
@@ -12,6 +13,7 @@ import argparse,json,os,stat,sys
 from internal.runtime.current115_product_test_native_identity import need
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,failure_category
 from tests.deploy.current115_product_test_short_socket_path import short_socket_path
+from tests.deploy.current115_product_test_business_entitlement import sign_business_entitlement
 ROOT=Path(__file__).resolve().parents[2]
 ORIGINAL="tests/deploy/current115_product_test_business_operator.py"
 ORIGINAL_BLOB="0aa2e4a87f83c2b17266a58270b8413ec3be9b26"
@@ -52,14 +54,18 @@ def verify_continued_target_mounts(target,work,image,p):
     return True
 OLD_TARGET='    need({x["Destination"]:(x["Type"],x["RW"]) for x in target["Mounts"] if x["Type"]!="tmpfs"}=={"/var/lib/postgresql/data":("volume",True),"/run/smarton-product-test-business-runtime":("bind",False)})'
 NEW_TARGET='    need(verify_continued_target_mounts(target,work,image,p))'
+OLD_FIELDS_END='"request_key","expires_at","signing_public_sha"))'
+NEW_FIELDS_END='"request_key","expires_at","signing_public_sha","business_entitlement_until"))'
+OLD_RETURN='    return binding.digest'
+NEW_RETURN='    entitlement_raw,entitlement_signature=sign_business_entitlement(binding=binding,scratch=scratch,operation_packet=packet,operation_signature=protected_read(work/"customer-only-packet.sig",64),entitlement_until=p["business_entitlement_until"],private_key=key,now=int(time.time()))\n    write(work/"continued-entitlement.json",entitlement_raw);write(work/"continued-entitlement.sig",entitlement_signature)\n    return binding.digest'
 def compile_continued_customer_operator():
     raw=(ROOT/ORIGINAL).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==ORIGINAL_BLOB)
-    source=raw.decode("utf-8");need(source.count(OLD_TARGET)==1 and source.count(OLD_PURPOSE)==1)
-    return source.replace(OLD_TARGET,NEW_TARGET,1).replace(OLD_PURPOSE,CONTINUED_PURPOSE,1)
+    source=raw.decode("utf-8");need(all(source.count(x)==1 for x in (OLD_TARGET,OLD_PURPOSE,OLD_FIELDS_END,OLD_RETURN)))
+    return source.replace(OLD_TARGET,NEW_TARGET,1).replace(OLD_PURPOSE,CONTINUED_PURPOSE,1).replace(OLD_FIELDS_END,NEW_FIELDS_END,1).replace(OLD_RETURN,NEW_RETURN,1)
 def main():
     gate()
     p=argparse.ArgumentParser();p.add_argument("--policy",type=Path,required=True);p.add_argument("--sha",required=True);p.add_argument("--private-fd",type=int,required=True);p.add_argument("--public-sha",required=True);a=p.parse_args()
-    ns={"__name__":"reviewed_continued_customer_operator","__file__":str(ROOT/ORIGINAL),"verify_continued_target_mounts":verify_continued_target_mounts}
+    ns={"__name__":"reviewed_continued_customer_operator","__file__":str(ROOT/ORIGINAL),"verify_continued_target_mounts":verify_continued_target_mounts,"sign_business_entitlement":sign_business_entitlement}
     try:
         exec(compile(compile_continued_customer_operator(),"<reviewed-continued-customer-only-operator>","exec"),ns)
         result=ns["operator"](a.policy,a.sha,a.private_fd,a.public_sha);print(result,flush=True)
