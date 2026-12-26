@@ -34,7 +34,7 @@ REVIEWER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-test-rev
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha","identity_policy_sha","request_key",
  "actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","customer_only_packet_sha","customer_only_public_sha",
  "customer_container_id","customer_image_id","customer_material_sha","reviewer_container_id","reviewer_image_id","reviewer_state_dev","reviewer_state_ino",
- "native_identity_token","native_ui_network_id","native_issuer_container_id","native_issuer_image_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha","session_commitment_sha","expires_at","owner_cap_micro","client_policy","start_roles","a01_roles",
+ "relay_image_id","native_identity_token","native_ui_network_id","native_issuer_container_id","native_issuer_image_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha","session_commitment_sha","expires_at","owner_cap_micro","client_policy","start_roles","a01_roles",
  "owner_current_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 BROWSER_FIELDS=frozenset(("purpose","binding_sha","reviewer_session_sha","browser_pid","browser_uid","browser_start_ticks","browser_source_sha","browser_plan_path","browser_plan_sha","event_sha","observed_at"))
 def need(ok):
@@ -82,6 +82,7 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     hashes=[client[k] for k in ("server_ca_sha","start_client_ca_sha","a01_client_ca_sha")];need(len(set(hashes))==3 and all(hexn(x,64) for x in hashes))
     need(all(hexn(v[k],64) for k in ("customer_only_packet_sha","customer_only_public_sha","customer_container_id","customer_material_sha","reviewer_container_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha")))
     need(v["customer_container_id"]!=v["reviewer_container_id"] and v["customer_image_id"]!=v["reviewer_image_id"] and all(type(v[k]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v[k]) is not None for k in ("customer_image_id","reviewer_image_id")))
+    need(type(v["relay_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["relay_image_id"]) is not None)
     need(hexn(v["native_identity_token"],12) and hexn(v["native_ui_network_id"],64) and hexn(v["native_issuer_container_id"],64) and type(v["native_issuer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["native_issuer_image_id"]) is not None)
     need(len({v["approval_public_sha"],v["signer_public_sha"],v["customer_only_public_sha"]})==3)
     need(type(v["reviewer_state_dev"]) is int and v["reviewer_state_dev"]>=0 and type(v["reviewer_state_ino"]) is int and v["reviewer_state_ino"]>0)
@@ -217,3 +218,102 @@ def sign_actual_owner_current(*,work,decision_fd,decision_signature_fd,approval_
     need(permission.execution_authorized is False)
     for name,data in (("owner-current-approval.json",raw),("owner-current-approval.sig",sig),("owner-current-public.key",signer)):_write_once(Path(work)/name,data)
     return permission.approval_sha
+
+def _reserved_peer(work,auth,binding,scratch,permission,phase):
+    """Inspect only exact already RESERVED STOPPED private relay. No start/arbitrary target."""
+    from tests.deploy.current115_product_test_private_phase_relay import parse_projection
+    a=auth.record();token=work.name.rsplit("-",1)[1];k=phase.lower();name=work.name+"-"+k+"-client"
+    peer=inspect_resource("container",name);need(peer is not None and peer["Image"]==a["relay_image_id"] and peer["State"]["Running"] is False and peer["State"]["Status"]=="created" and peer["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(peer)
+    hc=peer["HostConfig"];need(peer["Config"]["User"]=="65534:65534" and hc["ReadonlyRootfs"] is True and hc["Privileged"] is False and "ALL" in hc["CapDrop"] and any(x in ("no-new-privileges:true","no-new-privileges") for x in hc["SecurityOpt"]))
+    need(peer["Config"]["Entrypoint"]==["/usr/bin/python3","-I","/app/tests/deploy/current115_product_test_private_phase_relay.py"])
+    nets=peer["NetworkSettings"]["Networks"];ip=a["client_policy"][k+"_client_ip"];need(set(nets)=={scratch["network_name"]} and (nets[scratch["network_name"]].get("IPAMConfig") or {}).get("IPv4Address")==ip)
+    mount=peer["Mounts"];need(len(mount)==1 and mount[0]["Type"]=="bind" and mount[0]["RW"] is False and mount[0]["Destination"]=="/run/smarton-product-test-private-phase-relay")
+    source=Path(mount[0]["Source"]);need(source.is_absolute() and source.resolve()==source and source.is_relative_to(work) and source.name==k+"-relay")
+    st=source.lstat();need(stat.S_ISDIR(st.st_mode) and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(0,65534,0o750) and set(os.listdir(source))=={"projection.json"})
+    raw=_group_file(source/"projection.json",4096);sha=digest(raw);need(peer["Config"]["Cmd"]==[sha])
+    projection=parse_projection(raw,expected_sha=sha,now=int(time.time())).record()
+    expected=dict(phase=phase,scratch_token=token,binding_sha=binding.digest,scratch_sha=a["scratch_sha"],native_approval_sha=a["native_approval_sha"],owner_permission_sha=permission.approval_sha,
+        network_cidr=scratch["private_cidr"],peer_ip=ip,db_ip=scratch["db_ip"],client_ca_sha=a["client_policy"][k+"_client_ca_sha"],server_ca_sha=a["client_policy"]["server_ca_sha"],expires_at=permission.expires_at)
+    need(all(projection[key]==v for key,v in expected.items()))
+    return dict(name=name,container_id=peer["Id"],image_id=peer["Image"],ip=ip,projection_sha=sha)
+def _actual_host_descriptor(work,auth,binding,scratch,permission,phase_material,runtime):
+    """Actual read-only host plan material, never caller-supplied catalogue/role baseline."""
+    from tests.deploy.current115_product_test_continued_host import catalogue_fingerprint
+    from tests.deploy.current115_product_test_continued_phase_host import PURPOSE as HOST_PURPOSE,_docker_exec
+    from tests.deploy.current115_product_test_continued_runtime_profile import INITIAL,pure_projection
+    a=auth.record();policy=a["client_policy"];token=work.name.rsplit("-",1)[1]
+    initial=pure_projection(phase=INITIAL,binding=binding,scratch=scratch,client_policy=policy,now=int(time.time()),**phase_material)
+    parts={"pg_hba.conf":initial.hba,"client-ca.pem":initial.client_ca,"client-crl.pem":initial.client_crl}
+    need(_read_config(scratch["target_container_id"])==parts)
+    ident=_docker_exec(scratch["target_container_id"],"0","cat","/run/smarton-product-test-business-volatile/private/pg_ident.conf")
+    need(ident==INITIAL_IDENT)
+    state=temporary_role_state(runtime)
+    need(all(x[1:4]==[True,False,True] if x[0]=="browser_session_runtime" else (x[2] is True and x[3] is False) for x in state))
+    need(all(not any(x[4:10]) and x[11]==0 for x in state))
+    catalogue_sha=catalogue_fingerprint(runtime);need(hexn(catalogue_sha,64))
+    socket=work/"socket-parent"/"socket";st=socket.lstat();parent=socket.parent.lstat()
+    need(socket.resolve()==socket and stat.S_ISDIR(st.st_mode) and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(70,70,0o700)
+         and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode))==(0,0,0o700))
+    r=inspect_resource("container",runtime);mounts=[x for x in r["Mounts"] if x["Destination"]=="/var/run/postgresql"]
+    need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["RW"] is True and mounts[0]["Source"]==str(socket))
+    lock=work/"phase.lock";ls=lock.lstat()
+    need(stat.S_ISREG(ls.st_mode) and (ls.st_uid,ls.st_gid,stat.S_IMODE(ls.st_mode),ls.st_nlink)==(0,0,0o400,1)
+         and protected_read(lock,256)==("SMARTON_CURRENT115_PRODUCT_TEST_PHASE_LOCK_V1\n"+binding.digest+"\n"+token+"\n").encode("ascii"))
+    peers={"customer":{"name":work.name+"-customer","container_id":a["customer_container_id"],"image_id":a["customer_image_id"],"ip":scratch["customer_business_ip"]},
+        "start":_reserved_peer(work,auth,binding,scratch,permission,"START"),"a01":_reserved_peer(work,auth,binding,scratch,permission,"A01")}
+    need(len({x["container_id"] for x in peers.values()}|{scratch["target_container_id"]})==4)
+    need(read_request(runtime,binding,1) and int(time.time())<permission.expires_at)
+    return canonical(dict(purpose=HOST_PURPOSE,binding_sha=binding.digest,scratch_sha=a["scratch_sha"],owner_permission_sha=permission.approval_sha,
+        independent_authorizer_actor=a["independent_authorizer_actor"],public_sha=a["signer_public_sha"],expires_at=permission.expires_at,scratch_token=token,
+        runtime_id=scratch["target_container_id"],runtime_image=scratch["target_image_id"],network_id=scratch["network_id"],network_name=scratch["network_name"],
+        source_archive_sha=scratch["source_archive_sha"],peers=peers,socket_mount=dict(path=str(socket),device=st.st_dev,inode=st.st_ino,parent_device=parent.st_dev,parent_inode=parent.st_ino,initial_ident_sha=digest(ident)),
+        initial_hashes={k:digest(v) for k,v in parts.items()},role_baseline_sha=digest(canonical(state)),catalogue_sha=catalogue_sha,lock_dev=ls.st_dev,lock_ino=ls.st_ino,
+        start_client_ca_sha=policy["start_client_ca_sha"],a01_client_ca_sha=policy["a01_client_ca_sha"],server_ca_sha=policy["server_ca_sha"],
+        phase_config_only=True,provider_authorized=False,receipt_authorized=False,enrollment_authorized=False,transport_authorized=False))
+def sign_actual_reserved_host(*,work,decision_fd,decision_signature_fd,approval_public_fd,expected_decision_sha,expected_approval_public_sha,
+        signer_private_fd,expected_signer_public_sha,customer_public_fd,customer_session_fd,phase_fds):
+    """Independent second process AFTER owner permission and exact stopped relay reservation.
+    No phase start, configuration write, role access, provider or receipt."""
+    gate();work=Path(work)
+    decision=_read_fd(decision_fd,16384);signature=_read_fd(decision_signature_fd,64);public=_read_fd(approval_public_fd,32)
+    session=_read_fd(customer_session_fd,32);customer_public=_read_fd(customer_public_fd,32);need(len(session)==len(customer_public)==32)
+    binding,scratch,identity=_reconstruct(work,decision,session)
+    auth=verify_actor_authorization(raw=decision,expected_sha=expected_decision_sha,signature=signature,public=public,expected_public_sha=expected_approval_public_sha,
+        expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=int(time.time()))
+    a=auth.record();need(protected_read(work/"owner-current-sign-once",64)==auth.sha.encode("ascii"))
+    owner_raw=protected_read(work/"owner-current-approval.json",16384);owner_sig=protected_read(work/"owner-current-approval.sig",64);signer=protected_read(work/"owner-current-public.key",32)
+    need(owner_raw==_permission_bytes(auth))
+    permission=verify_owner_current_permission(raw=owner_raw,expected_sha=digest(owner_raw),signature=owner_sig,public=signer,expected_public_sha=expected_signer_public_sha,
+        binding=binding,scratch=scratch,session_digest=session,expected_authorizer=a["independent_authorizer_actor"],expected_client_policy=a["client_policy"],now=int(time.time()))
+    runtime=_actual_queued(work,auth,binding,scratch,identity,session,customer_public)
+    need(type(phase_fds) is dict and set(phase_fds)=={"server_ca","customer_ca","customer_crl","start_ca","start_crl","a01_ca","a01_crl"})
+    material={k:_read_fd(fd,65536) for k,fd in phase_fds.items()};material["customer_ca_sha"]=digest(material["customer_ca"])
+    # Initially loaded customer CA is independently compared against
+    # protected actual runtime config by pure projection + exact readback.
+    raw=_actual_host_descriptor(work,auth,binding,scratch,permission,material,runtime)
+    _write_once(work/"owner-current-host-sign-once",auth.sha.encode("ascii"))
+    key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));need(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)==signer)
+    sig=key.sign(__import__("tests.deploy.current115_product_test_continued_phase_host",fromlist=["DOMAIN"]).DOMAIN+raw)
+    from tests.deploy.current115_product_test_continued_phase_host import verify_host_approval
+    candidate=verify_host_approval(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
+        binding=binding,scratch=scratch,expected_permission_sha=permission.approval_sha,expected_authorizer=a["independent_authorizer_actor"],client_policy=a["client_policy"],now=int(time.time()))
+    _write_once(work/"continued-host-approval.json",raw);_write_once(work/"continued-host-approval.sig",sig)
+    return candidate.sha
+if __name__=="__main__":
+    import argparse,sys
+    try:
+        gate();p=argparse.ArgumentParser();p.add_argument("--operation",choices=("owner","host"),required=True);p.add_argument("--work",type=Path,required=True)
+        for k in ("decision_fd","decision_signature_fd","approval_public_fd","signer_private_fd","customer_public_fd","customer_session_fd"):
+            p.add_argument("--"+k.replace("_","-"),type=int,required=True)
+        for k in ("expected_decision_sha","expected_approval_public_sha","expected_signer_public_sha"):
+            p.add_argument("--"+k.replace("_","-"),required=True)
+        phase=("server_ca","customer_ca","customer_crl","start_ca","start_crl","a01_ca","a01_crl")
+        for k in phase:p.add_argument("--"+k.replace("_","-")+"-fd",type=int)
+        v=vars(p.parse_args());operation=v.pop("operation");fds={k:v.pop(k+"_fd") for k in phase}
+        if operation=="owner":
+            need(all(x is None for x in fds.values()));result=sign_actual_owner_current(**v)
+        else:
+            need(all(type(x) is int for x in fds.values()));result=sign_actual_reserved_host(phase_fds=fds,**v)
+        print(result,flush=True)
+    except Exception:
+        print("PRODUCT_TEST_INDEPENDENT_OWNER_CURRENT_SIGNER_HOLD",file=sys.stderr,flush=True);raise SystemExit(78)
