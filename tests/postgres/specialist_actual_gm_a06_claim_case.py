@@ -284,6 +284,11 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
                 return
             for next_role in ("A03","A11"):
                 run(ctx,role=next_role,prepared=True,source_builder=build)
+            if os.getenv("SMARTON_MEDIA_ACTUAL_PARENT_ONLY")=="yes":
+                assert os.getenv("SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY")=="yes"
+                from customer_strategy_media_execution_case import run_on_accepted_parent
+                media=run_on_accepted_parent(a,db,ctx["gm_authority"])
+                assert media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0
         for next_role in ("A07","A08","A09","A10","A12"):
             run(ctx,role=next_role,prepared=True)
         with a() as con:
