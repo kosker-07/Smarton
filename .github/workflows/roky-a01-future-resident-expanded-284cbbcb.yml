@@ -1,0 +1,37 @@
+name: SMARTon separate future dormant resident expanded-source checks
+on:
+  push:
+    branches: [review/roky-a01-future-resident-expanded-284cbbcb]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Separate exact graph source-only checks, no activation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 284cbbcb2d9be06f2ebff8f800359899bd8154ab
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_phase2_child_runtime_locator.py)" = dd3efe8a58750c3484948d01d0e47f3bc693e674
+          test "$(git hash-object tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py)" = f9f58a238ea88bfd57e3764e446cb032074f8132
+          test "$(git hash-object tests/deploy/current115_product_test_phase2_old_native_live_observer.py)" = 7c2a79a3b935cd8b4b70176f91d26db9e95ef28d
+          test "$(git hash-object tests/deploy/current115_product_test_phase2_public_history.py)" = a70ab42da053cf921a9fb79cb1a5479a13d1b780
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_history.py)" = 65304f893aa1c5372bbfb75cac680a9177022049
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer.py)" = 7b729b3ab3af421fbd110ced2bb3f1e80d23a6f8
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer_profile.py)" = dc2a00094c6fa48989a866910ca3d94a1028cfdd
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_history.py)" = f98bc9e8a4ca0213227545e939a34b747fb14bbd
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_expanded_native.py)" = a3c095d21ff5e3c0d22ddae947094296369a4176
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_expanded_native.py)" = b70819c1652bebfd55ab75b46fd00fda1db6c32d
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_auth_host.py)" = 37898b0ec28dbd8a8d6a4b73a7dd6ecfda68376a
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_auth_host.py)" = 73915013d4861f32fbdc237c00a1a1ba68689778
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-resident-expanded-venv"
+          "$RUNNER_TEMP/a01-resident-expanded-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-resident-expanded-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_history tests.deploy.test_current115_product_test_post_start_a01_final_expanded_native tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_host tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_final_customer_observer tests.deploy.test_current115_product_test_post_start_a01_final_outer
+          echo 'FUTURE_DORMANT_RESIDENT_EXPANDED_SOURCE_ONLY actual_process=false actual_native=false actual_browser=false actual_role=false production=false'
