@@ -6,21 +6,30 @@ can still exist; no deadline/identity/permission renewal during cleanup.
 """
 from dataclasses import dataclass
 from pathlib import Path
-import os,re,shutil,stat,subprocess
+import os,pwd,re,shutil,stat,subprocess
 from internal.runtime.current115_product_test_native_identity import need
-from tests.deploy.current115_product_test_native_scratch import ROOT,mkdir,owned,inspect_resource
+from tests.deploy.current115_product_test_native_scratch import ROOT,mkdir,owned,inspect_resource,cleanup_reserved
 from tests.deploy.current115_product_test_native_scratch_supervisor import Supervisor
-from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages,DOCKERFILE,_retire_resource
+from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages,DOCKERFILE
 from tests.deploy.current115_product_test_phase2_dual_topology_observer import _label_inventory
 
 REVIEWED_STRICT40_NATIVE_RESOURCE_PINS=()
 _OWNED_PREPARATIONS={}
 
-@dataclass(frozen=True,slots=True,repr=False)
+@dataclass(slots=True,repr=False)
+class _BrowserReservation:
+    inode:tuple
+    gid:int
+    state:str="RESERVED"
+    process:object=None
+
+@dataclass(slots=True,repr=False)
 class _Preparation:
     work:Path
     work_inode:tuple
+    native_inode:tuple
     prepared:PreparedImages
+    browser:_BrowserReservation|None=None
 
 def gate():
     need(False)
@@ -39,62 +48,132 @@ def _expected(n):
     return frozenset({("image",n.prefix+"-issuer:review"),("image",n.prefix+"-app:review"),("network",n.prefix+"-dbnet"),
         ("network",n.prefix+"-uinet"),("volume",n.prefix+"-identity"),("container",n.prefix+"-db"),("container",n.prefix+"-issuer"),("container",n.prefix+"-reviewer")})
 
-def _resource_scope(n):
+def _directory_inode(path,uid,gid,mode):
+    a=path.lstat();need(path.resolve()==path and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(uid,gid,mode))
+    return a.st_dev,a.st_ino
+
+def _resource_scope(n,native_inode):
     gate();expected=_expected(n);reserved=set(n.reserved)
     need(len(reserved)==len(n.reserved) and reserved<=expected and _label_inventory(n.token)<=reserved)
     if n.work_created:
-        a=n.work.lstat();need(n.work.resolve()==n.work and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
+        need(type(native_inode) is tuple and _directory_inode(n.work,0,0,0o700)==native_inode)
     else:need(not os.path.lexists(n.work))
     return expected
 
-def _retire_exact(n,work):
-    """All actual removals require the same reviewed child absence barrier."""
+def _remove_exact_tree(path,inode,uid,gid,mode):
+    """Remove children only through the originally pinned directory FD."""
+    gate();need(type(inode) is tuple and shutil.rmtree.avoids_symlink_attacks is True and path.parent==Path("/tmp"))
+    parent=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fd=os.open(path.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent)
+        try:
+            def current():
+                a=os.fstat(fd);b=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
+                need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(uid,gid,mode,*inode) and
+                    (b.st_uid,b.st_gid,b.st_mode,b.st_dev,b.st_ino)==(a.st_uid,a.st_gid,a.st_mode,a.st_dev,a.st_ino))
+            current()
+            for name in os.listdir(fd):
+                current()
+                child=os.stat(name,dir_fd=fd,follow_symlinks=False)
+                if stat.S_ISDIR(child.st_mode):shutil.rmtree(name,dir_fd=fd)
+                else:os.unlink(name,dir_fd=fd)
+            current();need(not os.listdir(fd))
+            os.rmdir(path.name,dir_fd=parent);need(not os.path.lexists(path))
+        finally:os.close(fd)
+    finally:os.close(parent)
+
+def _held(prepared,work):
+    gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _entry
+    need(type(prepared) is PreparedImages and type(prepared.resource) is Supervisor and id(prepared) in _OWNED_PREPARATIONS)
+    held=_OWNED_PREPARATIONS[id(prepared)];need(type(held) is _Preparation and held.prepared is prepared and held.work==work and held.work_inode==_entry(work).inode)
+    return held
+
+def register_browser_directory(prepared,*,work,controller):
+    """Immediately after exact mkdir, before plan publication or process launch."""
+    gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import verify_preliminary_signer_absent
+    held=_held(prepared,work);n=prepared.resource
+    need(verify_preliminary_signer_absent(controller,work) is True and held.browser is None and n.browser is None and not n.browser_created)
+    _resource_scope(n,held.native_inode)
+    account=pwd.getpwnam(os.environ["SUDO_USER"]);need(account.pw_uid not in (0,65534) and account.pw_gid!=0)
+    held.browser=_BrowserReservation(_directory_inode(n.browser_dir,0,account.pw_gid,0o750),account.pw_gid)
+
+def mark_browser_launch_attempt(prepared,*,work):
+    """Burn before Popen; an unconfirmed launch is never cleanup absence."""
+    gate();held=_held(prepared,work);b=held.browser;n=prepared.resource
+    need(type(b) is _BrowserReservation and b.state=="RESERVED" and n.browser is None and not n.browser_created and
+        _directory_inode(n.browser_dir,0,b.gid,0o750)==b.inode)
+    b.state="ATTEMPTED"
+
+def register_browser_process(prepared,*,work,process):
+    """Immediately after actual Popen and exact resource bookkeeping."""
+    gate();held=_held(prepared,work);b=held.browser;n=prepared.resource
+    need(type(b) is _BrowserReservation and b.state=="ATTEMPTED" and type(process) is subprocess.Popen and n.browser is process and n.browser_created is True and
+        _directory_inode(n.browser_dir,0,b.gid,0o750)==b.inode)
+    b.process=process;b.state="PUBLISHED"
+
+def _retire_exact(n,work,native_inode,browser):
+    """All actual removals require exact child absence and owned inodes."""
     gate()
     from tests.deploy.current115_product_test_phase2_preliminary_observer import verify_preliminary_child_absent
     need(verify_preliminary_child_absent(work) is True)
-    expected=_resource_scope(n)
-    if n.browser_created:
-        need(type(n.browser) is subprocess.Popen and n.browser.poll() is not None)
-        a=n.browser_dir.lstat();need(n.browser_dir.resolve()==n.browser_dir and stat.S_ISDIR(a.st_mode) and a.st_uid==0 and stat.S_IMODE(a.st_mode)==0o750)
-        shutil.rmtree(n.browser_dir);need(not os.path.lexists(n.browser_dir));n.browser=None;n.browser_created=False
-    else:need(n.browser is None and not os.path.lexists(n.browser_dir))
-    # Existing exact owned removal primitive, not its full host gate.
+    expected=_resource_scope(n,native_inode)
+    if browser is None:
+        need(n.browser is None and not n.browser_created and not os.path.lexists(n.browser_dir))
+    else:
+        need(type(browser) is _BrowserReservation)
+        if browser.state=="REMOVED":
+            need(n.browser is None and not n.browser_created and not os.path.lexists(n.browser_dir))
+        else:
+            if browser.state=="RESERVED":need(n.browser is None and not n.browser_created)
+            else:need(browser.state=="PUBLISHED" and type(browser.process) is subprocess.Popen and n.browser is browser.process and n.browser_created is True and browser.process.poll() is not None)
+            need(_directory_inode(n.browser_dir,0,browser.gid,0o750)==browser.inode)
+            _remove_exact_tree(n.browser_dir,browser.inode,0,browser.gid,0o750)
+            browser.state="REMOVED";n.browser=None;n.browser_created=False
     need(verify_preliminary_child_absent(work) is True)
-    _retire_resource(n)
-    need(not n.reserved and not n.work_created and not os.path.lexists(n.work) and not os.path.lexists(n.browser_dir) and not _label_inventory(n.token))
-    need(all(inspect_resource(k,p) is None for k,p in expected))
+    _resource_scope(n,native_inode)
+    # No broad host cleanup: exact recorded names first, then pinned root.
+    order=[x for k in ("container","volume","network","image") for x in reversed(n.reserved) if x[0]==k]
+    cleanup_reserved(order,n.token)
+    need(not _label_inventory(n.token) and all(inspect_resource(k,p) is None for k,p in expected))
+    if n.work_created:
+        need(_directory_inode(n.work,0,0,0o700)==native_inode)
+        _remove_exact_tree(n.work,native_inode,0,0,0o700);n.work_created=False
+    n.reserved.clear()
+    need(not os.path.lexists(n.work) and not os.path.lexists(n.browser_dir) and not _label_inventory(n.token))
     return True
 
 def prepare_images_before_clock(work):
     """Exact original registered NOT_ATTEMPTED work, only immutable images."""
     gate();inode=_preclock(work);n=Supervisor()
     need(not any(x.work==work for x in _OWNED_PREPARATIONS.values()))
+    native_inode=None
     try:
-        need(not os.path.lexists(n.work));mkdir(n.work);n.work_created=True
+        need(not os.path.lexists(n.work));mkdir(n.work);n.work_created=True;native_inode=_directory_inode(n.work,0,0,0o700)
         issuer=n.prefix+"-issuer:review";issuer_id=n.build(issuer,"deploy/smarton/customer-current115-product-test-native-idp/Dockerfile",ROOT/"deploy/smarton")
         reviewer=n.prefix+"-app:review";reviewer_id=n.build(reviewer,DOCKERFILE,ROOT)
         need(owned("image",issuer,n.token)["Id"]==issuer_id and owned("image",reviewer,n.token)["Id"]==reviewer_id and issuer_id!=reviewer_id)
-        _resource_scope(n)
+        _resource_scope(n,native_inode)
         need(set(n.reserved)=={("image",issuer),("image",reviewer)} and _label_inventory(n.token)==set(n.reserved) and not any(n.work.iterdir()))
         need(_preclock(work)==inode and n.browser is None and not n.browser_created and not os.path.lexists(n.browser_dir))
         prepared=PreparedImages(n,issuer,issuer_id,reviewer,reviewer_id)
-        _OWNED_PREPARATIONS[id(prepared)]=_Preparation(work,inode,prepared)
+        _OWNED_PREPARATIONS[id(prepared)]=_Preparation(work,inode,native_inode,prepared)
         return prepared
     except BaseException:
         # No child may have been launched; if uncertain, preserve ownership.
         need(_preclock(work)==inode)
-        _retire_exact(n,work)
+        _retire_exact(n,work,native_inode,None)
         raise
 
 def retire_prepared_images(prepared,*,work):
     """Exact same preparation, child reaped/unattempted, expiry independent."""
     gate()
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _entry,verify_preliminary_child_absent
-    need(type(prepared) is PreparedImages and type(prepared.resource) is Supervisor and id(prepared) in _OWNED_PREPARATIONS)
-    held=_OWNED_PREPARATIONS[id(prepared)];need(type(held) is _Preparation and held.prepared is prepared and held.work==work and held.work_inode==_entry(work).inode)
+    held=_held(prepared,work)
     need(verify_preliminary_child_absent(work) is True)
     n=prepared.resource
     need(prepared.issuer_image==n.prefix+"-issuer:review" and prepared.reviewer_image==n.prefix+"-app:review")
     # Exact repeated retirement permitted only for this same retained object
     # and actual absent names; no reactivation of a retired preparation.
-    return _retire_exact(n,work)
+    return _retire_exact(n,work,held.native_inode,held.browser)
