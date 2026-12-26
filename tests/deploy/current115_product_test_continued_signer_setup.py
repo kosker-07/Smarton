@@ -155,18 +155,26 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
                 reviewer_app,s.owned("container",s.prefix+"-reviewer")["Image"],reviewer_state,reviewer_inode,reviewer_policy,reviewer_session_sha,phase_pki,owner,host,lock_fd,socket_dir,baseline,existing_browser_password,work)
             complete=True;return live
     finally:
-        # No role activation here. Outer scratch cleanup still required.
+        # No role activation here. Outer exact scratch cleanup is mandatory.
+        errors=[]
         if verified_policy:
-            # Ephemeral authorizer/signer private custody consumed exactly
-            # once for this signed fresh policy; leave public evidence only.
+            # Ephemeral authorizer/signer private custody consumed once. Do
+            # not mask required relay/lock cleanup if key retirement fails.
             for name in ("authorizer-private.key","signer-private.key"):
-                p=custody/name
-                a=p.lstat();need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1));p.unlink();need(not p.exists())
+                try:
+                    p=custody/name;a=p.lstat()
+                    need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
+                    p.unlink();need(not p.exists())
+                except BaseException:errors.append("private-custody")
+        if errors:complete=False
         if not complete:
-            if lock_fd is not None:os.close(lock_fd)
+            if lock_fd is not None:
+                try:os.close(lock_fd)
+                except BaseException:errors.append("lock")
             for name in reversed(relays):
                 try:
                     item=s.owned("container",name)
                     if item["State"]["Running"] is True:cmd("docker","stop",item["Id"])
                     need(s.owned("container",name)["State"]["Running"] is False)
-                except Exception:pass # outer exact owned scratch cleanup is mandatory
+                except BaseException:errors.append("relay")
+        if errors:raise RuntimeError("independent authorizer setup retirement HOLD") from None
