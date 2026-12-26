@@ -29,13 +29,38 @@ from tests.deploy.current115_product_test_reviewer_native import observe_initial
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,read_request
 from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports,protected_read,mkdir,write,mount,cmd,LABEL as NATIVE_LABEL
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_SETUP_PINS=()
+REVIEWED_SETUP_PINS=(
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","f4f1ac53b32732e9f6daccbf463b14f9e48655d0"),
+    ("tests/deploy/current115_product_test_continued_authorizer.py","358099d482de0903885cef1216a6f7cfd4b43130"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","aecd00f0aad25fdfbfa22f2979e15be23636297d"),
+    ("tests/deploy/current115_product_test_continued_host.py","b6661a6baf761b52b0dee5489caa93b63e2e3eee"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","24eca2f3faad7af98038cda72ec8cffd9268c90a"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
+    ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","3e05b63bf8721735ab11ff7fa93977e0b410ff99"),
+    ("tests/deploy/current115_product_test_owner_current_panel.py","b8c8d857d5d1c3ded3a920121ca283e88b8d9e86"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","9cfa5148828cb7314e9f93490e5e8e5442317041"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+    ("tests/deploy/current115_product_test_continued_live_setup_diagnostic.py","2fbf75d3044a3fec9524ce45464fee768474e827"),
+    ("tests/deploy/current115_product_test_business_entitlement.py","72fc3d293979da08df0d374de9e6f705c9afcf49"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_evidence.py","26c0dc2b88502e2bf2f55aa9e1d67f95ee365462"),
+    ("tests/deploy/current115_product_test_phase2_fresh_evidence_observer.py","4362d745f8379102b208f5645005823bbbb5d232"),
+)
 AUTHORIZER="tests/deploy/current115_product_test_continued_authorizer.py"
 SIGNER="tests/deploy/current115_product_test_owner_current_signer.py"
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 OLD_PUBLIC_SOURCE="tests/deploy/current115_product_test_old_public_custody.py"
 OLD_PUBLIC_REVALIDATION_ENV="SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY"
-REVIEWED_OLD_PUBLIC_SETUP_PINS=()
+REVIEWED_OLD_PUBLIC_SETUP_PINS=(
+    ("tests/deploy/current115_product_test_old_public_custody.py","49a391b6cfc51599e875c8a49828804aca6a8dd2"),
+)
 def gate():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
          and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_SETUP_PINS))
