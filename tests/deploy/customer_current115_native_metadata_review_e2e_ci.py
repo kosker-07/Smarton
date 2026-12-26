@@ -77,7 +77,9 @@ def prospective_setup''')
     # Insert exact source transforms of generated native clone, not edits
     # to historical installer/activation package/fixture.
     anchor='    ns={"__name__":"current115_native_prospective_launch_clone"'
-    extra=r'''    code=swap(code,'NETWORK_ROLES=OLD_ROLES|START|A01|PROFILE_ROLES','NETWORK_ROLES=OLD_ROLES|START|A01|PROFILE_ROLES|frozenset(("customer_strategy_metadata_review_service",))')
+    extra=r'''    # Empty tuple is not no-parameters to psycopg: preserve fixed SQL literal percent.
+    code=swap(code,'        with self.admin_connect("smarton") as c:return c.execute(q,args).fetchall()','        with self.admin_connect("smarton") as c:return (c.execute(q) if args==() else c.execute(q,args)).fetchall()')
+    code=swap(code,'NETWORK_ROLES=OLD_ROLES|START|A01|PROFILE_ROLES','NETWORK_ROLES=OLD_ROLES|START|A01|PROFILE_ROLES|frozenset(("customer_strategy_metadata_review_service",))')
     code=swap(code,'        panel.native_approval_sha=h(approval)\n','        panel.native_approval_sha=h(approval)\n        panel.source_container_id=origin["Id"]\n        panel.source_archive_path=custody\n')
     code=swap(code,'        run_start(panel,key,check)\n        job=measured_claim(panel,key,check,request_sha)\n','        install_metadata_overlay(panel,check)\n        run_start(panel,key,check)\n        with reviewer_environment(panel,key,request_sha,work,check) as reviewer:\n            panel.reviewer_environment=reviewer\n            job=measured_claim(panel,key,check,request_sha)\n')
     code=swap(code,'        panel.retire()\n','        check("metadata_e2e_one_decision_zero_epoch_scope_retired",panel.admin("SELECT (SELECT count(*) FROM current115_metadata_admission_v1.review_decision),(SELECT count(*) FROM current115_metadata_ui_v1.action_receipt),(SELECT count(*) FROM current115_metadata_admission_v1.enrollment),(SELECT count(*) FROM current115_metadata_review_scope_v1.revoked),to_regrole(\'customer_strategy_metadata_review_service\') IS NULL")==[(1,1,0,1,True)])\n        panel.retire()\n')
