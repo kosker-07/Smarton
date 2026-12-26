@@ -17,6 +17,7 @@ from tests.deploy.current115_product_test_continued_host import prepare_phase_pk
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
 from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 from tests.deploy.current115_product_test_operator_prestage import prepare_operator_stage,retire_operator_stage
+from tests.deploy.current115_product_test_owner_current_bridge import prepare_owner_current_code
 from tests.deploy.current115_product_test_continued_entitlement_policy import apply_continued_customer_policy
 from tests.deploy.current115_product_test_continued_runtime_profile import START_CN
 from tests.deploy.current115_product_test_native_scratch import cmd,mkdir,write,mount,protected_read,check_cert,inspect_resource,no_ports,wait
@@ -49,9 +50,9 @@ def compile_continued_sources():
     identity=swap(identity,'app_image=app_image,app_image_id=app_image_id,expires_at=until)','app_image=app_image,app_image_id=app_image_id,reviewer_image=reviewer_image,reviewer_image_id=reviewer_image_id,relay_image=relay_image,relay_image_id=relay_image_id,expires_at=until)')
     customer=exact(CUSTOMER_SOURCE,CUSTOMER_BLOB)
     customer=swap(customer,"cmd(\"docker\",\"network\",\"create\",\"--internal\",\"--subnet\",str(netn),\"--label\",BUSINESS_LABEL+\"=\"+s.token,net)","cmd(\"docker\",\"network\",\"create\",\"--internal\",\"--subnet\",str(netn),\"--gateway\",str(netn.network_address+1),\"--label\",BUSINESS_LABEL+\"=\"+s.token,net)")
-    customer=swap(customer,'self.browser_last_line=b""','self.browser_last_line=b"";self.operator_stage=None')
+    customer=swap(customer,'self.browser_last_line=b""','self.browser_last_line=b"";self.operator_stage=None;self.prepared_owner_current_code=None')
     customer=swap(customer,'        for created,path in ((self.browser_created,self.browser_dir),(True,self.work)):', '        if self.operator_stage is not None:\n            try:need(retire_operator_stage(self.operator_stage) is True)\n            except Exception:failed=True\n        for created,path in ((self.browser_created,self.browser_dir),(True,self.work)):')
-    customer=swap(customer,'        s.stage="runtime_image"','        s.operator_stage=prepare_operator_stage(s.work,start_peer_ip=str(netn.network_address+13),db_ip=db_ip,private_cidr=str(netn),issuer_dn="/CN="+START_CN)\n        check("actual_private_root_operator_prestaged_before_native_clock",True)\n        s.stage="runtime_image"')
+    customer=swap(customer,'        s.stage="runtime_image"','        s.operator_stage=prepare_operator_stage(s.work,start_peer_ip=str(netn.network_address+13),db_ip=db_ip,private_cidr=str(netn),issuer_dn="/CN="+START_CN)\n        s.prepared_owner_current_code=prepare_owner_current_code()\n        check("actual_private_root_operator_prestaged_before_native_clock",True)\n        s.stage="runtime_image"')
     customer=swap(customer,'tests/deploy/current115_product_test_business_operator.py','tests/deploy/current115_product_test_continued_customer_operator.py')
     customer=swap(customer,'SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1','SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1')
     customer=swap(customer,'image=s.prefix+"-runtime:review";image_id=s.build(image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")','base_image=s.prefix+"-runtime-base:review";s.build(base_image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")\n        image,image_id=build_continued_runtime(s,base_image)')
@@ -234,7 +235,7 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         continued_check=continued_check_adapter(check)
         panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
         stage="owner_current";reset_owner_host_diagnostic()
-        capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check)
+        capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
         need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
     except Exception as exc:
         from tests.deploy.current115_product_test_business_scratch import failure_category
@@ -265,7 +266,7 @@ def main():
     gate();identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 if __name__=="__main__":

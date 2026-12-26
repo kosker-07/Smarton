@@ -102,7 +102,7 @@ def reviewed_panel_type():
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     return ProductTestOwnerCurrentPanel
 
-def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check):
+def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code=None):
     """Call only in the SAME live new scratch supervisor after browser QUEUED.
 
     No callback registry, no persisted capsule or old fixture replay. The
@@ -135,7 +135,7 @@ def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dige
         need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==
             (binding.record()["tenant"],binding.record()["actors"]["metadata_reviewer_actor"],True))
         mark_owner("owner_continue_bridge")
-        capsule=run_product_test_owner_current(panel,binding,permission,check)
+        capsule=run_product_test_owner_current(panel,binding,permission,check,prepared_code=prepared_code)
         mark_owner("owner_continue_capsule")
         need(type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
         # Continue independently reviewed scope while original lease valid,
