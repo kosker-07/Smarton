@@ -20,13 +20,25 @@ from tests.deploy import current115_product_test_post_start_a01_identity_custody
 from tests.deploy import current115_product_test_post_start_a01_identity_custody_lock as operation_lock
 from tests.deploy import current115_product_test_post_start_a01_identity_custody_operations as operations
 
+def _profile_preconditions(*,roles,intent_fds=None):
+    # Fixed central source/env/root profile before kernel-origin read.
+    from tests.deploy.current115_product_test_phase2_preliminary_parent import gate as parent_gate
+    parent_gate()
+    need(type(roles) is tuple and bool(roles) and all(x in ("parent","child") for x in roles))
+    role,fds,pid,ticks=_self_profile()
+    need(role in roles and type(fds) is tuple and len(fds)==(2 if role=="parent" else 5) and len(set(fds))==len(fds) and all(type(x) is int and x>=3 for x in fds))
+    need(type(pid) is int and pid==os.getpid() and type(ticks) is int and ticks>0)
+    if intent_fds is not None:
+        need(type(intent_fds) is tuple and len(intent_fds)==2 and tuple(fds[:2])==intent_fds)
+    return role,fds,pid,ticks
+
 def gate():
-    # New strict40 dedicated profile and pin graph not approved for execution.
-    # No strict37 evidence/fresh mode enables this gate.
+    _profile_preconditions(roles=("parent","child"))
     need(False)
 
 def read_preliminary_intent_fds(intent_fd,intent_pin_fd):
     gate()
+    _profile_preconditions(roles=("parent","child"),intent_fds=(intent_fd,intent_pin_fd))
     intent=provenance.read_reviewed_intent_fds(intent_fd,intent_pin_fd)
     need(type(intent) is custody.IntentMetadata and intent.execution_authorized is False)
     return intent
@@ -164,6 +176,16 @@ def require_preliminary_child_origin(*,stages,work_fd=None,work_path=None):
     if work_fd is not None:need(type(work_fd) is int and work_fd==origin.fds[2])
     if work_path is not None:need(type(work_path) is type(Path()) and work_path==origin.work)
     return None
+
+def require_preliminary_cleanup_child_origin(work_fd):
+    # Expiry-independent cleanup: exact same child/work only. No peer
+    # liveness or prior permission can confer new authority.
+    gate();role,fds,pid,ticks=_profile_preconditions(roles=("child",))
+    need(_CHILD_ORIGIN_STATE=="BOUND" and type(_CHILD_ORIGIN) is _ChildOrigin)
+    origin=_CHILD_ORIGIN
+    need((role,fds,pid,ticks)==("child",origin.fds,origin.pid,origin.startticks) and work_fd==origin.fds[2])
+    need(common._scope_fd(work_fd)==(origin.work,origin.inode))
+    need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
 
 def _bind_child_origin(parent,fds,work,inode,budget,deadline):
     global _CHILD_ORIGIN,_CHILD_ORIGIN_STATE

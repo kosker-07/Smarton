@@ -27,7 +27,8 @@ from tests.deploy.current115_product_test_phase2_old_native_live_observer import
 from tests.deploy import current115_product_test_post_start_a01_native_observer as native
 
 def gate():
-    # Separate strict40 pinned leaf graph not approved for execution.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("child",))
     need(False)
 
 def _origin(stages,work_fd):

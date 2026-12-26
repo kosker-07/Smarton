@@ -72,8 +72,9 @@ class StoppedScopeObservation:
     execution_authorized:bool=False
 
 def observation_gate():
-    # Future exact fixed independent root-intent / observed-state bridge is
-    # not reviewed for execution. No actual FD, host, PG or custody access.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent","child"))
+    _reviewed_recipe_manifest()
     need(False)
 
 def recipe_pin_sha(pins):
@@ -99,6 +100,8 @@ def read_reviewed_intent_fds(intent_fd,intent_pin_fd):
     caller expected-recipe input. No authority returned.
     """
     observation_gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent","child"),intent_fds=(intent_fd,intent_pin_fd))
     need(type(intent_fd) is int and type(intent_pin_fd) is int and intent_fd>=3 and intent_pin_fd>=3 and intent_fd!=intent_pin_fd)
     recipe=_reviewed_recipe_manifest()
     pin=_read_fd(intent_pin_fd,65);need(re.fullmatch(rb"[a-f0-9]{64}\n",pin) is not None)
@@ -117,6 +120,8 @@ def observe_before_instruction(*,s,binding,scratch,runtime,retired,native,intent
     The same retired/current scope must still exist after issuer observation.
     """
     observation_gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import RetiredIdentityOnlyContext,verify_retired_identity_only_current
     from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
     from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_preliminary_issuer
@@ -183,6 +188,8 @@ def observe_stopped_before_scope(*,s,binding,scratch,runtime,retired,native,dir,
     scope signature, key access, issuance, launch, claim or provider.
     """
     observation_gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
     from tests.deploy.current115_product_test_post_start_a01_native_observer import StoppedReviewerObservation
     from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_stopped_reviewer

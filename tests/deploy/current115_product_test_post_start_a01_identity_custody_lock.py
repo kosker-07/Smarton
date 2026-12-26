@@ -52,7 +52,8 @@ class OperationLock:
     pid:int
 
 def gate():
-    # No separately reviewed actual independent issuer/exclusion route.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     need(False)
 
 def _work(s,binding,scratch,runtime):

@@ -25,7 +25,8 @@ from tests.deploy import current115_product_test_post_start_a01_identity_provena
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as native
 
 def gate():
-    # Independent strict40 locator/observer/custody graph is not activated.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("child",))
     need(False)
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -116,6 +117,8 @@ def _lock_work(work_fd,retired):
 
 def prepare_child_lock(work_fd,retired):
     gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import require_preliminary_child_origin
+    require_preliminary_child_origin(stages=(3,),work_fd=work_fd)
     from tests.deploy.current115_product_test_phase2_preliminary_child_observers import verify_preliminary_child_current_again
     need(verify_preliminary_child_current_again(work_fd,retired)==retired)
     work=_lock_work(work_fd,retired)
@@ -173,6 +176,8 @@ def _unsigned_instruction(before,public_sha,until,now):
 def prepare_and_issue_child_instruction(work_fd,retired,old,intent_fd,intent_pin_fd):
     """Future one-shot actual child-only instruction; gate is hard HOLD."""
     gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import require_preliminary_child_origin
+    require_preliminary_child_origin(stages=(3,),work_fd=work_fd)
     before=observe_child_before(work_fd,retired,old,intent_fd,intent_pin_fd)
     prepare_child_lock(work_fd,retired)
     with _hold(work_fd,retired) as lease:
@@ -247,6 +252,8 @@ def _stopped_scope(work_fd,retired,old,intent_fd,intent_pin_fd,work,owned,before
 def issue_child_stopped_scope(work_fd,retired,old,intent_fd,intent_pin_fd):
     """Future exact stopped-app identity-only seal, private retirement first."""
     gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import require_preliminary_child_origin
+    require_preliminary_child_origin(stages=(4,),work_fd=work_fd)
     with _hold(work_fd,retired) as lease:
         lock.assert_current(lease)
         # Use child-owned actual protected owner record, not parent context.
@@ -288,6 +295,8 @@ def retire_child_owned_custody(work_fd,retired):
     owner, lock or inode remains HOLD for separately verified parent cleanup.
     """
     gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import require_preliminary_cleanup_child_origin
+    require_preliminary_cleanup_child_origin(work_fd)
     if not os.path.lexists(custody.CUSTODY):return
     with _hold(work_fd,retired) as lease:
         lock.assert_current(lease)
