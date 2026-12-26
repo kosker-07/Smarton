@@ -15,7 +15,9 @@ PRECURSOR_PURPOSE="SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_PRECURSOR_DISPOSAB
 REALM="smarton-product-review-test"
 ROOT=Path(__file__).resolve().parents[2]
 BASE_REALM="deploy/smarton/customer-current115-product-test-native-idp/smarton-product-review-test-realm.json"
-REVIEWED_NATIVE_PRECURSOR_PINS=()
+REVIEWED_NATIVE_PRECURSOR_PINS=(("internal/runtime/current115_product_test_native_app.py","c3bac51775450ae20d00cbb0825d8f8115871f58"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("internal/auth/oidc_identity.py","d1d4a63b40a0349ebbc5a4355d72d09b90184102"),)
 FIXED_ACTORS={"customer_subject":"product-test-customer","metadata_reviewer_actor":"product-test-independent-reviewer"}
 class Hold(RuntimeError):pass
 def need(ok):
