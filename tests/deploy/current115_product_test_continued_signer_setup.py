@@ -33,12 +33,39 @@ REVIEWED_SETUP_PINS=()
 AUTHORIZER="tests/deploy/current115_product_test_continued_authorizer.py"
 SIGNER="tests/deploy/current115_product_test_owner_current_signer.py"
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
+OLD_PUBLIC_SOURCE="tests/deploy/current115_product_test_old_public_custody.py"
+OLD_PUBLIC_REVALIDATION_ENV="SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY"
+REVIEWED_OLD_PUBLIC_SETUP_PINS=()
 def gate():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
          and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_SETUP_PINS))
     need({ISSUER,AUTHORIZER,SIGNER}.issubset({p for p,_ in REVIEWED_SETUP_PINS}))
     for p,w in REVIEWED_SETUP_PINS:
         f=ROOT/p;need(f.is_file() and not f.is_symlink());raw=f.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==w)
+def _require_old_public_mode(capture_old_public):
+    need(type(capture_old_public) is bool)
+    if not capture_old_public:
+        # Ordinary strict29 and continued route remain unchanged; cannot
+        # silently omit the evidence capture in the new dedicated mode.
+        need(os.getenv(OLD_PUBLIC_REVALIDATION_ENV) is None and not REVIEWED_OLD_PUBLIC_SETUP_PINS)
+        return False
+    need(os.getenv(OLD_PUBLIC_REVALIDATION_ENV)=="yes" and type(REVIEWED_OLD_PUBLIC_SETUP_PINS) is tuple
+        and len(REVIEWED_OLD_PUBLIC_SETUP_PINS)==1 and {p for p,_ in REVIEWED_OLD_PUBLIC_SETUP_PINS}=={OLD_PUBLIC_SOURCE})
+    for p,w in REVIEWED_OLD_PUBLIC_SETUP_PINS:
+        f=ROOT/p;need(f.is_file() and not f.is_symlink());raw=f.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==w)
+    from tests.deploy.current115_product_test_old_public_custody import revalidation_gate
+    revalidation_gate()
+    return True
+
+def _finish_setup_result(live,capture_old_public):
+    need(type(live) is LiveContext and type(capture_old_public) is bool)
+    if not capture_old_public:return live
+    from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,OldPublicSetupResult,capture_old_public_revalidation
+    old=capture_old_public_revalidation(live)
+    need(type(old) is OldPublicCustodyObservation and old.execution_authorized is False and old.binding_sha==live.binding.digest
+        and old.owner_permission_sha==live.owner.approval_sha and old.host_approval_sha==live.host.approval_sha)
+    return OldPublicSetupResult(live,old)
+
 def _custody():
     # Fixed root-only, externally provisioned explicit policy. Never create
     # this directory or generate its keys from the root customer supervisor.
@@ -98,13 +125,13 @@ def _candidate(*,s,binding,scratch,runtime,customer_app,customer_pins,session_di
        binding=binding,scratch=scratch,session_digest=session_digest,now=int(time.time()))
 def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,customer_app,customer_pins,session_digest,native,reviewer_app,reviewer_state,
         reviewer_inode,reviewer_policy,reviewer_session_sha,reviewer_browser_witness,phase_pki,socket_dir,existing_browser_password,customer_operator_public_sha,
-        expires_at,relay_image,relay_image_id):
+        expires_at,relay_image,relay_image_id,capture_old_public=False):
     """Exact proposed integrated host call; protected external policy required.
     No fallback and no issuance by the customer/browser supervisor.
     """
     begin();reset_setup_live_host_observation();mark("setup_gate")
     try:
-        gate();work=s.work;mark("setup_custody");custody=_custody()
+        gate();_require_old_public_mode(capture_old_public);work=s.work;mark("setup_custody");custody=_custody()
     except Exception as exc:
         remember_setup_failure(exc);raise
     relays=[];lock_fd=None;complete=False;verified_policy=False;prepared=False
@@ -203,7 +230,10 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
             mark("setup_context")
             live=LiveContext(binding,scratch,work/"source.tar",runtime,record["peers"]["customer"]["container_id"],record["peers"]["customer"]["image_id"],tuple(customer_pins),session_digest,
                 reviewer_app,s.owned("container",s.prefix+"-reviewer")["Image"],reviewer_state,reviewer_inode,reviewer_policy,reviewer_session_sha,phase_pki,owner,host,lock_fd,socket_dir,baseline,existing_browser_password,work)
-            complete=True;return live
+            # New evidence-only path captures the exact verified public chain
+            # before the old permission can expire and private custody finally runs.
+            result=_finish_setup_result(live,capture_old_public)
+            complete=True;return result
     except Exception as exc:
         remember_setup_failure(exc)
         if current_stage()=="setup_live_host":

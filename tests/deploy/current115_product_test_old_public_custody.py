@@ -1,14 +1,15 @@
 """Dormant historical public-custody capture for the exact synthetic fixture.
 
-The future separate setup route calls capture_before_retirement(live) only
-after actual old policy, actor, owner and host verification, inside signer
-setup before its original private-key finally. No hook is installed now:
-the existing strict29 route and cleanup remain unchanged. Captured metadata
+The separately pinned revalidation-only setup route may capture only after
+actual old policy, actor, owner and host verification, before its original
+private-key finally. The existing strict29 route and cleanup remain
+unchanged. No general phase2 operation is enabled. Captured metadata
 does not establish START, retirement, actor consent, source/funding, current
 phase2 permission, claim or execution. No private-key file is read.
 """
 from dataclasses import dataclass
 from pathlib import Path
+from hashlib import sha1
 import os,re,stat,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
@@ -22,12 +23,29 @@ from tests.deploy.current115_product_test_native_scratch import protected_read
 from tests.deploy.current115_product_test_continued_host import LiveContext,SignedFiles
 from tests.deploy.current115_product_test_business_scratch import sha_scratch
 from tests.deploy.current115_product_test_phase1_handoff import PhaseOneRetiredObservation
-from tests.deploy.current115_product_test_phase1_retired_revalidation import RetiredPhaseOneFacts,_revalidate
 from tests.deploy.current115_product_test_post_start_a01_current_read import exact_historical
 
 NAMES=("policy","authorizer","signer")
 ISSUED=(issuer.PREPARED_FILES-{"policy-private.key"})|{"policy.json","policy.sig","policy-issue-once"}
 RETIREMENT_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_PHASE1_RESTORED_OBSERVATION_V1"
+ROOT=Path(__file__).resolve().parents[2]
+REVALIDATION_ENV="SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY"
+REVIEWED_OLD_PUBLIC_REVALIDATION_PINS=()
+# The outer dedicated setup/supervisor/launcher pins this file and the
+# retirement helper independently. Do not pin either importer here.
+_REQUIRED_REVALIDATION_SOURCES=frozenset((
+    "tests/deploy/current115_product_test_continued_permit_issuer.py",
+    "tests/deploy/current115_product_test_continued_authorizer.py",
+    "tests/deploy/current115_product_test_owner_current_signer.py",
+    "tests/deploy/current115_product_test_live_owner_current_continuation.py",
+    "tests/deploy/current115_product_test_continued_phase_host.py",
+    "tests/deploy/current115_product_test_native_scratch.py",
+    "tests/deploy/current115_product_test_continued_host.py",
+    "tests/deploy/current115_product_test_business_scratch.py",
+    "tests/deploy/current115_product_test_phase1_handoff.py",
+    "tests/deploy/current115_product_test_post_start_a01_current_read.py",
+    "internal/runtime/current115_metadata_review_scope.py",
+    "internal/runtime/current115_product_test_canonical_binding.py"))
 
 @dataclass(frozen=True,slots=True,repr=False)
 class OldPublicCustodyObservation:
@@ -41,10 +59,39 @@ class OldPublicCustodyObservation:
     fingerprints:tuple
     execution_authorized:bool=False
 
+
+@dataclass(frozen=True,slots=True,repr=False)
+class OldPublicSetupResult:
+    live:LiveContext
+    old_public:OldPublicCustodyObservation
+
 def operational_gate():
-    # No reviewed setup hook, independent actual same-live retirement
-    # integration or phase2 issuer/admission authorization yet.
+    # General phase2 issuer/admission operation remains unconditionally HOLD.
     need(False)
+
+def revalidation_gate():
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
+        and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes"
+        and os.getenv("SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY")=="yes"
+        and os.getenv("SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY")=="yes"
+        and os.getenv(REVALIDATION_ENV)=="yes" and bool(REVIEWED_OLD_PUBLIC_REVALIDATION_PINS))
+    pins=REVIEWED_OLD_PUBLIC_REVALIDATION_PINS
+    need(type(pins) is tuple and len(pins)==len(_REQUIRED_REVALIDATION_SOURCES) and {p for p,_ in pins}==_REQUIRED_REVALIDATION_SOURCES)
+    for path,want in pins:
+        f=ROOT/path;need(f.is_file() and not f.is_symlink());raw=f.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    # The retirement helper verifies its own exact pins and phase1 mode.
+    # Lazy fixed import avoids a reciprocal source/import dependency.
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import gate
+    gate()
+
+def _mode_gate(revalidation_only):
+    need(type(revalidation_only) is bool)
+    if revalidation_only:revalidation_gate()
+    else:operational_gate()
+
+def _revalidate(*,s,binding,scratch,runtime,facts):
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import _revalidate as read_retired
+    return read_retired(s,binding,scratch,runtime,facts)
 
 def _fingerprint(raw):
     need(type(raw) is bytes and len(raw)==32)
@@ -91,8 +138,8 @@ def _scope_work(live):
     need(sha_scratch(live.scratch)==live.binding.record()["scratch_identity_commitment_sha"])
     return work
 
-def capture_before_retirement(live):
-    """Future exact private setup hook; current old signed chain only.
+def _capture_before_retirement(live,*,revalidation_only):
+    """Exact private setup hook; current old signed chain only.
 
     Use actual root-owned issued inventory and exact protected signed files,
     not caller supplied key-policy/decision digests. Reuse existing internal
@@ -100,7 +147,7 @@ def capture_before_retirement(live):
     Capture must precede old setup's private-file cleanup and expiry. No old
     validation or authority renewal after retirement.
     """
-    operational_gate()
+    _mode_gate(revalidation_only)
     work=_scope_work(live)
     p=_issued_inventory()
     instruction,kp=issuer.read_prepared_key_policy(allow_issued=True)
@@ -139,8 +186,15 @@ def capture_before_retirement(live):
     _validate_observation(old)
     return old
 
+def capture_before_retirement(live):
+    return _capture_before_retirement(live,revalidation_only=False)
+
+def capture_old_public_revalidation(live):
+    return _capture_before_retirement(live,revalidation_only=True)
+
 def exact_retired_metadata(old,facts,*,binding,now):
     """Pure required linkage only; a matching hash is not retirement proof."""
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import RetiredPhaseOneFacts
     _validate_observation(old)
     need(type(facts) is RetiredPhaseOneFacts and facts.execution_authorized is False and type(facts.phase1) is PhaseOneRetiredObservation and facts.phase1.execution_authorized is False)
     phase=exact_historical(facts.phase1.phase1,binding=binding,now=now)
@@ -154,18 +208,24 @@ def exact_retired_metadata(old,facts,*,binding,now):
     need(retirement==facts.phase1.retirement_sha)
     return phase
 
-def confirm_retired_current(*,s,binding,scratch,runtime,old,facts):
-    """Future exact root-only re-observation; no combined authority path.
+def _confirm_retired_current(*,s,binding,scratch,runtime,old,facts,revalidation_only):
+    """Exact root-only re-observation; no combined authority path.
 
     The reviewed release observer must actually revalidate owned topology,
     prior authority/identity/custody absence and unchanged canonical state.
     No old signature/expiry verification after retirement. No locks,
     replay/consumption evidence, current source or funding approval here.
     """
-    operational_gate()
+    _mode_gate(revalidation_only)
     expected=exact_retired_metadata(old,facts,binding=binding,now=int(time.time()))
     need(old.scratch_sha==sha_scratch(scratch) and not os.path.lexists(issuer.CUSTODY))
-    after=_revalidate(s,binding,scratch,runtime,facts)
+    after=_revalidate(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
     need(after==expected and after.execution_authorized is False and not os.path.lexists(issuer.CUSTODY))
     need(exact_retired_metadata(old,facts,binding=binding,now=int(time.time()))==after)
     return old
+
+def confirm_retired_current(*,s,binding,scratch,runtime,old,facts):
+    return _confirm_retired_current(s=s,binding=binding,scratch=scratch,runtime=runtime,old=old,facts=facts,revalidation_only=False)
+
+def confirm_old_public_retired_revalidation(*,s,binding,scratch,runtime,old,facts):
+    return _confirm_retired_current(s=s,binding=binding,scratch=scratch,runtime=runtime,old=old,facts=facts,revalidation_only=True)

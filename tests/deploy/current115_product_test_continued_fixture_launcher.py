@@ -15,12 +15,17 @@ ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_FIXTURE_LAUNCHER_PINS=()
 REVIEWED_FIXTURE_RECIPE_SHA=None
 REVIEWED_PHASE1_LAUNCHER_PINS=()
+REVIEWED_REVALIDATION_LAUNCHER_PINS=()
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 SUPERVISOR="tests/deploy/current115_product_test_continued_supervisor.py"
 SETUP="tests/deploy/current115_product_test_continued_signer_setup.py"
 PHASE1_LAUNCHER="tests/deploy/current115_product_test_phase1_fixture_launcher.py"
 PHASE1_ENTRY="tests/deploy/current115_product_test_phase1_fixture_entry.py"
 PHASE1_HANDOFF="tests/deploy/current115_product_test_phase1_handoff.py"
+REVALIDATION_LAUNCHER="tests/deploy/current115_product_test_phase1_retired_revalidation_launcher.py"
+REVALIDATION_ENTRY="tests/deploy/current115_product_test_phase1_retired_revalidation_entry.py"
+REVALIDATION="tests/deploy/current115_product_test_phase1_retired_revalidation.py"
+OLD_PUBLIC="tests/deploy/current115_product_test_old_public_custody.py"
 FIXTURE_OPERATOR="synthetic-independent-product-test-fixture-authorizer"
 def need(ok):
     if ok is not True:raise ValueError("explicit continued fixture launcher HOLD")
@@ -68,8 +73,20 @@ def phase1_gate():
     for path,want in REVIEWED_PHASE1_LAUNCHER_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
-def _launch_once(phase1_only):
-    gate();need(type(phase1_only) is bool)
+def revalidation_gate():
+    phase1_gate()
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import gate as retired_gate
+    retired_gate()
+    need(bool(REVIEWED_REVALIDATION_LAUNCHER_PINS) and {REVALIDATION_LAUNCHER,REVALIDATION_ENTRY,REVALIDATION,OLD_PUBLIC,ISSUER,SETUP,SUPERVISOR}.issubset({p for p,_ in REVIEWED_REVALIDATION_LAUNCHER_PINS}))
+    for path,want in REVIEWED_REVALIDATION_LAUNCHER_PINS:
+        p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
+def _launch_once(phase1_only,retired_revalidation=False):
+    gate();need(type(phase1_only) is bool and type(retired_revalidation) is bool and (not retired_revalidation or phase1_only))
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import require_revalidation_mode
+    require_revalidation_mode(retired_revalidation)
+    if retired_revalidation:revalidation_gate()
+    else:need(not REVIEWED_REVALIDATION_LAUNCHER_PINS)
     if phase1_only:phase1_gate()
     else:
         from tests.deploy.current115_product_test_phase1_handoff import require_mode
@@ -92,7 +109,7 @@ def _launch_once(phase1_only):
             # Root fixture process starts customer supervisor only after the
             # actual independent issuer prepared custody. No retry or key
             # access from launcher. Fixed supervisor emits redacted checks.
-            process=subprocess.Popen([sys.executable,"-B",str(ROOT/PHASE1_ENTRY if phase1_only else ROOT/SUPERVISOR)],start_new_session=True)
+            process=subprocess.Popen([sys.executable,"-B",str(ROOT/REVALIDATION_ENTRY if retired_revalidation else ROOT/PHASE1_ENTRY if phase1_only else ROOT/SUPERVISOR)],start_new_session=True)
             result=_wait_supervisor(process)
         finally:
             # Never claim cleanup or retire keys needed by a still-live
@@ -105,6 +122,10 @@ def launch_once():return _launch_once(False)
 def launch_phase1_once():
     phase1_gate()
     return _launch_once(True)
+
+def launch_retired_revalidation_once():
+    revalidation_gate()
+    return _launch_once(True,retired_revalidation=True)
 
 if __name__=="__main__":
     try:need(len(sys.argv)==1);launch_once()

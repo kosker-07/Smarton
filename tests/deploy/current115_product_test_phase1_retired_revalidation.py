@@ -1,4 +1,4 @@
-"""Dormant same-live retired phase1 revalidation. Always HOLD, no phase2.
+"""Dormant same-live retired phase1 revalidation evidence only; no phase2.
 No new identity, permit, role, callback, claim, or persistence. This code
 only verifies/retire exact owned old synthetic resources in a future reviewed
 fresh private fixture. Existing strict29 teardown route does not invoke it.
@@ -32,6 +32,11 @@ def gate():
     need({"tests/deploy/"+name for name in _REQUIRED_SOURCE_NAMES}.issubset({p for p,_ in REVIEWED_RETIRED_REVALIDATION_PINS}))
     for path,want in REVIEWED_RETIRED_REVALIDATION_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
+def require_revalidation_mode(enabled):
+    need(type(enabled) is bool)
+    if enabled:gate()
+    else:need(not REVIEWED_RETIRED_REVALIDATION_PINS and os.getenv(REVALIDATION_ENV) is None)
 
 def capture_old_key_fingerprints(native,keys):
     """Before old identity retirement. Public fingerprints only, not keys."""
@@ -150,8 +155,11 @@ def _revalidate(s,binding,scratch,runtime,facts):
     need(after==facts.phase1.phase1 and after.execution_authorized is False)
     return after
 
-def retire_identity_revalidate_and_hold(*,s,binding,scratch,runtime,customer_app,panel,host,live,native,phase1,old_key_fingerprints,old_identity_binding):
-    gate();need(type(phase1) is PhaseOneRetiredObservation and phase1.execution_authorized is False and type(panel) is ProductTestOwnerCurrentPanel and type(host) is ProductTestContinuedHost and type(live) is LiveContext and panel.host is host and host._l is live)
+def retire_identity_revalidate_only(*,s,binding,scratch,runtime,customer_app,panel,host,live,native,phase1,old_key_fingerprints,old_identity_binding,old_public):
+    gate()
+    from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,confirm_old_public_retired_revalidation
+    need(type(old_public) is OldPublicCustodyObservation and old_public.execution_authorized is False)
+    need(type(phase1) is PhaseOneRetiredObservation and phase1.execution_authorized is False and type(panel) is ProductTestOwnerCurrentPanel and type(host) is ProductTestContinuedHost and type(live) is LiveContext and panel.host is host and host._l is live)
     need(live.binding==binding and live.scratch==scratch and live.runtime_name==runtime and panel.verify_product_test_owner_current_retirement() is True and host.verify_retirement() is True)
     need(type(old_key_fingerprints) is tuple and 1<=len(old_key_fingerprints)<=4 and all(type(x) is tuple and len(x)==2 and re.fullmatch(r"[a-f0-9]{64}",x[1]) is not None for x in old_key_fingerprints))
     # Historical only; independently checked original signed host baseline.
@@ -183,8 +191,12 @@ def retire_identity_revalidate_and_hold(*,s,binding,scratch,runtime,customer_app
     old_peers=tuple(("container",r["peers"][k]["name"]) for k in ("start","a01"))
     old_ids=ids+tuple(r["peers"][k]["container_id"] for k in ("start","a01"))
     facts=RetiredPhaseOneFacts(phase1,tuple(sorted(r["initial_hashes"].items())),sm["initial_ident_sha"],r["role_baseline_sha"],r["catalogue_sha"],(sm["device"],sm["inode"],sm["parent_device"],sm["parent_inode"]),(r["lock_dev"],r["lock_ino"]),resources+old_peers,old_ids,absent,old_key_fingerprints,old_identity_binding)
-    need(_revalidate(s,binding,scratch,runtime,facts)==phase1.phase1)
-    # Absolutely no phase2 activation or exported handoff. Caller unwinds
-    # the normal owned scratch finally even when every readback succeeds.
-    del facts
-    need(False)
+    first=_revalidate(s,binding,scratch,runtime,facts)
+    need(first==phase1.phase1 and first.execution_authorized is False)
+    # Independent root-custody observer re-observes actual restored state and
+    # exact historical policy/actor/signer/host/retirement linkage, no authority.
+    need(confirm_old_public_retired_revalidation(s=s,binding=binding,scratch=scratch,runtime=runtime,old=old_public,facts=facts)==old_public)
+    del facts,first,old_public
+    # Evidence-only success. Caller performs original owned scratch teardown.
+    # No transferable observation, phase2 admission, or callback.
+    return None
