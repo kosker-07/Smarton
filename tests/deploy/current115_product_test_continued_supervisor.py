@@ -9,7 +9,7 @@ are mandatory; no generated approval, receipt reuse or fallback.
 from dataclasses import asdict
 from hashlib import sha1
 from pathlib import Path
-import json,os,pwd,re,select,shutil,subprocess,sys,time
+import json,os,pwd,re,select,shutil,sqlite3,stat,subprocess,sys,time
 from internal.runtime.current115_product_test_native_identity import canonical,digest,need
 from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
@@ -87,6 +87,62 @@ def _start_reviewer_child(s,native,pin,until,browser_dir):
     raw=canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_INITIAL_BROWSER_V1",issuer_ip=native["issuer_ip"],reviewer_ip=native["reviewer_ui_ip"],ui_cidr=native["ui_cidr"],issuer_pin=native["issuer_pin"],reviewer_pin=pin,reviewer=asdict(native["reviewer"]),expires_at=until));write(plan,raw,gid=pw.pw_gid,mode=0o440)
     proc=subprocess.Popen(["setpriv","--reuid",str(pw.pw_uid),"--regid",str(pw.pw_gid),"--clear-groups",sys.executable,"-B",str(ROOT/REVIEWER_CHILD),str(plan),digest(raw)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres")})
     return proc,pw.pw_uid,plan,digest(raw)
+# Fixed read-only continuation refusal observations. Marker presence is
+# linkage evidence only, never a signed approval or actual authority.
+SETUP_FILES={"candidate":"independent-owner-current-candidate.json","policy_used":"independent-external-policy-used","actor_once":"independent-owner-current-authorize-once",
+ "actor_decision":"independent-owner-current-decision.json","actor_signature":"independent-owner-current-decision.sig","owner_once":"owner-current-sign-once",
+ "owner_approval":"owner-current-approval.json","owner_signature":"owner-current-approval.sig","host_once":"owner-current-host-sign-once",
+ "host_approval":"continued-host-approval.json","host_signature":"continued-host-approval.sig","phase_lock":"phase.lock"}
+PERMIT_FILES={"policy_once":"policy-issue-once","policy":"policy.json","policy_signature":"policy.sig"}
+def _marker_shape(path):
+    try:
+        a=path.lstat()
+        if stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1) and 0<a.st_size<=16384:return True
+        return None
+    except FileNotFoundError:return False
+    except Exception:return None
+def _reviewer_phase_counts(path):
+    try:
+        parent=path.parent.lstat();need(path.parent.resolve()==path.parent and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode))==(65534,65534,0o700))
+        a=path.lstat();need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(65534,65534,0o600,1))
+        db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+        try:
+            db.execute("PRAGMA query_only=ON")
+            rows=db.execute("SELECT phase,count(*) FROM initial GROUP BY phase").fetchall()
+        finally:db.close()
+        b=path.lstat();need((a.st_dev,a.st_ino,a.st_uid,a.st_gid,a.st_mode,a.st_nlink)==(b.st_dev,b.st_ino,b.st_uid,b.st_gid,b.st_mode,b.st_nlink))
+        counts={"OPEN":0,"CLAIMED":0,"VERIFYING":0,"VERIFIED":0}
+        need(all(type(x) is tuple and len(x)==2 and x[0] in counts and type(x[1]) is int and 0<=x[1]<=1 for x in rows) and sum(x[1] for x in rows)<=1)
+        for phase,n in rows:counts[phase]=n
+        return counts
+    except Exception:return None
+def setup_failure_observation(s):
+    out={"work_markers":None,"permit_markers":None,"reviewer_initial_rows":None,"phase_peers":{}}
+    try:
+        work=s.work;a=work.lstat();need(work.is_absolute() and work.resolve()==work and work.name==s.prefix and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
+        out["work_markers"]={k:_marker_shape(work/name) for k,name in SETUP_FILES.items()}
+        out["reviewer_initial_rows"]=_reviewer_phase_counts(work/"reviewer-state"/"initial.sqlite")
+    except Exception:pass
+    try:
+        permit=Path("/run/smarton-current115-product-test-owner-current-authorizer");a=permit.lstat();need(permit.resolve()==permit and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
+        out["permit_markers"]={k:_marker_shape(permit/name) for k,name in PERMIT_FILES.items()}
+    except Exception:pass
+    for phase in ("start","a01"):
+        try:
+            name=s.prefix+"-"+phase+"-client";v=inspect_resource("container",name)
+            if v is None:out["phase_peers"][phase]="absent";continue
+            need(v["Config"]["Labels"].get(BUSINESS_LABEL)==s.token);no_ports(v)
+            st=v["State"]["Status"];out["phase_peers"][phase]=st if st in ("created","running","paused","restarting","exited","dead","removing") else "unknown"
+        except Exception:out["phase_peers"][phase]="unknown"
+    return out
+def consume_exact_setup_diagnostic():
+    # Separately reviewed shared module owns the finite allowlist and consumes
+    # its actual child diagnostic once. No raw exception output fallback.
+    try:
+        from tests.deploy.current115_product_test_continued_signer_setup import consume_setup_diagnostic
+        from tests.deploy.current115_product_test_continued_diagnostic import validate_setup_diagnostic
+        value=consume_setup_diagnostic();return value if validate_setup_diagnostic(value) is True else None
+    except Exception:return None
 def continued_check_adapter(installer_check):
     """Preserve exact historical check(n,actual,expected=True) equality.
     Root installer records only a passed boolean, never a raw result.
@@ -139,7 +195,9 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
     except Exception as exc:
         from tests.deploy.current115_product_test_business_scratch import failure_category
-        category,err=failure_category(exc);print(json.dumps({"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False},sort_keys=True),flush=True);raise
+        category,err=failure_category(exc);result={"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False}
+        if stage=="independent_owner_host_signatures":result.update(setup_diagnostic=consume_exact_setup_diagnostic(),setup_observation=setup_failure_observation(s))
+        print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
         try:
             if panel is not None:
