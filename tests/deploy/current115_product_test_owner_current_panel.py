@@ -18,6 +18,7 @@ from psycopg import sql
 from cryptography import x509
 from internal.contracts.service import Context
 from internal.auth.session import VerifiedIdentity
+from tests.deploy.current115_product_test_owner_current_diagnostic import mark_owner,owner_position,restore_owner_position
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from tests.deploy.current115_product_test_owner_current_bridge import (
  START_ROLES,A01_ROLES,PRODUCT_DB_HOST,ProductTestOwnerCurrentPermission,ProductTestCurrentCapsule
@@ -71,31 +72,38 @@ class ProductTestOwnerCurrentPanel:
         need(self.verify_live_product_test_continuation_context(binding,scratch,session_digest) is True)
         need(host.catalogue_current() is True)
     def _live(self):
+        previous=owner_position();mark_owner("owner_panel_live_scope")
         need(not self._retired and time.time()<self._permission.expires_at<=self.product_test_binding.record()["expires_at"])
         need(self.host.verify_live_scope(self.product_test_binding,self._scratch,self._permission,self._session) is True)
+        restore_owner_position(previous)
     def verify_live_product_test_continuation_context(self,binding,scratch,session_digest):
+        mark_owner("owner_panel_queued")
         need(binding==self.product_test_binding and scratch==self._scratch and session_digest==self._session)
         self._live();return self.host.verify_fresh_queued(binding) is True
     def verify_fresh_product_test_queued_binding(self):
-        self._live();need(self.host.verify_fresh_queued(self.product_test_binding) is True);return self.product_test_binding
+        self._live();mark_owner("owner_panel_queued");need(self.host.verify_fresh_queued(self.product_test_binding) is True);return self.product_test_binding
     def verify_product_test_owner_current_permission(self):
-        self._live();need(self.host.verify_owner_current_permission(self.product_test_binding,self._scratch,self._session)==self._permission);return self._permission
+        self._live();mark_owner("owner_panel_permission");need(self.host.verify_owner_current_permission(self.product_test_binding,self._scratch,self._session)==self._permission);return self._permission
     def verify_fresh_product_test_customer_session_digest(self,key):
+        mark_owner("owner_panel_customer_session")
         need(key==self._permission.request_key)
         self.verify_fresh_product_test_customer_session_context(key,self._session);return self._session
     def verify_fresh_product_test_customer_session_context(self,key,digest):
-        self._live();need(key==self._permission.request_key and digest==self._session)
+        self._live();mark_owner("owner_panel_customer_session");need(key==self._permission.request_key and digest==self._session)
         context=self.host.customer_session_witness(key,digest)
         need(type(context) is Context and context==Context(self.tenant,self.subject,True,True));return context
     def verify_fresh_product_test_reviewer_identity_before_claim(self,binding):
-        self._live();need(binding==self.product_test_binding)
+        self._live();mark_owner("owner_panel_reviewer");need(binding==self.product_test_binding)
         x=self.host.verified_reviewer_identity(binding)
         need(type(x) is VerifiedIdentity and (x.tenant,x.subject,x.mfa)==(self.tenant,binding.record()["actors"]["metadata_reviewer_actor"],True));return x
     def _local(self,role):
+        previous=owner_position();mark_owner("owner_panel_local_peer",role)
         need(role in LOCAL_ROLES and self.host.peer_admin_identity(role) is True)
+        mark_owner("owner_panel_local_connect",role)
         c=psycopg.connect(host=str(self.host.socket_dir),port=5432,dbname="smarton",user=role,connect_timeout=3)
         try:
-            need(c.execute("SELECT current_user,session_user,current_database(),inet_client_addr() IS NULL").fetchone()==(role,role,"smarton",True));c.commit();return c
+            mark_owner("owner_panel_local_identity",role)
+            need(c.execute("SELECT current_user,session_user,current_database(),inet_client_addr() IS NULL").fetchone()==(role,role,"smarton",True));c.commit();restore_owner_position(previous);return c
         except BaseException:c.close();raise
     @contextmanager
     def admin_connect(self,dbname):
@@ -117,57 +125,74 @@ class ProductTestOwnerCurrentPanel:
         need(role in TEMP_ROLES|LOCAL_ROLES|{BROWSER})
         rows=self.admin(ROLE_SQL,(role,));need(len(rows)==1);return rows[0]
     def _prepare_local_and_original_roles(self):
+        mark_owner("owner_panel_baseline_gate")
         need(not self._prepared and self.host.catalogue_current() is True)
         baseline={}
         for role in sorted(TEMP_ROLES|{"snapshot_seed","snapshot_owner",BROWSER}):
+            mark_owner("owner_panel_baseline_role", role)
             old=self._state(role);baseline[role]=old
+            mark_owner("owner_panel_baseline_flags", role)
             need(not any(old[3:8]))
             if role==BROWSER:
                 # Existing archived core customer role. NO LOGIN, CONNECT,
                 # verifier/password or configuration mutation at any point.
+                mark_owner("owner_panel_baseline_browser", role)
                 need(old[0] and not old[1] and old[2] and not old[8])
-            elif role in TEMP_ROLES:need(old[1] and not old[2] and not old[8])
-            else:need(old[1])
+            elif role in TEMP_ROLES:mark_owner("owner_panel_baseline_temp",role);need(old[1] and not old[2] and not old[8])
+            else:mark_owner("owner_panel_baseline_local",role);need(old[1])
+        mark_owner("owner_panel_baseline_count")
         need(self.admin("SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")==[(19,)])
         self._initial=baseline
         self._touched.update(("snapshot_owner","snapshot_seed"))
         with self.admin_connect("smarton") as c:
             for role in ("snapshot_owner","snapshot_seed"):
+                mark_owner("owner_panel_local_grant", role)
                 old=self._initial[role]
                 if not old[0]:c.execute(sql.SQL("ALTER ROLE {} LOGIN").format(sql.Identifier(role)))
                 if not old[2]:c.execute(sql.SQL("GRANT CONNECT ON DATABASE smarton TO {}").format(sql.Identifier(role)))
         self._prepared=True
     def _enroll_exact_approved_actors(self):
+        mark_owner("owner_panel_enroll_scope")
         self._live();need(self.verify_product_test_owner_current_permission()==self._permission)
         a=self.product_test_binding.record()["actors"];t=self.tenant
+        mark_owner("owner_panel_enroll_policy")
         need(self.admin("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,))==[("POLICY",a["owner_actor"],True)])
+        mark_owner("owner_panel_enroll_owner_membership")
         need(self.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=%s",(t,a["owner_actor"]))==[(a["owner_actor"],"customer_strategy_owner",True)])
         rows=[(a["operator_actor"],"customer_strategy_operator"),(a["worker_actor"],"artifact_producer_A01"),
               (a["configuration_reviewer_actor"],"artifact_reviewer_A15"),(a["launch_reviewer_actor"],"customer_strategy_launch_approver")]
+        mark_owner("owner_panel_enroll_other_memberships")
         need(len({x[0] for x in rows})==4 and self.admin("SELECT count(*) FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s)",(t,[x[0] for x in rows]))==[(0,)])
         # Exactly original archived fixture's tenant-scoped seed/owner
         # enrollment primitives; not request/queue/attempt/history insertion.
+        mark_owner("owner_panel_enroll_seed", "snapshot_seed")
         with self.connect("snapshot_seed") as c:
             c.execute("SELECT set_config('smarton.tenant',%s,true)",(t,))
             for actor,role in rows:c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,%s,true)",(t,actor,role))
+        mark_owner("owner_panel_enroll_owner", "snapshot_owner")
         with self.connect("snapshot_owner") as c:
             c.execute("SELECT set_config('smarton.tenant',%s,true)",(t,))
             c.execute("INSERT INTO snapshot_v1.customer_strategy_principal(duty,tenant_id,actor) VALUES('START',%s,%s)",(t,a["operator_actor"]))
+        mark_owner("owner_panel_enroll_verify")
         need(self.admin("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,))==[("POLICY",a["owner_actor"],True),("START",a["operator_actor"],True)])
         need(self.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[x[0] for x in rows]))==sorted((x,y,True) for x,y in rows))
     def _activate_phase(self,phase,roles):
+        mark_owner("owner_panel_phase_entry")
         self._live();need(phase in ("START","A01") and roles==(START_ROLES if phase=="START" else A01_ROLES))
         need(self._phase==(None if phase=="START" else "START") and not self._active.intersection(roles))
         if phase=="START":self._prepare_local_and_original_roles();self._enroll_exact_approved_actors()
+        mark_owner("owner_panel_phase_publish")
         need(self.host.publish_phase(phase) is True and self.host.verify_phase(phase) is True)
         self._touched.update(roles-{BROWSER})
         with self.admin_connect("smarton") as c:
             for role in sorted(roles-{BROWSER}):
+                mark_owner("owner_panel_phase_role_grant", role)
                 need(self._initial[role][1] and not self._initial[role][2])
                 password="fixture_"+secrets.token_hex(32);self._passwords[role]=password
                 c.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role),sql.Literal(password)))
                 c.execute(sql.SQL("GRANT CONNECT ON DATABASE smarton TO {}").format(sql.Identifier(role)))
         if BROWSER in roles:
+            mark_owner("owner_panel_browser_password", BROWSER)
             password=self.host.existing_browser_password();need(type(password) is str and len(password)>=32);self._passwords[BROWSER]=password
             need(self._state(BROWSER)==self._initial[BROWSER])
         self._active.update(roles);self._phase=phase
@@ -189,6 +214,7 @@ class ProductTestOwnerCurrentPanel:
         need(cert.serial_number==m.client_serial and len(cert.subject)==1 and cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value==role)
         return m
     def tls(self,role):
+        mark_owner("owner_panel_role_mtls", role)
         self._live();m=self._material(role)
         p=self._passwords[role]
         c=psycopg.connect(host=PRODUCT_DB_HOST,hostaddr=m.relay_ip,port=5432,dbname="smarton",user=role,password=p,
@@ -208,9 +234,11 @@ class ProductTestOwnerCurrentPanel:
     def invoke_product_test_root_operator(self,mode,key,variant="normal"):
         self._live();need(mode in ("start","round") and key==self._permission.request_key and variant in ("normal","wrong_uid"))
         role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher"
+        mark_owner("owner_panel_root_operator", role)
         m=self._material(role)
         return self.host.run_root_operator(mode,key,variant,self._passwords[role],m,self._permission.expires_at)
     def verify_original_product_test_current_capsule(self,binding,capsule):
+        mark_owner("owner_panel_capsule")
         self._live();need(binding==self.product_test_binding and type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
         a=capsule.authority;need(capsule.repository.current(a.key)==a and a.key.lease_generation==1 and time.time()+8<a.lease_until)
         return self.admin("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0)]
