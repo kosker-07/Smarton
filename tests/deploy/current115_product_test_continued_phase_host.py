@@ -202,12 +202,83 @@ def _projection_parts(project):
     need(all(type(x) is bytes and 0<len(x)<=196608 for x in result.values()) and (digest(project.hba),digest(project.client_ca),digest(project.client_crl))==(project.hba_sha,project.ca_sha,project.crl_sha))
     return result
 def _hashes(parts):return {k:digest(v) for k,v in parts.items()}
-def _read_config(runtime):
-    out={}
-    for name in FILES:
-        raw=_docker_exec(runtime,"0","sh","-ec",'p="$1"; test -f "$p" && test ! -L "$p" && test "$(stat -c "%u:%g:%a:%h" "$p")" = "$(id -u postgres):$(id -g postgres):400:1" && cat "$p"',"sh",DIR+"/"+name)
-        need(0<len(raw)<=196608);out[name]=raw
+# Exact private configuration batch. The mode selects only one of two
+# fixed file sequences; neither caller paths nor shell arguments are used.
+# Each file retains its exact old ownership/mode/nlink/no-symlink predicate,
+# plus stable opened-inode metadata before and after the bounded read.
+READ_CONFIG_FRAMES='''set -eu
+export LC_ALL=C
+dir=/run/smarton-product-test-business-volatile/private
+test "$#" = 1
+case "$1" in
+  config) set -- pg_hba.conf client-ca.pem client-crl.pem ;;
+  peer) set -- pg_ident.conf pg_hba.conf client-ca.pem client-crl.pem ;;
+  *) exit 78 ;;
+esac
+owner="$(id -u postgres):$(id -g postgres):400:1"
+fmt='%d:%i:%u:%g:%a:%h:%s:%y:%z'
+for name in "$@"; do
+  p="$dir/$name"
+  test -f "$p"
+  test ! -L "$p"
+  test "$(stat -c '%u:%g:%a:%h' "$p")" = "$owner"
+  before=$(stat -c "$fmt" "$p")
+  exec 3< "$p"
+  test -f /proc/self/fd/3
+  test "$(stat -Lc '%u:%g:%a:%h' /proc/self/fd/3)" = "$owner"
+  test "$(stat -Lc "$fmt" /proc/self/fd/3)" = "$before"
+  size=$(stat -Lc '%s' /proc/self/fd/3)
+  case "$size" in ''|*[!0-9]*) exit 78 ;; esac
+  max=196608
+  if test "$name" = pg_ident.conf; then max=2048; fi
+  test "$size" -gt 0
+  test "$size" -le "$max"
+  printf '%s %s\\n' "$name" "$size"
+  head -c "$((size+1))" <&3
+  test -f "$p"
+  test ! -L "$p"
+  test "$(stat -c "$fmt" "$p")" = "$before"
+  test "$(stat -Lc "$fmt" /proc/self/fd/3)" = "$before"
+  exec 3<&-
+done
+'''
+
+def _frame_names(mode):
+    need(type(mode) is str and mode in ("config","peer"))
+    return FILES if mode=="config" else ("pg_ident.conf",)+FILES
+
+def _frame_limit(name):
+    return 2048 if name=="pg_ident.conf" else 196608
+
+def _parse_config_frames(raw,mode):
+    names=_frame_names(mode)
+    need(type(raw) is bytes and 0<len(raw)<=sum(_frame_limit(n)+64 for n in names))
+    out={};offset=0
+    for name in names:
+        end=raw.find(b"\n",offset,min(len(raw),offset+64))
+        need(end>=offset)
+        prefix=name.encode("ascii")+b" "
+        header=raw[offset:end];need(header.startswith(prefix))
+        number=header[len(prefix):]
+        need(re.fullmatch(rb"[1-9][0-9]{0,5}",number) is not None)
+        size=int(number);need(0<size<=_frame_limit(name) and end+1+size<=len(raw))
+        offset=end+1;out[name]=raw[offset:offset+size];offset+=size
+    need(offset==len(raw) and tuple(out)==names)
     return out
+
+def _read_config_frames(runtime,mode):
+    names=_frame_names(mode)
+    raw=_docker_exec(runtime,"0","sh","-ec",READ_CONFIG_FRAMES,"sh",mode,limit=sum(_frame_limit(n)+64 for n in names))
+    return _parse_config_frames(raw,mode)
+
+def _read_config(runtime):
+    return _read_config_frames(runtime,"config")
+
+def _read_peer_config(runtime):
+    # The former peer path read IDENT first, then all three config files
+    # (including the CA and CRL metadata checks), returning HBA and IDENT.
+    out=_read_config_frames(runtime,"peer")
+    return out["pg_hba.conf"],out["pg_ident.conf"]
 # Fixed byte writer in the exact owned runtime tmpfs only. No caller supplied
 # path/commands. Single file rename, no reload until all files verified. The
 # separate role lifecycle must not activate new roles before successful reload.

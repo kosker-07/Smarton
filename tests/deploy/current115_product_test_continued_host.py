@@ -281,8 +281,7 @@ class ProductTestContinuedHost:
         try:need(c.execute("SELECT current_user,session_user,current_database(),inet_client_addr() IS NULL").fetchone()==(role,role,"smarton",True));c.rollback()
         finally:c.close()
     def _peer_read(self):
-        target=self._target();raw=h._docker_exec(target,"0","sh","-ec",'p="'+h.DIR+'/pg_ident.conf"; test -f "$p" && test ! -L "$p" && test "$(stat -c "%u:%g:%a:%h" "$p")" = "$(id -u postgres):$(id -g postgres):400:1" && cat "$p"',limit=2048)
-        return h._read_config(target)["pg_hba.conf"],raw
+        return h._read_peer_config(self._target())
     def _peer_write(self,old,new,role):
         _owner_host_mark("peer_readback")
         target=self._target();need(self._peer_read()==old)
