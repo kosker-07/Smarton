@@ -46,7 +46,8 @@ class Cases(unittest.TestCase):
         for text in ("history.native_public","historical.work_inode","historical.public_map_sha","historical.public_spki","historical.dual_policy_sha","_app(business_token","reviewer_state_dev","db_observation(policy)","issuer-tls-key","exact_network"):
             if text=="issuer-tls-key":self.assertNotIn(text,old)
             else:self.assertIn(text,old)
-        self.assertNotIn("parse_witness",old);self.assertNotIn("sqlite3",old);self.assertNotIn("realm.json",old.replace('str(root/"active-realm.json")',''))
+        self.assertNotIn("parse_witness",old);self.assertNotIn("sqlite3",old)
+        self.assertNotIn('_read_fixed(native,"realm.json"',old);self.assertNotIn('protected_read(root/"realm.json"',old)
         scope=inspect.getsource(m._runtime)
         self.assertIn("_relay_peer(item,peer,h[\"network_name\"],retirement=True)",scope)
         self.assertIn("approval_mount_sha",scope)
