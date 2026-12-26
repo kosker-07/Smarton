@@ -198,6 +198,9 @@ def issue(admin,db,authority,scope,check,broker_key,payload_binding,ca,wire):
     draft=GMCustomerDraftRepository(lambda:db('gm_customer_draft_reader'),expected_database=pg.DB).latest(SESSION)
     check('actual_GM_final_original_customer_safe_draft',(draft.status,draft.body.get('kind'),draft.body.get('generationAuthorized'),draft.body.get('executionAuthorized')),(200,'GM_FINAL_DRAFT',False,False))
     check('actual_GM_final_safe_projection_no_raw_source_ids',set(draft.body['strategy']['recommendations'][0]),{'title','rationale','channel','proposed_work','metric','horizon','priority'})
+    if os.getenv('SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY')=='yes':
+        from gm_actual_specialist_parent_custody_case import capture
+        capture(admin,db,k,parent,final['evidence']['proof_sha'],final['a15']['verdict_sha'],reviewer_actor,wire.response['path'],check)
     print(json.dumps(dict(actual_GM_final_A15_accepted_current=True,actual_GM_original_customer_safe_draft=True,normalized_sha256=parent,independent_test_receipt_sha256=final['evidence']['proof_sha'],independent_A15_pass_sha256=final['a15']['verdict_sha'],actual_local_tls_calls=1,external_provider_calls=0,execution_authorized=False,settled_money_changed=False)),flush=True)
     print(json.dumps(dict(actual_GM_protected_local_TLS_once=True,actual_GM_raw_response_custody=True,remaining_original_lease_seconds=round(remain,2),independent_strategy_v2_normalized=True,normalized_sha256=review['normalized_sha256'],canonical_receipt=True,canonical_attempt_review_pending=True,independent_response_accepted=True,external_provider_calls=0)),flush=True)
 

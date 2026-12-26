@@ -102,11 +102,24 @@ def run(factory,admin,t,s,root,check):
           (SELECT min(expires_epoch) FROM snapshot_v1.a01_public_derived_consent WHERE tenant_id=%s AND subject=%s),
           (SELECT min(floor(extract(epoch FROM expires_at))::bigint) FROM snapshot_v1.a14_aggregate_handoff WHERE tenant_id=%s AND subject=%s)""",(t,s)*6).fetchone()
         assert all(type(x) is int for x in upstream)
-        expires=min(manifest_until,deadline,*upstream,int(time.time())+180)
+        now=int(time.time())
+        prospective=os.getenv('SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY')=='yes'
+        if prospective:
+            safety()
+            assert os.getenv('SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY')=='yes' and os.getenv('SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY')=='yes'
+            assert os.getenv('SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY')!='yes'
+            check('prospective_original_GM_bundle_absent',c.execute("SELECT count(*) FROM snapshot_v1.gm_evidence_bundle WHERE (tenant_id,subject,job_id)=(%s,%s,%s)",(t,s,root)).fetchone(),(0,))
+        # Separate original source-review retention window from the historical
+        # short execution lease. Every existing upstream consent still bounds both.
+        expires=min(manifest_until,deadline,*upstream,now+180)
+        bundle_expires=min(manifest_until,deadline,*upstream,now+(600 if prospective else 180))
+        if prospective:
+            check('prospective_original_GM_source_bounds',bundle_expires>=now+360 and bundle_expires>expires and bundle_expires<=min(manifest_until,deadline,*upstream),True)
+        else:assert bundle_expires==expires
         check('actual_GM_original_projected_lease_current_before_enrollment',expires>int(time.time())+30,True)
     with factory('gm_evidence_approver')() as c:
         pg.bind(c,t);c.execute("SELECT set_config('smarton.gm_subject',%s,true)",(s,))
-        c.execute("""INSERT INTO snapshot_v1.gm_evidence_bundle(tenant_id,subject,job_id,worker_actor,scope_grant_id,brand_version,brand_sha256,goal_version,goal_sha256,period_start,owner_cap_minor,server_receipt_sha256,customer_cap_minor,expires_at,model_input_authorized) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s),true)""",(t,s,root,k.worker_actor,SCOPE,*PROFILES['brand'],*PROFILES['goal'],period,owner_cap,server_receipt,customer_cap,expires))
+        c.execute("""INSERT INTO snapshot_v1.gm_evidence_bundle(tenant_id,subject,job_id,worker_actor,scope_grant_id,brand_version,brand_sha256,goal_version,goal_sha256,period_start,owner_cap_minor,server_receipt_sha256,customer_cap_minor,expires_at,model_input_authorized) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s),true)""",(t,s,root,k.worker_actor,SCOPE,*PROFILES['brand'],*PROFILES['goal'],period,owner_cap,server_receipt,customer_cap,bundle_expires))
         for kind,rid,digest,j,g,producer in rows:
             c.execute("INSERT INTO snapshot_v1.gm_evidence_handoff(tenant_id,subject,job_id,kind,source_job,source_generation,receipt_id,output_sha256) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",(t,s,root,kind,j,g,rid,digest))
         c.commit()
@@ -194,6 +207,10 @@ def run(factory,admin,t,s,root,check):
     refs=tuple(ArtifactInput(rid,t,kind,digest,'VERSIONED_FACTS' if kind=='versioned_brand_facts' else 'OWNER_POLICY' if kind=='approved_goals_caps' else 'AGENT_ARTIFACT',kind[:3] if producer else None,True,producer_id=producer) for kind,rid,digest,j,g,producer in rows)
     job=RoleJob(t,refs,(),k.worker_actor)
     lease=min(expires,planned.expires_at)
+    if prospective:
+        check('prospective_GM_execution_lease_still_historical_short',lease<=now+180 and lease<bundle_expires,True)
+        with admin() as c:
+            check('prospective_original_bundle_exact_unrenewed',c.execute("SELECT floor(extract(epoch FROM expires_at))::bigint FROM snapshot_v1.gm_evidence_bundle WHERE (tenant_id,subject,job_id)=(%s,%s,%s)",(t,s,root)).fetchone(),(bundle_expires,))
     assert lease>int(time.time())+20
     authority=Authority(k,'GM','marketing-marketing-plan','w10-v1','ac14f8b34319c5cd8269899cc16b457813b76c466481266a908cfcc8b832bf30','50dd64b8c88ac309446222538095f4b490a8e9e75b8528fc004f3d35f2a024ca',REVIEWED_MANIFEST,job,'gm-strategy-v2',SCOPE,1,'fixture-gm-bound-hold',1,'operating','USD',desc['cap_micro'],desc['model'],'gpt-primary','openai','fixture-gm-idem',deadline,lease,lease,lease,9000,1000,'AUTHORIZED_PILOT',True,True,True,True,1,'model_inference','model_inference')
     candidate=enrollment_candidate(admin,t,s,root,authority,planned)

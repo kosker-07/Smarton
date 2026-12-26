@@ -8,7 +8,7 @@ The existing canonical finish and A15 evidence/verdict APIs remain separate.
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
-import time
+import os,time
 from types import MappingProxyType
 from internal.runtime.openai_specialist_shared_review import (
     ROLE_IDS, prepare_specialist_review, _module, _integer,
@@ -28,6 +28,11 @@ _REVIEW="snapshot_v1.record_specialist_response_review(text,text,text,text,bigin
 _PROMOTE="snapshot_v1.promote_specialist_draft(text,text,text,text,bigint,text)"
 _REVIEW_ROLE="specialist_response_reviewer"
 _PROMOTE_ROLE="specialist_draft_promoter"
+# Only the explicitly supervised disposable mixed fixture may add this exact
+# metadata-only source-FD predicate. Default reviewer/promoter ACL stays closed.
+_SOURCE_FD_RPC="snapshot_v1.specialist_parent_source_fd_current(text,text,text,text,bigint,text)"
+_SOURCE_FD_PIN="9095efd350e099128b7c265e7e37bcc9c8dea60589b9e3ec0058a0780dd4cb74"
+_SOURCE_FD_PROFILE="guarded-mixed-review"
 def _sha(b):return sha256(b).hexdigest()
 def _need(x):
     if not x:raise ValueError("specialist output unavailable")
@@ -82,12 +87,18 @@ def reconstruct_specialist_output(*,authority,manifest,content,evidence,audit,ob
 
 
 class _PrivateConnection:
-    def __init__(self,connect,*,expected_database,body_sha256,role,signature,enabled=False):
+    def __init__(self,connect,*,expected_database,body_sha256,role,signature,enabled=False,source_fd_profile=None):
         self._connect=connect;self._database=expected_database;self._pin=body_sha256
-        self._role=role;self._sig=signature;self._enabled=enabled is True
+        self._role=role;self._sig=signature;self._enabled=enabled is True;self._source_fd_profile=source_fd_profile
     @contextmanager
     def transaction(self):
         _need(self._enabled and callable(self._connect) and type(self._database) is str and _hex(self._pin))
+        extra=self._source_fd_profile is not None
+        if extra:
+            _need(type(self._source_fd_profile) is str and self._source_fd_profile==_SOURCE_FD_PROFILE and self._database=="smarton_w07_service"
+                  and self._role==_REVIEW_ROLE and self._sig==_REVIEW
+                  and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes"
+                  and os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes")
         with closing(self._connect()) as db:
             _need(db.autocommit is False and db.info.transaction_status.name=="IDLE")
             with db.transaction():
@@ -104,7 +115,7 @@ class _PrivateConnection:
                  NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
                  FROM pg_roles r WHERE rolname=current_user""").fetchone()
                 _need(ident==(self._database,self._role,self._role,"read committed","off",True,True,True,True,True))
-                acl=db.execute("""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure(%s)
+                acl_query="""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure(%s)
                   AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v'
                   AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
                   AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s AND has_function_privilege(current_user,p.oid,'EXECUTE')
@@ -114,8 +125,22 @@ class _PrivateConnection:
                 NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                   WHERE n.nspname IN ('snapshot_v1','profile_v1') AND c.relkind IN ('r','p','v','m','f') AND
                   (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))),
-                NOT has_schema_privilege(current_user,'snapshot_v1','CREATE')""",(self._sig,self._pin,self._sig)).fetchone()
+                NOT has_schema_privilege(current_user,'snapshot_v1','CREATE')"""
+                acl_args=(self._sig,self._pin,self._sig)
+                if extra:
+                    marker="p.oid<>to_regprocedure(%s)"
+                    _need(acl_query.count(marker)==1)
+                    acl_query=acl_query.replace(marker,"p.oid NOT IN (to_regprocedure(%s),to_regprocedure(%s))")
+                    acl_args=(*acl_args,_SOURCE_FD_RPC)
+                acl=db.execute(acl_query,acl_args).fetchone()
                 _need(acl==(True,True,True,True))
+                if extra:
+                    fd=db.execute("""SELECT EXISTS(SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure(%s)
+                     AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v'
+                     AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+                     AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s AND has_function_privilege(current_user,p.oid,'EXECUTE')
+                     AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee NOT IN (p.proowner,(SELECT oid FROM pg_roles WHERE rolname=current_user)) OR (a.grantee=(SELECT oid FROM pg_roles WHERE rolname=current_user) AND a.is_grantable)))""",(_SOURCE_FD_RPC,_SOURCE_FD_PIN)).fetchone()
+                    _need(fd==(True,))
                 yield db
     def call(self,args):
         query="SELECT "+self._sig.split("(")[0]+"("+",".join(["%s"]*len(args))+")"
@@ -130,9 +155,9 @@ class _PrivateConnection:
 
 class SpecialistResponseReviewer:
     """Separate provisioned reviewer, no provider, raw DB, or storage authority."""
-    def __init__(self,connect,*,expected_database,body_sha256,reviewer_actor,enabled=False):
+    def __init__(self,connect,*,expected_database,body_sha256,reviewer_actor,enabled=False,source_fd_profile=None):
         self._db=_PrivateConnection(connect,expected_database=expected_database,body_sha256=body_sha256,
-                                    role=_REVIEW_ROLE,signature=_REVIEW,enabled=enabled)
+                                    role=_REVIEW_ROLE,signature=_REVIEW,enabled=enabled,source_fd_profile=source_fd_profile)
         self._actor=reviewer_actor
     def ready(self):return _id(self._actor) and self._db.ready()
     def review(self,**trusted):
