@@ -77,7 +77,7 @@ def _observe_browser(v,root):
         rows=[x.split()[1:] for x in status if x.startswith(name)];need(rows==[[str(want)]*4])
     browser=profile.ROOT/"tests/deploy/current115_product_test_reviewer_initial_browser_child.py"
     import sys
-    need((p/"cmdline").read_bytes()==b"\\0".join(os.fsencode(x) for x in (sys.executable,"-B",str(browser),str(plan),v["plan_sha"]))+b"\\0")
+    need((p/"cmdline").read_bytes()==b"\0".join(os.fsencode(x) for x in (sys.executable,"-B",str(browser),str(plan),v["plan_sha"]))+b"\0")
     need(profile.common._proc_stat((p/"stat").read_bytes(),pid)==first and identity(plan.lstat())==identity(b) and (d.lstat().st_dev,d.lstat().st_ino)==(a.st_dev,a.st_ino))
     return (pid,first[1],uid,gid,a.st_dev,a.st_ino,b.st_dev,b.st_ino,v["plan_sha"])
 
@@ -89,16 +89,20 @@ def _observe_transport_and_current(origin):
     """
     gate();need(False)
 
+def browser_event_sha(session_sha):
+    from tests.deploy.current115_product_test_reviewer_initial_browser_child import EVENT
+    need(type(session_sha) is str and re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
+    return digest(EVENT+session_sha.encode("ascii")+b"\n")
+
 def observe_final_reviewer_session(work_fd,intent_fd,intent_pin_fd):
     gate();origin,intent=profile.observe_final_intent(work_fd,intent_fd,intent_pin_fd)
     retired,transport,event_sha=_observe_transport_and_current(origin)
-    need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False)
+    need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False and retired.phase1.execution_authorized is False)
     need(type(transport) is native.LiveReviewerTransportObservation and transport.execution_authorized is False and type(transport.issuer) is native.NativeIssuerObservation and transport.issuer.execution_authorized is False)
     v=_read_public_locator(origin)
     need(v["purpose"]==PURPOSE and (v["binding_sha"],v["phase1_commitment"],v["scope_sha"],v["app_id"],v["app_image_id"])==(retired.binding_sha,retired.phase1.commitment,transport.scope_sha,transport.app_id,transport.app_image_id))
     need(re.fullmatch(r"[a-f0-9]{12}",v["native_token"]) is not None and re.fullmatch(r"[a-f0-9]{64}",v["session_sha"]) is not None)
-    from tests.deploy.current115_product_test_reviewer_initial_browser_child import EVENT
-    need(event_sha==digest(EVENT+v["session_sha"].encode("ascii")+b"\\n"))
+    need(event_sha==browser_event_sha(v["session_sha"]))
     root=Path("/tmp")/("smarton-product-native-"+v["native_token"]);dir=root/"phase2-reviewer";state=root/"phase2-reviewer-state"
     need(dir.resolve()==dir and state.resolve()==state and (dir.lstat().st_dev,dir.lstat().st_ino)==transport.material_inode and (state.lstat().st_dev,state.lstat().st_ino)==transport.state_inode)
     # Only public mounted scope, signature and public key read; no private

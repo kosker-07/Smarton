@@ -7,7 +7,7 @@ fixture nor caller-provided evidence is authority. No process launch.
 from dataclasses import dataclass
 from hashlib import sha1
 from pathlib import Path
-import fcntl,os,re,stat,sys,time
+import fcntl,json,os,re,stat,sys,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
 from tests.deploy.current115_product_test_owner_current_signer import canonical,digest,need
 from tests.deploy import current115_product_test_phase2_observer_process as common
@@ -17,7 +17,10 @@ PARENT=ROOT/"tests/deploy/current115_product_test_post_start_a01_final_entry.py"
 CHILD=ROOT/"tests/deploy/current115_product_test_post_start_a01_final_observer.py"
 FLAGS=("--final-intent-fd","--final-intent-pin-fd","--work-fd")
 ENV="SMARTON_PRODUCT_TEST_POST_START_A01_FINAL_DECISION_ONLY"
-REVIEWED_FINAL_RECIPE_PINS=()
+FINAL_SOURCE_MANIFEST="final-source-manifest.json"
+# The externally compiled protected manifest includes this profile itself.
+# Its digest must match the separately pinned final intent; no self-literal or
+# mutable caller pin is accepted. Actual independent compiler/launch remains HOLD.
 RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01.py",
     "tests/deploy/current115_product_test_post_start_a01_continuation.py",
@@ -26,6 +29,25 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01_fresh_customer_db_witness.py",
     "tests/deploy/current115_product_test_post_start_a01_final_observer.py",
     "tests/deploy/current115_product_test_post_start_a01_final_entry.py",
+    "tests/deploy/current115_product_test_post_start_a01_final_observer_profile.py",
+    "tests/deploy/current115_product_test_reviewer_initial_browser_child.py",
+    "tests/deploy/current115_product_test_reviewer_native_browser.py",
+    "tests/deploy/current115_product_test_reviewer_native.py",
+    "tests/deploy/current115_product_test_post_start_a01_native_observer.py",
+    "tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py",
+    "tests/deploy/current115_product_test_post_start_a01_native_effective_config.py",
+    "tests/deploy/current115_product_test_native_scratch.py",
+    "tests/deploy/current115_product_test_native_scratch_operator.py",
+    "tests/deploy/current115_product_test_phase2_observer_process.py",
+    "tests/deploy/current115_product_test_phase2_child_runtime_locator.py",
+    "tests/deploy/current115_product_test_owner_current_signer.py",
+    "tests/deploy/current115_product_test_active_scope_contract.py",
+    "internal/runtime/current115_metadata_review_scope.py",
+    "internal/runtime/current115_product_test_native_identity.py",
+    "internal/runtime/current115_product_test_canonical_binding.py",
+    "internal/runtime/current115_product_test_profile.py",
+    "internal/auth/oidc_identity.py",
+    "internal/auth/session.py",
 ))
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -50,8 +72,8 @@ def expected_argv(role,fds):
     return tuple(os.fsencode(x) for x in (sys.executable,"-B",str(source),*(y for flag,fd in zip(FLAGS,fds) for y in (flag,str(fd)))))
 
 def exact_args(raw,role):
-    need(type(raw) is bytes and raw.endswith(b"\\0"))
-    parts=tuple(raw[:-1].split(b"\\0"));need(len(parts)==(7 if role=="parent" else 9) and role in ("parent","child"))
+    need(type(raw) is bytes and raw.endswith(b"\0"))
+    parts=tuple(raw[:-1].split(b"\0"));need(len(parts)==(7 if role=="parent" else 9) and role in ("parent","child"))
     numbers=parts[4::2];need(all(re.fullmatch(rb"[1-9][0-9]{0,8}",n) is not None for n in numbers))
     fds=tuple(int(x) for x in numbers);need(parts==expected_argv(role,fds))
     return fds
@@ -97,19 +119,48 @@ def recipe_commitment(pins):
     need({x[0] for x in pins}==RECIPE_SOURCES and tuple(sorted(pins))==pins)
     return digest(canonical([list(x) for x in pins]))
 
-def _recipe():
-    gate();pins=REVIEWED_FINAL_RECIPE_PINS;result=recipe_commitment(pins)
+def git_blob_sha(raw):
+    need(type(raw) is bytes)
+    return sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+
+def parse_source_manifest(raw):
+    need(type(raw) is bytes and 0<len(raw)<=65536)
+    value=json.loads(raw)
+    need(type(value) is list and all(type(x) is list and len(x)==2 for x in value))
+    pins=tuple(tuple(x) for x in value)
+    result=recipe_commitment(pins)
+    need(canonical(value)==raw)
+    return pins,result
+
+def _read_manifest(origin):
+    gate();fd=origin.fds[2];work=origin.work
+    need(common._scope_fd(fd)==(work.path,(work.dev,work.ino)))
+    identity=lambda v:(v.st_dev,v.st_ino,v.st_uid,v.st_gid,v.st_mode,v.st_nlink,v.st_size,v.st_mtime_ns,v.st_ctime_ns)
+    a=os.stat(FINAL_SOURCE_MANIFEST,dir_fd=fd,follow_symlinks=False)
+    need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1) and 0<a.st_size<=65536)
+    filefd=os.open(FINAL_SOURCE_MANIFEST,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fd)
+    try:
+        need(identity(os.fstat(filefd))==identity(a))
+        raw=os.pread(filefd,65537,0)
+        need(len(raw)==a.st_size and identity(os.fstat(filefd))==identity(a)==identity(os.stat(FINAL_SOURCE_MANIFEST,dir_fd=fd,follow_symlinks=False)))
+    finally:os.close(filefd)
+    need(common._scope_fd(fd)==(work.path,(work.dev,work.ino)))
+    return raw
+
+def _recipe(origin):
+    gate();raw=_read_manifest(origin);pins,result=parse_source_manifest(raw)
     for name,want in pins:
         path=ROOT/name;need(path.is_file() and not path.is_symlink() and path.resolve()==path)
-        raw=path.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\\0"+raw).hexdigest()==want)
+        need(git_blob_sha(path.read_bytes())==want)
+    need(_read_manifest(origin)==raw)
     return result
 
 def observe_final_intent(work_fd,intent_fd,intent_pin_fd):
     """Actual protected FD pair and exact root-owned work identity, no authority."""
     gate();origin=observe_final_child_origin(work_fd,intent_fd,intent_pin_fd)
-    recipe=_recipe();pin=_read_fd(intent_pin_fd,65);need(re.fullmatch(rb"[a-f0-9]{64}\\n",pin) is not None)
+    recipe=_recipe(origin);pin=_read_fd(intent_pin_fd,65);need(re.fullmatch(rb"[a-f0-9]{64}\n",pin) is not None)
     raw=_read_fd(intent_fd,8192)
     result=custody.validate_final_intent(raw,expected_sha=pin[:-1].decode("ascii"),expected_recipe_sha=recipe,now=int(time.time()))
     need(observe_final_child_origin(work_fd,intent_fd,intent_pin_fd)==origin)
-    need(_read_fd(intent_pin_fd,65)==pin and _read_fd(intent_fd,8192)==raw and _recipe()==recipe)
+    need(_read_fd(intent_pin_fd,65)==pin and _read_fd(intent_fd,8192)==raw and _recipe(origin)==recipe)
     return origin,result
