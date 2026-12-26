@@ -68,6 +68,9 @@ def dormant_actual(root,project,db,sql,dc,creds,profile,check):
         if d.safe_result(raw,d.ROOT_KEYS) is None:
             print(json.dumps({"dormant_owner_diag_unknown_keys":sorted(set(raw)-d.ROOT_KEYS),"missing_keys":sorted(d.ROOT_KEYS-set(raw)),"type_mismatch":[k for k in d.ROOT_KEYS if k in raw and type(raw[k]) is not (int if k in d.TIME_KEYS else bool)]}),flush=True)
         witness=d.root_witness(panel,absent)
+        check("owner_diag_actual_source_missing_expected_policy_column",witness is not None and witness["owner_scope_references_missing_policy_column"] is True and witness["manifest_expected_policy_column_present"] is False)
+        columns=panel.admin("SELECT attname FROM pg_attribute WHERE attrelid=\'snapshot_v1.customer_strategy_manifest\'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum")
+        print(json.dumps({"actual_manifest_catalog_column_names":[r[0] for r in columns],"owner_scope_missing_policy_column":witness["owner_scope_references_missing_policy_column"],"owner_scope_missing_limit_column":witness["owner_scope_references_missing_limit_column"]}),flush=True)
         check("owner_diag_actual_readonly_query_empty_scope",witness is not None and witness["root_peer"] is True and witness["scope_exact"] is False and witness["scope_live"] is False and witness["queue_running_generation_owner"] is False and witness["owner_insert_no_conflict"] is True)
         # Actual PostgreSQL parsing/shape of owner-session query, but called
         # as root intentionally; no impersonation or login of application role.
