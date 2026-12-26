@@ -155,6 +155,7 @@ class PublicHistory:
     native_locator:tuple
     native_public:NativePublicHistory
     execution_authorized:bool=False
+    old_public_expiry:int=0
 
 def _capture(work):
     gate()
@@ -188,11 +189,16 @@ def _capture(work):
     need(h["scratch_token"]==work.name.rsplit("-",1)[1])
     native_public=_old_native_public_history(a,binding,identity,now)
     need(_issued_inventory()==custody and issuer.read_prepared_key_policy(allow_issued=True)==(instruction,kp))
-    end=int(time.time());need(now<=end<min(a["expires_at"],h["expires_at"],policy["expires_at"],instruction["expires_at"]))
+    # Earliest actual signed public expiry is a nonauthorizing bound only.
+    # Owner bytes equal the signed actor-derived record and contain the
+    # same expiry. Do not extend or derive fresh authority from this field.
+    owner_expiry=json.loads(owner.decode("ascii"))["expires_at"]
+    old_public_expiry=min(binding.record()["expires_at"],identity.record()["expires_at"],a["expires_at"],owner_expiry,h["expires_at"],policy["expires_at"],instruction["expires_at"])
+    end=int(time.time());need(now<=end<old_public_expiry)
     final=work.lstat();need((final.st_dev,final.st_ino,final.st_uid,final.st_gid,final.st_mode)==(ws.st_dev,ws.st_ino,ws.st_uid,ws.st_gid,ws.st_mode))
     public=OldPublicCustodyObservation(binding.digest,sha_scratch(scratch),kp["instruction_sha"],policy_sha,sha,owner_sha,host_sha,fingerprints);_validate_observation(public)
     return PublicHistory(public,end,binding.record()["expires_at"],(ws.st_dev,ws.st_ino),
-        (a["native_identity_token"],a["native_ui_network_id"],a["native_issuer_container_id"],a["native_issuer_image_id"]),native_public)
+        (a["native_identity_token"],a["native_ui_network_id"],a["native_issuer_container_id"],a["native_issuer_image_id"]),native_public,old_public_expiry=old_public_expiry)
 
 # Fixed WHEN only, never evidence or an instruction to sign.
 WHEN=(b"OLD_CAPTURED\n",b"OBSERVE_STARTED\n",b"OBSERVE_RETIRED\n",b"OBSERVE_FRESH_ISSUER\n",b"OBSERVE_STOPPED\n")

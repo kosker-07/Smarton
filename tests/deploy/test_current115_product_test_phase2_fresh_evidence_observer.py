@@ -7,6 +7,51 @@ class FreshEvidenceObserverTest(unittest.TestCase):
     def _intent(self,**changes):
         value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,observer_actor=m.INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha="a"*64,expires_at=900,fixture_only=True,read_only_evidence_only=True,**{k:False for k in m.FALSE_FIELDS})
         value.update(changes);return m.canonical(value)
+    def test_old_wall_jump_blocks_ack_transfer_without_mutating_outer(self):
+        budget=m.common.ObserverBudget(1000000000,1000000000000,800000000,"x"*64)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,1,101000000,101000000000)
+        transfer=m._old_transfer_budget(origin)
+        self.assertEqual((transfer.wall_limit_us,transfer.mono_limit_ns),(101000000,101000000000))
+        self.assertEqual((transfer.phase1_deadline_us,transfer.phase1_commitment),(budget.phase1_deadline_us,budget.phase1_commitment))
+        with patch.object(m.common,"_clock",return_value=(101000000,2000000000)),patch.object(m.common,"_ready") as ready,patch.object(m.os,"write") as write:
+            with self.assertRaises(ValueError):m._write_frame(8,m.ACK[1],transfer,40.0)
+            ready.assert_not_called();write.assert_not_called()
+        self.assertIs(origin.budget,budget);self.assertEqual(budget.wall_limit_us,1000000000)
+
+    def test_passive_first_window_caps_old_both_clocks_and_outer_budget(self):
+        from dataclasses import replace
+        budget=m.common.ObserverBudget(1000000000,1000000000000)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,0,300000000,300000000000)
+        with patch.object(m.common,"_clock",return_value=(1000000,1000000000)):
+            self.assertEqual(m._first_old_window_deadline(origin,passive=True),101.0)
+            self.assertEqual(m._first_old_window_deadline(origin,passive=False),41.0)
+            self.assertEqual(m._first_old_window_deadline(replace(origin,old_expiry_wall_us=31000000),passive=True),31.0)
+            self.assertEqual(m._first_old_window_deadline(replace(origin,old_expiry_mono_ns=21000000000),passive=True),21.0)
+            self.assertEqual(m._first_old_window_deadline(replace(origin,budget=m.common.ObserverBudget(11000000,11000000000)),passive=True),11.0)
+            for changed in (replace(origin,old_expiry_wall_us=1000000),replace(origin,old_expiry_mono_ns=1000000000),replace(origin,old_expiry_wall_us=None)):
+                with self.assertRaises(ValueError):m._first_old_window_deadline(changed,passive=True)
+            self.assertEqual(origin.old_expiry_mono_ns,300000000000)
+
+    def test_historical_expiry_bound_once_from_actual_capture_shape(self):
+        from tests.deploy.current115_product_test_phase2_public_history import PublicHistory
+        budget=m.common.ObserverBudget(1000000000,1000000000000)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,0)
+        history=PublicHistory(None,1,200,(1,2),(),None,old_public_expiry=101)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_clock",return_value=(1000000,1000000000)):
+            m._bind_historical_wait_cap(history)
+            retained=m._CHILD_ORIGIN
+            self.assertEqual((retained.old_expiry_wall_us,retained.old_expiry_mono_ns),(101000000,101000000000))
+            with self.assertRaises(ValueError):m._bind_historical_wait_cap(history)
+            self.assertIs(m._CHILD_ORIGIN,retained)
+
+    def test_late_first_when_cannot_begin_observation(self):
+        budget=m.common.ObserverBudget(1000000000,1000000000000)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,0,101000000,101000000000)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m,"_exchange_frame") as transfer,patch.object(m.common,"_clock",side_effect=[(1000000,1000000000),(101000000,101000000000)]):
+            with self.assertRaises(ValueError):m._child_when(1)
+            transfer.assert_called_once_with(None,6,m.WHEN[1],m._old_transfer_budget(origin),101.0,False)
+            self.assertIs(m._CHILD_ORIGIN,origin)
+
     def test_parent_send_checkpoint_distinguishes_pre_poll_write_post(self):
         peer=m.FreshPeer(8,7,9,"child",(3,4,5,6,7))
         for case,want in (("pre","started_send_pre_peer"),("poll","started_send_poll"),("write","started_send_write"),("post","started_send_post_peer")):
@@ -92,7 +137,7 @@ class FreshEvidenceObserverTest(unittest.TestCase):
 
     def test_origin_stage_advances_only_after_exact_when_read(self):
         original=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),None,1.0,0)
-        with patch.object(m,"_CHILD_ORIGIN",original),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_stage_deadline",return_value=2.0),patch.object(m,"_exchange_frame",side_effect=ValueError("bad frame")) as exchange:
+        with patch.object(m,"_CHILD_ORIGIN",original),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m,"_first_old_window_deadline",return_value=2.0),patch.object(m,"_old_transfer_budget",return_value=None),patch.object(m,"_exchange_frame",side_effect=ValueError("bad frame")) as exchange:
             with self.assertRaises(ValueError):m._child_when(1)
             self.assertIs(m._CHILD_ORIGIN,original)
             with self.assertRaises(ValueError):m._child_when(2)

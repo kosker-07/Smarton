@@ -214,6 +214,8 @@ class _ChildOrigin:
     budget:object
     deadline:float
     stage:int
+    old_expiry_wall_us:int|None=None
+    old_expiry_mono_ns:int|None=None
 
 _CHILD_ORIGIN=None
 _CHILD_ORIGIN_STATE="UNUSED"
@@ -226,6 +228,9 @@ def _reobserve_child_origin(*,stage_deadline=True):
     need(_local_child(origin.parent,origin.fds)==(origin.work,origin.inode))
     need((_pipe(origin.parent,origin.fds[3],os.O_RDONLY),_pipe(origin.parent,origin.fds[4],os.O_WRONLY))==origin.pipes)
     common._stage_check(origin.budget,origin.deadline if stage_deadline else common._stage_deadline(origin.budget))
+    if origin.stage==1:
+        wall,mono=common._clock()
+        need(type(origin.old_expiry_wall_us) is type(origin.old_expiry_mono_ns) is int and wall<origin.old_expiry_wall_us and mono<origin.old_expiry_mono_ns)
     need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
     return origin
 
@@ -249,6 +254,42 @@ def _bind_child_origin(parent,fds,work,inode,budget,deadline):
     _CHILD_ORIGIN=_ChildOrigin(parent,fds,pid,startticks,work,inode,pipes,budget,deadline,0)
     _CHILD_ORIGIN_STATE="BOUND"
 
+def _bind_historical_wait_cap(history):
+    # This is locally retained public history read by this exact child,
+    # never an externally supplied timeout or a new permission.
+    global _CHILD_ORIGIN
+    from tests.deploy.current115_product_test_phase2_public_history import PublicHistory
+    origin=_reobserve_child_origin()
+    need(origin.stage==0 and origin.old_expiry_wall_us is None and origin.old_expiry_mono_ns is None)
+    need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==origin.inode and
+        type(history.old_public_expiry) is type(history.original_binding_expiry) is type(history.capture_time) is int and
+        history.capture_time<history.old_public_expiry<=history.original_binding_expiry)
+    wall,mono=common._clock();expiry=history.old_public_expiry*1000000
+    common._budget_check(origin.budget,wall,mono)
+    need(history.capture_time*1000000<=wall<expiry)
+    # Paired wall/monotonic ceiling is fixed once at actual capture; a
+    # wall rollback cannot lengthen it, and the outer budget is unchanged.
+    _CHILD_ORIGIN=replace(origin,old_expiry_wall_us=min(expiry,origin.budget.wall_limit_us),
+        old_expiry_mono_ns=min(origin.budget.mono_limit_ns,mono+(expiry-wall)*1000))
+
+def _old_transfer_budget(origin):
+    # A temporary transfer-only projection, never stored as the outer
+    # lifecycle budget. Preserve canonical START identity fields.
+    need(type(origin) is _ChildOrigin and type(origin.budget) is common.ObserverBudget)
+    need(type(origin.old_expiry_wall_us) is type(origin.old_expiry_mono_ns) is int)
+    return replace(origin.budget,wall_limit_us=min(origin.budget.wall_limit_us,origin.old_expiry_wall_us),
+        mono_limit_ns=min(origin.budget.mono_limit_ns,origin.old_expiry_mono_ns))
+
+def _first_old_window_deadline(origin,*,passive):
+    need(type(passive) is bool and type(origin) is _ChildOrigin)
+    need(type(origin.old_expiry_wall_us) is type(origin.old_expiry_mono_ns) is int)
+    wall,mono=common._clock()
+    remaining=min(common._budget_check(origin.budget,wall,mono),
+        (origin.old_expiry_wall_us-wall)*1000,origin.old_expiry_mono_ns-mono,
+        100000000000 if passive else 40000000000)
+    need(remaining>0)
+    return (mono+remaining)/1000000000
+
 def _diagnostic_wait_started_clock(budget,deadline):
     # Diagnose only measured expiry; never make a refusal pass.
     try:
@@ -263,12 +304,20 @@ def _child_when(stage):
     if type(stage) is int and stage==1:_set_child_hold_checkpoint(102)
     origin=_reobserve_child_origin(stage_deadline=False)
     need(type(stage) is int and stage==origin.stage+1 and 1<=stage<=3)
-    deadline=common._stage_deadline(origin.budget)
-    try:_exchange_frame(origin.parent,origin.fds[3],WHEN[stage],origin.budget,deadline,False)
+    # First passive wait is not an observation or authorization stage. It
+    # may wait up to 100s for genuine START, but never beyond the original
+    # paired historical expiry or outer budget. Other stages remain 40s.
+    deadline=_first_old_window_deadline(origin,passive=True) if stage==1 else common._stage_deadline(origin.budget)
+    transfer_budget=_old_transfer_budget(origin) if stage==1 else origin.budget
+    try:_exchange_frame(origin.parent,origin.fds[3],WHEN[stage],transfer_budget,deadline,False)
     except Exception:
         if stage==1:_diagnostic_wait_started_clock(origin.budget,deadline)
         raise
-    if stage==1:_set_child_hold_checkpoint(109)
+    if stage==1:
+        _set_child_hold_checkpoint(109)
+        # Only after the actual exact WHEN1 and peer readback, start the
+        # existing max40s observation window, clipped to the retained cap.
+        deadline=_first_old_window_deadline(origin,passive=False)
     need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
     _CHILD_ORIGIN=replace(origin,stage=stage,deadline=deadline)
     _reobserve_child_origin()
@@ -664,6 +713,7 @@ def run_fresh_evidence_child(fds):
         located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
         _set_child_hold_checkpoint(81)
         history=_capture(work);need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
+        _bind_historical_wait_cap(history)
         need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[0],budget,deadline,True)
         _set_child_hold_checkpoint(82)
         deadline=_child_when(1)
@@ -676,7 +726,8 @@ def run_fresh_evidence_child(fds):
         need((old_live.approval_sha,old_live.dual_policy_sha,old_live.public_map_sha,old_live.public_spki)==(history.native_public.approval_sha,history.native_public.dual_policy_sha,history.native_public.public_map_sha,history.native_public.public_spki))
         need((old_live.issuer_id,old_live.issuer_image_id,old_live.ui_network_id)==(history.native_locator[2],history.native_locator[3],history.native_locator[1]))
         _set_child_hold_checkpoint(94)
-        need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[1],budget,min(deadline,common._stage_deadline(budget)),True)
+        old_transfer=_old_transfer_budget(_reobserve_child_origin())
+        need(_local_child(parent,fds)==(work,inode));common._stage_check(old_transfer,deadline);_exchange_frame(parent,write_fd,ACK[1],old_transfer,min(deadline,common._stage_deadline(old_transfer)),True)
         _set_child_hold_checkpoint(95)
         deadline=_child_when(2)
         _set_child_hold_checkpoint(96)
