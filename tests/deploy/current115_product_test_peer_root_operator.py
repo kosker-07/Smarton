@@ -61,10 +61,12 @@ def need(ok):''')
     assert stage in '''+repr(tuple(sorted(CHILD_STAGES)))+''' and expiry in '''+repr(tuple(sorted(CHILD_EXPIRY)))+'''
     assert code==(78 if outcome in ('HOLD','UNCLEAR','UNKNOWN') else 0)
     return outcome,stage,expiry''')
-    fixture=swap(fixture,"def main():",'''def elapsed_class(start):
+    fixture=swap(fixture,"\ndef main():\n",'''
+def elapsed_class(start):
     elapsed=time.monotonic()-start
     return "under1" if elapsed<1 else "1to5" if elapsed<5 else "5to15" if elapsed<=15 else "over15"
-def main():''')
+def main():
+''')
     fixture=swap(fixture,"        root=Path(td);root.chmod(0o755);app=root/'app';app.mkdir();","        copy_started=time.monotonic();root=Path(td);root.chmod(0o755);app=root/'app';app.mkdir();")
     fixture=swap(fixture,"        outcome=launch(app,runtime/'bin/python',root,p,o['password'],o['ca'].encode(),o['cert'].encode(),o['key'].encode(),o['variant'])\n    print(json.dumps({'outcome':outcome,'actual_root_fd_process':True}))",'''        copy_class=elapsed_class(copy_started);child_started=time.monotonic()
         outcome,stage,expiry=launch(app,runtime/'bin/python',root,p,o['password'],o['ca'].encode(),o['cert'].encode(),o['key'].encode(),o['variant'])
