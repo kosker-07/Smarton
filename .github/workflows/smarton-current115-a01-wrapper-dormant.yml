@@ -1,0 +1,39 @@
+name: SMARTon corrected115 A01 owner-only private wrapper negative proof
+on:
+  push:
+    branches: ['review/roky-current115-a01-wrapper-inventory']
+permissions: {}
+jobs:
+  actual-alternate:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "3862c0d6936d2ba898e6e287d5965d985b5b3813"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "b0ec28fa222ae95f00a81b3cca6990a26e5f4a7f"
+      - name: Exact pinned dependencies and isolated images
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/openaipeer"
+          "$RUNNER_TEMP/openaipeer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-prospective-openai-peer-review:exact .
+      - name: Actual fresh 115 and read-only specialist pins
+        run: |
+          set -euo pipefail
+          SMARTON_CURRENT115_A01_WRAPPER_DORMANT_ONLY=yes "$RUNNER_TEMP/openaipeer/bin/python" -B tests/deploy/customer_strategy_openai_a14_corrected_dormant_install_peer_ci.py smarton-prospective-openai-peer-review:exact | tee "$RUNNER_TEMP/openaipeer.jsonl"
+          python3 - "$RUNNER_TEMP/openaipeer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['actualPG16'] and x['actualKernelPeer'] and x['freshVolume'] and x['phases']==115 and x['A14ResponseGrants']==0 and x['A14WorkerHold'] and x['A14WireGrants']==0
+          assert x['passed']>=100 and x['passed']==len(set(x['checks'])) and x['failed']==0 and x['readerRoles']==19
+          assert x['providerCalls']==0 and not x['production'] and not x['activationAuthorized']
+          assert all(k in x['checks'] for k in ('a01_wrapper_no_historical_function_or_acl_change','a01_wrapper_original_guards_unchanged','a01_wrapper_all_new_functions_owner_only','a01_wrapper_worker_reviewer_no_schema_or_function_access','a01_wrapper_wrong_login_observe_denied','a01_wrapper_wrong_login_confirm_denied','a01_wrapper_zero_scope_attempt_dispatch_and_usage','a01_wrapper_GM_hard_stops_retained','a01_wrapper_exact_independent_installer_plan','a01_wrapper_no_wrapper_scope_leak','a01_wrapper_actual_archive_profile_metadata_admin','a01_wrapper_wrong_cluster_denied','a01_wrapper_wrong_journal_denied','a01_wrapper_nine_exact_installed_source_bodies'))
+          PY
