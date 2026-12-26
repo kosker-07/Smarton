@@ -224,6 +224,8 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         # former public native path remains HOLD.
         native=host._fresh_native(prepared,binding,context.phase1)
         first=observe_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        from tests.deploy.current115_product_test_post_start_a01_native_locator import publish_native_public_locator
+        publish_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,observed=first.native)
         before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
         need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
         check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)

@@ -162,22 +162,37 @@ def _reserve_stopped_reviewer(*,native,expected_identity_public_sha,expected_ide
     item=_owned_reviewer(native,dir,state,expected_identity_public_sha,expected_identity_instruction_sha,running=False)
     return item,dir,state
 
-def _owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,*,running):
-    """Actual exact owned image/container and mount/network observation only."""
-    gate();s=native["prepared"].resource;app=s.prefix+"-reviewer";item=owned("container",app,s.token);no_ports(item)
+def _owned_reviewer_public(*,token,policy,dir,state,identity_public_sha,identity_instruction_sha,running):
+    """Common private actual config observation; policy re-read by caller."""
+    gate();need(type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None and type(policy) is dict and policy["token"]==token)
+    prefix="smarton-product-native-"+token;work=Path("/tmp")/prefix
+    need(dir==work/"phase2-reviewer" and state==work/"phase2-reviewer-state" and policy["app_image"]==prefix+"-app:review" and policy["ui_network"]==prefix+"-uinet")
+    slot=fixed_native_slots(policy["db_cidr"],policy["ui_cidr"])
+    need(all(policy[k]==slot[k] for k in ("db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip")))
+    app=prefix+"-reviewer"
+    from tests.deploy.current115_product_test_native_scratch import owned
+    item=owned("container",app,token);no_ports(item)
     from tests.deploy.current115_product_test_post_start_a01_native_effective_config import validate_effective_config,validate_endpoint,reviewer_environment
-    image=owned("image",native["prepared"].reviewer_image,s.token)
+    image=owned("image",policy["app_image"],token)
     mounts=(("bind",str(dir),str(MATERIAL),False),("bind",str(state),str(STATE.parent),True))
-    validate_effective_config(item,image,kind="reviewer",image_id=native["prepared"].reviewer_image_id,image_ref=native["prepared"].reviewer_image,
-        network=native["ui_network"],environment=reviewer_environment(),mounts=mounts,reviewer_pins=(identity_public_sha,identity_instruction_sha))
-    nets=item["NetworkSettings"]["Networks"];need(set(nets)=={native["ui_network"]})
-    validate_endpoint(item,name=native["ui_network"],network_id=native["ui_network_id"],ip=native["reviewer_ip"],running=running)
-    # Actual owned network identity and membership independently re-observed;
-    # stopped IPAM projection is never claimed as an active attachment.
-    expected={s.prefix+"-issuer":native["issuer_ip"]}
-    if running:expected[app]=native["reviewer_ip"]
-    exact_network(native["ui_network"],native["ui_network_id"],s.token,native["ui_cidr"],expected)
+    validate_effective_config(item,image,kind="reviewer",image_id=policy["app_image_id"],image_ref=policy["app_image"],
+        network=policy["ui_network"],environment=reviewer_environment(),mounts=mounts,reviewer_pins=(identity_public_sha,identity_instruction_sha))
+    nets=item["NetworkSettings"]["Networks"];need(set(nets)=={policy["ui_network"]})
+    validate_endpoint(item,name=policy["ui_network"],network_id=policy["ui_network_id"],ip=slot["reviewer_ip"],running=running)
+    expected={prefix+"-issuer":policy["issuer_ui_ip"]}
+    if running:expected[app]=slot["reviewer_ip"]
+    exact_network(policy["ui_network"],policy["ui_network_id"],token,policy["ui_cidr"],expected)
     return item
+
+def _owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,*,running):
+    """Existing in-process actual scope; common actual public config helper."""
+    gate();s=native["prepared"].resource
+    from tests.deploy.current115_product_test_native_scratch_operator import read_policy
+    v,root=read_policy(s.work/"operator-policy.json",native["operator_policy_sha"])
+    need(root==s.work and v["token"]==s.token and v["app_image"]==native["prepared"].reviewer_image and v["app_image_id"]==native["prepared"].reviewer_image_id and
+        v["ui_network"]==native["ui_network"] and v["ui_network_id"]==native["ui_network_id"] and v["ui_cidr"]==native["ui_cidr"] and
+        v["issuer_ui_ip"]==native["issuer_ip"] and fixed_native_slots(v["db_cidr"],v["ui_cidr"])["reviewer_ip"]==native["reviewer_ip"])
+    return _owned_reviewer_public(token=s.token,policy=v,dir=dir,state=state,identity_public_sha=identity_public_sha,identity_instruction_sha=identity_instruction_sha,running=running)
 
 def _reviewer_transport(native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id):
     gate()
