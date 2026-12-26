@@ -231,8 +231,8 @@ class ProductTestOwnerCurrentPanel:
     def activate_product_test_A01_roles(self,roles):
         need(type(roles) is frozenset and roles==A01_ROLES);self._activate_phase("A01",roles)
     def _material(self,role):
-        need(role in self._active and role in START_ROLES|A01_ROLES and self.host.verify_phase(self._phase) is True)
-        m=self.host.role_material(role);need(type(m) is PhaseRoleMaterial and m.role==role)
+        need(role in self._active and role in START_ROLES|A01_ROLES)
+        m=self.host.role_material(role,expected_phase=self._phase);need(type(m) is PhaseRoleMaterial and m.role==role)
         policy=self.host.client_policy;start=role in START_ROLES
         need(m.relay_ip==policy["start_client_ip" if start else "a01_client_ip"] and m.db_ip==self._scratch["db_ip"])
         need(digest_file(m.server_ca)==policy["server_ca_sha"])

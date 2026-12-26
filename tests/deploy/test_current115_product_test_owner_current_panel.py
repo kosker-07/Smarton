@@ -65,6 +65,38 @@ class Tests(unittest.TestCase):
         with patch.object(p.time,"time",return_value=v["expires_at"]):
             with self.assertRaises(ValueError):obj.verify_fresh_product_test_customer_session(v["request_key"])
         self.assertEqual(len(reads),2)
+    def test_adjacent_phase_proof_once_no_cached_acceptance(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from tests.deploy import current115_product_test_continued_host as h
+        role="customer_strategy_starter"
+        panel=object.__new__(p.ProductTestOwnerCurrentPanel)
+        panel._phase="START";panel._active={role}
+        panel.host=SimpleNamespace(role_material=Mock(return_value=None),verify_phase=Mock(side_effect=AssertionError("duplicate phase read")))
+        with self.assertRaises(ValueError):panel._material(role)
+        panel.host.role_material.assert_called_once_with(role,expected_phase="START")
+        panel.host.verify_phase.assert_not_called()
+        with self.assertRaises(ValueError):panel._material("foreign")
+        panel.host.role_material.assert_called_once_with(role,expected_phase="START")
+        host=object.__new__(h.ProductTestContinuedHost)
+        host._phase="START";host._project=SimpleNamespace(permitted_roles={role})
+        host._l=SimpleNamespace(phase_pki=SimpleNamespace(roles={role:None}))
+        # Stop at the existing exact material type guard: no certificate or DB I/O.
+        host.verify_phase=Mock(return_value=True)
+        with patch.object(h,"gate"):
+            for expected_phase in ("A01",None,True):
+                with self.assertRaises(ValueError):host.role_material(role,expected_phase=expected_phase)
+            with self.assertRaises(ValueError):host.role_material("foreign",expected_phase="START")
+            host.verify_phase.assert_not_called()
+            for _ in range(2):
+                with self.assertRaises(ValueError):host.role_material(role,expected_phase="START")
+            self.assertEqual(host.verify_phase.call_count,2)
+            self.assertEqual([c.args for c in host.verify_phase.call_args_list],[("START",),("START",)])
+            host.verify_phase.return_value=False
+            with self.assertRaises(ValueError):host.role_material(role,expected_phase="START")
+            self.assertEqual(host.verify_phase.call_count,3)
+        later=inspect.getsource(h.ProductTestContinuedHost.run_root_operator)
+        self.assertIn("need(material==self.role_material(role,expected_phase=self._phase))",later)
     def test_private_operator_pins_exact_start_peer_and_server(self):
         from tests.deploy.current115_product_test_peer_root_operator import compile_peer_operator
         args=dict(start_peer_ip="10.234.30.5",db_ip="10.234.30.10",private_cidr="10.234.30.0/28",issuer_dn="/CN=synthetic-start-ca")
