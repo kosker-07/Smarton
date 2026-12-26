@@ -1,0 +1,37 @@
+name: SMARTon combined dormant fresh witness and canonical integration
+on:
+  push:
+    branches: [review/roky-a01-combined-witness-d4b79c25]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Source-only exact combined observer contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d4b79c25ed27ac3c68dccba2d1a7b3b7b5adb8f9
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser.py)" = 18eff6cc4172152cd0b19c69dfb7ff1267b4144a
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_customer_callback_bridge.py)" = 258a715cc7d6af039f70a2cb4a90cb446c9c9bb8
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_customer_browser.py)" = 18e0feeda16b53eb4bdbf297c58dc7b14c98b4d8
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_customer_callback_bridge.py)" = dd1f269e985e83e566f246194809f0fdbde0e712
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_entry.py)" = 8d8107871a8c0ee5d4f2a82d36d2caaf7ddd5825
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer.py)" = 7a91b6984ac83fc39a11268706d3f6f53b774c73
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer_profile.py)" = c1a23fedd9a0979812d5cd2c7a5615fe7534c527
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_observer.py)" = fe39a200e15d41d5fb4d7b9b65fabd22eb3c2359
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_prepare_existing.py)" = 90b7a354854d41e715e742230a505a92cd363628
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_prepare_existing.py)" = a7f00a834e8a3715d5307a2a18da4d5c8dac9f1e
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_auth_host.py)" = d1fbda967ea3f4600af2b17760f05ce728071a25
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_auth_host.py)" = f0fb4c8b8baaece3579b97574d59a8ae8cec2779
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/combined-witness-venv"
+          "$RUNNER_TEMP/combined-witness-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/combined-witness-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_callback_bridge tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_host tests.deploy.test_current115_product_test_post_start_a01_final_observer tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_prepare_existing tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_db_witness
+          echo 'A01_COMBINED_DORMANT_WITNESS_SOURCE_ONLY actual_browser=false actual_session=false actual_role=false actual_provider=false production=false'
