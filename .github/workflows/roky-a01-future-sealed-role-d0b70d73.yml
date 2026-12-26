@@ -1,0 +1,35 @@
+name: SMARTon future sealed signer role and publisher source only
+on:
+  push:
+    branches: [review/roky-a01-future-sealed-role-d0b70d73]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact separate future sealed proof and role source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d0b70d73c464ed016de58d429570a5f1cb9e1e97
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_auth_role_transition.py)" = b8212016b738527135ec7a300464a0cd037e14bf
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_auth_role_transition.py)" = 80e0127c13f37c4fac338c78f5d14862e22e4897
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_signer_process.py)" = 06f0e76b3ee9b107264baad5a9296483ee56bf6b
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_signer_scope_proof.py)" = 0b4e8d86c764cd4fdae66c2d65987ec83255eaeb
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_signer_process.py)" = 008d699c4ae54088ff4d51072f07e2768fad8e2a
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_signer_scope_proof.py)" = e6f4f7485c4fbb8f6760e64cc86ee98d383ab4ac
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_source_publisher_process.py)" = 327f359344c37fe10e90ffe51549a65343b11705
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_source_publisher_process.py)" = 77e880922b69831f1789ff6cb74bf7cab66c5a60
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer_profile.py)" = f775a0a813cb6b1fabff648af77a273d446ca920
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_auth_host.py)" = 9544d69ecc6f5da54dd72bd244ecfe575feb4412
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-sealed-role-venv"
+          "$RUNNER_TEMP/a01-sealed-role-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-sealed-role-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_role_transition tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_host tests.deploy.test_current115_product_test_post_start_a01_final_signer_process tests.deploy.test_current115_product_test_post_start_a01_final_signer_scope_proof tests.deploy.test_current115_product_test_post_start_a01_source_publisher_process tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_final_recipe_compiler
+          echo 'FUTURE_DORMANT_SEALED_ROLE_PUBLISHER_SOURCE_ONLY actual_signer=false actual_role=false actual_browser=false production=false'
