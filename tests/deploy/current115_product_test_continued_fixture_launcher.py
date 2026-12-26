@@ -20,7 +20,7 @@ REVIEWED_FIXTURE_LAUNCHER_PINS=(
     ("tests/deploy/current115_product_test_continued_authorizer.py","d38f20c9a9b15d362a94d5cba31e105f2e2e4c8f"),
     ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
     ("tests/deploy/current115_product_test_continued_signer_setup.py","9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67"),
-    ("tests/deploy/current115_product_test_continued_supervisor.py","933da0c3cde0ff172f197bff2e6192600050f49d"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","0ae29f85a6b5dc289a729fd910ec9cea53eb4ad2"),
     ("tests/deploy/current115_product_test_owner_current_panel.py","648a762326602894fe6ac6e59fc2aa6b9faff570"),
     ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
     ("tests/deploy/current115_product_test_continued_host.py","ebfc1bf976a923aca097839bd96740cb94e3344c"),
@@ -36,7 +36,7 @@ REVIEWED_PHASE1_LAUNCHER_PINS=(
     ("tests/deploy/current115_product_test_phase1_fixture_entry.py","da5ce26580bbae81bc927154712213793b5af2f6"),
     ("tests/deploy/current115_product_test_phase1_handoff.py","54c4eea582f7c8a3c5da72a6de5a4b26bdc1dced"),
     ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
-    ("tests/deploy/current115_product_test_continued_supervisor.py","933da0c3cde0ff172f197bff2e6192600050f49d"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","0ae29f85a6b5dc289a729fd910ec9cea53eb4ad2"),
 )
 REVIEWED_REVALIDATION_LAUNCHER_PINS=(
     ("tests/deploy/current115_product_test_phase1_retired_revalidation_launcher.py","b2574782d919d0b0737b0707ab9fb2aa3153c444"),
@@ -45,7 +45,7 @@ REVIEWED_REVALIDATION_LAUNCHER_PINS=(
     ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
     ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
     ("tests/deploy/current115_product_test_continued_signer_setup.py","9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67"),
-    ("tests/deploy/current115_product_test_continued_supervisor.py","933da0c3cde0ff172f197bff2e6192600050f49d"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","0ae29f85a6b5dc289a729fd910ec9cea53eb4ad2"),
 )
 REVIEWED_PRELIMINARY_LAUNCHER_PINS=(
     ("deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile","d448ac9d1b292e5f4e25160b585a8da0993b4204"),
@@ -54,7 +54,7 @@ REVIEWED_PRELIMINARY_LAUNCHER_PINS=(
     ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
     ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
     ("tests/deploy/current115_product_test_continued_signer_setup.py","9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67"),
-    ("tests/deploy/current115_product_test_continued_supervisor.py","933da0c3cde0ff172f197bff2e6192600050f49d"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","0ae29f85a6b5dc289a729fd910ec9cea53eb4ad2"),
     ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
     ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
     ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
@@ -66,14 +66,14 @@ REVIEWED_PRELIMINARY_LAUNCHER_PINS=(
     ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","dda967b3cb684f88fa7ff51d2e77a6d54861c52f"),
     ("tests/deploy/current115_product_test_phase2_observer_process.py","723a3de86e826025047e63996e3f6b23ce85c183"),
     ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_child_custody.py","99dfb35b81beb1bd83a0f13ee6b666ae22b57a5e"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_child_observers.py","6280715e158d0dda430dc5b32eebe4300ee720ad"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_child_custody.py","abcdf0588f6e1689a4e7210e9971f1955e9b8974"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_child_observers.py","b80bc0f76cd4a11a64f35eac4ff8e5816d7833af"),
     ("tests/deploy/current115_product_test_phase2_preliminary_installer.py","cae58db42fb2c5c6225832f6e04fab3da4b96d15"),
     ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","e77b700df5d48e870cefa1bf223e18a814a3f255"),
     ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
     ("tests/deploy/current115_product_test_phase2_public_history.py","7eb23a0b516bcf2f9b81c0efddbbcee72076b907"),
     ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","dc816740162deca34a1fa1dbd0de7438dd3c2385"),
-    ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","991c0d557e0486579b5f97ee2ce48f19779a21d8"),
+    ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","5b0b9097dd95a139f9d3bfd3ef6638d6ecb92783"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_resources.py","13cde599c93ec54251032cc370f308d3ba8c3896"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_startup.py","924e06f2fa2eb7ee640c8eb2bcd81ca791f4d099"),
     ("tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py","467aa2a3ea0a7093598d86c3206ad2cf517e47ca"),
@@ -84,13 +84,13 @@ REVIEWED_PRELIMINARY_LAUNCHER_PINS=(
     ("tests/deploy/current115_product_test_post_start_a01_identity_custody.py","d6659998ccd93d915cf0f8367f5a3b22bab222e3"),
     ("tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py","f3e6a9158f70623731cc3117b46696e080e00784"),
     ("tests/deploy/current115_product_test_post_start_a01_identity_custody_operations.py","0f7ef299bde24660f332d3495318c56f70c8d27b"),
-    ("tests/deploy/current115_product_test_post_start_a01_identity_provenance.py","8e49a3dbba02132fda8351944dfe96f0a4951342"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_provenance.py","5da63833a3bf2dfcb9a93a1eabdb66c8ffa5cb8f"),
     ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
     ("tests/deploy/current115_product_test_post_start_a01_native_observer.py","e3451ad71de5486b4f7ff806e2a3b16f3cf26d33"),
     ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
     ("tests/deploy/customer_prospective115_host_compose_ci.py","c0c939435354e711cdde74543ca5be6b4f8734bd"),
 )
-REVIEWED_PRELIMINARY_RECIPE_SHA="fbecc7cfc2b6b0a80ab19b4d23036110fbd2ed0775469e0d1d3302dc43294d20"
+REVIEWED_PRELIMINARY_RECIPE_SHA="7de2c879cae3b2e8e75749eabcbf1b9502d561eb78f0849ab620d23cf59bcccc"
 REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS=()
 REVIEWED_FRESH_EVIDENCE_RECIPE_SHA=None
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
