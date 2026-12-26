@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_der_public_key
 import base64,json,os,re,stat,subprocess,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
-from internal.runtime.current115_product_test_canonical_binding import parse_native,parse_binding
+from internal.runtime.current115_product_test_canonical_binding import parse_native,parse_binding,ProductTestCanonicalBinding
 from internal.runtime.current115_product_test_native_identity import parse_approval
 from internal.contracts.service import Context
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
@@ -29,7 +29,7 @@ REVIEWED_INDEPENDENT_SIGNER_PINS=()
 AUTH_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_AUTHORIZE_V1"
 AUTH_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_AUTHORIZATION_SIGNATURE_V1\0"
 BROWSER_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_LIVE_REVIEWER_BROWSER_WITNESS_V1"
-CUSTOMER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-test-canonical-customer-entry.py"]
+CUSTOMER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-canonical-test-entry.py"]
 REVIEWER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-test-reviewer-native-entry.py"]
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha","identity_policy_sha","request_key",
  "actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","customer_only_packet_sha","customer_only_public_sha",
@@ -63,6 +63,7 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     """Separate preapproved protected root actor decision, not a signer-created
     approval. Actual current proof is independently re-read before signing.
     """
+    need(type(binding) is ProductTestCanonicalBinding)
     v=parse(raw,expected_sha,FIELDS);b=binding.record()
     need(type(session_digest) is bytes and len(session_digest)==32 and type(scratch) is dict and set(scratch)==SCRATCH_FIELDS)
     need(v["purpose"]==AUTH_PURPOSE and v["owner_current_only"] is True and all(v[k] is False for k in ("provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized")))
@@ -82,6 +83,7 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     need(all(hexn(v[k],64) for k in ("customer_only_packet_sha","customer_only_public_sha","customer_container_id","customer_material_sha","reviewer_container_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha")))
     need(v["customer_container_id"]!=v["reviewer_container_id"] and v["customer_image_id"]!=v["reviewer_image_id"] and all(type(v[k]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v[k]) is not None for k in ("customer_image_id","reviewer_image_id")))
     need(hexn(v["native_identity_token"],12) and hexn(v["native_ui_network_id"],64) and hexn(v["native_issuer_container_id"],64) and type(v["native_issuer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["native_issuer_image_id"]) is not None)
+    need(len({v["approval_public_sha"],v["signer_public_sha"],v["customer_only_public_sha"]})==3)
     need(type(v["reviewer_state_dev"]) is int and v["reviewer_state_dev"]>=0 and type(v["reviewer_state_ino"]) is int and v["reviewer_state_ino"]>0)
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,AUTH_DOMAIN+raw)
     except Exception:raise ValueError("independent product-test owner/current signer HOLD") from None
@@ -96,6 +98,7 @@ def _app(token,name,cid,image,entry,pins,network_ips,mounts):
     app=inspect_resource("container","smarton-product-business-"+token+"-"+name)
     need(app is not None and app["Id"]==cid and app["Image"]==image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==token)
     no_ports(app);need(app["Config"]["User"]=="65534:65534" and app["Config"]["Entrypoint"]==entry and app["Config"]["Cmd"]==list(pins) and app["HostConfig"]["ReadonlyRootfs"] is True)
+    hc=app["HostConfig"];need(hc["Privileged"] is False and "ALL" in hc["CapDrop"] and any(x in ("no-new-privileges:true","no-new-privileges") for x in hc["SecurityOpt"]))
     nets=app["NetworkSettings"]["Networks"];need({k:x["IPAddress"] for k,x in nets.items()}==network_ips)
     actual={m["Destination"]:(m["Type"],m["Source"],m["RW"]) for m in app["Mounts"] if m["Type"]!="tmpfs"}
     need(actual=={k:("bind",str(path),rw) for k,path,rw in mounts});return app
@@ -149,6 +152,7 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     need(verify_operator_packet(raw=packet,signature=sig,public=customer_public,expected_public_sha=a["customer_only_public_sha"],binding=binding,scratch=scratch,now=int(time.time())).binding==binding)
     from tests.deploy.current115_product_test_business_scratch import literal
     t=literal(b["tenant"]);s=literal(b["actors"]["customer_subject"]);o=literal(b["actors"]["owner_actor"])
+    need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_request WHERE tenant_id="+t+" AND subject="+s+" AND request_key="+literal(b["request_key"])+" AND valid_until>clock_timestamp()")=="1")
     need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE tenant_id="+t+" AND duty='POLICY' AND actor="+o+" AND active")=="1")
     need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE duty='START'")=="0")
     need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.membership WHERE tenant_id="+t+" AND subject="+o+" AND member_role='customer_strategy_owner' AND active")=="1")
@@ -158,6 +162,7 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     i=identity.record();native_prefix="smarton-product-native-"+a["native_identity_token"];ui_name=native_prefix+"-uinet"
     ui=inspect_resource("network",ui_name);need(ui is not None and ui["Id"]==a["native_ui_network_id"] and ui["Internal"] is True and ui["Labels"].get(NATIVE_LABEL)==a["native_identity_token"] and ui["IPAM"]["Config"][0]["Subnet"]==i["ui_cidr"])
     issuer=inspect_resource("container",native_prefix+"-issuer");need(issuer is not None and issuer["Id"]==a["native_issuer_container_id"] and issuer["Image"]==a["native_issuer_image_id"] and issuer["State"]["Running"] is True and issuer["Config"]["Labels"].get(NATIVE_LABEL)==a["native_identity_token"] and issuer["NetworkSettings"]["Networks"][ui_name]["IPAddress"]==i["issuer_ui_ip"]);no_ports(issuer)
+    env=dict(x.split("=",1) for x in issuer["Config"]["Env"] if "=" in x);need(env.get("SMARTON_PRODUCT_TEST_ROOT_APPROVAL_SHA256")==identity.digest)
     pins=(b["native_approval_sha"],binding.digest,b["identity_approval_sha"],b["native_key_policy_sha"],b["product_identity_policy_sha"],b["scratch_identity_commitment_sha"])
     _app(token,"customer",a["customer_container_id"],a["customer_image_id"],CUSTOMER_ENTRY,pins+(a["customer_material_sha"],),
         {scratch["network_name"]:scratch["customer_business_ip"],ui_name:b["customer_ui_ip"]},[
@@ -168,6 +173,10 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     need(d==session and ctx==Context(b["tenant"],b["actors"]["customer_subject"],True,True))
     _app(token,"reviewer",a["reviewer_container_id"],a["reviewer_image_id"],REVIEWER_ENTRY,pins,
         {ui_name:b["reviewer_ui_ip"]},[("/run/smarton-product-test-reviewer-native",work/"reviewer",False),("/run/smarton-product-test-reviewer-state",work/"reviewer-state",True)])
+    business_actual={x["Name"]:x["IPv4Address"].split("/")[0] for x in (n.get("Containers") or {}).values()}
+    need(business_actual=={runtime:scratch["db_ip"],work.name+"-customer":scratch["customer_business_ip"]})
+    ui_actual={x["Name"]:x["IPv4Address"].split("/")[0] for x in (ui.get("Containers") or {}).values()}
+    need(ui_actual=={native_prefix+"-issuer":i["issuer_ui_ip"],work.name+"-customer":b["customer_ui_ip"],work.name+"-reviewer":b["reviewer_ui_ip"]})
     now=int(time.time());_browser_witness(work,auth,now)
     key_data=json.loads(_group_file(work/"reviewer"/"keys.json"));need(type(key_data) is dict and 1<=len(key_data)<=4)
     keys={k:load_der_public_key(base64.b64decode(v,validate=True)) for k,v in key_data.items()}
@@ -200,11 +209,11 @@ def sign_actual_owner_current(*,work,decision_fd,decision_signature_fd,approval_
     auth=verify_actor_authorization(raw=decision,expected_sha=expected_decision_sha,signature=signature,public=public,expected_public_sha=expected_approval_public_sha,
         expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=now)
     _actual_queued(Path(work),auth,binding,scratch,identity,session,customer_public)
+    _write_once(Path(work)/"owner-current-sign-once",auth.sha.encode("ascii"))
     key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));signer=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw);need(digest(signer)==expected_signer_public_sha)
     raw=_permission_bytes(auth);sig=key.sign(OWNER_DOMAIN+raw);a=auth.record()
     permission=verify_owner_current_permission(raw=raw,expected_sha=digest(raw),signature=sig,public=signer,expected_public_sha=expected_signer_public_sha,
         binding=binding,scratch=scratch,session_digest=session,expected_authorizer=a["independent_authorizer_actor"],expected_client_policy=a["client_policy"],now=int(time.time()))
     need(permission.execution_authorized is False)
-    _write_once(Path(work)/"owner-current-sign-once",auth.sha.encode("ascii"))
     for name,data in (("owner-current-approval.json",raw),("owner-current-approval.sig",sig),("owner-current-public.key",signer)):_write_once(Path(work)/name,data)
     return permission.approval_sha
