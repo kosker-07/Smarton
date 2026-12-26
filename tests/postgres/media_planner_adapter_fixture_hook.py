@@ -34,7 +34,29 @@ def patch():
         with admin() as c:
             assert c.execute("UPDATE snapshot_v1.read_grant SET active=true WHERE (tenant_id,subject,source_ref)=(%s,%s,%s) AND NOT active RETURNING 1",(t,s,ref)).fetchall()==[(1,)]
             c.commit()
-    check("canonical_media_plan",planner.plan(k),"PLANNED")
+    plan_result=planner.plan(k)
+    if plan_result!="PLANNED":
+        # Catalog-only diagnostics; no credentials, customer values or data.
+        from internal.runtime.customer_strategy_media_planner import _PINS,_RPC,_ROLE
+        with conn(base.ROLE_START) as c:
+            identity=c.execute("""SELECT current_database(),current_user,session_user,pg_my_temp_schema()=0,
+              rolcanlogin AND NOT(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication),
+              NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid),
+              NOT has_database_privilege(current_user,current_database(),'CREATE,TEMPORARY')
+              FROM pg_roles r WHERE rolname=current_user""").fetchone()
+            print("MEDIA_PROFILE_DIAGNOSTIC "+json.dumps(dict(result=plan_result,identity=identity)),flush=True)
+            for signature,digest,volatility,definer,roles in _PINS:
+                actual=c.execute("""SELECT encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.provolatile::text,p.prosecdef,pg_get_userbyid(p.proowner),p.proconfig,
+                    has_function_privilege(current_user,p.oid,'EXECUTE'),
+                    (SELECT coalesce(array_agg(r.rolname::text ORDER BY r.rolname::text),ARRAY[]::text[])
+                     FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                     JOIN pg_roles r ON r.oid=a.grantee WHERE a.grantee<>p.proowner),
+                    NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner AND (a.grantee=0 OR a.privilege_type<>'EXECUTE' OR a.is_grantable))
+                    FROM pg_proc p WHERE p.oid=to_regprocedure(%s)""",(signature,)).fetchone()
+                expected=(digest,volatility,definer,"snapshot_owner",["search_path=pg_catalog, pg_temp"],_ROLE in roles,sorted(roles),True)
+                if actual!=expected:print("MEDIA_PROFILE_DIAGNOSTIC "+json.dumps(dict(signature=signature,actual=actual,expected=expected)),flush=True)
+            print("MEDIA_PROFILE_DIAGNOSTIC "+json.dumps(dict(accessible=c.execute("""SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN('snapshot_v1','profile_v1','media_v1') AND has_function_privilege(current_user,p.oid,'EXECUTE') ORDER BY 1""").fetchall(),tables=c.execute("""SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN('snapshot_v1','profile_v1','media_v1') AND c.relkind IN('r','p','v','m','f') AND (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')) ORDER BY 1,2""").fetchall())),flush=True)
+    check("canonical_media_plan",plan_result,"PLANNED")
     check("media_adapter_replay_no_duplicate",planner.plan(k),"ALREADY")
     with admin() as c:
         rows=c.execute("""SELECT m.role,q.request_key,q.predecessor,q.state,q.generation,
@@ -49,6 +71,9 @@ def patch():
     print(json.dumps(result),flush=True)
     return result
 ''')
+    mark='        elif line.startswith("MEDIA_PARENT_BLOCKED "):print(line,flush=True)'
+    assert s.count(mark)==1
+    s=s.replace(mark,mark+'\n        elif line.startswith("MEDIA_PROFILE_DIAGNOSTIC "):print(line,flush=True)')
     p.write_text(s)
     p=Path(__file__).with_name('specialist_actual_gm_a06_claim_case.py')
     raw=p.read_bytes()
