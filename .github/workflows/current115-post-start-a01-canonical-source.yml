@@ -1,0 +1,32 @@
+name: A01 canonical continuation (source only)
+on:
+  push:
+    branches: [ci/current115-post-start-a01-canonical-source-20261227]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact review parent and source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 724de0ff1eb74a4324e84efa404ca2f3f8c2d356
+          test "$(git rev-parse HEAD^^{tree})" = 2ddb1cb7ec945710b31b7cd0eb82a04938647a8c
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_canonical.py)" = d3ca3bfa9be92c628e1887add638eab367793b61
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_canonical.py)" = 9f88c6d8e1b764179834808bf86f97c04cb80254
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Source-only synthetic isolated unittest
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_canonical tests.deploy.test_current115_product_test_post_start_a01_continuation tests.deploy.test_current115_product_test_post_start_a01_final_metadata tests.deploy.test_current115_product_test_post_start_a01
