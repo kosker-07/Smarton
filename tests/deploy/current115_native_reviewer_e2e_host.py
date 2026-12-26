@@ -158,7 +158,9 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
     from current115_native_metadata_reviewer_browser import DIAGNOSTIC_STAGES
     allowed=("INITIAL_AUTHENTICATED","READY_FOR_NATIVE_CLAIM","FORM_OPENED","ACTION_STORED","REVIEW_CALLBACK","CALLBACK_REPLAY_REFUSED","FORM_REPLAY_REFUSED")
     categories=("guard_hold","playwright_timeout","timeout","import_error","os_error","value_error","playwright_error","other")
-    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","production":False}
+    from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
+    network_categories=NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}
+    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","network_category":"unobserved","production":False}
     if state["event_present"]:
         try:state["event_verified"]=read_phase(path,uid,gid)==phase
         except Exception:pass
@@ -171,10 +173,27 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
                 if not line.startswith(b"{"):continue
                 try:d=json.loads(line)
                 except Exception:continue
-                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories:
-                    state["child_stage"]=d["stage"];state["child_category"]=d["category"]
+                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","network_category"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["network_category"] in network_categories:
+                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["network_category"]=d["network_category"]
         except Exception:pass
     print(json.dumps(state,sort_keys=True),flush=True)
+
+def private_ui_health_diagnostic(app,ui_ip,ca_path):
+    # Fixed unauthenticated root path only; no action, cookies or TLS bypass.
+    out={"reviewer_private_ui_health_diagnostic":True,"container_state":"unavailable","container_exit":None,"container_oom":False,"curl_exit":None,"http_status":0,"expected_root_404":False,"production":False}
+    try:
+        item=inspect_resource("container",app)
+        if item is not None:
+            state=item.get("State",{});status=state.get("Status")
+            if status in ("created","running","paused","restarting","removing","exited","dead"):out["container_state"]=status
+            if type(state.get("ExitCode")) is int:out["container_exit"]=state["ExitCode"]
+            out["container_oom"]=state.get("OOMKilled") is True
+        q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(ca_path),"--resolve","metadata-reviewer.smarton.invalid:443:"+ui_ip,"-o","/dev/null","-w","%{http_code}","https://metadata-reviewer.smarton.invalid/"],capture_output=True,timeout=4)
+        out["curl_exit"]=q.returncode
+        if re.fullmatch(rb"[0-9]{3}",q.stdout):out["http_status"]=int(q.stdout)
+        out["expected_root_404"]=q.returncode==0 and out["http_status"]==404
+    except Exception:out["diagnostic_partial"]=True
+    print(json.dumps(out,sort_keys=True),flush=True)
 
 def cleanup_steps(actions):
     """Run every exact reserved cleanup even if earlier operations fail.
@@ -294,6 +313,7 @@ class ReviewerEnvironment:
         dbc=cert(pki,"reviewer-db","metadata-reviewer-idp-db.smarton.invalid")
         ic=cert(pki,"reviewer-issuer","identity.metadata-reviewer.smarton.invalid")
         uc=cert(pki,"reviewer-ui","metadata-reviewer.smarton.invalid")
+        self.ui_ca_path=uc[0]
         for f in pki.rglob("*"):
             if f.is_file():f.chmod(0o400)
         dbdir=directory(self.work/"identity-db",0o750,0,70)
@@ -431,6 +451,7 @@ class ReviewerEnvironment:
             need(self.browser.poll() is None and read_phase(path,self.browser_uid,self.browser_gid)==phase)
         except Exception:
             browser_phase_diagnostic(self.browser,path,phase,self.browser_uid,self.browser_gid,until)
+            private_ui_health_diagnostic(self.app,self.ui_ip,self.ui_ca_path)
             raise
     def ack(self,phase,**extra):
         private_write(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),gid=self.browser_gid,mode=0o440)

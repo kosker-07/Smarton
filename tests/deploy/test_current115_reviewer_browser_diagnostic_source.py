@@ -45,9 +45,9 @@ class BrowserDiagnostic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"absent"
             for message,want in [
-                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"playwright_timeout"},("initial_otp_submit","playwright_timeout")),
-                ({"reviewer_browser_child_diagnostic":True,"stage":"raw-secret-url","category":"raw-secret"},("unobserved","unobserved")),
-                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"guard_hold","raw":"raw-secret"},("unobserved","unobserved"))]:
+                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"playwright_timeout","network_category":"ERR_TIMED_OUT"},("initial_otp_submit","playwright_timeout","ERR_TIMED_OUT")),
+                ({"reviewer_browser_child_diagnostic":True,"stage":"raw-secret-url","category":"raw-secret","network_category":"raw-secret"},("unobserved","unobserved","unobserved")),
+                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"guard_hold","network_category":"not_playwright","raw":"raw-secret"},("unobserved","unobserved","unobserved"))]:
                 proc=subprocess.Popen([sys.executable,"-c","import json,sys;print('raw-secret');print(sys.argv[1]);print('raw-secret-stderr',file=sys.stderr);raise SystemExit(78)",json.dumps(message)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 try:
                     proc.wait(timeout=5)
@@ -55,11 +55,33 @@ class BrowserDiagnostic(unittest.TestCase):
                     with contextlib.redirect_stdout(out):host.browser_phase_diagnostic(proc,p,"INITIAL_AUTHENTICATED",os.geteuid(),os.getegid(),time.time()+10)
                     result=json.loads(out.getvalue())
                     self.assertNotIn("raw-secret",out.getvalue())
-                    self.assertEqual((result["child_stage"],result["child_category"]),want)
+                    self.assertEqual((result["child_stage"],result["child_category"],result["network_category"]),want)
                     self.assertEqual(result["child_exit"],78)
                     self.assertFalse(result["event_present"]);self.assertFalse(result["event_verified"])
                 finally:
                     proc.stdout.close();proc.stderr.close()
+    def test_fixed_playwright_network_error_names_only(self):
+        from playwright.sync_api import Error
+        for raw,expected in [
+          ("Page.goto net::ERR_CERT_AUTHORITY_INVALID at https://raw-secret.example/path","ERR_CERT_AUTHORITY_INVALID"),
+          ("Page.goto net::ERR_CONNECTION_REFUSED with raw-secret","ERR_CONNECTION_REFUSED"),
+          ("Page.goto net::ERR_PROXY_CONNECTION_FAILED raw-secret","ERR_PROXY_CONNECTION_FAILED"),
+          ("Page.goto net::ERR_UNKNOWN_RAW_SECRET","other"),
+          ("net::ERR_CERT_AUTHORITY_INVALID net::ERR_CONNECTION_REFUSED raw-secret","ambiguous"),
+          ("raw-secret only","unclassified")]:
+            self.assertEqual(child.failure_network_category(Error(raw)),expected)
+        self.assertEqual(child.failure_network_category(RuntimeError("net::ERR_CONNECTION_REFUSED raw-secret")),"not_playwright")
+    def test_private_ui_health_only_fixed_numeric_state(self):
+        from unittest.mock import patch
+        item={"State":{"Status":"running","ExitCode":0,"OOMKilled":False},"env":"raw-secret"}
+        out=io.StringIO()
+        with patch.object(host,"inspect_resource",return_value=item),patch.object(host.subprocess,"run",return_value=subprocess.CompletedProcess([],0,b"404",b"raw-secret")) as call,contextlib.redirect_stdout(out):
+            host.private_ui_health_diagnostic("fixture-app","10.231.2.11","/private/ui-ca.pem")
+        result=json.loads(out.getvalue())
+        self.assertEqual(result["container_state"],"running");self.assertEqual(result["http_status"],404);self.assertTrue(result["expected_root_404"])
+        self.assertNotIn("raw-secret",out.getvalue())
+        args=call.call_args.args[0];self.assertIn("--cacert",args);self.assertIn("--noproxy",args);self.assertNotIn("--insecure",args)
+        self.assertEqual(args[-1],"https://metadata-reviewer.smarton.invalid/")
     def test_generated_preparation_only_stops_before_claim_and_scope(self):
         src=probe.helper_source();tree=ast.parse(src);compile(tree,"<browser-preparation-helper>","exec")
         bridge=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="bridge")

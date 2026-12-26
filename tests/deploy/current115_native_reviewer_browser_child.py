@@ -25,6 +25,16 @@ def stage(name):
     global DIAGNOSTIC_STAGE
     need(name in DIAGNOSTIC_STAGES);DIAGNOSTIC_STAGE=name
 
+NETWORK_CATEGORIES=frozenset(["ERR_NAME_NOT_RESOLVED","ERR_CONNECTION_REFUSED","ERR_CONNECTION_RESET","ERR_CONNECTION_CLOSED","ERR_CONNECTION_TIMED_OUT","ERR_TIMED_OUT","ERR_ADDRESS_UNREACHABLE","ERR_NETWORK_CHANGED","ERR_INTERNET_DISCONNECTED","ERR_PROXY_CONNECTION_FAILED","ERR_TUNNEL_CONNECTION_FAILED","ERR_NO_SUPPORTED_PROXIES","ERR_CERT_AUTHORITY_INVALID","ERR_CERT_COMMON_NAME_INVALID","ERR_CERT_DATE_INVALID","ERR_CERT_INVALID","ERR_SSL_PROTOCOL_ERROR","ERR_SSL_VERSION_OR_CIPHER_MISMATCH","ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN","ERR_CERT_WEAK_SIGNATURE_ALGORITHM","ERR_ABORTED","ERR_BLOCKED_BY_CLIENT","ERR_BLOCKED_BY_RESPONSE","ERR_FAILED","ERR_TOO_MANY_REDIRECTS","ERR_HTTP2_PROTOCOL_ERROR","ERR_INVALID_RESPONSE","ERR_EMPTY_RESPONSE","ERR_UNSAFE_REDIRECT","ERR_CONNECTION_ABORTED"])
+def failure_network_category(exc):
+    # Inspect only in process memory; never return the exception string or
+    # a non-allowlisted identifier, URL, selector or credential.
+    if not type(exc).__module__.startswith("playwright"):return "not_playwright"
+    matches=set(re.findall(r"\bnet::(ERR_[A-Z0-9_]+)\b",str(exc)))
+    if not matches:return "unclassified"
+    if len(matches)!=1:return "ambiguous"
+    code=next(iter(matches));return code if code in NETWORK_CATEGORIES else "other"
+
 def failure_category(exc):
     if isinstance(exc,(Hold,BrowserHold)):return "guard_hold"
     if type(exc).__name__=="TimeoutError" and type(exc).__module__.startswith("playwright"):return "playwright_timeout"
@@ -85,5 +95,5 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception as exc:
-        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc)},sort_keys=True),flush=True)
+        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc),"network_category":failure_network_category(exc)},sort_keys=True),flush=True)
         print("REVIEWER_BROWSER_IPC_HOLD",flush=True);raise SystemExit(78)
