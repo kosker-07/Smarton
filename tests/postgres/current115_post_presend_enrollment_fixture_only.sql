@@ -106,23 +106,23 @@ RESET SESSION AUTHORIZATION;
 -- Fixture supervisor deliberately corrupts *only* test rows to exercise denial.
 UPDATE a01_enrollment_fixture.accepted_decision SET authorizer_actor='owner';
 SET SESSION AUTHORIZATION a01_fixture_enroller;
-DO $ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'wrong actor accepted'; END IF; END $;
+DO $$ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'wrong actor accepted'; END IF; END $$;
 RESET SESSION AUTHORIZATION;
 UPDATE a01_enrollment_fixture.accepted_decision SET authorizer_actor='independent', expires_at=clock_timestamp()-interval '1 second';
 SET SESSION AUTHORIZATION a01_fixture_enroller;
-DO $ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'expired decision accepted'; END IF; END $;
+DO $$ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'expired decision accepted'; END IF; END $$;
 RESET SESSION AUTHORIZATION;
 UPDATE a01_enrollment_fixture.accepted_decision SET expires_at=clock_timestamp()+interval '30 seconds';
 UPDATE a01_enrollment_fixture.current_attempt SET revoked=true;
 SET SESSION AUTHORIZATION a01_fixture_enroller;
-DO $ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'revoked attempt accepted'; END IF; END $;
+DO $$ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'revoked attempt accepted'; END IF; END $$;
 RESET SESSION AUTHORIZATION;
 UPDATE a01_enrollment_fixture.current_attempt SET revoked=false;
-DO $ BEGIN
+DO $$ BEGIN
  IF EXISTS(SELECT FROM a01_enrollment_fixture.used_decision) OR EXISTS(SELECT FROM a01_enrollment_fixture.binding) OR EXISTS(SELECT FROM a01_enrollment_fixture.send_enable) THEN RAISE EXCEPTION 'denial wrote rows'; END IF;
-END $;
+END $$;
 SET SESSION AUTHORIZATION a01_fixture_enroller;
-DO $ BEGIN
+DO $$ BEGIN
  IF a01_enrollment_fixture.enroll() IS DISTINCT FROM true THEN RAISE EXCEPTION 'accepted decision refused'; END IF;
  IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'decision replay accepted'; END IF;
  IF has_table_privilege(session_user,'a01_enrollment_fixture.binding','INSERT') OR has_table_privilege(session_user,'a01_enrollment_fixture.send_enable','INSERT') OR has_table_privilege(session_user,'a01_enrollment_fixture.accepted_decision','INSERT') THEN RAISE EXCEPTION 'broad enroller privilege'; END IF;
