@@ -87,7 +87,7 @@ class Tests(unittest.TestCase):
             self.assertIn(required,query)
         self.assertNotIn("rolpassword",query)
     def test_actual_source_requires_fresh_context_and_reserved_stopped_host(self):
-        actual=inspect.getsource(s._actual_queued);host=inspect.getsource(s._actual_host_descriptor);peer=inspect.getsource(s._reserved_peer)
+        actual=inspect.getsource(s._actual_queued)+inspect.getsource(s.canonical_policy_queries);host=inspect.getsource(s._actual_host_descriptor);peer=inspect.getsource(s._reserved_peer)
         for witness in ("read_request(runtime,binding,1)","POLICY","valid_until>clock_timestamp()","parse_witness","Context(b[","observe_initial_identity","_browser_witness","verify_operator_packet"):
             self.assertIn(witness,actual)
         self.assertIn("catalogue_fingerprint(runtime)",host);self.assertIn("temporary_role_state(runtime)",host);self.assertIn("INITIAL_IDENT",host)
