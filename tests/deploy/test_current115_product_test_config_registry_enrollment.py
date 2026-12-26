@@ -23,3 +23,20 @@ class Cases(unittest.TestCase):
             with self.assertRaises(Exception):self.invoke(**kw)
     def test_no_actual_registration(self):
         with self.assertRaises(Exception):m.enroll_actual()
+
+    def test_isolated_atomic_once_registry_prototype(self):
+        # SQLite memory DB only: existing row's exact four column shape,
+        # unique decision replay fence, all-or-nothing approval consumption.
+        import sqlite3
+        row,digest=self.invoke()
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE registry(tenant_id TEXT,configuration_sha TEXT,config_body TEXT,reviewed_by TEXT,PRIMARY KEY(tenant_id,configuration_sha))")
+            db.execute("CREATE TABLE used(approval_sha TEXT PRIMARY KEY)")
+            def consume():
+                with db:
+                    db.execute("INSERT INTO used VALUES(?)",(digest,))
+                    db.execute("INSERT INTO registry VALUES(?,?,?,?)",row)
+            consume()
+            with self.assertRaises(sqlite3.IntegrityError):consume()
+            self.assertEqual(db.execute("SELECT * FROM registry").fetchall(),[row])
+            self.assertEqual(db.execute("SELECT * FROM used").fetchall(),[(digest,)])
