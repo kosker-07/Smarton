@@ -5,6 +5,7 @@ gate binding or launch binding. The separately authorized host must establish
 those using reviewed canonical mechanisms. No positive operational gate here.
 """
 from hashlib import sha256
+from contextlib import contextmanager
 from tests.deploy import current115_product_test_post_start_a01_canonical as canonical
 from tests.deploy.current115_product_test_post_start_a01 import need,STAGES
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
@@ -31,6 +32,16 @@ def _execution(a,request):
         "payload_sha256":sha256(_payload(request)).hexdigest(),
         "evidence_sha256":[e.sha256 for e in request.evidence]}}
 
+def _verify_snapshot(c):
+    need(c.execute("SELECT current_database(),current_user,session_user,inet_client_addr() IS NULL,current_setting('transaction_read_only'),current_setting('transaction_isolation')").fetchone()==("smarton","smarton_admin","smarton_admin",True,"on","repeatable read"))
+
+@contextmanager
+def _same_readonly_connection(c):
+    """Borrow, never close/commit or reopen the exact guarded snapshot."""
+    _verify_snapshot(c)
+    try:yield c
+    finally:_verify_snapshot(c)
+
 def prepare_existing(*,panel,binding,phase1,decision,plan,authority,source,request,configurations):
     """Build descriptor from the existing independently reviewed fixture rows.
     No second START, raw inserts, provider or transport; gate remains closed.
@@ -52,23 +63,27 @@ def prepare_existing(*,panel,binding,phase1,decision,plan,authority,source,reque
     need(source.ready() is True)
     loaded=canonical._load_exact_request(a,source,request)
     execution=_execution(a,loaded)
-    rows=panel.admin("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active AND encryption_key_version='fixture-v1' AND ciphertext IS NOT NULL",(t,))
-    need(len(rows)==1)
-    ref,gen=rows[0]
-    rows=panel.admin("""SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(to_jsonb(a),v.normalized_sha256,v.imported_at) ORDER BY a.receipt_id)::text,'UTF8')),'hex')
-       FROM snapshot_v1.a01_public_approval a JOIN snapshot_v1.a01_public_snapshot v USING(tenant_id,subject,receipt_id)
-       WHERE (a.tenant_id,a.subject,a.job_id,a.generation)=(%s,%s,%s,1)""",(t,s,j))
-    need(len(rows)==1 and type(rows[0][0]) is str and len(rows[0][0])==64)
-    version=rows[0][0]
-    rows=panel.admin("SELECT encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex')",(Jsonb(execution),))
-    need(len(rows)==1 and type(rows[0][0]) is str and len(rows[0][0])==64)
-    descriptor=dict(provider="openai",model=a.model,config_sha=configurations["A01"].commitment(),
-        credential_ref=ref,credential_generation=gen,source_version_sha=version,purpose="strategy-draft:A01",
-        cap_micro=10000,execution_plan_sha=rows[0][0])
-    canonical._remaining(plan,a)
-    envelope=prepare_manifest(admin=lambda:panel.admin_connect("smarton"),tenant=t,subject=s,request=root,
-        request_sha=b["native_request_sha"],a01=descriptor,execution=execution,configurations=configurations,
-        caps={stage:10000 for stage in STAGES},owner_cap=50000)
+    with panel.admin_connect("smarton") as c:
+        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        _verify_snapshot(c)
+        rows=c.execute("SELECT key_ref,generation FROM snapshot_v1.customer_api_vault WHERE tenant_id=%s AND active AND encryption_key_version='fixture-v1' AND ciphertext IS NOT NULL",(t,)).fetchall()
+        need(len(rows)==1)
+        ref,gen=rows[0]
+        rows=c.execute("""SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(to_jsonb(a),v.normalized_sha256,v.imported_at) ORDER BY a.receipt_id)::text,'UTF8')),'hex')
+           FROM snapshot_v1.a01_public_approval a JOIN snapshot_v1.a01_public_snapshot v USING(tenant_id,subject,receipt_id)
+           WHERE (a.tenant_id,a.subject,a.job_id,a.generation)=(%s,%s,%s,1)""",(t,s,j)).fetchall()
+        need(len(rows)==1 and type(rows[0][0]) is str and len(rows[0][0])==64)
+        version=rows[0][0]
+        rows=c.execute("SELECT encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex')",(Jsonb(execution),)).fetchall()
+        need(len(rows)==1 and type(rows[0][0]) is str and len(rows[0][0])==64)
+        descriptor=dict(provider="openai",model=a.model,config_sha=configurations["A01"].commitment(),
+            credential_ref=ref,credential_generation=gen,source_version_sha=version,purpose="strategy-draft:A01",
+            cap_micro=10000,execution_plan_sha=rows[0][0])
+        canonical._remaining(plan,a)
+        envelope=prepare_manifest(admin=lambda:_same_readonly_connection(c),tenant=t,subject=s,request=root,
+            request_sha=b["native_request_sha"],a01=descriptor,execution=execution,configurations=configurations,
+            caps={stage:10000 for stage in STAGES},owner_cap=50000)
+        _verify_snapshot(c)
     need(set(envelope)==set(STAGES) and envelope["A01"]==descriptor)
     canonical._remaining(plan,a)
     return canonical.PreparedCanonicalA01(a,source,loaded,execution,envelope,actors["launch_reviewer_actor"])
