@@ -19,8 +19,8 @@ class ProductOwnerCurrentBridgeSourceTests(unittest.TestCase):
         self.assertNotIn("panel.verify_fresh_product_test_customer_session_digest(key)",a)
         self.assertNotIn("panel.verify_fresh_product_test_customer_session_context(key,d)",a)
         import inspect
-        from tests.deploy.current115_product_test_owner_current_bridge import run_product_test_owner_current
-        bridge=inspect.getsource(run_product_test_owner_current)
+        from tests.deploy.current115_product_test_owner_current_bridge import _run_product_test_start_prefix
+        bridge=inspect.getsource(_run_product_test_start_prefix)
         self.assertEqual(bridge.count("d,context=panel.verify_fresh_product_test_customer_session(key)"),1)
         self.assertLess(bridge.index("d,context=panel.verify_fresh_product_test_customer_session(key)"),bridge.index('common["run_start"](panel,key,check)'))
         self.assertIn("need(context==Context(panel.tenant,panel.subject,True,True))",bridge)

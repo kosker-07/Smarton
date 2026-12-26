@@ -16,7 +16,7 @@ from internal.runtime.current115_product_test_canonical_binding import ProductTe
 from internal.auth.session import VerifiedIdentity
 from tests.deploy.current115_product_test_owner_current_bridge import (
     ProductTestOwnerCurrentPermission,ProductTestCurrentCapsule,START_ROLES,A01_ROLES,
-    run_product_test_owner_current,
+    run_product_test_owner_current,run_product_test_start_only,
 )
 ROOT=Path(__file__).resolve().parents[2]
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1"
@@ -102,7 +102,7 @@ def reviewed_panel_type():
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     return ProductTestOwnerCurrentPanel
 
-def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code=None):
+def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,phase1_only):
     """Call only in the SAME live new scratch supervisor after browser QUEUED.
 
     No callback registry, no persisted capsule or old fixture replay. The
@@ -135,6 +135,10 @@ def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dige
         need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==
             (binding.record()["tenant"],binding.record()["actors"]["metadata_reviewer_actor"],True))
         mark_owner("owner_continue_bridge")
+        if phase1_only is True:
+            run_product_test_start_only(panel,binding,permission,check,prepared_code=prepared_code)
+            return None
+        need(phase1_only is False)
         capsule=run_product_test_owner_current(panel,binding,permission,check,prepared_code=prepared_code)
         mark_owner("owner_continue_capsule")
         need(type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
@@ -150,3 +154,12 @@ def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dige
         try:panel.retire_product_test_owner_current_roles()
         finally:need(panel.verify_product_test_owner_current_retirement() is True)
         raise
+
+
+def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code=None):
+    return _continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=False)
+
+def continue_new_product_test_start_only(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code):
+    from tests.deploy.current115_product_test_phase1_handoff import gate
+    gate()
+    need(_continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=True) is None)
