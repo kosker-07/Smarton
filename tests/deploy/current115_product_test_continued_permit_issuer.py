@@ -9,6 +9,7 @@ import os,re,stat,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,NoEncryption,PublicFormat
 from internal.runtime.current115_metadata_review_scope import _read_fd
+from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,child_failure
 from tests.deploy.current115_product_test_owner_current_signer import canonical,digest,hexn,need,parse,_write_once,_validate_actor_decision_scope,_reconstruct,_actual_queued
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
 from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
@@ -46,16 +47,20 @@ def _directory():
     p=CUSTODY;a=p.lstat();need(p.resolve()==p and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700));return p
 def prepare_explicit_root_instruction(*,instruction_fd,expected_instruction_sha):
     """Independent pre-customer fixture operation. Setup cannot call prepare."""
+    mark("issuer_prepare_instruction")
     gate();raw=_read_fd(instruction_fd,16384);manifest=recipe_manifest_sha(REVIEWED_PERMIT_ISSUER_PINS)
     instruction=validate_instruction(raw,expected_instruction_sha,manifest,int(time.time()))
+    mark("issuer_prepare_custody")
     need(not os.path.lexists(CUSTODY));CUSTODY.mkdir(mode=0o700)
     try:
+        mark("issuer_prepare_keys")
         _write_once(CUSTODY/"instruction.json",raw);public={}
         for name in ("policy","authorizer","signer"):
             private=Ed25519PrivateKey.generate();pub=private.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
             _write_once(CUSTODY/(name+"-private.key"),private.private_bytes(Encoding.Raw,PrivateFormat.Raw,NoEncryption()));del private
             _write_once(CUSTODY/(name+"-public.key"),pub);public[name+"_public_sha"]=digest(pub)
         need(len(set(public.values()))==3)
+        mark("issuer_prepare_pin")
         key_policy=canonical(dict(purpose=KEY_PURPOSE,instruction_sha=expected_instruction_sha,reviewed_recipe_manifest_sha=manifest,operator_actor=instruction["operator_actor"],expires_at=instruction["expires_at"],**public))
         _write_once(CUSTODY/"key-policy.json",key_policy);pin=digest(key_policy);_write_once(CUSTODY/"policy-key.pin",(pin+"\n").encode("ascii"));return pin
     except BaseException:
@@ -84,28 +89,38 @@ def policy_from_actual_candidate(candidate,binding,instruction,key_policy):
     same=("binding_sha","scratch_sha","identity_policy_sha","actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro","expires_at")
     return canonical(dict(purpose=POLICY_PURPOSE,action=ACTION,native_request_sha=b["native_request_sha"],fixture_only=True,owner_current_only=True,provider_authorized=False,receipt_authorized=False,enrollment_authorized=False,transport_authorized=False,**{k:a[k] for k in same}))
 def issue_explicit_fresh_policy(*,work,candidate_fd,expected_candidate_sha,customer_public_fd,customer_session_fd):
+    mark("scope_key_policy")
     gate();instruction,kp=read_prepared_key_policy();work=Path(work)
+    mark("input")
     raw=_read_fd(candidate_fd,16384);session=_read_fd(customer_session_fd,32);customer_public=_read_fd(customer_public_fd,32);need(len(session)==len(customer_public)==32)
     binding,scratch,identity=_reconstruct(work,raw,session)
+    mark("scope_decision")
     candidate=_validate_actor_decision_scope(raw=raw,expected_sha=expected_candidate_sha,expected_public_sha=kp["authorizer_public_sha"],expected_signer_public_sha=kp["signer_public_sha"],binding=binding,scratch=scratch,session_digest=session,now=int(time.time()))
     runtime=work.name+"-runtime"
     with locked_original_request(runtime,binding,scratch) as still_locked:
         need(_actual_queued(work,candidate,binding,scratch,identity,session,customer_public)==runtime and still_locked())
+        mark("issuer_policy_derive")
         policy=policy_from_actual_candidate(candidate,binding,instruction,kp)
+        mark("issuer_once")
         _write_once(CUSTODY/"policy-issue-once",candidate.sha.encode("ascii"))
         try:
+            mark("issuer_key")
             key=Ed25519PrivateKey.from_private_bytes(_read("policy-private.key",32));pub=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
             need(digest(pub)==kp["policy_public_sha"] and pub==_read("policy-public.key",32))
             sig=key.sign(POLICY_DOMAIN+policy)
             from tests.deploy.current115_product_test_continued_authorizer import verify_external_policy
+            mark("issuer_policy_verify")
             verify_external_policy(raw=policy,expected_sha=digest(policy),signature=sig,public=pub,expected_public_sha=kp["policy_public_sha"],candidate=candidate,binding=binding,now=int(time.time()))
+            mark("issuer_publish")
             need(still_locked());_write_once(CUSTODY/"policy.json",policy);_write_once(CUSTODY/"policy.sig",sig);return digest(policy)
         finally:
+            mark("issuer_key_retire")
             p=CUSTODY/"policy-private.key";p.unlink();need(not p.exists())
 def retire_external_custody():
     """Independent launcher finally: expiry-independent, exact known synthetic
     root custody only. No reauthorization or renewal.
     """
+    mark("issuer_retire_inventory")
     gate()
     if not os.path.lexists(CUSTODY):return digest(b"synthetic external permit absent")
     _directory();files=set(os.listdir(CUSTODY))
@@ -120,8 +135,9 @@ def retire_external_custody():
     CUSTODY.rmdir();need(not os.path.lexists(CUSTODY));return digest(b"synthetic external permit retired")
 if __name__=="__main__":
     import argparse,sys
+    begin();op=sys.argv[2] if len(sys.argv)>2 and sys.argv[1]=="--operation" and sys.argv[2] in ("prepare","issue","retire") else "issue"
     try:
-        gate();p=argparse.ArgumentParser();p.add_argument("--operation",choices=("prepare","issue","retire"),required=True)
+        mark("gate");gate();p=argparse.ArgumentParser();p.add_argument("--operation",choices=("prepare","issue","retire"),required=True)
         p.add_argument("--instruction-fd",type=int);p.add_argument("--expected-instruction-sha")
         p.add_argument("--work",type=Path);p.add_argument("--candidate-fd",type=int);p.add_argument("--expected-candidate-sha");p.add_argument("--customer-public-fd",type=int);p.add_argument("--customer-session-fd",type=int)
         v=vars(p.parse_args());op=v.pop("operation")
@@ -134,5 +150,5 @@ if __name__=="__main__":
         else:
             need(all(x is None for x in v.values()));result=retire_external_custody()
         print(result,flush=True)
-    except Exception:
-        print("PRODUCT_TEST_EXTERNAL_PERMIT_ISSUER_HOLD",file=sys.stderr,flush=True);raise SystemExit(78)
+    except Exception as exc:
+        child_failure("issuer_"+op,exc);raise SystemExit(78)
