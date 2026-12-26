@@ -24,7 +24,7 @@ REVIEWED_FRESH_ISSUER_ONLY_PINS=(
     ("tests/deploy/current115_product_test_post_start_a01_native_locator.py","eafb474845363255f417913aa101363f67ab79a4"),
     ("tests/deploy/current115_product_test_post_start_a01_native_effective_config.py","8d114a612000152d89f7769cad5647124605f9d9"),
     ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
-    ("tests/deploy/current115_product_test_native_scratch.py","71dca95f79a944f8fb4f70a5a7c00b091727d11b"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
     ("tests/deploy/current115_product_test_native_scratch_operator.py","bc119264099374b76c74e23ccda98ef7c929b0ad"),
     ("tests/deploy/current115_product_test_native_scratch_supervisor.py","404981cafab9d701e284d7be5ee1d6115d0bf6f5"),
     ("tests/deploy/current115_product_test_business_identity_only.py","0399ed9bf964633fa6ffa182828d41ef6cc34742"),
