@@ -1,0 +1,27 @@
+name: SMARTon fresh customer browser dormant challenge witness
+on:
+  push:
+    branches: [review/roky-a01-fresh-customer-browser-873a8a81]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact synthetic browser-plan and hash-only source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 873a8a8138750fc5f1d55daa618387f6464a24ca
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser.py)" = 18eff6cc4172152cd0b19c69dfb7ff1267b4144a
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_customer_browser.py)" = 18e0feeda16b53eb4bdbf297c58dc7b14c98b4d8
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/fresh-browser-venv"
+          "$RUNNER_TEMP/fresh-browser-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/fresh-browser-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_browser
+          echo 'DORMANT_FRESH_CUSTOMER_BROWSER_SOURCE_ONLY actual_browser=false actual_session=false actual_provider=false production=false'
