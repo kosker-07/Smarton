@@ -43,7 +43,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(start.permitted_roles,ROLES|set(p.START_ROLES));self.assertEqual(a01.permitted_roles,ROLES|set(p.START_ROLES)|set(p.A01_ROLES))
         self.assertIn(("hostssl smarton "+",".join(sorted(p.START_ROLES))+" 10.234.23.5/32 scram-sha-256 clientcert=verify-full\n").encode(),start.hba)
         self.assertIn(("hostssl smarton "+",".join(sorted(p.A01_ROLES))+" 10.234.23.6/32 scram-sha-256 clientcert=verify-full\n").encode(),a01.hba)
-        self.assertNotIn(b"role_attempt_runtime",start.hba);self.assertNotIn(b"customer_strategy_transport_broker",a01.hba);self.assertNotIn(b"production_usage_reviewer",a01.hba);self.assertNotIn(b"customer_strategy_metadata_review_service",a01.hba)
+        self.assertNotIn(b"role_attempt_runtime",start.hba);self.assertNotIn(b"browser_session_runtime",start.hba);self.assertIn(b"browser_session_runtime",a01.hba);self.assertNotIn(b"customer_strategy_transport_broker",a01.hba);self.assertNotIn(b"production_usage_reviewer",a01.hba);self.assertNotIn(b"customer_strategy_metadata_review_service",a01.hba)
         self.assertEqual(start.client_ca,self.kw["customer_ca"]+self.kw["start_ca"]);self.assertEqual(a01.client_ca,start.client_ca+self.kw["a01_ca"]);self.assertEqual(a01.client_crl,self.kw["customer_crl"]+self.kw["start_crl"]+self.kw["a01_crl"])
         self.assertEqual(digest(a01.hba),a01.hba_sha);self.assertEqual(digest(a01.client_ca),a01.ca_sha)
     def test_wrong_scope_ip_cert_crl_and_phase_fail(self):

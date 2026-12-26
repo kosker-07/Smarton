@@ -24,8 +24,10 @@ REVIEWED_PHASE_HOST_PINS=()
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_V1"
 DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_SIGNATURE_V1\0"
 FILES=("pg_hba.conf","client-ca.pem","client-crl.pem")
+EXISTING_BROWSER="browser_session_runtime"
+INITIAL_IDENT=b"product_test_business_local postgres smarton_admin\n"
 DIR="/run/smarton-product-test-business-volatile/private"
-FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","initial_hashes","role_baseline_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
+FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","socket_mount","initial_hashes","role_baseline_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def need(ok):
     if ok is not True:raise ValueError("continued phase host HOLD")
 def digest(v):return sha256(v).hexdigest()
@@ -60,8 +62,10 @@ def verify_host_approval(*,raw,expected_sha,signature,public,expected_public_sha
     peers=v["peers"];need(type(peers) is dict and set(peers)=={"customer","start","a01"})
     ips={"customer":scratch["customer_business_ip"],"start":client_policy["start_client_ip"],"a01":client_policy["a01_client_ip"]}
     names={"customer":"customer","start":"start-client","a01":"a01-client"}
+    sm=v["socket_mount"];need(type(sm) is dict and set(sm)=={"path","device","inode","parent_device","parent_inode","initial_ident_sha"} and type(sm["path"]) is str and Path(sm["path"]).is_absolute() and Path(sm["path"]).name=="socket" and Path(sm["path"]).parent.name=="socket-parent" and all(type(sm[x]) is int and sm[x]>=0 for x in ("device","inode","parent_device","parent_inode")) and sm["inode"]>0 and sm["parent_inode"]>0 and sm["initial_ident_sha"]==digest(INITIAL_IDENT))
     for k,p in peers.items():
-        need(type(p) is dict and set(p)=={"name","container_id","image_id","ip"} and p["name"]=="smarton-product-business-"+token+"-"+names[k] and hexn(p["container_id"],64) and image_id(p["image_id"]) and p["ip"]==ips[k])
+        keys={"name","container_id","image_id","ip"}|({"projection_sha"} if k!="customer" else set())
+        need(type(p) is dict and set(p)==keys and (k=="customer" or hexn(p["projection_sha"],64)) and p["name"]=="smarton-product-business-"+token+"-"+names[k] and hexn(p["container_id"],64) and image_id(p["image_id"]) and p["ip"]==ips[k])
     need(len({p["container_id"] for p in peers.values()}|{v["runtime_id"]})==4 and len(set(ips.values())|{scratch["db_ip"],scratch["reviewer_business_ip"]})==5)
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,DOMAIN+raw)
     except Exception:raise ValueError("continued phase host HOLD") from None
@@ -93,6 +97,9 @@ def verify_live_host(approval,binding,scratch,source_archive):
     original=inspect_resource("container",scratch["source_container_id"]);need(original is not None and original["Id"]==scratch["source_container_id"] and original["Image"]==scratch["source_image_id"] and original["State"]["Running"] is False)
     need(any(x["Type"]=="volume" and x["Name"]==scratch["source_volume"] for x in original["Mounts"]) and scratch["source_volume"]!=scratch["target_volume"])
     mounts=[x for x in r["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["RW"] is False)
+    socket_plan=a["socket_mount"];socket_path=Path(socket_plan["path"]);ss=socket_path.lstat();parent=socket_path.parent.lstat()
+    need(socket_path.resolve()==socket_path and stat.S_ISDIR(ss.st_mode) and (ss.st_uid,ss.st_gid,stat.S_IMODE(ss.st_mode),ss.st_dev,ss.st_ino)==(70,70,0o700,socket_plan["device"],socket_plan["inode"]) and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode),parent.st_dev,parent.st_ino)==(0,0,0o700,socket_plan["parent_device"],socket_plan["parent_inode"]))
+    sockets=[x for x in r["Mounts"] if x["Destination"]=="/var/run/postgresql"];need(len(sockets)==1 and sockets[0]["Type"]=="bind" and sockets[0]["RW"] is True and sockets[0]["Source"]==str(socket_path))
     actual=_docker_exec(a["runtime_id"],"0","sha256sum","/run/smarton-product-test-business-runtime/approval.txt").decode("ascii").split()
     need(len(actual)==2 and actual[0]==scratch["approval_mount_sha"])
     n=inspect_resource("network",a["network_name"]);need(n is not None and n["Id"]==a["network_id"] and n["Internal"] is True and n["Labels"].get(BUSINESS_LABEL)==token)
@@ -101,7 +108,10 @@ def verify_live_host(approval,binding,scratch,source_archive):
     for k,p in a["peers"].items():
         peer=inspect_resource("container",p["name"]);need(peer is not None and peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"] and peer["State"]["Running"] is True and peer["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(peer)
         nets=peer["NetworkSettings"]["Networks"];need(a["network_name"] in nets and nets[a["network_name"]]["IPAddress"]==p["ip"])
-        if k!="customer":need(set(nets)=={a["network_name"]})
+        if k!="customer":
+            need(set(nets)=={a["network_name"]} and peer["Config"]["User"]=="65534:65534" and peer["HostConfig"]["ReadonlyRootfs"] is True and peer["Config"]["Entrypoint"]==["/usr/bin/python3","-I","/app/tests/deploy/current115_product_test_private_phase_relay.py"] and peer["Config"]["Cmd"]==[p["projection_sha"]])
+            pm=peer["Mounts"];need(len(pm)==1 and pm[0]["Type"]=="bind" and pm[0]["RW"] is False and pm[0]["Destination"]=="/run/smarton-product-test-private-phase-relay")
+            proof=_run("docker","exec","-u","65534:65534",p["container_id"],"sha256sum","/run/smarton-product-test-private-phase-relay/projection.json").decode("ascii").split();need(len(proof)==2 and proof[0]==p["projection_sha"])
         want[p["name"]]=p["ip"]
     actual={p["Name"]:p["IPv4Address"].split("/")[0] for p in (n.get("Containers") or {}).values()}
     need(actual==want and business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
@@ -184,7 +194,7 @@ def _lock(fd,binding,approval):
 def _baseline(approval,baseline):
     roles=sorted(set(START_ROLES)|set(A01_ROLES))
     need(type(baseline) is list and len(baseline)==len(roles) and [x[0] for x in baseline]==roles)
-    need(all(type(x) is list and len(x)==12 and all(type(y) is bool for y in x[1:10]) and all(type(y) is int and y>=0 for y in x[10:]) and x[2] is True and x[3] is False and all(y is False for y in x[4:10]) and x[11]==0 for x in baseline))
+    need(all(type(x) is list and len(x)==12 and all(type(y) is bool for y in x[1:10]) and all(type(y) is int and y>=0 for y in x[10:]) and (x[1:4]==[True,False,True] if x[0]==EXISTING_BROWSER else (x[2] is True and x[3] is False)) and all(y is False for y in x[4:10]) and x[11]==0 for x in baseline))
     need(digest(canonical(baseline))==approval.record()["role_baseline_sha"])
 def _phase_role_preflight(runtime,baseline,phase):
     actual=temporary_role_state(runtime)
@@ -251,6 +261,7 @@ def retire_host_phase(*,binding,scratch,source_archive,host_approval_fd,host_sig
         # Always reload restrictive initial config; correct bytes alone do
         # not prove an earlier partial retirement had applied its SIGHUP.
         _reload(runtime,target,parts)
+        ident=_docker_exec(target,"0","cat",DIR+"/pg_ident.conf");need(digest(ident)==record["socket_mount"]["initial_ident_sha"] and ident==INITIAL_IDENT)
         need(_read_config(target)==parts and temporary_role_state(runtime)==baseline)
         return True
     finally:fcntl.flock(lock_fd,fcntl.LOCK_UN)

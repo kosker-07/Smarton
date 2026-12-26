@@ -18,10 +18,10 @@
   ],
   "protected_permission": "SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1",
   "role_manifest_path": "tests/deploy/current115_product_test_owner_current_adapter_manifest.json",
-  "role_manifest_blob": "3fd2609faf0248e39b453ea2e59b2f803ee3f9c3",
+  "role_manifest_blob": "a18a7817228f2e5724bc5f4fa1c9b32de803765d",
   "phase_source": "tests/deploy/current115_product_test_continued_runtime_profile.py",
   "initial_authority": "existing independently reviewed five-role customer-only start; no owner/current grant",
-  "phase_config": "candidate bytes only, separately reviewed exact live host/permission and phase client verification required; no role/grant/reload writer in this image",
+  "phase_config": "candidate bytes only; A01 existing browser_session_runtime sole archived RPC route only, never mutate existing credential/LOGIN/CONNECT. Separately reviewed exact live host/permission and phase client verification required; no role/grant/reload writer in this image",
   "retirement": "always revoke exact temporary identities/CONNECT/password/terminate sessions then restore exact initial customer HBA/CA/CRL under independently reviewed host; mandatory even expiry/failure, no new authority",
   "native_reviewer": "separate native reviewer initial identity and later separately scoped service; no reviewer business role at startup"
 }

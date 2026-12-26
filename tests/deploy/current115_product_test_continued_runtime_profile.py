@@ -66,7 +66,7 @@ class PhaseProjection:
     permitted_roles:frozenset
     # Bytes are candidate config only, no actual application or role authority.
 def _render_hba(customer_ip,start_ip,a01_ip,phase):
-    need(tuple(CUSTOMER_ROLES)==("customer_strategy_requester","oidc_challenge_runtime","session_issuer","session_resolver","session_revoker") and set(CUSTOMER_ROLES)==ROLES and len(START_ROLES)==3 and len(A01_ROLES)==13 and not (set(CUSTOMER_ROLES)&set(START_ROLES) or set(CUSTOMER_ROLES)&set(A01_ROLES) or set(START_ROLES)&set(A01_ROLES)))
+    need(tuple(CUSTOMER_ROLES)==("customer_strategy_requester","oidc_challenge_runtime","session_issuer","session_resolver","session_revoker") and set(CUSTOMER_ROLES)==ROLES and len(START_ROLES)==3 and len(A01_ROLES)==14 and "browser_session_runtime" in A01_ROLES and not (set(CUSTOMER_ROLES)&set(START_ROLES) or set(CUSTOMER_ROLES)&set(A01_ROLES) or set(START_ROLES)&set(A01_ROLES)))
     need(phase in (INITIAL,START,A01) and all(type(x) is str and str(IPv4Address(x))==x for x in (customer_ip,start_ip,a01_ip)))
     lines=["local smarton smarton_admin peer map=product_test_business_local","local all all reject",
            "hostssl smarton "+",".join(CUSTOMER_ROLES)+" "+customer_ip+"/32 scram-sha-256 clientcert=verify-full"]
