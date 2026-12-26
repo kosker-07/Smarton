@@ -11,6 +11,7 @@ from ipaddress import IPv4Address,IPv4Network
 import json,os,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from internal.runtime.current115_metadata_review_scope import _read_fd
+from tests.deploy.current115_product_test_owner_current_diagnostic import begin_owner,mark_owner,remember_owner_failure,consume_owner_current_diagnostic,validate_owner_current_diagnostic
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from internal.auth.session import VerifiedIdentity
 from tests.deploy.current115_product_test_owner_current_bridge import (
@@ -109,26 +110,41 @@ def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dige
     enrollments; permission is independently consumed by the canonical bridge.
     The outer integrated host must retire the exact scratch even on error.
     """
-    panel_type=reviewed_panel_type()
-    need(type(panel) is panel_type and type(binding) is ProductTestCanonicalBinding and type(permission) is ProductTestOwnerCurrentPermission)
-    need(type(actual_session_digest) is bytes and len(actual_session_digest)==32)
-    need(type(scratch) is dict and digest(canonical(scratch)[:-1])==binding.record()["scratch_identity_commitment_sha"])
+    begin_owner();mark_owner("owner_continue_gate")
+    expires=permission.expires_at if type(permission) is ProductTestOwnerCurrentPermission else None
     try:
+        panel_type=reviewed_panel_type();mark_owner("owner_continue_binding")
+        need(type(panel) is panel_type and type(binding) is ProductTestCanonicalBinding and type(permission) is ProductTestOwnerCurrentPermission)
+        need(type(actual_session_digest) is bytes and len(actual_session_digest)==32)
+        need(type(scratch) is dict and digest(canonical(scratch)[:-1])==binding.record()["scratch_identity_commitment_sha"])
+    except BaseException as exc:
+        remember_owner_failure(exc,expires);raise
+    try:
+        mark_owner("owner_continue_live_scope")
         need(panel.verify_live_product_test_continuation_context(binding,scratch,actual_session_digest) is True)
+        mark_owner("owner_continue_queued")
         need(panel.verify_fresh_product_test_queued_binding()==binding)
+        mark_owner("owner_continue_customer_session")
         need(panel.verify_fresh_product_test_customer_session_digest(binding.record()["request_key"])==actual_session_digest)
+        mark_owner("owner_continue_permission")
         need(panel.verify_product_test_owner_current_permission()==permission)
+        mark_owner("owner_continue_expiry")
         need(time.time()<permission.expires_at<=binding.record()["expires_at"] and permission.execution_authorized is False)
+        mark_owner("owner_continue_reviewer")
         identity=panel.verify_fresh_product_test_reviewer_identity_before_claim(binding)
         need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==
             (binding.record()["tenant"],binding.record()["actors"]["metadata_reviewer_actor"],True))
+        mark_owner("owner_continue_bridge")
         capsule=run_product_test_owner_current(panel,binding,permission,check)
+        mark_owner("owner_continue_capsule")
         need(type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
         # Continue independently reviewed scope while original lease valid,
         # within same transaction owner of role clients. No receipt/allocation.
+        mark_owner("owner_continue_current")
         need(panel.verify_original_product_test_current_capsule(binding,capsule) is True)
         return capsule
-    except BaseException:
+    except BaseException as exc:
+        remember_owner_failure(exc,expires)
         # Failure must not leave a temporary role. Success's original current
         # capsule remains live only until outer host finally retires it.
         try:panel.retire_product_test_owner_current_roles()
