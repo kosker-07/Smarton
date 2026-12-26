@@ -23,4 +23,6 @@ class Cases(unittest.TestCase):
         self.assertLess(source.index("_wait_supervisor(process)"),source.index("_retire_owned_custody(raw)"))
         p=inspect.getsource(launcher.revalidation_gate)
         self.assertIn("OLD_PUBLIC,ISSUER,SETUP,SUPERVISOR",p)
-        self.assertNotIn("phase2",source)
+        self.assertLess(source.index("require_preliminary_mode(False)"),source.index('"prepare"'))
+        for forbidden in ("main_identity_preliminary(","run_preliminary_identity_only(","prepare_identity_images_before_clock("):
+            self.assertNotIn(forbidden,source)
