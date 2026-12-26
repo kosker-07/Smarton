@@ -26,6 +26,8 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01_continuation.py",
     "tests/deploy/current115_product_test_post_start_a01_final_decision_custody.py",
     "tests/deploy/current115_product_test_post_start_a01_fresh_customer_app.py",
+    "tests/deploy/current115_product_test_post_start_a01_fresh_auth_host.py",
+    "tests/deploy/current115_product_test_post_start_a01_fresh_customer_listener.py",
     "tests/deploy/current115_product_test_post_start_a01_fresh_customer_db_witness.py",
     "tests/deploy/current115_product_test_post_start_a01_final_observer.py",
     "tests/deploy/current115_product_test_post_start_a01_final_entry.py",

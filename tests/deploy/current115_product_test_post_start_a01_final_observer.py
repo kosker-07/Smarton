@@ -90,6 +90,38 @@ class _FinalBrowserEvent:
 
 _browser_event=None
 
+def _pipe_writer_inventory(pipe):
+    """Actual kernel read-back of all matching FD endpoints, no caller list."""
+    gate();need(type(pipe) is tuple and len(pipe)==2 and all(type(x) is int and x>0 for x in pipe))
+    wanted="pipe:["+str(pipe[1])+"]";writers=[]
+    for process in Path("/proc").iterdir():
+        if not re.fullmatch(r"[1-9][0-9]{0,8}",process.name):continue
+        try:fds=tuple((process/"fd").iterdir())
+        except FileNotFoundError:continue
+        for fd in fds:
+            if not re.fullmatch(r"[0-9]{1,9}",fd.name):need(False)
+            try:link=os.readlink(fd)
+            except FileNotFoundError:continue
+            if link!=wanted:continue
+            # After a matching descriptor is found, disappearance/rebind is
+            # a failure, never silently ignored.
+            st=fd.stat();need(stat.S_ISFIFO(st.st_mode) and (st.st_dev,st.st_ino)==pipe)
+            flags=profile._remote_flags(fd)&os.O_ACCMODE
+            need(flags in (os.O_RDONLY,os.O_WRONLY))
+            need(os.readlink(fd)==wanted and (fd.stat().st_dev,fd.stat().st_ino)==pipe)
+            if flags==os.O_WRONLY:writers.append((int(process.name),int(fd.name)))
+    return tuple(sorted(writers))
+
+def _exact_browser_writer(*,origin,browser_pid,pipe):
+    gate()
+    need(profile._proc(origin.parent_pid,"parent")[0][1]==origin.parent_ticks)
+    proc=Path("/proc")/str(browser_pid)
+    parent,ticks=profile.common._proc_stat((proc/"stat").read_bytes(),browser_pid)
+    need(parent==origin.parent_pid and _pipe_writer_inventory(pipe)==((browser_pid,1),))
+    need(profile.common._proc_stat((proc/"stat").read_bytes(),browser_pid)==(parent,ticks))
+    need(profile._proc(origin.parent_pid,"parent")[0][1]==origin.parent_ticks and _pipe_writer_inventory(pipe)==((browser_pid,1),))
+    return ticks
+
 def _actual_browser_pipe(origin,v,root):
     gate()
     need(type(origin) is profile.FinalOrigin and origin.execution_authorized is False)
@@ -99,8 +131,10 @@ def _actual_browser_pipe(origin,v,root):
     p=Path("/proc")/str(v["browser_pid"])/"fd"/"1"
     b=p.stat();need(stat.S_ISFIFO(b.st_mode) and (a.st_dev,a.st_ino)==(b.st_dev,b.st_ino) and os.readlink(p)=="pipe:["+str(a.st_ino)+"]")
     need(profile._remote_flags(p)&os.O_ACCMODE==os.O_WRONLY)
+    pipe=(a.st_dev,a.st_ino)
+    need(_exact_browser_writer(origin=origin,browser_pid=v["browser_pid"],pipe=pipe)==v["browser_startticks"])
     need(_observe_browser(v,root)==browser)
-    return browser,(a.st_dev,a.st_ino)
+    return browser,pipe
 
 def _exact_event(raw,session_sha):
     from tests.deploy.current115_product_test_reviewer_initial_browser_child import EVENT
@@ -187,13 +221,90 @@ def _observe_expanded_original_current(origin,retired):
     history._directory(work.fd,work.path,work.inode)
     return _ExpandedCurrent(phase,peer["Id"],peer["Image"],sc["network_id"],sc["source_archive_sha"])
 
-def _observe_transport_and_current(origin):
-    """Only future fixed independent final host implementation.
-    Must independently retain old history, measure restored original state
-    with new auth-only peers, verify full actual native live transport and
-    exact independent browser event. No caller transport accepted.
-    """
+@dataclass(frozen=True,slots=True,repr=False)
+class _FinalRetainedContext:
+    """Private same-process capture, not accepted from API/receiver."""
+    origin:profile.FinalOrigin
+    retired:ChildRetirementObservation
+    projection:object
+    transport:object
+    execution_authorized:bool=False
+
+def _retained_live_context(origin):
+    # Independent final process must itself capture original pre-retirement
+    # history and independently observe the signed host material BEFORE the
+    # projected auth-only transition. No caller, serialized receipt, or old
+    # preliminary signer can provide this. Exact historic and expanded fresh
+    # native material acquisition is not yet wired to the fixed entry.
     gate();need(False)
+
+def _observe_installed_auth_only(origin,retired,current,projection,transport):
+    """Actual fixed installed configuration and typed topology comparison."""
+    from tests.deploy import current115_product_test_post_start_a01_fresh_auth_host as host
+    from tests.deploy import current115_product_test_phase2_child_runtime_locator as history
+    from tests.deploy.current115_product_test_continued_phase_host import _read_config_frames
+    gate()
+    need(type(projection) is host.AuthOnlyProjection and projection.execution_authorized is False and type(current) is _ExpandedCurrent and current.execution_authorized is False)
+    need(type(transport) is native.LiveReviewerTransportObservation and transport.execution_authorized is False and type(transport.issuer) is native.NativeIssuerObservation and transport.issuer.execution_authorized is False)
+    issuer=transport.issuer;now=int(time.time())
+    need((projection.binding_sha,projection.phase1_commitment,projection.fresh_identity_sha,projection.native_policy_sha,projection.peer_image_id)==(retired.binding_sha,retired.phase1.commitment,issuer.approval.digest,issuer.native_key_policy_sha,current.customer_image))
+    need(now<projection.expires_at<=min(issuer.expires_at,retired.phase1.deadline_us//1000000,retired.pre.history.old_public_expiry))
+    need(projection.roles==host.AUTH_ROLES and projection.hba==host._render_hba(projection.peer_ip))
+    work=history._resolve_work(origin.fds[2]);b,sc,h,a=history._verified_scope(work,retired.pre.history)
+    need(projection.peer_ip==sc["customer_business_ip"] and projection.catalogue_sha==h["catalogue_sha"] and projection.role_baseline_sha==h["role_baseline_sha"] and projection.initial_hashes==tuple(sorted(h["initial_hashes"].items())) and projection.initial_ident_sha==h["socket_mount"]["initial_ident_sha"])
+    runtime=work.path.name+"-runtime";target=sc["target_container_id"]
+    config=_read_config_frames(target,"peer")
+    need(config=={"pg_hba.conf":projection.hba,"client-ca.pem":projection.client_ca,"client-crl.pem":projection.client_crl,"pg_ident.conf":host.INITIAL_IDENT})
+    need(digest(config["pg_ident.conf"])==projection.initial_ident_sha)
+    need(history.catalogue_fingerprint(runtime)==projection.catalogue_sha and digest(canonical(history.temporary_role_state(runtime)))==projection.role_baseline_sha)
+    names=",".join("'"+r+"'" for r in sorted(host.AUTH_ROLES))
+    role_query="SELECT count(*) FROM pg_authid WHERE rolname IN ("+names+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid)"
+    need(history.read_only(runtime,role_query)=="4" and history.read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
+    # Active DB remote clients, if any, must be the four exact auth roles
+    # from the fixed fresh peer, never an old/requester/agent connection.
+    query="SELECT count(*) FROM pg_stat_activity WHERE datname='smarton' AND client_addr IS NOT NULL AND (usename NOT IN ("+names+") OR client_addr<>"+history.literal(projection.peer_ip)+"::inet)"
+    need(history.read_only(runtime,query)=="0")
+    material_path=work.path/"fresh-customer-auth";app_path=work.path/"fresh-customer-app"
+    for path,name,want in ((material_path,"role-material.json",projection.material_sha),(app_path,"app-material.json",projection.app_material_sha)):
+        fd=host._protected_dir(path,0,65534,0o750)
+        try:
+            d=host._directory_identity(fd,path,0,65534,0o750)
+            raw=host._stable_material_file(fd,name,16384,0,65534,0o440);need(digest(raw)==want)
+            need(host._directory_identity(fd,path,0,65534,0o750)==d)
+        finally:os.close(fd)
+    need(_read_config_frames(target,"peer")==config and history.read_only(runtime,role_query)=="4" and history.read_only(runtime,query)=="0")
+    need(_observe_expanded_original_current(origin,retired)==current and int(time.time())<projection.expires_at)
+    return current
+
+def _observe_exact_expanded_native_peer(origin,v,current,transport):
+    """Actual native UI membership with separate customer and reviewer."""
+    from tests.deploy import current115_product_test_phase2_child_runtime_locator as history
+    gate();issuer=transport.issuer
+    need(type(issuer) is native.NativeIssuerObservation and issuer.execution_authorized is False)
+    token=v["native_token"];prefix="smarton-product-native-"+token;root=Path("/tmp")/prefix
+    policy,actual_root=native.read_policy(root/"operator-policy.json",issuer.operator_policy_sha)
+    need(actual_root==root and policy["token"]==token and (policy["ui_network_id"],policy["ui_cidr"],policy["app_ui_ip"])==(issuer.ui_network_id,issuer.ui_cidr,issuer.approval.record()["app_ui_ip"]))
+    fresh=origin.work.path.name+"-post-start-customer"
+    want={prefix+"-issuer":issuer.issuer_ip,prefix+"-reviewer":issuer.reviewer_ip,fresh:policy["app_ui_ip"]}
+    need(len(set(want.values()))==3)
+    native.exact_network(policy["ui_network"],issuer.ui_network_id,token,issuer.ui_cidr,want)
+    for name,expected_id,expected_image in ((prefix+"-issuer",issuer.issuer_id,issuer.issuer_image_id),(prefix+"-reviewer",transport.app_id,transport.app_image_id),(fresh,current.customer_id,current.customer_image)):
+        item=history.inspect_resource("container",name);need(item is not None and (item["Id"],item["Image"],item["State"]["Running"])==(expected_id,expected_image,True));history.no_ports(item)
+        endpoint=item["NetworkSettings"]["Networks"][policy["ui_network"]]
+        need((endpoint["NetworkID"],endpoint["IPAddress"])==(issuer.ui_network_id,want[name]))
+    native.exact_network(policy["ui_network"],issuer.ui_network_id,token,issuer.ui_cidr,want)
+    need(native.read_policy(root/"operator-policy.json",issuer.operator_policy_sha)==(policy,root))
+    return True
+
+def _observe_transport_and_current(origin):
+    gate();context=_retained_live_context(origin)
+    need(type(context) is _FinalRetainedContext and context.execution_authorized is False and context.origin==origin)
+    retired=context.retired;transport=context.transport
+    current=_observe_expanded_original_current(origin,retired)
+    current=_observe_installed_auth_only(origin,retired,current,context.projection,transport)
+    v=_read_public_locator(origin)
+    need(_observe_exact_expanded_native_peer(origin,v,current,transport) is True and _retained_live_context(origin)==context)
+    return retired,transport
 
 def browser_event_sha(session_sha):
     from tests.deploy.current115_product_test_reviewer_initial_browser_child import EVENT
