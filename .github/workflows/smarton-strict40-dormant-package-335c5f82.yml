@@ -1,0 +1,61 @@
+name: SMARTon strict40 dormant reviewer package only
+on:
+  push:
+    branches: [smarton-strict40-dormant-package-335c5f82]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact dormant package import, installed hashes and closed entrypoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 335c5f82e78a8eae80c7199f78a2bac5e29fa795
+          recipe=deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile
+          test "$(git hash-object "$recipe")" = d448ac9d1b292e5f4e25160b585a8da0993b4204
+          image=smarton-strict40-package-only:local
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          docker build --file "$recipe" --tag "$image" .
+          test "$(docker image inspect --format '{{.Config.User}}' "$image")" = '65534:65534'
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" = '["/usr/local/bin/python3","-I","/deployment/phase2-reviewer-entry.py"]'
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/python3 "$image" -I -B - <<'PY'
+          import sys,os
+          from pathlib import Path
+          from importlib.metadata import distributions
+          sys.path.insert(0,"/app")
+          from tests.deploy import current115_product_test_phase2_strict40_container_profile as profile
+          from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app
+          from tests.deploy import current115_product_test_reviewer_native
+          expected={"/app/internal/auth/oidc_identity.py":"d1d4a63b40a0349ebbc5a4355d72d09b90184102","/app/internal/auth/session.py":"13ed5de04b3c009a49a3a8a1577910bf777aef6b","/app/internal/runtime/current115_product_test_profile.py":"3406e4585e295cff30115f2292c97e1a432e3918","/app/internal/runtime/current115_product_test_native_identity.py":"9948b02a3d11c03d9a7957a36516f38c8504b08d","/app/internal/runtime/current115_a01_metadata_review_intent.py":"abb620301bee3044e024e0dc5c61aa3b6b0605a4","/app/internal/runtime/current115_product_test_canonical_binding.py":"4dcfb7258851c602afe0b9b6d1b58a2f8ba76321","/app/internal/runtime/current115_metadata_review_scope.py":"aff938afd2636c2cb44f0357f7e769678adc2fbb","/app/tests/deploy/current115_product_test_active_scope_contract.py":"bac1b09d292102a1b005691da79e749400975698","/app/tests/deploy/current115_product_test_profile_compiler.py":"51c831781446010b70c562c1ac820f3885eca264","/app/tests/deploy/current115_product_test_intent.py":"1412041f23c68feb99917da302dc5ca60dfa424e","/app/tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py":"467aa2a3ea0a7093598d86c3206ad2cf517e47ca","/app/tests/deploy/current115_product_test_phase2_strict40_container_profile.py":"f781b106911320c774309d221fdc7dbe1f91c123","/app/tests/deploy/current115_product_test_reviewer_native.py":"c5d27f2f9e311890aa12209ab3d55fb2aa417f51","/deployment/phase2-reviewer-entry.py":"a8bb90d945e5ec68bddf8157905b9a558e265998"}
+          assert os.geteuid()==os.getegid()==65534
+          assert profile._installed_paths()==frozenset(expected)
+          for path,sha in expected.items():
+              assert profile._root_file(Path(path))==sha
+          profile.validate_distribution_metadata(tuple((d.metadata["Name"],d.version) for d in distributions()))
+          assert not profile.REVIEWED_STRICT40_CONTAINER_PINS
+          try:
+              profile.require_container_profile()
+          except Exception:
+              pass
+          else:
+              raise AssertionError("dormant gate unexpectedly open")
+          print("STRICT40_DORMANT_PACKAGE_MANIFEST_OK",len(expected),len(profile.EXPECTED_DISTRIBUTIONS))
+          PY
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image"
+          rc=$?
+          set -e
+          test "$rc" = 78
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges -e GITHUB_ACTIONS=true -e GITHUB_REPOSITORY=kosker-07/Smarton -e SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes -e SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE=1 "$image" "$(printf '%064d' 0)" "$(printf '%064d' 1)"
+          rc=$?
+          set -e
+          test "$rc" = 78
+          echo 'STRICT40_DORMANT_PACKAGE_ONLY_OK source_paths=14 dependencies=4 default_closed=true dummy_closed=true runtime_network=none actual_identity=false actual_browser=false external_provider_calls=0 production=false'
