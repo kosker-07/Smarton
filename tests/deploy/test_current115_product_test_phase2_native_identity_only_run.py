@@ -20,7 +20,7 @@ class Cases(unittest.TestCase):
         src=inspect.getsource(run.run_identity_only)
         steps=("verify_retired_identity_only_current(", "startup.fresh_native_after_preliminary_retirement(", "observe_dual_issuer_only(",
             "provenance.observe_before_instruction(", "_independent_instruction(", "public_material=_public_stage(",
-            "host._reserve_stopped_reviewer(", "observe_dual_stopped_reviewer(", "_independent_scope(", "sealed=_public_stage(",
+            "reviewer_startup.reserve_stopped_reviewer(", "observe_dual_stopped_reviewer(", "_independent_scope(", "sealed=_public_stage(",
             "_start_exact_reserved(", "observe_dual_live_transport(", "_launch_browser(", "_observed_mfa(",
             "_retire_browser(", "host.cleanup(", "_independent_custody_retire(", "observe_after_identity_cleanup(")
         indexes=[src.index(x) for x in steps];self.assertEqual(indexes,sorted(indexes))
@@ -50,7 +50,7 @@ class Cases(unittest.TestCase):
         src=inspect.getsource(startup.fresh_native_after_preliminary_retirement)
         self.assertLess(src.index("_startup_boundary("),src.index("network_pairs()"))
         self.assertNotIn("_retire_resource(",src)
-        for fn in (host._reserve_stopped_reviewer,run._start_exact_reserved):
+        for fn in (host._reserve_stopped_reviewer,run.reviewer_startup.start_exact_reserved,run.reviewer_startup._reserve_stopped_reviewer):
             self.assertNotIn("_retire_resource(",inspect.getsource(fn))
             self.assertNotIn("host.cleanup(",inspect.getsource(fn))
     def test_separate_strict40_observer_closed_and_fixed_stage_proofs(self):
@@ -71,6 +71,19 @@ class Cases(unittest.TestCase):
         self.assertIn("verify_preliminary_custody_absent(s.work)",cleanup)
         for fn in (profile.observe_stopped_reviewer,profile.observe_live_reviewer_transport):
             self.assertNotIn('cmd("docker","start"',inspect.getsource(fn))
+    def test_strict40_reviewer_reservation_and_live_start_are_closed(self):
+        adapter=run.reviewer_startup
+        with self.assertRaises(Exception):adapter.gate()
+        reserve=inspect.getsource(adapter.reserve_stopped_reviewer)
+        self.assertEqual(reserve.count("verify_preliminary_public_quiescent(controller,s.work,sealed=False)"),2)
+        self.assertIn("native[\"reviewer_ip\"]==slots[\"reviewer_ip\"]",reserve)
+        self.assertLess(reserve.index("hold_operation_lock(s,binding,scratch,runtime)"),reserve.index("_reserve_stopped_reviewer("))
+        self.assertLess(reserve.index("ops._verify_signature("),reserve.index("_reserve_stopped_reviewer("))
+        live=inspect.getsource(adapter.start_exact_reserved)
+        self.assertEqual(live.count("verify_preliminary_signer_absent(controller,s.work)"),2)
+        self.assertLess(live.index("verify_preliminary_signer_absent"),live.index('cmd("docker","start"'))
+        self.assertLess(live.index("_scope_metadata("),live.index('cmd("docker","start"'))
+        self.assertNotIn("_retire_resource(",live);self.assertNotIn("host.cleanup(",live)
     def test_reviewed_browser_path_only_no_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             home=Path(root)/"runner";tmp=home/"work"/"_temp";browsers=tmp/"stack-browsers"
@@ -100,7 +113,7 @@ class Cases(unittest.TestCase):
         self.assertLess(route.index("retire_preliminary_child(controller)"),route.index("verify_preliminary_child_absent(s.work)"))
         self.assertLess(route.index("verify_preliminary_child_absent(s.work)"),route.index("host.cleanup("))
         self.assertIn("ops.PRIVATE not in",pub);self.assertNotIn('_read_at(owned,fd,ops.PRIVATE',pub)
-        start=inspect.getsource(run._start_exact_reserved);self.assertLess(start.index("_scope_metadata"),start.index('cmd("docker","start"'))
+        start=inspect.getsource(run.reviewer_startup.start_exact_reserved);self.assertLess(start.index("_scope_metadata"),start.index('cmd("docker","start"'))
         launch=inspect.getsource(run._launch_browser);self.assertNotIn("**os.environ",launch);self.assertIn('"--clear-groups"',launch);self.assertIn("BROWSER_CHILD",launch)
         mfa=inspect.getsource(run._observed_mfa);self.assertEqual(mfa.count("observe_initial_identity("),2)
         self.assertEqual(mfa.count("observe_dual_live_transport("),2);self.assertNotIn("record_decision",mfa)

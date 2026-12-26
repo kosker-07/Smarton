@@ -245,9 +245,10 @@ def _read_relative(work_fd,work_path,name,limit=8192):
 
 def _child_current(work_fd,retired):
     gate()
-    from tests.deploy.current115_product_test_phase2_child_runtime_locator import ChildRetirementObservation,verify_child_current_again
+    from tests.deploy.current115_product_test_phase2_child_runtime_locator import ChildRetirementObservation
+    from tests.deploy.current115_product_test_phase2_preliminary_child_observers import verify_preliminary_child_current_again
     need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False)
-    current=verify_child_current_again(work_fd,retired)
+    current=verify_preliminary_child_current_again(work_fd,retired)
     need(type(current) is ChildRetirementObservation and current.execution_authorized is False and
         (current.binding_sha,current.scratch_sha,current.retirement_sha,current.phase1,current.work.path)==
         (retired.binding_sha,retired.scratch_sha,retired.retirement_sha,retired.phase1,retired.work.path))

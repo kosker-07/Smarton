@@ -19,6 +19,7 @@ from tests.deploy.current115_product_test_phase2_strict40_native_observation imp
     observe_dual_issuer_only,observe_dual_stopped_reviewer,observe_dual_live_transport,observe_after_identity_cleanup,_owned_reviewer,publish_native_public_locator)
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
 from tests.deploy import current115_product_test_phase2_strict40_native_startup as startup
+from tests.deploy import current115_product_test_phase2_strict40_reviewer_startup as reviewer_startup
 from tests.deploy import current115_product_test_post_start_a01_native_observer as observer
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
 from tests.deploy import current115_product_test_post_start_a01_identity_custody as custody
@@ -114,20 +115,11 @@ def _scope_metadata(native,dir,state,publication,expected_app_id):
     v=json.loads(m.scope);need(v["reviewer_app_id"]==expected_app_id and v["expires_at"]<=native["until"])
     return m,v,material
 
-def _start_exact_reserved(native,dir,state,publication,expected_app_id,controller,work):
-    """Only after independently sealed scope and actual current revalidation."""
-    gate();_independent_custody_excluded(controller,work)
-    m,v,_=_scope_metadata(native,dir,state,publication,expected_app_id)
-    item=_owned_reviewer(native,dir,state,publication.identity_public_sha,publication.identity_instruction_sha,running=False)
-    need(item["Id"]==expected_app_id and not any(state.iterdir()) and int(time.time())<v["expires_at"])
-    app=native["prepared"].resource.prefix+"-reviewer";need(cmd("docker","start",app).decode("ascii").strip()==app)
-    def health():
-        q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(native["reviewer_ca"]),"--pinnedpubkey","sha256//"+native["reviewer_pin"],
-            "--resolve",urlsplit(child.REVIEW_ORIGIN).hostname+":443:"+native["reviewer_ip"],"-o","/dev/null","-w","%{http_code}",child.REVIEW_ORIGIN+"/"],capture_output=True,timeout=4)
-        return q.returncode==0 and q.stdout==b"404"
-    until=min(time.time()+25,v["expires_at"]);wait(health,until)
-    preauth_network_stability(operator_until=v["expires_at"],preparation_until=until,health=health)
-    return m
+def _start_exact_reserved(*,controller,s,binding,scratch,runtime,context,native,dir,state,publication,expected_app_id):
+    """Fixed strict40-only actual startup profile, still hard HOLD."""
+    gate()
+    return reviewer_startup.start_exact_reserved(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,
+        context=context,native=native,dir=dir,state=state,publication=publication,expected_app_id=expected_app_id)
 
 def _reviewed_browsers_path(runner_temp,browsers_path,account_home,uid):
     """Only the reviewed hosted-runner local stack-browsers directory."""
@@ -237,8 +229,8 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         instruction,public_material=_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=False)
         need(type(instruction) is ops.PreliminaryInstructionPublication and instruction.execution_authorized is False)
         check("actual_phase2_preliminary_identity_instruction_signature",True)
-        item,dir,state=host._reserve_stopped_reviewer(native=native,expected_identity_public_sha=instruction.identity_public_sha,
-            expected_identity_instruction_sha=instruction.identity_instruction_sha,public_material=public_material)
+        item,dir,state=reviewer_startup.reserve_stopped_reviewer(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,
+            native=native,before=before,publication=instruction,public_material=public_material)
         stopped=observe_dual_stopped_reviewer(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             identity_public_sha=instruction.identity_public_sha,identity_instruction_sha=instruction.identity_instruction_sha)
         need(type(stopped.native) is observer.StoppedReviewerObservation and stopped.native.execution_authorized is False and stopped.native.app_id==item["Id"] and stopped.native.issuer==first.native)
@@ -254,7 +246,8 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==context.phase1.phase1)
         for name in ("scope.json","scope.sig"):write(dir/name,sealed[name],gid=65534,mode=0o440)
         check("actual_phase2_preliminary_stopped_scope_signature_private_retired",True)
-        _start_exact_reserved(native,dir,state,scope,item["Id"],controller,s.work)
+        _start_exact_reserved(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,native=native,
+            dir=dir,state=state,publication=scope,expected_app_id=item["Id"])
         last=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             identity_public_sha=scope.identity_public_sha,identity_instruction_sha=scope.identity_instruction_sha,expected_app_id=item["Id"])
         need(type(last.native) is observer.LiveReviewerTransportObservation and last.native.execution_authorized is False and last.native.scope_sha==scope.identity_scope_sha)
