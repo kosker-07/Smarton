@@ -22,7 +22,7 @@ class Cases(unittest.TestCase):
             if "json_build_object" in q:return json.dumps(d)
             if "to_regclass" in q:return "false"
             raise ValueError("raw-secret")
-        with patch("current115_product_test_business_scratch_supervisor.read_only",side_effect=query),patch("current115_product_test_business_scratch_supervisor.business_catalog",return_value=("1234567890123456789","a"*64","e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58")):
+        with patch("current115_product_test_business_scratch_supervisor.read_only",side_effect=query),patch("current115_product_test_business_scratch_supervisor.business_catalog",return_value=("1234567890123456789","a"*64,"e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58")):
             v=readonly_failure_counts("fixed")
         self.assertEqual(v["counts"],d);self.assertTrue(all(x is None for x in v["session_tables"].values()));self.assertTrue(v["archive_marker"]["exact_plan"]);self.assertNotIn("raw-secret",json.dumps(v))
     def test_browser_exact_finite_categories_and_root_parser(self):
