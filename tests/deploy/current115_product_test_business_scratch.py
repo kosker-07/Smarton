@@ -25,6 +25,21 @@ SCHEMA="smarton_openai_a14_corrected_dormant_prospective_boundary"
 ACTORS=("smarton_admin","snapshot_seed","snapshot_owner","customer_strategy_limit_admin")
 NETWORK_ROLES=("customer_strategy_requester","oidc_challenge_runtime","session_issuer","session_resolver","session_revoker")
 SCRATCH_FIELDS=frozenset(("source_container_id","source_volume","source_image_id","source_archive_sha","target_container_id","target_volume","target_image_id","network_id","network_name","private_cidr","db_ip","customer_business_ip","reviewer_business_ip","cluster_identifier","journal_sha","plan_sha","approval_mount_sha"))
+ERROR_CATEGORIES=frozenset(("guard_hold","assertion","timeout","os_error","value_error","key_error","other"))
+ERRNO_CATEGORIES=frozenset(("not_os_error","EACCES","ENOENT","EPERM","EEXIST","ELOOP","EIO","ENOTDIR","other"))
+def failure_category(exc):
+    import errno
+    from internal.runtime.current115_product_test_native_identity import Hold
+    if isinstance(exc,Hold):cat="guard_hold"
+    elif isinstance(exc,AssertionError):cat="assertion"
+    elif isinstance(exc,(TimeoutError,subprocess.TimeoutExpired)):cat="timeout"
+    elif isinstance(exc,OSError):cat="os_error"
+    elif isinstance(exc,KeyError):cat="key_error"
+    elif isinstance(exc,ValueError):cat="value_error"
+    else:cat="other"
+    err={errno.EACCES:"EACCES",errno.ENOENT:"ENOENT",errno.EPERM:"EPERM",errno.EEXIST:"EEXIST",errno.ELOOP:"ELOOP",errno.EIO:"EIO",errno.ENOTDIR:"ENOTDIR"}.get(exc.errno,"other") if isinstance(exc,OSError) else "not_os_error"
+    return cat,err
+POLICY_DIAGNOSTIC_STAGES=frozenset(("policy_verify","policy_catalog","policy_empty","policy_membership","policy_queuegrant","policy_principal","policy_limit","policy_retirement","policy_final"))
 def guard():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_BUSINESS_SCRATCH_PINS))
     for p,want in REVIEWED_BUSINESS_SCRATCH_PINS:
@@ -108,28 +123,33 @@ def customer_policy_sql(binding,until):
     policy="BEGIN; SELECT set_config('smarton.tenant',"+t+",true); INSERT INTO snapshot_v1.customer_strategy_principal(duty,tenant_id,actor) VALUES('POLICY',"+t+","+owner+"); COMMIT"
     limit="SELECT snapshot_v1.set_customer_strategy_limit(1,1,to_timestamp("+str(until)+"))"
     return (tenant,queue,policy,limit)
-def apply_customer_only_policy(db,*,binding,scratch,packet_raw,packet_signature,public,expected_public_sha):
-    guard();approval=verify_operator_packet(raw=packet_raw,signature=packet_signature,public=public,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,now=int(time.time()))
+def apply_customer_only_policy(db,*,binding,scratch,packet_raw,packet_signature,public,expected_public_sha,diagnostic=None):
+    def stage(v):
+        if diagnostic is not None:diagnostic(v)
+    stage("policy_verify");guard();approval=verify_operator_packet(raw=packet_raw,signature=packet_signature,public=public,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,now=int(time.time()))
     need(sha_scratch(scratch)==approval.scratch_sha and int(time.time())<approval.approved_until and db.endswith("-policy"))
-    b=approval.binding;v=b.record();need(business_catalog(db)==(v["business_cluster"],v["profile_journal_sha"],PLAN))
-    need(read_request(db,b,0))
+    stage("policy_catalog");b=approval.binding;v=b.record();need(business_catalog(db)==(v["business_cluster"],v["profile_journal_sha"],PLAN))
+    stage("policy_empty");need(read_request(db,b,0))
     need(read_only(db,"SELECT (SELECT count(*) FROM snapshot_v1.tenant)||'|'||(SELECT count(*) FROM snapshot_v1.membership)||'|'||(SELECT count(*) FROM snapshot_v1.queue_grant)||'|'||(SELECT count(*) FROM snapshot_v1.customer_strategy_limit)||'|'||(SELECT count(*) FROM snapshot_v1.customer_strategy_principal)")=="0|0|0|0|0")
     tenant,queue,policy,limit=customer_policy_sql(b,approval.approved_until)
-    role_sql(db,"smarton_admin",tenant)
+    stage("policy_membership");role_sql(db,"smarton_admin",tenant)
+    stage("policy_queuegrant")
     try:
         role_sql(db,"smarton_admin","GRANT CONNECT ON DATABASE smarton TO snapshot_seed");switch_peer(db,"snapshot_seed");need(int(time.time())<approval.approved_until);role_sql(db,"snapshot_seed",queue)
     finally:switch_peer(db,"smarton_admin");role_sql(db,"smarton_admin","REVOKE CONNECT ON DATABASE smarton FROM snapshot_seed")
+    stage("policy_principal")
     try:
         switch_peer(db,"snapshot_owner");need(int(time.time())<approval.approved_until);role_sql(db,"snapshot_owner",policy)
     finally:switch_peer(db,"smarton_admin")
+    stage("policy_limit")
     try:
         role_sql(db,"smarton_admin","GRANT CONNECT ON DATABASE smarton TO customer_strategy_limit_admin");switch_peer(db,"customer_strategy_limit_admin");need(int(time.time())<approval.approved_until);need(role_sql(db,"customer_strategy_limit_admin",limit)=="1")
     finally:switch_peer(db,"smarton_admin");role_sql(db,"smarton_admin","REVOKE CONNECT ON DATABASE smarton FROM customer_strategy_limit_admin")
-    t=literal(v["tenant"]);s=literal(v["actors"]["customer_subject"]);o=literal(v["actors"]["owner_actor"])
+    stage("policy_retirement");t=literal(v["tenant"]);s=literal(v["actors"]["customer_subject"]);o=literal(v["actors"]["owner_actor"])
     need(read_only(db,"SELECT count(*) FROM snapshot_v1.queue_grant WHERE tenant_id="+t+" AND subject="+s+" AND active")=="1")
     need(read_only(db,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE tenant_id="+t+" AND actor="+o+" AND duty='POLICY'")=="1")
     need(read_only(db,"SELECT count(*) FROM snapshot_v1.customer_strategy_principal WHERE duty='START'")=="0")
     need(read_only(db,"SELECT count(*) FROM snapshot_v1.customer_strategy_limit WHERE tenant_id="+t+" AND max_open=1 AND max_day=1 AND set_by="+o)=="1")
     need(read_only(db,"SELECT count(*) FROM pg_authid WHERE rolname IN ('snapshot_seed','customer_strategy_limit_admin') AND rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT')")=="2")
     need(read_only(db,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
-    need(read_request(db,b,0));return True
+    stage("policy_final");need(read_request(db,b,0));return True

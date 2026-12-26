@@ -3,7 +3,16 @@ from pathlib import Path
 import json,os,stat,sys
 from internal.runtime.current115_product_test_native_identity import SyntheticUser,need,canonical,digest
 from internal.runtime.current115_product_test_canonical_binding import gate
-from current115_product_test_canonical_customer_browser import CustomerPlan,run_customer
+from current115_product_test_canonical_customer_browser import CustomerPlan,run_customer,BROWSER_STAGES,HTTP_ROUTES,HTTP_STATES
+from current115_product_test_business_scratch import failure_category
+from current115_native_reviewer_browser_child import failure_network_category
+STAGE="child_guard"
+HTTP={}
+def stage(v):
+    global STAGE
+    need(v in BROWSER_STAGES);STAGE=v
+def record_http(key,status,value):
+    if key in HTTP_ROUTES and type(status) is int and 100<=status<=599 and value in HTTP_STATES:HTTP[key]=[status,value]
 PHASES=("CUSTOMER_NATIVE_PG_SESSION_NO_REQUEST","CUSTOMER_CANONICAL_REQUEST_COMMITTED_QUEUED")
 def plan_read(path,sha):
     need(os.geteuid()!=0 and path.is_absolute() and path.resolve()==path)
@@ -16,15 +25,19 @@ def plan_read(path,sha):
     v=json.loads(raw);need(raw==canonical(v) and set(v)=={"purpose","issuer_ip","customer_ui_ip","ui_cidr","issuer_pin","customer_pin","customer","expires_at"} and v.pop("purpose")=="SMARTON_CURRENT115_PRODUCT_TEST_CANONICAL_CUSTOMER_BROWSER_V1")
     v["customer"]=SyntheticUser(**v["customer"]);return CustomerPlan(**v)
 def main():
-    gate();need(len(sys.argv)==3);plan=plan_read(Path(sys.argv[1]),sys.argv[2]);seen=[];checks=[]
+    stage("child_guard");gate();need(len(sys.argv)==3);stage("plan_read");plan=plan_read(Path(sys.argv[1]),sys.argv[2]);seen=[];checks=[]
     def checkpoint(phase):
         need(len(seen)<len(PHASES) and phase==PHASES[len(seen)])
         print("PRODUCT_TEST_CANONICAL_CUSTOMER_EVENT "+phase,flush=True)
         need(sys.stdin.readline()=="ACK "+phase+"\n");seen.append(phase)
     def check(name,ok):need(ok is True and name not in checks);checks.append(name)
-    result=run_customer(plan,checkpoint=checkpoint,check=check)
+    result=run_customer(plan,checkpoint=checkpoint,check=check,diagnostic_stage=stage,diagnostic_http=record_http)
     need(seen==list(PHASES) and len(checks)==2 and result["actualCustomerRequestUI"] is True and result["productReceipt"] is result["executionAuthorized"] is False)
     print("PRODUCT_TEST_CANONICAL_CUSTOMER_BROWSER_TERMINAL",flush=True)
 if __name__=="__main__":
     try:main()
-    except Exception:print("PRODUCT_TEST_CANONICAL_CUSTOMER_BROWSER_HOLD",flush=True);raise SystemExit(78)
+    except Exception as e:
+        cat,err=failure_category(e)
+        if type(e).__module__.startswith("playwright"):cat="playwright_timeout" if type(e).__name__=="TimeoutError" else "playwright_error"
+        print("PRODUCT_TEST_CANONICAL_CUSTOMER_BROWSER_DIAGNOSTIC "+json.dumps({"stage":STAGE,"category":cat,"errno":err,"network":failure_network_category(e),"http":HTTP},sort_keys=True),flush=True)
+        print("PRODUCT_TEST_CANONICAL_CUSTOMER_BROWSER_HOLD",flush=True);raise SystemExit(78)
