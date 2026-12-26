@@ -1,0 +1,145 @@
+name: SMARTon production deployment package
+on:
+  pull_request:
+    branches: [main, 'recovery/**']
+    paths:
+      - 'deploy/smarton/**'
+      - 'tests/deploy/**'
+      - 'Dockerfile.customer*'
+      - 'internal/db/**'
+      - 'internal/runtime/**'
+      - '.github/workflows/smarton-production-package.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: deploy/smarton
+    env:
+      SMARTON_SECRET_DIR: /tmp/smarton-compose-test-private
+      SMARTON_OIDC_ENABLE: "0"
+      # Proxy is not instantiated (release profile off). This inert pin is
+      # only for Compose interpolation; no public listener or nginx pull.
+      SMARTON_PROXY_IMAGE: postgres@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate configuration and prepare ephemeral isolated TLS
+        run: |
+          set -euo pipefail
+          cd ../..
+          python -m pip install --disable-pip-version-check PyYAML==6.0.2
+          python -m unittest discover -s tests/deploy -v
+          cd deploy/smarton
+          umask 077
+          mkdir -p "$SMARTON_SECRET_DIR"/{bootstrap,migrate,customer,identity}
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=SMARTon-CI-CA -keyout "$SMARTON_SECRET_DIR/ca.key" -out "$SMARTON_SECRET_DIR/smarton-db-ca.pem" 2>/dev/null
+          openssl req -new -newkey rsa:2048 -nodes -subj /CN=smarton-db -keyout "$SMARTON_SECRET_DIR/db-server-key" -out "$SMARTON_SECRET_DIR/db.csr" 2>/dev/null
+          printf 'subjectAltName=DNS:smarton-db\nextendedKeyUsage=serverAuth\n' > "$SMARTON_SECRET_DIR/ext"
+          openssl x509 -req -in "$SMARTON_SECRET_DIR/db.csr" -CA "$SMARTON_SECRET_DIR/smarton-db-ca.pem" -CAkey "$SMARTON_SECRET_DIR/ca.key" -CAcreateserial -days 1 -extfile "$SMARTON_SECRET_DIR/ext" -out "$SMARTON_SECRET_DIR/db-server-cert" 2>/dev/null
+          cp "$SMARTON_SECRET_DIR/db-server-cert" "$SMARTON_SECRET_DIR/web-cert"
+          cp "$SMARTON_SECRET_DIR/db-server-key" "$SMARTON_SECRET_DIR/web-key"
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$SMARTON_SECRET_DIR/test-signing.key" 2>/dev/null
+          openssl pkey -in "$SMARTON_SECRET_DIR/test-signing.key" -pubout -out "$SMARTON_SECRET_DIR/test-signing.pub"
+          python - <<'PY'
+          import json, os, secrets
+          from pathlib import Path
+          from roles import OWNER,CANONICAL,RUNTIME
+          p=Path(os.environ["SMARTON_SECRET_DIR"])
+          (p/"db-admin-password").write_text(secrets.token_hex(32))
+          for n in (OWNER,*CANONICAL):
+              value=secrets.token_hex(32)
+              (p/"bootstrap"/n).write_text(value)
+              if n==OWNER:(p/"migrate"/n).write_text(value)
+              if n in RUNTIME:(p/"customer"/n).write_text(value)
+          policy={"issuer":"https://idp.invalid","authorization_endpoint":"https://idp.invalid/authorize",
+                  "token_endpoint":"https://idp.invalid/token","jwks_endpoint":"https://idp.invalid/jwks",
+                  "client_id":"ci-disposable","provider_ref":"ci-disposable",
+                  "keys":{"ci-key":(p/"test-signing.pub").read_text()},
+                  "bindings":{"ci-only":{"tenant":"ci-only","subject":"ci-only"}},
+                  "mfa_acr":["mfa"]}
+          d=p/"identity"
+          (d/"smarton-oidc-policy.json").write_text(json.dumps(policy))
+          (d/"smarton-oidc-client-secret").write_text(secrets.token_hex(32))
+          (d/"smarton-oidc-cookie-key").write_bytes(secrets.token_bytes(32))
+          (d/"smarton-session-view-key").write_bytes(secrets.token_bytes(32))
+          PY
+          sudo chown -R 65534:65534 "$SMARTON_SECRET_DIR"/{bootstrap,migrate,customer,identity}
+          sudo chown 65534:65534 "$SMARTON_SECRET_DIR/db-admin-password"
+          chmod 644 "$SMARTON_SECRET_DIR/smarton-db-ca.pem"
+          # DB image's initial entrypoint runs as root; files are isolated.
+          sudo --preserve-env=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE python3 preflight.py
+          docker compose -f compose.yaml config --quiet
+          docker compose -p smarton-local -f compose.yaml -f compose.local.yaml --profile release config --format json > /tmp/smarton-local-compose.json
+          python - <<'PY'
+          import json
+          c=json.load(open("/tmp/smarton-local-compose.json"))
+          assert c["name"]=="smarton-local"
+          assert c["services"]["customer"]["environment"]["SMARTON_RUNTIME_PROFILE"]=="local"
+          assert c["services"]["customer"]["environment"]["SMARTON_PROVIDER_MODE"]=="local_chatgpt"
+          assert c["services"]["customer"]["environment"]["SMARTON_DELIVERY_AUTHORIZED"]=="0"
+          ports=c["services"]["proxy"]["ports"]
+          assert len(ports)==1 and ports[0]["host_ip"]=="127.0.0.1"
+          assert int(ports[0]["target"])==8443 and int(ports[0]["published"])==443
+          assert not c["services"]["smarton-db"].get("ports")
+          PY
+      - name: Build actual images and start private PostgreSQL
+        run: |
+          docker compose -f compose.yaml build migrate customer
+          docker compose -f compose.yaml up -d smarton-db
+          docker compose -f compose.yaml --profile bootstrap run --rm bootstrap
+          docker compose -f compose.yaml run --rm migrate
+          docker compose -f compose.yaml run --rm migrate
+          docker compose -f compose.yaml up -d customer
+      - name: Actual runtime private health, shell and unconfigured readiness hold
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 45); do
+            if docker compose -f compose.yaml exec -T customer /usr/bin/python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=2).status==200"; then break; fi
+            test "$i" -lt 45
+            sleep 2
+          done
+          docker compose -f compose.yaml exec -T customer /usr/bin/python3 - <<'PY'
+          import urllib.request, urllib.error
+          base="http://127.0.0.1:8080"
+          assert urllib.request.urlopen(base+"/customer/",timeout=5).status==200
+          try:
+              urllib.request.urlopen(base+"/ready",timeout=5)
+          except urllib.error.HTTPError as e:
+              assert e.code==503
+          else:
+              raise AssertionError("Unconfigured real login must not become ready")
+          print("actual customer image shell200 /ready503; no public listener")
+          PY
+      - name: Configured OIDC runtime starts with exact mounted files (no provider call)
+        run: |
+          set -euo pipefail
+          export SMARTON_OIDC_ENABLE=1
+          sudo --preserve-env=SMARTON_SECRET_DIR,SMARTON_PROXY_IMAGE,SMARTON_OIDC_ENABLE python3 preflight.py
+          docker compose -f compose.yaml up -d --force-recreate --no-deps customer
+          for i in $(seq 1 45); do
+            if docker compose -f compose.yaml exec -T customer /usr/bin/python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=5).status==200"; then break; fi
+            test "$i" -lt 45
+            sleep 2
+          done
+          docker compose -f compose.yaml exec -T customer /usr/bin/python3 - <<'PY'
+          import urllib.request, urllib.error
+          # Direct non-TLS access cannot initiate authentication even with
+          # exact Host, and no provider requests are issued in this test.
+          r=urllib.request.Request("http://127.0.0.1:8080/login/status",
+                    headers={"Host":"smarton.4you-tech.com"})
+          try:
+              urllib.request.urlopen(r,timeout=5)
+          except urllib.error.HTTPError as e:
+              assert e.code==403
+          else:
+              raise AssertionError("Non-TLS login accepted")
+          print("configured local readiness200, direct insecure OIDC403")
+          PY
+      - name: Remove disposable test-only cluster
+        if: always()
+        run: |
+          docker compose -f compose.yaml down --volumes --remove-orphans
+          sudo rm -rf "$SMARTON_SECRET_DIR"

@@ -1,0 +1,130 @@
+name: smarton-production
+services:
+  smarton-db:
+    image: postgres@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    entrypoint: ["/bin/sh", "/deployment/pg-entry.sh"]
+    environment:
+      POSTGRES_USER: smarton_admin
+      POSTGRES_DB: smarton
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-admin-password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./pg-entry.sh:/deployment/pg-entry.sh:ro
+      - ./pg_hba.conf:/deployment/pg_hba.conf:ro
+    secrets: [db-admin-password, db-server-key, db-server-cert]
+    tmpfs: ["/run/pg-tls"]
+    networks: [database]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "smarton_admin", "-d", "smarton"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  bootstrap:
+    profiles: [bootstrap]
+    build:
+      context: ../..
+      dockerfile: deploy/smarton/Dockerfile.migrate
+    command: [bootstrap]
+    read_only: true
+    networks: [database]
+    depends_on:
+      smarton-db:
+        condition: service_healthy
+    volumes:
+      - "${SMARTON_SECRET_DIR:?absolute secret directory}/bootstrap:/run/role-passwords:ro"
+    secrets: [db-admin-password, smarton-db-ca.pem]
+    restart: "no"
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/smarton/Dockerfile.migrate
+    command: [migrate]
+    read_only: true
+    networks: [database]
+    depends_on:
+      smarton-db:
+        condition: service_healthy
+    volumes:
+      - "${SMARTON_SECRET_DIR:?absolute secret directory}/migrate:/run/role-passwords:ro"
+    secrets: [smarton-db-ca.pem]
+    restart: "no"
+  customer:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.customer
+    entrypoint: ["/usr/bin/python3", "/deployment/entry.py", "customer"]
+    environment:
+      PYTHONPATH: /app
+      SMARTON_RUNTIME_PROFILE: production
+      SMARTON_PROVIDER_MODE: local_chatgpt
+      SMARTON_DELIVERY_AUTHORIZED: "0"
+      SMARTON_OIDC_ENABLE: "${SMARTON_OIDC_ENABLE:?explicit 1 for real OIDC or 0 for closed validation}"
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./entry.py:/deployment/entry.py:ro
+      - ./roles.py:/deployment/roles.py:ro
+      - "${SMARTON_SECRET_DIR:?absolute secret directory}/customer:/run/role-passwords:ro"
+    secrets: [smarton-db-ca.pem, smarton-oidc-policy.json, smarton-oidc-client-secret, smarton-oidc-cookie-key, smarton-session-view-key]
+    networks: [edge, database]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=5).status == 200"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+    restart: unless-stopped
+  proxy:
+    image: "${SMARTON_PROXY_IMAGE:?pinned nginx image digest required}"
+    profiles: [release]
+    networks:
+      edge:
+        ipv4_address: 172.29.241.2
+    depends_on:
+      customer:
+        condition: service_healthy
+    ports:
+      - "${SMARTON_BIND_ADDRESS:-127.0.0.1}:443:8443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    secrets: [web-cert, web-key]
+    restart: unless-stopped
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.241.0/24
+  database:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.242.0/24
+volumes:
+  db-data:
+secrets:
+  db-admin-password:
+    file: "${SMARTON_SECRET_DIR:?}/db-admin-password"
+  db-server-key:
+    file: "${SMARTON_SECRET_DIR:?}/db-server-key"
+  db-server-cert:
+    file: "${SMARTON_SECRET_DIR:?}/db-server-cert"
+  smarton-db-ca.pem:
+    file: "${SMARTON_SECRET_DIR:?}/smarton-db-ca.pem"
+  web-cert:
+    file: "${SMARTON_SECRET_DIR:?}/web-cert"
+  web-key:
+    file: "${SMARTON_SECRET_DIR:?}/web-key"
+  smarton-oidc-policy.json:
+    file: "${SMARTON_SECRET_DIR:?}/identity/smarton-oidc-policy.json"
+  smarton-oidc-client-secret:
+    file: "${SMARTON_SECRET_DIR:?}/identity/smarton-oidc-client-secret"
+  smarton-oidc-cookie-key:
+    file: "${SMARTON_SECRET_DIR:?}/identity/smarton-oidc-cookie-key"
+  smarton-session-view-key:
+    file: "${SMARTON_SECRET_DIR:?}/identity/smarton-session-view-key"
