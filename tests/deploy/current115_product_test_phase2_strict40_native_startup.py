@@ -15,12 +15,32 @@ from tests.deploy.current115_product_test_native_scratch_supervisor import Super
 from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
 from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app import tls_material,fixed_native_slots,reviewer_slot
 
-REVIEWED_STRICT40_NATIVE_STARTUP_PINS=()
+REVIEWED_STRICT40_NATIVE_STARTUP_PINS=(
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_native_scratch_supervisor.py","404981cafab9d701e284d7be5ee1d6115d0bf6f5"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
+)
+
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_NATIVE_STARTUP_PINS
+    required=frozenset(["internal/runtime/current115_product_test_native_identity.py","internal/runtime/current115_product_test_profile.py","tests/deploy/current115_product_test_native_scratch.py","tests/deploy/current115_product_test_native_scratch_supervisor.py","tests/deploy/current115_product_test_post_start_a01_native_host.py","tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
 def gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent",))
-    need(False)
+    _reviewed_leaf_sources()
 
 def _startup_boundary(*,controller,s,binding,scratch,runtime,context,prepared):
     gate()

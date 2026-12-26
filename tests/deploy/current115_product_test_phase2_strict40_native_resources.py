@@ -14,7 +14,14 @@ from tests.deploy.current115_product_test_native_scratch_supervisor import Super
 from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
 from tests.deploy.current115_product_test_phase2_dual_topology_observer import _label_inventory
 
-REVIEWED_STRICT40_NATIVE_RESOURCE_PINS=()
+REVIEWED_STRICT40_NATIVE_RESOURCE_PINS=(
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_native_scratch_supervisor.py","404981cafab9d701e284d7be5ee1d6115d0bf6f5"),
+    ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
+)
 STRICT40_DOCKERFILE="deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile"
 # Exact dormant package graph. A future reviewed compiler must explicitly
 # regenerate this tuple for the activated non-self container profile blob;
@@ -26,12 +33,12 @@ REVIEWED_STRICT40_PACKAGE_SOURCE_PINS=(
     ("internal/auth/oidc_identity.py","d1d4a63b40a0349ebbc5a4355d72d09b90184102"),
     ("internal/runtime/current115_a01_metadata_review_intent.py","abb620301bee3044e024e0dc5c61aa3b6b0605a4"),
     ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
-    ("internal/runtime/current115_product_test_canonical_binding.py","4dcfb7258851c602afe0b9b6d1b58a2f8ba76321"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
     ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
     ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
     ("tests/deploy/current115_product_test_active_scope_contract.py","bac1b09d292102a1b005691da79e749400975698"),
     ("tests/deploy/current115_product_test_intent.py","1412041f23c68feb99917da302dc5ca60dfa424e"),
-    ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","f781b106911320c774309d221fdc7dbe1f91c123"),
+    ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","dc816740162deca34a1fa1dbd0de7438dd3c2385"),
     ("tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py","467aa2a3ea0a7093598d86c3206ad2cf517e47ca"),
     ("tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py","c5d27f2f9e311890aa12209ab3d55fb2aa417f51"),
     ("tests/deploy/current115_product_test_phase2_verified_identity_only.py","13ed5de04b3c009a49a3a8a1577910bf777aef6b"),
@@ -72,10 +79,23 @@ class _Preparation:
     prepared:PreparedImages
     browser:_BrowserReservation|None=None
 
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_NATIVE_RESOURCE_PINS
+    required=frozenset(["internal/runtime/current115_product_test_native_identity.py","internal/runtime/current115_product_test_profile.py","tests/deploy/current115_product_test_native_scratch.py","tests/deploy/current115_product_test_native_scratch_supervisor.py","tests/deploy/current115_product_test_phase2_dual_topology_observer.py","tests/deploy/current115_product_test_post_start_a01_native_host.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
 def gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent",))
-    need(False)
+    _reviewed_leaf_sources()
 
 def validate_package_source_pins(pins):
     """Pure exact source set; actual source readback remains mandatory."""

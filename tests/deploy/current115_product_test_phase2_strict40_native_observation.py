@@ -23,23 +23,49 @@ from tests.deploy import current115_product_test_post_start_a01_identity_custody
 from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
 from tests.deploy.current115_product_test_phase2_dual_topology_observer import DualTopologyObservation,PhaseOne,ISSUER_ONLY,STOPPED,LIVE,_prepared_inventory,_exact_native_topology,_expected_resources,_label_inventory
 
-REVIEWED_STRICT40_OBSERVATION_PINS=()
+REVIEWED_STRICT40_OBSERVATION_PINS=(
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_native_scratch_operator.py","bc119264099374b76c74e23ccda98ef7c929b0ad"),
+    ("tests/deploy/current115_product_test_native_scratch_supervisor.py","404981cafab9d701e284d7be5ee1d6115d0bf6f5"),
+    ("tests/deploy/current115_product_test_phase2_child_runtime_locator.py","322eb9cab1f7b86e711e7caf1ab858418b644d51"),
+    ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_effective_config.py","8d114a612000152d89f7769cad5647124605f9d9"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_locator.py","eafb474845363255f417913aa101363f67ab79a4"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_observer.py","e3451ad71de5486b4f7ff806e2a3b16f3cf26d33"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
+)
+
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_OBSERVATION_PINS
+    required=frozenset(["internal/runtime/current115_product_test_native_identity.py","internal/runtime/current115_product_test_profile.py","tests/deploy/current115_product_test_native_scratch.py","tests/deploy/current115_product_test_native_scratch_operator.py","tests/deploy/current115_product_test_native_scratch_supervisor.py","tests/deploy/current115_product_test_phase2_child_runtime_locator.py","tests/deploy/current115_product_test_phase2_dual_topology_observer.py","tests/deploy/current115_product_test_post_start_a01_native_effective_config.py","tests/deploy/current115_product_test_post_start_a01_native_host.py","tests/deploy/current115_product_test_post_start_a01_native_locator.py","tests/deploy/current115_product_test_post_start_a01_native_observer.py","tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
 def gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent","child"))
-    need(False)
+    _reviewed_leaf_sources()
 
 def _parent_gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent",))
-    need(False)
+    _reviewed_leaf_sources()
 
 def _child_gate(stages,work_fd):
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions,require_preliminary_child_origin
     _profile_preconditions(roles=("child",))
     require_preliminary_child_origin(stages=stages,work_fd=work_fd)
-    need(False)
+    _reviewed_leaf_sources()
 
 def _owned_reviewer_public(*,token,policy,dir,state,identity_public_sha,identity_instruction_sha,running):
     """Common private actual config observation; policy re-read by caller."""

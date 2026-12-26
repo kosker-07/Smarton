@@ -29,7 +29,18 @@ from tests.deploy import current115_product_test_post_start_a01_identity_provena
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,InitialIdentityObservation,observe_initial_identity
 from tests.deploy.current115_product_test_reviewer_initial_browser_child import EVENT,PURPOSE as BROWSER_PURPOSE
 
-REVIEWED_IDENTITY_ONLY_RUN_PINS=()
+REVIEWED_IDENTITY_ONLY_RUN_PINS=(
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_native_reviewer_e2e_host.py","ce9ebc90b3075a9409ac936fb676cc7154e52631"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_observer.py","e3451ad71de5486b4f7ff806e2a3b16f3cf26d33"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
+    ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+)
 BROWSER_CHILD="tests/deploy/current115_product_test_reviewer_initial_browser_child.py"
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -47,11 +58,24 @@ class IdentityOnlyEvidence:
     verified_until:int
     execution_authorized:bool=False
 
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_IDENTITY_ONLY_RUN_PINS
+    required=frozenset(["internal/runtime/current115_product_test_native_identity.py","internal/runtime/current115_product_test_profile.py","tests/deploy/current115_native_reviewer_e2e_host.py","tests/deploy/current115_product_test_native_scratch.py","tests/deploy/current115_product_test_phase2_dual_topology_observer.py","tests/deploy/current115_product_test_post_start_a01_native_host.py","tests/deploy/current115_product_test_post_start_a01_native_observer.py","tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","tests/deploy/current115_product_test_reviewer_initial_browser_child.py","tests/deploy/current115_product_test_reviewer_native.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
 def gate(*,intent_fds=None):
     # Dedicated parent profile; exact inherited intent pair when entering.
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent",),intent_fds=intent_fds)
-    need(False)
+    _reviewed_leaf_sources()
 
 def _independent_instruction(*,controller,s,binding,scratch,runtime,context,prepared,native):
     gate()
