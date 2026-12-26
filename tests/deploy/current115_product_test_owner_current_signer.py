@@ -28,7 +28,25 @@ from tests.deploy.current115_product_test_continued_phase_host import _hash_file
 from tests.deploy.current115_product_test_continued_session_witness import parse_witness
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_INDEPENDENT_SIGNER_PINS=()
+REVIEWED_INDEPENDENT_SIGNER_PINS=(
+    ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("tests/deploy/current115_product_test_continued_host.py","b6661a6baf761b52b0dee5489caa93b63e2e3eee"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","24eca2f3faad7af98038cda72ec8cffd9268c90a"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","3e05b63bf8721735ab11ff7fa93977e0b410ff99"),
+    ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+    ("tests/deploy/current115_product_test_original_source.py","8bb148f6914c4308109650b341ee0b06dd726ccb"),
+    ("tests/deploy/current115_product_test_short_socket_path.py","50092e5da23932b5349b5de46e1dad619741e5dc"),
+    ("tests/deploy/current115_product_test_business_entitlement.py","72fc3d293979da08df0d374de9e6f705c9afcf49"),
+)
 AUTH_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_AUTHORIZE_V1"
 AUTH_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_AUTHORIZATION_SIGNATURE_V1\0"
 BROWSER_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_LIVE_REVIEWER_BROWSER_WITNESS_V1"

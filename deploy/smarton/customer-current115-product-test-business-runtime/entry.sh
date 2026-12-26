@@ -6,7 +6,7 @@ set -o pipefail
 umask 077
 hold(){ printf '%s [stage=%s]\n' 'SMARTon product-test canonical customer TLS runtime HOLD' "$1" >&2; exit 78; }
 [ "$#" = 0 ] && [ "$(id -u)" = 0 ] || hold entry
-reviewed_source_pin="" # independent exact successor required
+reviewed_source_pin="b6c6fce30a65a88b6f065d563752c8cead7db370b4344b208af14dfc56f5d792" # independent exact successor required
 printf '%s\n' "$reviewed_source_pin" | grep -Eq '^[a-f0-9]{64}$' || hold unreviewed-source
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "${GITHUB_REPOSITORY:-}" = kosker-07/Smarton ] && [ "${SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY:-}" = yes ] && [ "${SMARTON_CURRENT115_PRODUCT_TEST_BUSINESS_RUNTIME_ENABLE:-0}" = 1 ] || hold gate
 [ "${PGDATA:-}" = /var/lib/postgresql/data/pgdata ] && [ "${PG_MAJOR:-}" = 16 ] || hold pgdata
