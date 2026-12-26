@@ -162,6 +162,22 @@ def consume_exact_owner_host_diagnostic():
         from tests.deploy.current115_product_test_continued_host import consume_owner_host_diagnostic,validate_owner_host_diagnostic
         v=consume_owner_host_diagnostic();return v if validate_owner_host_diagnostic(v) is True else None
     except Exception:return None
+def owner_current_readonly_counts(s,binding,scratch,runtime):
+    # Read only the exact signed request and its tenant's current policy
+    # window. A missing/unavailable observation is never reported as zero.
+    try:
+        from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
+        from tests.deploy.current115_product_test_business_scratch import read_only,literal
+        need(type(binding) is ProductTestCanonicalBinding and type(scratch) is dict and runtime==s.prefix+"-runtime")
+        actual=s.owned("container",runtime);need(actual["Id"]==scratch["target_container_id"] and actual["Image"]==scratch["target_image_id"] and actual["State"]["Running"] is True)
+        b=binding.record();t=literal(b["tenant"]);subject=literal(b["actors"]["customer_subject"]);key=literal(b["request_key"])
+        q="SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_run WHERE (tenant_id,subject,request_key)=("+t+","+subject+","+key+"))::text||'|'||(SELECT count(*) FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id="+t+")::text||'|'||coalesce((SELECT (valid_until>clock_timestamp())::text FROM snapshot_v1.customer_strategy_run_policy WHERE tenant_id="+t+" ORDER BY version DESC LIMIT 1),'none')"
+        raw=read_only(runtime,q);m=re.fullmatch(r"(0|[1-9][0-9]{0,2})\|(0|[1-9][0-9]{0,2})\|(true|false|none)",raw)
+        if m is None:return None
+        run_count,window_count=map(int,m.groups()[:2]);valid=m.group(3)
+        if (window_count==0)!=(valid=="none"):return None
+        return {"run_rows":run_count,"window_rows":window_count,"latest_window_valid":None if valid=="none" else valid=="true"}
+    except Exception:return None
 def continued_check_adapter(installer_check):
     """Preserve exact historical check(n,actual,expected=True) equality.
     Root installer records only a passed boolean, never a raw result.
@@ -216,7 +232,7 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         from tests.deploy.current115_product_test_business_scratch import failure_category
         category,err=failure_category(exc);result={"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False}
         if stage=="independent_owner_host_signatures":result.update(setup_diagnostic=consume_exact_setup_diagnostic(),setup_live_host_before_cleanup=consume_exact_setup_live_host_observation(),setup_observation=setup_failure_observation(s))
-        if stage=="owner_current":result.update(owner_current_diagnostic=consume_exact_owner_current_diagnostic(),owner_host_diagnostic=consume_exact_owner_host_diagnostic())
+        if stage=="owner_current":result.update(owner_current_diagnostic=consume_exact_owner_current_diagnostic(),owner_host_diagnostic=consume_exact_owner_host_diagnostic(),owner_current_readonly_counts=owner_current_readonly_counts(s,binding,scratch,runtime))
         print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
         try:
