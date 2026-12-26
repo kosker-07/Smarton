@@ -27,7 +27,7 @@ FILES=("pg_hba.conf","client-ca.pem","client-crl.pem")
 EXISTING_BROWSER="browser_session_runtime"
 INITIAL_IDENT=b"product_test_business_local postgres smarton_admin\n"
 DIR="/run/smarton-product-test-business-volatile/private"
-FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","socket_mount","initial_hashes","role_baseline_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
+FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","socket_mount","initial_hashes","role_baseline_sha","catalogue_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def need(ok):
     if ok is not True:raise ValueError("continued phase host HOLD")
 def digest(v):return sha256(v).hexdigest()
@@ -58,7 +58,7 @@ def verify_host_approval(*,raw,expected_sha,signature,public,expected_public_sha
     need(type(now) is int and type(v["expires_at"]) is int and 0<v["expires_at"]<=b["expires_at"] and (retirement is True or now<v["expires_at"]))
     need(type(client_policy) is dict and set(client_policy)=={"start_client_ip","a01_client_ip","server_ca_sha","start_client_ca_sha","a01_client_ca_sha"} and (v["start_client_ca_sha"],v["a01_client_ca_sha"],v["server_ca_sha"])==(client_policy["start_client_ca_sha"],client_policy["a01_client_ca_sha"],client_policy["server_ca_sha"]) and all(hexn(v[k],64) for k in ("start_client_ca_sha","a01_client_ca_sha","server_ca_sha")))
     need(type(v["lock_dev"]) is int and v["lock_dev"]>=0 and type(v["lock_ino"]) is int and v["lock_ino"]>0)
-    need(type(v["initial_hashes"]) is dict and set(v["initial_hashes"])==set(FILES) and all(hexn(x,64) for x in v["initial_hashes"].values()) and hexn(v["role_baseline_sha"],64))
+    need(type(v["initial_hashes"]) is dict and set(v["initial_hashes"])==set(FILES) and all(hexn(x,64) for x in v["initial_hashes"].values()) and hexn(v["role_baseline_sha"],64) and hexn(v["catalogue_sha"],64))
     peers=v["peers"];need(type(peers) is dict and set(peers)=={"customer","start","a01"})
     ips={"customer":scratch["customer_business_ip"],"start":client_policy["start_client_ip"],"a01":client_policy["a01_client_ip"]}
     names={"customer":"customer","start":"start-client","a01":"a01-client"}
@@ -86,9 +86,33 @@ def _hash_file(path):
         for chunk in iter(lambda:f.read(1048576),b""):h.update(chunk)
         after=os.fstat(f.fileno());need((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns))
     return h.hexdigest()
-def verify_live_host(approval,binding,scratch,source_archive):
+def _protected_relay_projection(mount,expected_sha):
+    root=Path(mount["Source"]);a=root.lstat();need(root.is_absolute() and root.resolve()==root and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,65534,0o750) and root.name in ("start-relay","a01-relay"))
+    p=root/"projection.json";fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,65534,0o440,1) and 0<a.st_size<=4096)
+        raw=os.pread(fd,4097,0);b=os.fstat(fd);ident=lambda q:(q.st_dev,q.st_ino,q.st_uid,q.st_gid,q.st_mode,q.st_nlink,q.st_size,q.st_mtime_ns,q.st_ctime_ns)
+        need(ident(a)==ident(b) and len(raw)==a.st_size and digest(raw)==expected_sha)
+    finally:os.close(fd)
+def _relay_peer(peer,p,network,*,retirement):
+    """Operational relay proof for admission; strictly ownership only when
+    restoring restrictive config after expiry. Never start/restart a peer.
+    """
+    need(peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"])
+    no_ports(peer);nets=peer["NetworkSettings"]["Networks"];need(set(nets)=={network})
+    ep=nets[network];running=peer["State"]["Running"] is True
+    need(peer["Config"]["User"]=="65534:65534" and peer["HostConfig"]["ReadonlyRootfs"] is True and peer["Config"]["Entrypoint"]==["/usr/bin/python3","-I","/app/tests/deploy/current115_product_test_private_phase_relay.py"] and peer["Config"]["Cmd"]==[p["projection_sha"]])
+    pm=peer["Mounts"];need(len(pm)==1 and pm[0]["Type"]=="bind" and pm[0]["RW"] is False and pm[0]["Destination"]=="/run/smarton-product-test-private-phase-relay")
+    _protected_relay_projection(pm[0],p["projection_sha"])
+    if running:
+        need(ep["IPAddress"]==p["ip"])
+        proof=_run("docker","exec","-u","65534:65534",p["container_id"],"sha256sum","/run/smarton-product-test-private-phase-relay/projection.json").decode("ascii").split();need(len(proof)==2 and proof[0]==p["projection_sha"])
+    else:
+        need(retirement is True and peer["State"]["Status"] in ("exited","created") and peer["State"]["Restarting"] is False and (ep.get("IPAMConfig") or {}).get("IPv4Address")==p["ip"] and ep.get("IPAddress") in ("",p["ip"]))
+    return running
+def verify_live_host(approval,binding,scratch,source_archive,*,retirement=False):
     """Actual fixed isolated topology, no network creation or mutable authority."""
-    gate();need(type(approval) is HostApproval and type(binding) is ProductTestCanonicalBinding and type(scratch) is dict)
+    gate();need(type(approval) is HostApproval and type(binding) is ProductTestCanonicalBinding and type(scratch) is dict and type(retirement) is bool)
     a=approval.record();token=a["scratch_token"];runtime="smarton-product-business-"+token+"-runtime"
     need(digest(canonical(scratch)[:-1])==a["scratch_sha"] and _hash_file(source_archive)==a["source_archive_sha"])
     r=inspect_resource("container",runtime);need(r is not None and r["Id"]==a["runtime_id"] and r["Image"]==a["runtime_image"] and r["State"]["Running"] is True and r["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(r)
@@ -104,17 +128,15 @@ def verify_live_host(approval,binding,scratch,source_archive):
     need(len(actual)==2 and actual[0]==scratch["approval_mount_sha"])
     n=inspect_resource("network",a["network_name"]);need(n is not None and n["Id"]==a["network_id"] and n["Internal"] is True and n["Labels"].get(BUSINESS_LABEL)==token)
     need(n["IPAM"]["Config"]==[{"Subnet":scratch["private_cidr"],"Gateway":str(IPv4Network(scratch["private_cidr"]).network_address+1)}])
-    want={runtime:scratch["db_ip"]}
+    want={runtime:scratch["db_ip"]};optional={}
     for k,p in a["peers"].items():
-        peer=inspect_resource("container",p["name"]);need(peer is not None and peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"] and peer["State"]["Running"] is True and peer["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(peer)
-        nets=peer["NetworkSettings"]["Networks"];need(a["network_name"] in nets and nets[a["network_name"]]["IPAddress"]==p["ip"])
-        if k!="customer":
-            need(set(nets)=={a["network_name"]} and peer["Config"]["User"]=="65534:65534" and peer["HostConfig"]["ReadonlyRootfs"] is True and peer["Config"]["Entrypoint"]==["/usr/bin/python3","-I","/app/tests/deploy/current115_product_test_private_phase_relay.py"] and peer["Config"]["Cmd"]==[p["projection_sha"]])
-            pm=peer["Mounts"];need(len(pm)==1 and pm[0]["Type"]=="bind" and pm[0]["RW"] is False and pm[0]["Destination"]=="/run/smarton-product-test-private-phase-relay")
-            proof=_run("docker","exec","-u","65534:65534",p["container_id"],"sha256sum","/run/smarton-product-test-private-phase-relay/projection.json").decode("ascii").split();need(len(proof)==2 and proof[0]==p["projection_sha"])
-        want[p["name"]]=p["ip"]
+        peer=inspect_resource("container",p["name"]);need(peer is not None and peer["Id"]==p["container_id"] and peer["Image"]==p["image_id"] and peer["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(peer)
+        if k=="customer":
+            nets=peer["NetworkSettings"]["Networks"];need(peer["State"]["Running"] is True and a["network_name"] in nets and nets[a["network_name"]]["IPAddress"]==p["ip"]);want[p["name"]]=p["ip"]
+        elif _relay_peer(peer,p,a["network_name"],retirement=retirement):want[p["name"]]=p["ip"]
+        else:optional[p["name"]]=p["ip"]
     actual={p["Name"]:p["IPv4Address"].split("/")[0] for p in (n.get("Containers") or {}).values()}
-    need(actual==want and business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
+    need((actual==want if retirement is False else all(actual.get(k)==v for k,v in want.items()) and set(actual)<=set(want)|set(optional) and all((want|optional)[k]==v for k,v in actual.items())) and business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
     return runtime
 def temporary_role_state(runtime):
     """Read-only exact role flags/CONNECT/membership/session counts. No secret
@@ -253,7 +275,7 @@ def retire_host_phase(*,binding,scratch,source_archive,host_approval_fd,host_sig
     gate();approval=protected_host_approval(approval_fd=host_approval_fd,signature_fd=host_signature_fd,public_fd=host_public_fd,expected_sha=expected_host_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,expected_permission_sha=expected_permission_sha,expected_authorizer=expected_authorizer,client_policy=client_policy,now=int(time.time()),retirement=True)
     _lock(lock_fd,binding,approval)
     try:
-        runtime=verify_live_host(approval,binding,scratch,source_archive);_baseline(approval,baseline)
+        runtime=verify_live_host(approval,binding,scratch,source_archive,retirement=True);_baseline(approval,baseline)
         need(temporary_role_state(runtime)==baseline and type(initial) is PhaseProjection and initial.phase==INITIAL)
         parts=_projection_parts(initial);record=approval.record();need(_hashes(parts)==record["initial_hashes"])
         target=record["runtime_id"]
