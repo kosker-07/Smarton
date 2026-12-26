@@ -5,10 +5,13 @@ reviewed child. No active child, current topology adapter, IPC or issuance.
 from dataclasses import dataclass
 from pathlib import Path
 from ipaddress import IPv4Address,IPv4Network
-import json,os,re,stat,time
+import base64,json,os,re,stat,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,parse_native,parse_binding
-from internal.runtime.current115_product_test_native_identity import parse_approval
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_der_public_key
+from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,CUSTOMER_AUDIENCE,parse_approval
+from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE
 from tests.deploy import current115_product_test_continued_permit_issuer as issuer
 from tests.deploy import current115_product_test_continued_authorizer as policy_module
 from tests.deploy import current115_product_test_live_owner_current_continuation as owner_module
@@ -61,7 +64,7 @@ def _historical_binding(work,a,now):
     scratch=json.loads(protected_read(work/"scratch.json",16384));need(type(scratch) is dict and set(scratch)==SCRATCH_FIELDS)
     binding=parse_binding(braw,expected_sha=a["binding_sha"],native=native,identity=identity,
         expected_native_policy_sha=b0["native_key_policy_sha"],expected_reviewer_policy_sha=a["identity_policy_sha"],expected_scratch_sha=a["scratch_sha"],now=now)
-    return binding,scratch
+    return binding,scratch,identity
 def _historical_owner_bytes(a):
     return canonical(dict(purpose=OWNER_PURPOSE,binding_sha=a["binding_sha"],scratch_sha=a["scratch_sha"],native_approval_sha=a["native_approval_sha"],
        identity_policy_sha=a["identity_policy_sha"],request_key=a["request_key"],session_commitment_sha=a["session_commitment_sha"],owner_actor=a["actor_map"]["owner_actor"],
@@ -86,12 +89,70 @@ def _historical_policy(raw,signature,public,a,binding,now):
     return v
 
 @dataclass(frozen=True,slots=True,repr=False)
+class NativePublicHistory:
+    approval_sha:str
+    dual_policy_sha:str
+    public_map_sha:str
+    public_spki:tuple
+    work_inode:tuple
+    execution_authorized:bool=False
+
+def _public_map_fingerprints(raw):
+    need(type(raw) is bytes and 0<len(raw)<=16384)
+    def unique(items):
+        result={}
+        for k,v in items:need(k not in result);result[k]=v
+        return result
+    v=json.loads(raw.decode("ascii"),object_pairs_hook=unique)
+    need(type(v) is dict and 1<=len(v)<=4 and raw==canonical(v))
+    result=[]
+    for kid,value in sorted(v.items()):
+        need(type(kid) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",kid) is not None and type(value) is str)
+        der=base64.b64decode(value,validate=True)
+        need(base64.b64encode(der).decode("ascii")==value)
+        key=load_der_public_key(der)
+        need(isinstance(key,RSAPublicKey) and key.key_size>=2048 and key.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)==der)
+        result.append((kid,digest(der)))
+    need(len({d for _,d in result})==len(result))
+    return tuple(result)
+
+def _dual_native_policy(identity,binding,fingerprints):
+    need(type(identity) is NativePrecursorApproval and type(binding) is ProductTestCanonicalBinding)
+    a=identity.record();b=binding.record()
+    need(digest(identity.raw)==identity.digest==b["identity_approval_sha"] and digest(binding.raw)==binding.digest)
+    need((a["tenant"],a["actors"],a["customer_external_sub"],a["reviewer_external_sub"])==(b["tenant"],b["actors"],b["customer_external_sub"],b["reviewer_external_sub"]))
+    need((a["issuer"],a["customer_audience"],a["reviewer_audience"])==(b["issuer"],b["customer_audience"],b["reviewer_audience"])==(ISSUER,CUSTOMER_AUDIENCE,AUDIENCE))
+    dual={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":identity.digest,"issuer":ISSUER,"audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[a["customer_external_sub"],a["reviewer_external_sub"]],"public":dict(fingerprints)}
+    sha=digest(canonical(dual));need(sha==b["native_key_policy_sha"]);return sha
+
+def _old_native_public_history(actor,binding,identity,now):
+    # Fixed path from independently signature-verified old actor, not a
+    # passed locator/metadata. Public historical evidence only; no live claim.
+    gate()
+    token=actor["native_identity_token"];need(hexn(token,12))
+    work=Path("/tmp")/("smarton-product-native-"+token)
+    need(work.resolve()==work)
+    before=work.lstat();need(stat.S_ISDIR(before.st_mode) and (before.st_uid,before.st_gid,stat.S_IMODE(before.st_mode))==(0,0,0o700))
+    approval=protected_read(work/"approved-precursor.json",16384)
+    need(approval==identity.raw)
+    current=parse_approval(approval,expected_sha=binding.record()["identity_approval_sha"],now=now)
+    need(current==identity and actor["actor_map"]==binding.record()["actors"])
+    raw=protected_read(work/"approved-public-keys.json",16384)
+    public_spki=_public_map_fingerprints(raw)
+    dual=_dual_native_policy(current,binding,public_spki)
+    need(protected_read(work/"approved-public-keys.json",16384)==raw and protected_read(work/"approved-precursor.json",16384)==approval)
+    after=work.lstat();need(work.resolve()==work and (after.st_dev,after.st_ino,after.st_uid,after.st_gid,after.st_mode)==(before.st_dev,before.st_ino,before.st_uid,before.st_gid,before.st_mode))
+    end=int(time.time());need(now<=end<min(current.record()["expires_at"],binding.record()["expires_at"],actor["expires_at"]))
+    return NativePublicHistory(current.digest,dual,digest(raw),public_spki,(before.st_dev,before.st_ino))
+
+@dataclass(frozen=True,slots=True,repr=False)
 class PublicHistory:
     public:OldPublicCustodyObservation
     capture_time:int
     original_binding_expiry:int
     work_inode:tuple
     native_locator:tuple
+    native_public:NativePublicHistory
     execution_authorized:bool=False
 
 def _capture(work):
@@ -106,7 +167,7 @@ def _capture(work):
         need(protected_read(work/name,64)==sha.encode("ascii"))
     need(protected_read(work/"independent-owner-current-authorizer-public.key",32)==publics["authorizer"])
     now=int(time.time());a0=parse(raw,sha,FIELDS)
-    binding,scratch=_historical_binding(work,a0,now)
+    binding,scratch,identity=_historical_binding(work,a0,now)
     a=_historical_actor(raw=raw,expected_sha=sha,expected_public_sha=kp["authorizer_public_sha"],expected_signer_public_sha=kp["signer_public_sha"],binding=binding,scratch=scratch,now=now)
     _verify_signature(raw,protected_read(work/"independent-owner-current-decision.sig",64),publics["authorizer"],AUTH_DOMAIN)
     policy_raw=issuer._read("policy.json",16384);policy_sha=digest(policy_raw)
@@ -122,12 +183,13 @@ def _capture(work):
     h=verify_host_approval(raw=host,expected_sha=host_sha,signature=protected_read(work/"continued-host-approval.sig",64),public=publics["signer"],expected_public_sha=kp["signer_public_sha"],binding=binding,scratch=scratch,expected_permission_sha=owner_sha,expected_authorizer=a["independent_authorizer_actor"],client_policy=a["client_policy"],now=now).record()
     need(h["peers"]["customer"]["container_id"]==a["customer_container_id"] and h["peers"]["customer"]["image_id"]==a["customer_image_id"])
     need(h["scratch_token"]==work.name.rsplit("-",1)[1])
+    native_public=_old_native_public_history(a,binding,identity,now)
     need(_issued_inventory()==custody and issuer.read_prepared_key_policy(allow_issued=True)==(instruction,kp))
     end=int(time.time());need(now<=end<min(a["expires_at"],h["expires_at"],policy["expires_at"],instruction["expires_at"]))
     final=work.lstat();need((final.st_dev,final.st_ino,final.st_uid,final.st_gid,final.st_mode)==(ws.st_dev,ws.st_ino,ws.st_uid,ws.st_gid,ws.st_mode))
     public=OldPublicCustodyObservation(binding.digest,sha_scratch(scratch),kp["instruction_sha"],policy_sha,sha,owner_sha,host_sha,fingerprints);_validate_observation(public)
     return PublicHistory(public,end,binding.record()["expires_at"],(ws.st_dev,ws.st_ino),
-        (a["native_identity_token"],a["native_ui_network_id"],a["native_issuer_container_id"],a["native_issuer_image_id"]))
+        (a["native_identity_token"],a["native_ui_network_id"],a["native_issuer_container_id"],a["native_issuer_image_id"]),native_public)
 
 # Fixed WHEN only, never evidence or an instruction to sign.
 WHEN=(b"OLD_CAPTURED\n",b"OBSERVE_STARTED\n",b"OBSERVE_RETIRED\n",b"OBSERVE_FRESH_ISSUER\n",b"OBSERVE_STOPPED\n")

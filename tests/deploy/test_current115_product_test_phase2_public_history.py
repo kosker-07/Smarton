@@ -45,4 +45,39 @@ class PublicHistoryTest(unittest.TestCase):
         self.assertNotIn("verified",m.PublicHistory.__dataclass_fields__)
         self.assertNotIn("session_digest",m.PublicHistory.__dataclass_fields__)
 
+    def test_native_map_canonical_rsa_spki_mock(self):
+        class FakeRSA:
+            key_size=2048
+            def __init__(self,der):self.der=der
+            def public_bytes(self,*args):return self.der
+        raw=m.canonical({"kid1":"YWJj","kid2":"ZGVm"})
+        with patch.object(m,"RSAPublicKey",FakeRSA),patch.object(m,"load_der_public_key",side_effect=FakeRSA):
+            self.assertEqual(m._public_map_fingerprints(raw),(("kid1",m.digest(b"abc")),("kid2",m.digest(b"def"))))
+            for bad in (b'{"kid1":"YWJj","kid1":"YWJj"}\n',m.canonical({"bad kid":"YWJj"}),m.canonical({"kid1":"YWJj","kid2":"YWJj"}),raw[:-1],m.canonical({"kid":"YWJj!"}),m.canonical({})):
+                with self.assertRaises(ValueError):m._public_map_fingerprints(bad)
+        with patch.object(m,"RSAPublicKey",FakeRSA),patch.object(m,"load_der_public_key",return_value=FakeRSA(b"other")):
+            with self.assertRaises(ValueError):m._public_map_fingerprints(raw)
+        short=FakeRSA(b"abc");short.key_size=1024
+        with patch.object(m,"RSAPublicKey",FakeRSA),patch.object(m,"load_der_public_key",return_value=short):
+            with self.assertRaises(ValueError):m._public_map_fingerprints(raw)
+
+    def test_native_dual_policy_not_map_digest(self):
+        # Constructed synthetic metadata only, no actual provenance.
+        a=dict(tenant="test",actors={"a":"test-actor"},customer_external_sub="customer",reviewer_external_sub="reviewer",issuer=m.ISSUER,customer_audience=m.CUSTOMER_AUDIENCE,reviewer_audience=m.AUDIENCE)
+        raw=m.canonical(a);identity=m.NativePrecursorApproval(raw,m.digest(raw))
+        fps=(("kid",m.digest(b"dummy-spki")),)
+        dual={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":identity.digest,"issuer":m.ISSUER,"audiences":[m.CUSTOMER_AUDIENCE,m.AUDIENCE],"subjects":["customer","reviewer"],"public":dict(fps)}
+        b=dict(a,identity_approval_sha=identity.digest,native_key_policy_sha=m.digest(m.canonical(dual)))
+        def binding(fields):
+            raw=m.canonical(fields)
+            return m.ProductTestCanonicalBinding(raw,m.digest(raw),None)
+        self.assertEqual(m._dual_native_policy(identity,binding(b),fps),b["native_key_policy_sha"])
+        b["native_key_policy_sha"]=m.digest(m.canonical({"kid":"ZHVtbXk="}))
+        with self.assertRaises(ValueError):m._dual_native_policy(identity,binding(b),fps)
+        b["native_key_policy_sha"]=m.digest(m.canonical(dual));b["reviewer_external_sub"]="wrong"
+        with self.assertRaises(ValueError):m._dual_native_policy(identity,binding(b),fps)
+        with patch.object(m,"protected_read") as read:
+            with self.assertRaises(ValueError):m._old_native_public_history(None,None,None,0)
+            read.assert_not_called()
+
 if __name__=="__main__":unittest.main()
