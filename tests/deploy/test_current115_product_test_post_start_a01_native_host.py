@@ -3,7 +3,7 @@ import ast,copy,json,unittest
 from pathlib import Path
 from dataclasses import FrozenInstanceError
 from datetime import datetime,timedelta,timezone
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address,IPv4Network
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
@@ -12,6 +12,7 @@ from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer as host_meta
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
+from tests.deploy import current115_product_test_post_start_a01_native_observer as observer
 from tests.deploy import current115_product_test_phase2_verified_identity_only as slim
 from tests.deploy import current115_product_test_post_start_a01_identity as p
 from tests.deploy import test_current115_product_test_post_start_a01_native_reviewer as fixtures
@@ -35,7 +36,8 @@ class Cases(unittest.TestCase):
         from urllib.parse import urlsplit
         issuer_ca,issuer_cert,_=pem_pair(urlsplit(child.ISSUER).hostname,now,now+90)
         reviewer_ca,reviewer_cert,reviewer_key=pem_pair("product-review.smarton.invalid",now,now+90)
-        fresh=json.loads(f.new_raw);fresh.update(issuer_ca_sha=p.h(issuer_ca),issuer_cert_sha=p.h(issuer_cert));new_raw=p.canonical(fresh);new_sha=p.h(new_raw)
+        fresh=json.loads(f.new_raw);slots=child.fixed_native_slots(fresh["db_cidr"],fresh["ui_cidr"])
+        fresh.update({k:slots[k] for k in ("db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip")});fresh.update(issuer_ca_sha=p.h(issuer_ca),issuer_cert_sha=p.h(issuer_cert));new_raw=p.canonical(fresh);new_sha=p.h(new_raw)
         policy=p.fresh_policy(binding=f.binding,phase1=f.phase,old_identity=f.old,new_identity_raw=new_raw,
             expected_new_identity_sha=new_sha,keys=f.keys,old_public_spki=f.old_keys,now=now)
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -44,7 +46,7 @@ class Cases(unittest.TestCase):
         scope=dict(old.record,purpose=child.PURPOSE,public_sha=p.h(self.preliminary_public),
             independent_authorizer_actor="independent-synthetic-identity-only",fresh_identity_approval_sha=new_sha,
             fresh_native_key_policy_sha=child.native_key_policy(identity,f.keys),fresh_reviewer_policy_sha=policy.commitment,
-            reviewer_ui_ca_sha=p.h(reviewer_ca),reviewer_ui_cert_sha=p.h(reviewer_cert))
+            reviewer_ui_ca_sha=p.h(reviewer_ca),reviewer_ui_cert_sha=p.h(reviewer_cert),reviewer_ip=slots["reviewer_ip"],ui_cidr=fresh["ui_cidr"])
         del scope["root_instruction_sha"]
         ins={k:scope[k] for k in child.INSTRUCTION_FIELDS if k not in ("purpose","action","expires_at")}
         ins.update(purpose=child.INSTRUCTION_PURPOSE,action=child.INSTRUCTION_ACTION,expires_at=now+60)
@@ -133,6 +135,42 @@ class Cases(unittest.TestCase):
         imports={x.module for x in ast.walk(child_ast) if isinstance(x,ast.ImportFrom)}
         self.assertFalse(any(m and any(y in m for y in ("business","phase1_handoff","owner_current","postgres")) for m in imports))
         self.assertNotIn("tests.deploy.current115_product_test_post_start_a01_native_host",imports)
+    def test_fixed_reserved_customer_and_actual_reviewer_slots(self):
+        approval=child.parse_approval(self.material["identity-approval.json"],expected_sha=self.scope["fresh_identity_approval_sha"],now=self.f.now)
+        v=approval.record();slots=child.fixed_native_slots(v["db_cidr"],v["ui_cidr"]);self.assertEqual(slots["app_ui_ip"],str(IPv4Network(v["ui_cidr"]).network_address+11))
+        self.assertEqual(slots["reviewer_ip"],str(IPv4Network(v["ui_cidr"]).network_address+12))
+        self.assertEqual(child.reviewer_slot(approval,slots["reviewer_ip"]),slots["reviewer_ip"])
+        for ip in (slots["app_ui_ip"],slots["issuer_ui_ip"],str(IPv4Network(v["ui_cidr"]).network_address+13)):
+            with self.assertRaises(Exception):child.reviewer_slot(approval,ip)
+            altered=self.scope|{"reviewer_ip":ip};raw=p.canonical(altered)
+            with self.assertRaises(Exception):self.verify(self.material|{"scope.json":raw,"scope.sig":self.preliminary_key.sign(child.DOMAIN+raw)})
+        wrong=p.canonical(v|{"app_ui_ip":slots["reviewer_ip"]});wrong_approval=child.parse_approval(wrong,expected_sha=p.h(wrong),now=self.f.now)
+        with self.assertRaises(Exception):child.reviewer_slot(wrong_approval,slots["reviewer_ip"])
+        with self.assertRaises(Exception):child.fixed_native_slots("10.222.7.0/29","10.222.8.0/29")
+        with self.assertRaises(Exception):child.fixed_native_slots("10.222.7.0/24","10.222.7.0/28")
+    def test_readonly_jwks_normalization_exact_approved_map(self):
+        import base64
+        def number(x):return base64.urlsafe_b64encode(x.to_bytes((x.bit_length()+7)//8,"big")).decode("ascii").rstrip("=")
+        records=[]
+        for kid,key in self.f.keys.items():
+            numbers=key.public_numbers();records.append(dict(kty="RSA",alg="RS256",use="sig",kid=kid,n=number(numbers.n),e=number(numbers.e)))
+        document={"keys":records}
+        approval=child.parse_approval(self.material["identity-approval.json"],expected_sha=self.scope["fresh_identity_approval_sha"],now=self.f.now)
+        pub,spki=observer.exact_approved_jwks(approval,self.material["keys.json"],document,self.scope["fresh_native_key_policy_sha"])
+        self.assertEqual(p.canonical(dict(pub)),self.material["keys.json"])
+        self.assertEqual(dict(spki),{k:p.h(base64.b64decode(v,validate=True)) for k,v in pub})
+        for bad in ({"keys":[]},{"keys":records+records},{"keys":[records[0]|{"kid":"foreign"}]}):
+            with self.assertRaises(Exception):observer.exact_approved_jwks(approval,self.material["keys.json"],bad,self.scope["fresh_native_key_policy_sha"])
+        with self.assertRaises(Exception):observer.exact_approved_jwks(approval,self.material["keys.json"],document,"0"*64)
+        with self.assertRaises(Exception):observer.exact_approved_jwks(approval,b"{}\n",document,self.scope["fresh_native_key_policy_sha"])
+        parsed=ast.parse((ROOT/"tests/deploy/current115_product_test_post_start_a01_native_observer.py").read_text())
+        calls={n.func.id for n in ast.walk(parsed) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)}
+        self.assertFalse({"key_policy","independent_operator","cmd","write","start","reserve"}&calls)
+        self.assertTrue({"issuer_doc","db_observation","exact_network","exact_approved_jwks"}<=calls)
+        for fn,args in ((observer.gate,()),(observer.observe_preliminary_issuer,(None,)),
+                        (observer.observe_stopped_reviewer,(None,None,None,None,None)),
+                        (observer.observe_live_reviewer_transport,(None,None,None,None,None,None))):
+            with self.assertRaises(Exception):fn(*args)
     def test_operational_gates_stay_closed(self):
         for callback in (child.gate,child._read_material,host.gate,host.prepare_images):
             with self.assertRaises(Exception):callback()
