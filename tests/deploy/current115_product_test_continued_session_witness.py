@@ -5,16 +5,16 @@ browser-supplied digest, new login, raw cookie or direct DB access.
 """
 import sys
 sys.path.insert(0,"/app")
-import json,re,time
+import json,os,re,sqlite3,stat,time
 from internal.runtime.current115_product_test_canonical_binding import gate,need,ProductTestCanonicalBinding
 from internal.runtime.current115_product_test_native_identity import canonical,Hold
 from internal.runtime.current115_product_test_business_roles import role_factories
 from internal.auth.session import PostgresSessionAuthority
 from internal.contracts.service import Context
-from tests.deploy.current115_product_test_canonical_session_witness import protected_binding,read_current_request_session,STATE
+from tests.deploy.current115_product_test_canonical_session_witness import protected_binding,STATE
 FIELDS=frozenset(("binding_sha","native_request_sha","session_digest","tenant","subject","mfa","can_submit"))
 WITNESS_PREFIX=b"PRODUCT_TEST_CONTINUED_CUSTOMER_WITNESS_DIAGNOSTIC "
-WITNESS_STAGES=frozenset(("entry","gate","protected_binding","role_factories","session_authority","queued_linkage","context_resolve","context_exact","encode"))
+WITNESS_STAGES=frozenset(("entry","gate","protected_binding","role_factories","session_authority","queued_linkage","linkage_binding_expiry","linkage_file","linkage_open","linkage_schema","linkage_row","linkage_session_shape","linkage_request_hash","linkage_row_expiry","linkage_phase","linkage_resolver","linkage_context","context_resolve","context_exact","encode"))
 WITNESS_ERRORS=frozenset(("guard_hold","value_error","type_error","os_error","other"))
 CONTEXT_FLAGS=frozenset(("type_context","tenant_match","subject_match","mfa_true","can_submit_true","before_expiry"))
 _stage="entry";_context=None
@@ -40,6 +40,33 @@ def parse_witness_diagnostic(raw):
         c=v["context"];need(c is None or (type(c) is dict and set(c)==CONTEXT_FLAGS and all(type(b) is bool for b in c.values())))
         need(lines[0]+b"\n"==WITNESS_PREFIX+canonical(v));return v
     except Exception:return None
+def read_current_request_session(path,binding,phase,authority):
+    # Exact old canonical linkage predicates, ordered and unchanged. The
+    # separate continued-only copy merely classifies the first refusal;
+    # immutable QUEUED row is not the current strategy status.
+    _trace("linkage_binding_expiry")
+    v=binding.record();need(phase in ("OPEN","QUEUED") and int(time.time())<v["expires_at"])
+    _trace("linkage_file")
+    s=path.lstat();need(stat.S_ISREG(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode),s.st_nlink)==(os.geteuid(),os.getegid(),0o600,1))
+    _trace("linkage_open")
+    c=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+    try:
+        _trace("linkage_schema")
+        c.execute("PRAGMA query_only=ON");need({r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}=={"request_gate"})
+        _trace("linkage_row")
+        row=c.execute("SELECT session_sha,request_key_sha,expires_at,phase FROM request_gate WHERE singleton=1").fetchone()
+    finally:c.close()
+    _trace("linkage_row");need(row is not None)
+    _trace("linkage_session_shape");need(type(row[0]) is str and re.fullmatch(r"[a-f0-9]{64}",row[0]) is not None)
+    _trace("linkage_request_hash");need(row[1]==v["native_request_sha"])
+    _trace("linkage_row_expiry");need(int(time.time())<row[2]<=v["expires_at"])
+    _trace("linkage_phase");need(row[3]==phase)
+    session_digest=bytes.fromhex(row[0])
+    _trace("linkage_resolver")
+    context=authority.verify_digest(session_digest)
+    _trace("linkage_context")
+    need(type(context) is Context and (context.tenant,context.subject,context.mfa)==(v["tenant"],v["actors"]["customer_subject"],True))
+    return session_digest
 def read_context(path,binding,authority):
     # Prior exact linkage/PG witness remains unchanged. Require the SAME
     # canonical PG session to reverify its full submit policy now.
