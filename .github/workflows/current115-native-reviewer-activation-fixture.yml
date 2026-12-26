@@ -1,0 +1,32 @@
+name: Current115 protected native reviewer activation proposal offline
+on:
+  push:
+    branches: [ci/current115-native-reviewer-activation-fixture-20261226]
+    paths: ['.github/workflows/current115-native-reviewer-activation-fixture.yml']
+permissions: {}
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Exact source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=3 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "264e7599f14142639372ee5887d8369d084682e5"
+          test "$(git rev-parse HEAD^^)" = "d9a0ee0c63ffde65480ec4858b438b75702050bb"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Existing pinned fixture-only dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/reviewer-activation"
+          "$RUNNER_TEMP/reviewer-activation/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Offline source scope, local auth transactions and negative gates only
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/reviewer-activation/bin/python" -m py_compile tests/deploy/current115_native_metadata_reviewer_activation.py internal/runtime/current115_metadata_reviewer_fixture_http.py tests/deploy/current115_native_metadata_reviewer_browser.py tests/deploy/test_current115_native_metadata_reviewer_activation.py
+          bash -n deploy/smarton/customer-metadata-reviewer-fixture-active/entry.sh
+          sudo -n unshare --net env PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/reviewer-activation/bin/python" -B tests/deploy/test_current115_native_metadata_reviewer_activation.py -v
