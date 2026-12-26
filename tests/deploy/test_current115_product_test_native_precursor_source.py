@@ -71,9 +71,9 @@ class Source(unittest.TestCase):
             raw=path.read_bytes();self.assertNotIn(cs.encode(),raw);self.assertNotIn(rs.encode(),raw);self.assertNotIn(c.encode(),raw);self.assertNotIn(d.encode(),raw)
             print("ACTUAL_LOCAL_TWO_SYNTHETIC_PRECURSOR_ROWS_NOT_PRODUCT_RECEIPT",flush=True)
     def test_browser_exact_authorize_and_no_product_operation(self):
-        q=dict(client_id=AUDIENCE,response_type="code",scope="openid",redirect_uri=CALLBACK,state="a"*43,nonce="b"*43,code_challenge="c"*43,code_challenge_method="S256",acr_values="2",prompt="login")
+        q=dict(client_id=AUDIENCE,response_type="code",scope="openid",redirect_uri=CALLBACK,state="a"*43,nonce="b"*43,code_challenge="c"*43,code_challenge_method="S256",acr_values="2",prompt="login",max_age="0")
         b.exact_authorize(b.AUTH+"?"+urlencode(q),audience=AUDIENCE,callback=CALLBACK)
-        for k,v in (("client_id",n.CUSTOMER_AUDIENCE),("redirect_uri",n.CUSTOMER_CALLBACK),("code_challenge_method","plain"),("nonce",q["state"])):
+        for k,v in (("client_id",n.CUSTOMER_AUDIENCE),("redirect_uri",n.CUSTOMER_CALLBACK),("code_challenge_method","plain"),("nonce",q["state"]),("max_age","300")):
             with self.assertRaises(n.Hold):b.exact_authorize(b.AUTH+"?"+urlencode({**q,k:v}),audience=AUDIENCE,callback=CALLBACK)
         self.assertRegex(b.otp("11"*20,1234),r"^[0-9]{6}$")
         self.assertIn("productConsentReceipt",Path(b.__file__).read_text())

@@ -71,8 +71,8 @@ class BrowserPlan:
         need(self.issuer_pin!=self.ui_pin and type(self.customer) is type(self.reviewer) is SyntheticUser and self.customer.external_sub!=self.reviewer.external_sub and type(self.expires_at) is int)
 def exact_authorize(url,*,audience,callback):
     u=urlsplit(url);a=urlsplit(AUTH);need((u.scheme,u.netloc,u.path,u.fragment)==(a.scheme,a.netloc,a.path,""))
-    p=parse_qs(u.query,strict_parsing=True,keep_blank_values=True,max_num_fields=12);need(set(p)=={"client_id","response_type","scope","redirect_uri","state","nonce","code_challenge","code_challenge_method","acr_values","prompt"} and all(len(x)==1 for x in p.values()))
-    v={k:x[0] for k,x in p.items()};need((v["client_id"],v["response_type"],v["scope"],v["redirect_uri"],v["code_challenge_method"],v["acr_values"],v["prompt"])==(audience,"code","openid",callback,"S256","2","login"))
+    p=parse_qs(u.query,strict_parsing=True,keep_blank_values=True,max_num_fields=12);need(set(p)=={"client_id","response_type","scope","redirect_uri","state","nonce","code_challenge","code_challenge_method","acr_values","prompt","max_age"} and all(len(x)==1 for x in p.values()))
+    v={k:x[0] for k,x in p.items()};need((v["client_id"],v["response_type"],v["scope"],v["redirect_uri"],v["code_challenge_method"],v["acr_values"],v["prompt"],v["max_age"])==(audience,"code","openid",callback,"S256","2","login","0"))
     need(all(re.fullmatch(r"[A-Za-z0-9_-]{43}",v[k]) is not None for k in ("state","nonce","code_challenge")) and len({v[k] for k in ("state","nonce","code_challenge")})==3)
 def otp(secret,counter):
     raw=hmac.digest(secret.encode("ascii"),struct.pack(">Q",counter),"sha1");offset=raw[-1]&15

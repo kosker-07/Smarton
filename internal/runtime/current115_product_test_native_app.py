@@ -9,11 +9,11 @@ from hashlib import sha256
 from urllib.parse import urlsplit,parse_qs,urlencode
 from http.client import HTTPSConnection
 from pathlib import Path
-import base64,hmac,json,os,re,secrets,socket,sqlite3,ssl,stat,time,threading
+import base64,hmac,json,os,re,secrets,socket,sqlite3,ssl,stat,time,threading,jwt
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_der_public_key
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
-from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding
+from internal.auth.oidc_identity import OIDCIdentityVerifier,SubjectBinding,_object,_REQUIRED
 from internal.auth.session import VerifiedIdentity
 from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE,CUSTOMER_ORIGIN,REVIEW_ORIGIN,CALLBACK
 from internal.runtime.current115_product_test_native_identity import CUSTOMER_AUDIENCE,CUSTOMER_CALLBACK,NativePrecursorApproval,activation_guard,need,digest,canonical,hex64
@@ -130,36 +130,71 @@ class LocalPrecursorStore:
                 need(c.execute("DELETE FROM form WHERE mode=?",(mode,)).rowcount==1)
             return True
         finally:c.close()
+CALLBACK_PHASES=frozenset(("callback_validate","callback_claim","callback_exchange","callback_verifier_setup","callback_verify","callback_session","callback_redirect"))
+EXCHANGE_PHASES=frozenset(("unobserved","input","tcp_connect","tls_handshake","leaf_pin","request","response","status_content_type","bounded_body","json_decode","id_token_shape","complete"))
+TOKEN_CONTRACT_FIELDS=frozenset(("compact","header_rs256","key_known","required_all","auth_time_present","issuer_match","audience_match","azp_match","subject_match","nonce_match","acr_two","mfa_present","exact_pwd_mfa","time_types","time_fresh","signature_registered_claims"))
+def token_contract(value,*,audience,subject,nonce,keys,now):
+    """Non-authorizing local token-contract observation; no nonce redemption.
+    Never return claims, key IDs, errors or token bytes. Existing verifier
+    below independently performs its unchanged signature/nonce/identity gate.
+    """
+    out={k:False for k in TOKEN_CONTRACT_FIELDS}
+    try:
+        if type(value) is not str or len(value)>16384 or re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",value) is None:return out
+        out["compact"]=True
+        h,p,_=value.split(".");header=_object(h);raw=_object(p)
+        out["header_rs256"]=set(header)<={"alg","kid","typ"} and header.get("alg")=="RS256" and ("typ" not in header or header["typ"]=="JWT")
+        kid=header.get("kid");out["key_known"]=type(kid) is str and kid in keys
+        out["required_all"]=all(k in raw for k in _REQUIRED);out["auth_time_present"]="auth_time" in raw
+        out["issuer_match"]=raw.get("iss")==ISSUER
+        aud=raw.get("aud");out["audience_match"]=aud==audience or type(aud) is list and aud==[audience]
+        out["azp_match"]="azp" not in raw or raw["azp"]==audience
+        out["subject_match"]=raw.get("sub")==subject;out["nonce_match"]=type(raw.get("nonce")) is str and hmac.compare_digest(raw["nonce"],nonce)
+        out["acr_two"]=raw.get("acr")=="2"
+        amr=raw.get("amr");out["mfa_present"]=type(amr) is list and "mfa" in amr;out["exact_pwd_mfa"]=type(amr) is list and len(amr)==2 and all(type(x) is str for x in amr) and set(amr)=={"pwd","mfa"}
+        exp,iat,auth=(raw.get(k) for k in ("exp","iat","auth_time"));out["time_types"]=all(type(t) is int and 0<t<2**53 for t in (exp,iat,auth))
+        out["time_fresh"]=out["time_types"] and auth<=iat<=now<exp and now-auth<=300 and exp-iat<=600 and now-iat<=600
+        if out["header_rs256"] and out["key_known"]:
+            try:out["signature_registered_claims"]=jwt.decode(value,keys[kid],algorithms=["RS256"],issuer=ISSUER,audience=audience,options={"require":list(_REQUIRED)})==raw
+            except Exception:pass
+    except Exception:pass
+    return out
+def callback_diagnostic():
+    return {"phase":"callback_validate","exchange_phase":"unobserved","http_status":None,"tls_peer_verified":False,"leaf_pin_verified":False,"json_content_type":False,"bounded_body":False,"id_token_shape":False,"token_type_bearer":False,"claim_contract":None,"verified":False,"redeem_attempted":False,"redeemed":False}
 class PinnedIssuerExchange:
     def __init__(self,approval,*,ca_pem,cert_pem,secrets_by_mode):
         activation_guard();need(type(approval) is NativePrecursorApproval and set(secrets_by_mode)==set(MODES))
         v=approval.record();need(digest(ca_pem)==v["issuer_ca_sha"] and digest(cert_pem)==v["issuer_cert_sha"] and all(type(s) is str and re.fullmatch(r"[A-Za-z0-9_-]{43,120}",s) is not None for s in secrets_by_mode.values()))
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_verify_locations(cadata=ca_pem.decode("ascii"));need(ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED)
         self._ctx=ctx;self._ip=v["issuer_ui_ip"];self._cert=digest(x509.load_pem_x509_certificate(cert_pem).public_bytes(Encoding.DER));self._secrets=dict(secrets_by_mode)
-    def exchange(self,mode,code,verifier):
-        need(mode in MODES and type(code) is str and re.fullmatch(r"[A-Za-z0-9_.-]{16,2048}",code) is not None and opaque(verifier))
+    def exchange(self,mode,code,verifier,diagnostic=None):
+        def mark(key,value):
+            if diagnostic is not None:diagnostic[key]=value
+        mark("exchange_phase","input");need(mode in MODES and type(code) is str and re.fullmatch(r"[A-Za-z0-9_.-]{16,2048}",code) is not None and opaque(verifier))
         origin,aud,callback,*_=MODES[mode];owner=self
         class Fixed(HTTPSConnection):
             def connect(self):
-                s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(5)
+                mark("exchange_phase","tcp_connect");s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(5)
                 try:
-                    s.connect((owner._ip,443));self.sock=owner._ctx.wrap_socket(s,server_hostname=urlsplit(ISSUER).hostname)
-                    need(digest(self.sock.getpeercert(binary_form=True))==owner._cert)
+                    s.connect((owner._ip,443));mark("exchange_phase","tls_handshake");self.sock=owner._ctx.wrap_socket(s,server_hostname=urlsplit(ISSUER).hostname)
+                    mark("tls_peer_verified",True);mark("exchange_phase","leaf_pin");need(digest(self.sock.getpeercert(binary_form=True))==owner._cert);mark("leaf_pin_verified",True)
                 except BaseException:
                     if self.sock:self.sock.close()
                     s.close();raise
         c=Fixed(urlsplit(ISSUER).hostname,443,context=self._ctx,timeout=5)
         try:
-            body=urlencode(dict(grant_type="authorization_code",client_id=aud,client_secret=self._secrets[mode],redirect_uri=callback,code_verifier=verifier)).encode("ascii")
-            c.request("POST",TOKEN_PATH,body=body,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","Cache-Control":"no-store","Connection":"close"})
-            r=c.getresponse();need(r.status==200 and r.getheader("Content-Type","").split(";")[0].strip().lower()=="application/json")
-            raw=r.read(65537);need(0<len(raw)<=65536)
+            body=urlencode(dict(grant_type="authorization_code",code=code,client_id=aud,client_secret=self._secrets[mode],redirect_uri=callback,code_verifier=verifier)).encode("ascii")
+            mark("exchange_phase","request");c.request("POST",TOKEN_PATH,body=body,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","Cache-Control":"no-store","Connection":"close"})
+            mark("exchange_phase","response");r=c.getresponse();mark("http_status",r.status if type(r.status) is int and 100<=r.status<=599 else None)
+            mark("exchange_phase","status_content_type");mark("json_content_type",r.getheader("Content-Type","").split(";")[0].strip().lower()=="application/json")
+            need(r.status==200 and r.getheader("Content-Type","").split(";")[0].strip().lower()=="application/json")
+            mark("exchange_phase","bounded_body");raw=r.read(65537);need(0<len(raw)<=65536);mark("bounded_body",True)
             def unique(items):
                 o={}
                 for k,v in items:need(k not in o);o[k]=v
                 return o
-            data=json.loads(raw.decode("utf-8"),object_pairs_hook=unique);need(type(data) is dict and type(data.get("id_token")) is str and 0<len(data["id_token"])<=16384)
-            return data["id_token"]
+            mark("exchange_phase","json_decode");data=json.loads(raw.decode("utf-8"),object_pairs_hook=unique);mark("exchange_phase","id_token_shape");mark("token_type_bearer",type(data) is dict and type(data.get("token_type")) is str and data["token_type"].lower()=="bearer");need(type(data) is dict and type(data.get("id_token")) is str and 0<len(data["id_token"])<=16384)
+            mark("id_token_shape",True);mark("exchange_phase","complete");return data["id_token"]
         finally:c.close()
 class NativePrecursorApp:
     def __init__(self,approval,*,store,exchange,keys,expected_key_policy_sha):
@@ -168,6 +203,7 @@ class NativePrecursorApp:
         need(hex64(expected_key_policy_sha) and digest(canonical(policy))==expected_key_policy_sha)
         self._v=v;self._store=store;self._exchange=exchange;self._keys=dict(keys)
     def handle(self,*,host,method,target,cookie_header="",origin=None,content_type=None,body=b""):
+        diagnostic=None
         try:
             mode=next(m for m,config in MODES.items() if urlsplit(config[0]).hostname==host)
             site,aud,callback,action,actor_key,external_key,choice=MODES[mode];actor=self._v["actors"][actor_key];now=self._store.now();need(now<self._v["expires_at"])
@@ -176,19 +212,24 @@ class NativePrecursorApp:
             session=c.get(SESSION)
             if u.path=="/login" and method=="GET" and not u.query and not body:
                 need(session is None);binding=token();until=min(self._v["expires_at"],now+120);state,nonce,challenge=self._store.begin(mode,binding,until)
-                location=AUTH+"?"+urlencode(dict(client_id=aud,response_type="code",scope="openid",redirect_uri=callback,state=state,nonce=nonce,code_challenge=challenge,code_challenge_method="S256",acr_values="2",prompt="login"))
+                location=AUTH+"?"+urlencode(dict(client_id=aud,response_type="code",scope="openid",redirect_uri=callback,state=state,nonce=nonce,code_challenge=challenge,code_challenge_method="S256",acr_values="2",prompt="login",max_age="0"))
                 return Reply(303,"INITIAL_NATIVE_LOGIN_REQUIRED",location=location,cookies=(cookie(INIT,binding,until-now),))
             if u.path==urlsplit(callback).path and method=="GET" and not body:
-                need(session is None);need(len(u.query)<=4096)
+                diagnostic=callback_diagnostic();need(session is None);need(len(u.query)<=4096)
                 try:q=fields(u.query,("code","state","iss","session_state"),4096)
                 except Exception:q=fields(u.query,("code","state","iss"),4096)
-                need(q["iss"]==ISSUER);nonce,verifier,until=self._store.claim(mode,c.get(INIT),q["state"])
-                value=self._exchange.exchange(mode,q["code"],verifier)
-                verifier_obj=OIDCIdentityVerifier(issuer=ISSUER,audience=aud,keys=self._keys,bindings={self._v[external_key]:SubjectBinding(self._v["tenant"],actor)},mfa_acr={"2"},redeem_nonce=lambda n:self._store.redeem(mode,n),clock=self._store._clock,max_auth_age=300,max_token_age=600)
-                identity=verifier_obj.verify(value,expected_nonce=nonce);need(type(identity) is VerifiedIdentity)
-                remaining=min(self._v["expires_at"],self._store.now()+300)
+                need(q["iss"]==ISSUER);diagnostic["phase"]="callback_claim";nonce,verifier,until=self._store.claim(mode,c.get(INIT),q["state"])
+                diagnostic["phase"]="callback_exchange";value=self._exchange.exchange(mode,q["code"],verifier,diagnostic=diagnostic)
+                diagnostic["claim_contract"]=token_contract(value,audience=aud,subject=self._v[external_key],nonce=nonce,keys=self._keys,now=self._store.now())
+                diagnostic["phase"]="callback_verifier_setup"
+                def redeem(n):
+                    diagnostic["redeem_attempted"]=True
+                    result=self._store.redeem(mode,n);diagnostic["redeemed"]=result is True;return result
+                verifier_obj=OIDCIdentityVerifier(issuer=ISSUER,audience=aud,keys=self._keys,bindings={self._v[external_key]:SubjectBinding(self._v["tenant"],actor)},mfa_acr={"2"},redeem_nonce=redeem,clock=self._store._clock,max_auth_age=300,max_token_age=600)
+                diagnostic["phase"]="callback_verify";identity=verifier_obj.verify(value,expected_nonce=nonce);diagnostic["verified"]=type(identity) is VerifiedIdentity;need(type(identity) is VerifiedIdentity)
+                diagnostic["phase"]="callback_session";remaining=min(self._v["expires_at"],self._store.now()+300)
                 session=self._store.session(mode,identity,actor,self._v["tenant"],remaining)
-                return Reply(303,"NATIVE_IDENTITY_VERIFIED",location=action,cookies=(cookie(SESSION,session,remaining-self._store.now()),cookie(INIT,"",0)))
+                diagnostic["phase"]="callback_redirect";return Reply(303,"NATIVE_IDENTITY_VERIFIED",location=action,cookies=(cookie(SESSION,session,remaining-self._store.now()),cookie(INIT,"",0)))
             if u.path==action and method=="GET" and not u.query and not body:
                 need(self._store.current(mode,session,actor) is not None)
                 state,csrf=self._store.open_form(mode,session,actor)
@@ -199,7 +240,11 @@ class NativePrecursorApp:
                 need(self._store.consume(mode,session,actor,q["state_token"],q["csrf_token"],q["choice"]))
                 return Reply(200,"TEST_PRECURSOR_RECORDED_NO_AUTHORITY","<p>Explicit synthetic precursor recorded. No product consent receipt or provider authority.</p>")
             return Reply(404,"HOLD")
-        except Exception:return Reply(403,"HOLD","<p>Test precursor unavailable. Do not retry automatically.</p>")
+        except Exception:
+            if diagnostic is not None:
+                try:print("PRODUCT_TEST_NATIVE_CALLBACK_DIAGNOSTIC "+json.dumps(diagnostic,sort_keys=True),flush=True)
+                except Exception:pass
+            return Reply(403,"HOLD","<p>Test precursor unavailable. Do not retry automatically.</p>")
 
 def load_protected_app(*,expected_approval_sha,expected_key_policy_sha):
     """Exact one-way root-approved read-only mount; no caller/HTTP config."""
