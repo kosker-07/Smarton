@@ -323,7 +323,8 @@ def _actual_host_descriptor(work,auth,binding,scratch,permission,phase_material,
     need(all(not any(x[4:10]) and x[11]==0 for x in state))
     catalogue_sha=catalogue_fingerprint(runtime);need(hexn(catalogue_sha,64))
     mark("host_socket")
-    socket=work/"socket-parent"/"socket";st=socket.lstat();parent=socket.parent.lstat()
+    from tests.deploy.current115_product_test_short_socket_path import short_socket_path
+    socket=short_socket_path(work);st=socket.lstat();parent=socket.parent.lstat()
     need(socket.resolve()==socket and stat.S_ISDIR(st.st_mode) and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(70,70,0o700)
          and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode))==(0,0,0o700))
     r=inspect_resource("container",runtime);mounts=[x for x in r["Mounts"] if x["Destination"]=="/var/run/postgresql"]
