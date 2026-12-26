@@ -1,0 +1,20 @@
+name: Current115 product-test compiler source review
+on:
+  push:
+    branches: [review/roky-current115-product-test-compiler]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and isolated compiler checks
+        run: |
+          test "$(git rev-parse HEAD^)" = a1f1dedabce86b237bddbc856b4a668c09e9f804
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_test_profile_compiler tests.unit.test_current115_product_stepup_sql_structure
+          echo 'product_test_compiler_only=true sql_install=false actual_authority=false receipt=false provider=false production=false'
