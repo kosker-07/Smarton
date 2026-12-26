@@ -24,8 +24,8 @@ class Cases(unittest.TestCase):
         def parse(v):
             raw=canonical(v);return parse_binding(raw,expected_sha=digest(raw),native=native,identity=identity,expected_native_policy_sha=v["native_key_policy_sha"],expected_reviewer_policy_sha=v["product_identity_policy_sha"],expected_scratch_sha=v["scratch_identity_commitment_sha"],now=self.now)
         v["product_identity_policy_sha"]=product_test_reviewer_policy_commitment(**reviewer_policy_inputs(parse(v),public_spki=public));self.binding=parse(v);self.policy=r.ReviewerPolicy.from_binding(self.binding,identity,self.keys,now=self.now);self.v=v
-    def signed(self,nonce,**kwargs):
-        claims=dict(iss=r.ISSUER,sub=self.policy.external_sub,aud=r.AUDIENCE,azp=r.AUDIENCE,iat=self.now,exp=self.now+60,auth_time=self.now,nonce=nonce,acr="2",amr=["pwd","mfa"]);claims.update(kwargs)
+    def signed(self,expected_nonce,**kwargs):
+        claims=dict(iss=r.ISSUER,sub=self.policy.external_sub,aud=r.AUDIENCE,azp=r.AUDIENCE,iat=self.now,exp=self.now+60,auth_time=self.now,nonce=expected_nonce,acr="2",amr=["pwd","mfa"]);claims.update(kwargs)
         return jwt.encode(claims,self.key,algorithm="RS256",headers={"kid":"test-key"})
     def test_default_closed_and_exact_distinct_policy(self):
         self.assertEqual(r.REVIEWED_PRODUCT_TEST_REVIEWER_NATIVE_PINS,())
