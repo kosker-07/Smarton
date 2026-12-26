@@ -5,7 +5,7 @@ from strict37 FRESH-only profile. Actual gate and observation adapters HOLD.
 from dataclasses import dataclass,field,replace
 from pathlib import Path
 from hashlib import sha1
-import errno,fcntl,json,os,re,select,stat,subprocess,sys,time
+import errno,fcntl,json,os,re,select,stat,struct,subprocess,sys,termios,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
 from tests.deploy.current115_product_test_owner_current_signer import canonical,digest,hexn,need,parse
 from tests.deploy import current115_product_test_phase2_observer_process as common
@@ -574,23 +574,109 @@ def advance_preliminary_stopped_scope(controller,*,s,binding,scratch,runtime,con
     _finish(controller)
     need(verify_preliminary_signer_absent(controller,s.work) is True)
 
+def _queued_pipe_bytes(fd):
+    # Read-only Linux pipe queue observation; no read/write or command data.
+    need(type(fd) is int and fd>=3)
+    raw=fcntl.ioctl(fd,termios.FIONREAD,struct.pack("i",0))
+    need(type(raw) is bytes and len(raw)==struct.calcsize("i"))
+    count=struct.unpack("i",raw)[0];need(count>=0)
+    return count
+
+def _unsealed_snapshot(controller,entry):
+    """Exact same parent/controller after instruction ACK, before scope WHEN.
+
+    This is not proof a child is blocked from an ACK. The fixed process
+    graph and independently checked kernel operation lock provide the
+    no-competing-mutation property during the public read.
+    """
+    need(type(controller) is PreliminaryObserverController and type(entry) is _OwnedLaunch)
+    common._budget_check(controller.budget,*common._clock())
+    need(_controller_entry(controller) is entry and entry.state=="RUNNING" and controller.stage==4 and entry.launched is True and entry.fd_uncertain is False)
+    peer=controller.peer
+    need(type(peer) is PreliminaryPeer and peer.role=="child" and type(entry.process) is subprocess.Popen and entry.process is controller.process and entry.process.poll() is None)
+    need(entry.pid==peer.pid==entry.process.pid and entry.startticks==peer.startticks and entry.peer==peer)
+    role,fds,pid,ticks=_self_profile();need(role=="parent" and fds==peer.fds[:2] and (pid,ticks)==(entry.parent_pid,entry.parent_start))
+    need(controller.work_fd==entry.work_fd==peer.fds[2] and common._scope_fd(controller.work_fd)==(entry.work,entry.inode))
+    owned=(controller.read_fd,controller.write_fd,controller.work_fd)
+    need(len(set(owned))==3 and set(entry.owned)==set(owned) and all(type(fd) is int and fd>=3 and entry.owned[fd] is not None for fd in owned))
+    identities=tuple(_fd_ident(fd) for fd in owned)
+    need(identities==tuple(entry.owned[fd] for fd in owned))
+    _current(peer)
+    read_pipe=_pipe(peer,controller.read_fd,os.O_RDONLY);write_pipe=_pipe(peer,controller.write_fd,os.O_WRONLY)
+    need(read_pipe!=write_pipe and _queued_pipe_bytes(controller.read_fd)==_queued_pipe_bytes(controller.write_fd)==0)
+    _current(peer)
+    need(_pipe(peer,controller.read_fd,os.O_RDONLY)==read_pipe and _pipe(peer,controller.write_fd,os.O_WRONLY)==write_pipe)
+    need(tuple(_fd_ident(fd) for fd in owned)==identities and _controller_entry(controller) is entry and controller.stage==4 and entry.state=="RUNNING")
+    common._budget_check(controller.budget,*common._clock())
+    return (peer,entry.inode,identities,read_pipe,write_pipe)
+
+def _close_lock_probe(probe,lease):
+    # Only the independently open known regular probe inode is closed;
+    # never close the held operation lease or an uncertain reused FD.
+    need(type(probe) is operation_lock.OperationLock and probe.lock_fd!=lease.lock_fd and probe.lock_fd>=3)
+    st=os.fstat(probe.lock_fd)
+    need(stat.S_ISREG(st.st_mode) and (st.st_dev,st.st_ino)==(probe.lock_identity.dev,probe.lock_identity.ino))
+    os.close(probe.lock_fd)
+    try:os.fstat(probe.lock_fd)
+    except OSError as exc:need(exc.errno==errno.EBADF)
+    else:need(False)
+
+def _verify_kernel_operation_lock(lease):
+    """Independent second open-file-description contention check.
+
+    No retry, blocking acquisition, mode relaxation or caller flag. An
+    unexpectedly available lock is immediately released and refuses the
+    public read, including if a later identity/cleanup check fails.
+    """
+    operation_lock.assert_current(lease)
+    probe=operation_lock._open_bound(lease.work,lease.work_fd)
+    try:
+        need(type(probe) is operation_lock.OperationLock and probe.lock_fd!=lease.lock_fd)
+        need((probe.work,probe.work_fd,probe.lock_identity,probe.pin_identity,probe.lock_sha,probe.pin_sha,probe.pid)==(lease.work,lease.work_fd,lease.lock_identity,lease.pin_identity,lease.lock_sha,lease.pin_sha,lease.pid))
+        operation_lock._assert_identity(probe);operation_lock.assert_current(lease)
+        try:fcntl.flock(probe.lock_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as exc:need(exc.errno in (errno.EAGAIN,errno.EWOULDBLOCK))
+        else:
+            try:fcntl.flock(probe.lock_fd,fcntl.LOCK_UN)
+            finally:raise ValueError("preliminary operation lock unexpectedly available HOLD")
+        operation_lock._assert_identity(probe);operation_lock.assert_current(lease)
+    finally:_close_lock_probe(probe,lease)
+    operation_lock.assert_current(lease)
+
+def _verify_lock_scope_lease(controller,entry,lease):
+    # Read only the exact protected public binding/scratch from the actual
+    # lock work directory FD. The lease marker and caller digest alone are
+    # insufficient to establish the same canonical phase1 scope.
+    from tests.deploy.current115_product_test_post_start_a01 import PhaseOne
+    from tests.deploy.current115_product_test_business_scratch import sha_scratch,SCRATCH_FIELDS
+    from tests.deploy.current115_product_test_phase2_child_runtime_locator import _resolve_work,_read_fixed,_canonical_record
+    operation_lock.assert_current(lease)
+    phase=controller.phase1
+    need(type(phase) is PhaseOne and phase.execution_authorized is False)
+    work=_resolve_work(lease.work_fd)
+    need(work.path==entry.work==lease.work.path and work.inode==entry.inode==(lease.work.dev,lease.work.ino))
+    raw=_read_fixed(work,"binding.json");b=_canonical_record(raw)
+    scratch=_canonical_record(_read_fixed(work,"scratch.json"))
+    need(set(scratch)==SCRATCH_FIELDS and digest(raw)==phase.binding_sha==lease.work.binding_sha and sha_scratch(scratch)==b["scratch_identity_commitment_sha"]==lease.work.scratch_sha)
+    need(_resolve_work(lease.work_fd)==work)
+    common._same_started(controller.budget,phase,*common._clock())
+    operation_lock.assert_current(lease)
+
 def verify_preliminary_public_quiescent(controller,work,*,sealed):
     gate();need(type(sealed) is bool)
     entry=_controller_entry(controller);need(entry.work==work)
     lease=operation_lock._HELD_OPERATION.get()
     need(type(lease) is operation_lock.OperationLock and lease.work.path==work and (lease.work.dev,lease.work.ino)==entry.inode)
-    operation_lock.assert_current(lease)
+    _verify_lock_scope_lease(controller,entry,lease)
     if sealed:
         need(verify_preliminary_signer_absent(controller,work) is True)
+        _verify_kernel_operation_lock(lease)
+        need(verify_preliminary_signer_absent(controller,work) is True)
     else:
-        need(entry.state=="RUNNING" and controller.stage==4)
-        _current(controller.peer)
-        need(_pipe(controller.peer,controller.write_fd,os.O_WRONLY)!=_pipe(controller.peer,controller.read_fd,os.O_RDONLY))
-        # ACK/stage alone is not proof of child quiescence. Actual reviewed
-        # fixed child process exclusion adapter and kernel lock readback
-        # must be independently approved before positive unsealed read.
-        need(False)
-    operation_lock.assert_current(lease)
+        before=_unsealed_snapshot(controller,entry)
+        _verify_kernel_operation_lock(lease)
+        need(_unsealed_snapshot(controller,entry)==before)
+    _verify_lock_scope_lease(controller,entry,lease)
     return True
 
 def verify_preliminary_signer_absent(controller,work):
