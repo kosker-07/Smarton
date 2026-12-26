@@ -1,0 +1,31 @@
+name: Exact reviewed SMARTon customer panel fixture only
+on:
+  push:
+    branches: ['review/roky-exact-customer-panel-1735']
+permissions: {}
+jobs:
+  browser:
+    if: github.repository == 'kosker-07/Smarton' 
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout pinned dormant customer panel source
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 11872f9bc9277fc7300adeedbe4b734713237809
+          test "$(git rev-parse FETCH_HEAD)" = 11872f9bc9277fc7300adeedbe4b734713237809
+          git checkout -q --detach FETCH_HEAD
+          test "$(git hash-object web/customer/panel.mjs)" = 128de7829c9167b3a6d1290f247990472e810f68
+          test "$(git hash-object tests/browser/customer-panel.mjs)" = f32e7c45b78fc7b688d9423d748c37d315c6b76d
+      - name: Existing isolated local customer shell browser fixture
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v chromium)"
+          runner_user="$(id -un)"
+          fixture_home="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_home"' EXIT
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; test "$(ip -o link show | wc -l)" -eq 1; exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" LANG=C.UTF-8 CHROME_PATH="$4" node tests/browser/customer-panel.mjs' _ "$runner_user" "$PATH" "$fixture_home" "$chrome"
+          echo 'exact_customer_shell_fixture_source_only=true real_customer=false actual_pg=false provider=false production=false'
