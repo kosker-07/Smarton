@@ -2,7 +2,7 @@
 import unittest
 from tests.deploy.current115_product_test_owner_current_bridge import (
  compile_owner_current_sources,compile_product_test_operator_sources,product_owner_current_guard,
- REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS,REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS,PRODUCT_DB_HOST,OP_GATE,OP_PROCESS_PURPOSE,
+ REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS,REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS,PRODUCT_DB_HOST,OP_GATE,OP_PROCESS_PURPOSE,A01_ROLES,
 )
 class ProductOwnerCurrentBridgeSourceTests(unittest.TestCase):
     def test_all_exact_fragments_compile_without_execution(self):
@@ -15,7 +15,14 @@ class ProductOwnerCurrentBridgeSourceTests(unittest.TestCase):
     def test_genuine_session_actor_and_full_canonical_consent_helpers(self):
         sources=compile_owner_current_sources();a=sources["claim_launch"]
         self.assertIn("panel.verify_fresh_product_test_customer_session_digest(key)",a)
-        self.assertIn("authority.verify_digest(d)",a)
+        self.assertIn("panel.verify_fresh_product_test_customer_session_context(key,d),Context(t,s,True,True)",a)
+        self.assertNotIn('factory("session_resolver")',a)
+        self.assertNotIn('factory("session_issuer")',a)
+        self.assertNotIn('factory("session_revoker")',a)
+        self.assertIn('factory("browser_session_runtime")',a)
+        self.assertIn('product_test_browser_generation_exact_archived_RPC_no_table_access",gen.ready()',a)
+        self.assertIn("browser_session_runtime",A01_ROLES)
+        self.assertEqual(len(A01_ROLES),14)
         self.assertNotIn("authority.issue(VerifiedIdentity(",a)
         self.assertIn('panel.product_test_binding.record()["actors"]["worker_actor"]',a)
         self.assertIn('panel.product_test_binding.record()["actors"]["configuration_reviewer_actor"]',a)
