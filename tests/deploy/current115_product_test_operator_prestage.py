@@ -57,10 +57,19 @@ def readonly_tree(root,allowed_base=None):
                 need(a.st_uid==0 and a.st_gid==0)
                 resolved=p.resolve(strict=True)
                 need(resolved.is_relative_to(root) or allowed_base is not None and resolved.is_relative_to(allowed_base))
-                # External interpreter target is exact base prefix and not
-                # group/other writable. No arbitrary child-writable link.
+                # Hosted base interpreter can be group-writable. Never
+                # retain that external executable link in the staged tree.
+                # Only the exact running Python interpreter may be materialized;
+                # every other external link is refused. Copy bytes before
+                # publication and verify source identity/content stayed stable.
                 if not resolved.is_relative_to(root):
-                    target=resolved.stat();need(not target.st_mode&0o022)
+                    expected=Path(sys.executable).resolve(strict=True)
+                    names={"python","python"+str(sys.version_info.major),"python"+str(sys.version_info.major)+"."+str(sys.version_info.minor)}
+                    need(allowed_base is not None and p.parent==root/"bin" and p.name in names and resolved==expected and resolved.is_relative_to(allowed_base))
+                    a=resolved.stat();need(stat.S_ISREG(a.st_mode) and bool(a.st_mode&0o111))
+                    expected_sha=file_sha(resolved)
+                    p.unlink();shutil.copyfile(resolved,p);p.chmod(0o555)
+                    b=resolved.stat();need((a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns,a.st_ctime_ns)==(b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns,b.st_ctime_ns) and file_sha(resolved)==expected_sha and file_identity(p,0o555)==expected_sha)
             elif stat.S_ISREG(a.st_mode):
                 need((a.st_uid,a.st_gid,a.st_nlink)==(0,0,1));p.chmod(0o555 if a.st_mode&0o111 else 0o444)
             elif stat.S_ISDIR(a.st_mode):
@@ -151,7 +160,7 @@ def verify_prepared_operator_stage(stage,*,work,start_peer_ip,db_ip,private_cidr
     need(raw==canonical(v) and set(v)=={"purpose","work","root_inode","app_inode","runtime_inode","source_sha","venv_sha","tree_sha","process_sha","python_sha","launcher_sha","peer_ip","db_ip","private_cidr","issuer_dn"} and v["purpose"]=="SMARTON_CURRENT115_PRODUCT_TEST_PRESTAGED_OPERATOR_SOURCE_V1" and v["work"]==str(work) and tuple(v["root_inode"])==stage.root_inode and (v["peer_ip"],v["db_ip"],v["private_cidr"],v["issuer_dn"])==(start_peer_ip,db_ip,private_cidr,issuer_dn))
     app=stage.root/"app";runtime=stage.root/"runtime";launcher=stage.root/"launch.py"
     need(inode(app,0o555)==tuple(v["app_inode"]) and inode(runtime,0o555)==tuple(v["runtime_inode"]) and file_identity(app/"internal/runtime/customer_strategy_operator_process.py",0o444)==v["process_sha"] and file_identity(launcher,0o400)==v["launcher_sha"])
-    python=runtime/"bin/python";target=python.resolve(strict=True);need(target.is_relative_to(runtime) or target.is_relative_to(Path(sys.base_prefix).resolve()));need(file_sha(python)==v["python_sha"])
+    python=runtime/"bin/python";target=python.resolve(strict=True);need(target.is_relative_to(runtime) and file_identity(target,0o555)==v["python_sha"])
     if full:need(digest(canonical([tree_sha(app),tree_sha(runtime)]))==v["tree_sha"])
     return launcher
 def retire_operator_stage(stage):

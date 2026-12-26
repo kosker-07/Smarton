@@ -54,6 +54,7 @@ class Cases(unittest.TestCase):
                 self.assertEqual(set(os.listdir(stage.root)),{"app","runtime","launch.py"})
                 for d in (stage.root/"app",stage.root/"runtime"):self.assertEqual(stat.S_IMODE(d.stat().st_mode),0o555)
                 self.assertEqual(stat.S_IMODE((stage.root/"app/internal/runtime/customer_strategy_operator_process.py").stat().st_mode),0o444)
+                python=(stage.root/"runtime/bin/python").resolve(strict=True);self.assertTrue(python.is_relative_to(stage.root/"runtime"));self.assertEqual(staged.file_identity(python,0o555),staged.file_sha(Path(sys.executable).resolve(strict=True)))
                 # Exact child UID can execute/read but not write the staged
                 # app/venv or stage root. No credential or approval present.
                 cmd("setpriv","--reuid","42171","--regid","42171","--clear-groups","sh","-ec",'test -r "$1" && test -x "$2" && test ! -w "$1" && test ! -w "$3"',"sh",str(stage.root/"app/internal/runtime/customer_strategy_operator_process.py"),str(stage.root/"runtime/bin/python"),str(stage.root))
