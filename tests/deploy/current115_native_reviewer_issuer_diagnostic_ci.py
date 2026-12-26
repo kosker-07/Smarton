@@ -19,7 +19,8 @@ def issuer_prepare_source():
     assert body and isinstance(body[-1],ast.Expr)
     marker=body[-1].value
     assert isinstance(marker,ast.Call) and marker.args[0].value=="actual_dedicated_native_reviewer_fixture_issuer_private_jwks"
-    tree=ast.fix_missing_locations(ast.Module(body=body,type_ignores=[]));source=ast.unparse(tree)
+    fn.body=body;fn.name="run_issuer_prepare"
+    tree=ast.fix_missing_locations(ast.Module(body=[fn],type_ignores=[]));source=ast.unparse(tree)
     assert "operator_process(" in source and "approval_from_fds(" in source and "prepare_protected_issuer_mount(" in source and "issuer_readiness_diagnostic(" in source
     assert "p.issue(" not in source and "prepare_browser(" not in source and "registered_scope(" not in source
     return tree
@@ -29,7 +30,8 @@ def run_issuer_probe(panel,key,request_sha,work,check):
     try:
         # Real exact prefix: original independent operator and native parent,
         # stopped before business service role/cert, app, browser or claim.
-        exec(compile(issuer_prepare_source(),"<reviewed-issuer-prefix-only>","exec"),{**vars(host),"self":e})
+        ns=dict(vars(host));exec(compile(issuer_prepare_source(),"<reviewed-issuer-prefix-only>","exec"),ns)
+        ns["run_issuer_prepare"](e)
         check("issuer_diagnostic_actual_private_issuer_only_no_browser",e.browser is None and e.operator_setup is None and e.expected_scope_sha is None)
     finally:
         try:
