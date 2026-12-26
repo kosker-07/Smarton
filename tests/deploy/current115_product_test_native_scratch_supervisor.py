@@ -14,7 +14,7 @@ from internal.runtime.current115_product_test_native_identity import SyntheticUs
 from current115_product_test_native_scratch import ROOT,LABEL,PG,root_guard,cmd,mkdir,write,protected_read,mount,wait,network_pairs,owned,no_ports,cert_pair,check_cert,cleanup_reserved,inspect_resource
 from current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
 from current115_product_test_native_browser_child import PHASES,ERRORS,ERRNOS
-from current115_product_test_native_browser import DIAGNOSTIC_STAGES,HTTP_CATEGORIES,HTTP_STATES
+from current115_product_test_native_browser import DIAGNOSTIC_STAGES,HTTP_CATEGORIES,HTTP_STATES,PAGE_CATEGORIES
 from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
 def independent_operator(mode,path,sha,approval=None):
     args=[sys.executable,"-B",str(ROOT/"tests/deploy/current115_product_test_native_scratch_operator.py"),mode,"--policy",str(path),"--sha",sha]
@@ -42,10 +42,10 @@ def observed_phase(path,phase,actors):
     need(tuple(x[0] for x in precursors)==want_actions)
     need(forms==(("customer",) if i==0 else ("reviewer",) if i==2 else ()))
     return True
-def browser_failure_diagnostic(process,line,phase,path,actors):
+def browser_failure_diagnostic(process,line,phase,path,actors,db=None,otp_hashes=()):
     # One fixed allowlisted child record and actual local read-only counts.
     # No raw stdout/URL/body/secret, no retry, no deadline changes.
-    report={"product_test_precursor_browser_diagnostic":True,"expected_phase":phase if phase in (*PHASES,"terminal","before_browser") else "unknown","child_exit":process.poll() if process is not None else None,"stage":"unobserved","category":"unobserved","errno":"unobserved","network":"unobserved","http":{},"local_counts":None,"production":False,"productConsentReceipt":False}
+    report={"product_test_precursor_browser_diagnostic":True,"expected_phase":phase if phase in (*PHASES,"terminal","before_browser") else "unknown","child_exit":process.poll() if process is not None else None,"stage":"unobserved","category":"unobserved","errno":"unobserved","network":"unobserved","http":{},"native_page":"unobserved","local_counts":None,"identity_db":None,"production":False,"productConsentReceipt":False}
     try:
         lines=[line]
         if process is not None and process.poll() is not None and process.stdout is not None:
@@ -58,8 +58,8 @@ def browser_failure_diagnostic(process,line,phase,path,actors):
             if type(raw) is not bytes or len(raw)>4096 or not raw.startswith(prefix):continue
             try:d=json.loads(raw[len(prefix):])
             except Exception:continue
-            if type(d) is not dict or set(d)!={"stage","category","errno","network","http"}:continue
-            if d["stage"] not in DIAGNOSTIC_STAGES or d["category"] not in ERRORS or d["errno"] not in ERRNOS or d["network"] not in NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}:continue
+            if type(d) is not dict or set(d)!={"stage","category","errno","network","http","native_page"}:continue
+            if d["native_page"] not in PAGE_CATEGORIES or d["stage"] not in DIAGNOSTIC_STAGES or d["category"] not in ERRORS or d["errno"] not in ERRNOS or d["network"] not in NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}:continue
             rows=d["http"]
             if type(rows) is not dict or not set(rows)<=HTTP_CATEGORIES or not all(type(x) is list and len(x)==2 and type(x[0]) is int and 100<=x[0]<=599 and x[1] in HTTP_STATES for x in rows.values()):continue
             candidates.append(d)
@@ -68,9 +68,35 @@ def browser_failure_diagnostic(process,line,phase,path,actors):
     except Exception:pass
     try:
         auth,sessions,forms,precursors=local_counts(path,actors)
-        report["local_counts"]={"auth":len(auth),"auth_verified":sum(x[1]=="VERIFIED" for x in auth),"sessions":len(sessions),"pending_form":len(forms),"customer_precursor":sum(x[0]=="customer" for x in precursors),"reviewer_precursor":sum(x[0]=="reviewer" for x in precursors)}
+        report["local_counts"]={"auth":len(auth),"auth_verified":sum(x[1]=="VERIFIED" for x in auth),"auth_open":sum(x[1]=="OPEN" for x in auth),"auth_claimed":sum(x[1]=="CLAIMED" for x in auth),"sessions":len(sessions),"pending_form":len(forms),"customer_precursor":sum(x[0]=="customer" for x in precursors),"reviewer_precursor":sum(x[0]=="reviewer" for x in precursors)}
     except Exception:pass
+    if db is not None:
+        try:report["identity_db"]=identity_db_login_diagnostic(db,otp_hashes)
+        except Exception:pass
     print(json.dumps(report,sort_keys=True),flush=True)
+
+def identity_db_login_diagnostic(db,otp_hashes):
+    """Existing separate synthetic identity cluster only; read-only fixed counts.
+    No page text, individual credential/event details or stored OTP returned.
+    Unobservable event settings/table/fields remain null, never fabricated zero.
+    """
+    need(type(db) is str and re.fullmatch(r"smarton-product-native-[a-f0-9]{12}-db",db) is not None and type(otp_hashes) is tuple and len(otp_hashes)==2 and all(re.fullmatch(r"[a-f0-9]{64}",x) is not None for x in otp_hashes))
+    out={"credential_metadata":None,"events_enabled":None,"event_counts":None,"read_only":True}
+    def query(sql,fields):
+        r=subprocess.run(["docker","exec","-u","postgres",db,"psql","-XAtq","-v","ON_ERROR_STOP=1","-d",IDENTITY_DB_NAME,"-U",IDENTITY_DB_ADMIN,"-c","BEGIN READ ONLY; SET LOCAL statement_timeout='1000ms'; "+sql+"; ROLLBACK"],capture_output=True,timeout=3)
+        if r.returncode!=0 or len(r.stdout)>4096:return None
+        try:
+            v=json.loads(r.stdout.decode().strip());need(type(v) is dict and set(v)==fields)
+            need(all(type(x) is int and 0<=x<=100000 or type(x) is bool for x in v.values()));return v
+        except Exception:return None
+    scope=" FROM credential c JOIN user_entity u ON c.user_id=u.id JOIN realm r ON u.realm_id=r.id WHERE r.name='smarton-product-review-test' AND c.type='otp'"
+    sql="SELECT json_build_object('otp_count',count(*),'totp6_hmacsha1_period30',count(*) FILTER (WHERE c.credential_data::jsonb->>'subType'='totp' AND c.credential_data::jsonb->>'digits'='6' AND c.credential_data::jsonb->>'period'='30' AND c.credential_data::jsonb->>'algorithm'='HmacSHA1'),'ascii_hex_shape',count(*) FILTER (WHERE c.secret_data::jsonb->>'value' ~ '^[a-f0-9]{40}$'),'stored_value_matches_import',count(*) FILTER (WHERE encode(sha256(convert_to(c.secret_data::jsonb->>'value','UTF8')),'hex') IN ('"+otp_hashes[0]+"','"+otp_hashes[1]+"')))"+scope
+    out["credential_metadata"]=query(sql,{"otp_count","totp6_hmacsha1_period30","ascii_hex_shape","stored_value_matches_import"})
+    flag=query("SELECT json_build_object('enabled',events_enabled) FROM realm WHERE name='smarton-product-review-test'",{"enabled"})
+    if flag is not None and type(flag["enabled"]) is bool:out["events_enabled"]=flag["enabled"]
+    sql="SELECT json_build_object('total',count(*),'login_success',count(*) FILTER (WHERE e.type='LOGIN'),'login_error',count(*) FILTER (WHERE e.type='LOGIN_ERROR'),'code_to_token_success',count(*) FILTER (WHERE e.type='CODE_TO_TOKEN'),'code_to_token_error',count(*) FILTER (WHERE e.type='CODE_TO_TOKEN_ERROR'),'invalid_credential',count(*) FILTER (WHERE e.error IN ('invalid_user_credentials','invalid_credentials')),'invalid_otp',count(*) FILTER (WHERE e.error IN ('invalid_totp','invalid_otp','invalid_otp_code')),'invalid_code',count(*) FILTER (WHERE e.error IN ('invalid_code','expired_code')),'required_action',count(*) FILTER (WHERE e.type IN ('UPDATE_TOTP','CONFIGURE_TOTP','UPDATE_TOTP_ERROR','CUSTOM_REQUIRED_ACTION_ERROR')),'other_error',count(*) FILTER (WHERE e.error IS NOT NULL AND e.error NOT IN ('invalid_user_credentials','invalid_credentials','invalid_totp','invalid_otp','invalid_otp_code','invalid_code','expired_code'))) FROM event_entity e JOIN realm r ON e.realm_id=r.id WHERE r.name='smarton-product-review-test'"
+    out["event_counts"]=query(sql,{"total","login_success","login_error","code_to_token_success","code_to_token_error","invalid_credential","invalid_otp","invalid_code","required_action","other_error"})
+    return out
 
 class Supervisor:
     def __init__(self):
@@ -153,7 +179,7 @@ class Supervisor:
     def browser_test(self):
         try:self._browser_test()
         except Exception:
-            browser_failure_diagnostic(self.browser,self.browser_last_line,self.browser_expected_phase,self.state/"precursor.sqlite",self.actors)
+            browser_failure_diagnostic(self.browser,self.browser_last_line,self.browser_expected_phase,self.state/"precursor.sqlite",self.actors,self.db_name,(digest(self.customer.otp.encode("ascii")),digest(self.reviewer.otp.encode("ascii"))))
             raise
     def _browser_test(self):
         pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,65534))
