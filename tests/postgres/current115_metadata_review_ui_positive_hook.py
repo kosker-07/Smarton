@@ -30,7 +30,7 @@ def require_reviewed_activation():
     from tests.deploy.current115_metadata_review_scope_host import require_reviewed_scope_adapter
     require_reviewed_scope_adapter()
 
-def run_actual_native_review(panel,*,runtime,authority,native_request,request_sha,protected_scope,browser_driver,check):
+def run_actual_native_review(panel,*,runtime,authority,native_request,request_sha,protected_scope,bind_projection_path,browser_driver,check):
     """Conditional actual proof; not currently callable."""
     require_reviewed_activation()
     need(type(runtime) is MetadataAllocationRepository and type(authority) is Authority and type(protected_scope) is ReviewScopeCandidate and callable(browser_driver))
@@ -75,11 +75,19 @@ def run_actual_native_review(panel,*,runtime,authority,native_request,request_sh
          (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.production_dispatch),
          (SELECT count(*) FROM snapshot_v1.production_usage_receipt)""")
     need(counts()==[(0,0,0,0,0,0,0)])
+    # Exact root bind projection from actual registered scope, original
+    # guarded runtime collector, actual owner/challenge rows; no child root
+    # peer/SQL/IPC. Child verifies protected file and actual stored challenge.
+    from tests.deploy.current115_metadata_review_scope_host import registered_review_witness,write_registered_witness
+    witness=registered_review_witness(panel,candidate=protected_scope,runtime=runtime,authority=authority,expected_native_policy_sha=policy_sha)
+    bind_sha=write_registered_witness(bind_projection_path,witness)
+    check("metadata_actual_root_verified_bind_projection",True)
     # Independently reviewed actual native browser route and real synthetic
     # signed identity service; cannot substitute direct action-store writes.
     # Driver must verify counts after native login, actual UI GET/POST action,
-    # and step-up callback, and prove repeat POST/callback do not add rows.
-    browser_driver(intent_sha=intent.commitment_sha256,nonce_sha=nonce_sha,actor=proposed_reviewer,counts=counts,check=check)
+    # and distinct step-up callback, and prove repeat POST/callback do not add rows.
+    browser_driver(intent_sha=intent.commitment_sha256,nonce_sha=nonce_sha,actor=proposed_reviewer,
+        bind_projection_path=bind_projection_path,bind_projection_sha=bind_sha,counts=counts,check=check)
     rows=panel.admin("""SELECT a.state_sha,a.choice,a.action_sha,a.reviewer_actor,a.intent_sha,a.nonce_sha,a.policy_sha,a.action_until,
          d.action_sha,d.reviewer_actor,d.identity_policy_sha,d.intent_sha,d.nonce_sha,
          q.state,q.generation,at.state,o.request_sha
@@ -96,6 +104,15 @@ def run_actual_native_review(panel,*,runtime,authority,native_request,request_sh
         and row[4]==row[11]==intent.commitment_sha256 and row[5]==row[12]==nonce_sha and row[6]==row[10]==policy_sha
         and row[13:]==("RUNNING",1,"PRESEND",request_sha))
     need(counts()==[(1,1,1,0,0,0,0)])
+    # Recheck actual original authority, exact current held/reference context
+    # and original bounded lease after committed review; metadata-only, no
+    # claim of atomic cross-session runtime authorization.
+    final_context=runtime.collect_context(authority=authority,native_request=native_request,request_sha=request_sha)
+    need(type(final_context) is MetadataCurrentContext and final_context.canonical_record==ctx.canonical_record and time.time()<authority.lease_until)
+    seq=panel.admin("SELECT pg_get_serial_sequence('current115_metadata_admission_v1.enrollment','epoch')")[0][0]
+    need(seq=="current115_metadata_admission_v1.enrollment_epoch_seq")
+    need(panel.admin("SELECT last_value,is_called FROM current115_metadata_admission_v1.enrollment_epoch_seq")==[(1,False)])
+    check("metadata_actual_original_current_context_after_review_epoch_untouched",True)
     check("metadata_actual_ui_action_and_independent_identity_decision_no_epoch_or_provider",True)
     # Outer independently reviewed fresh fixture verifies role retirement,
     # scratch destruction and original source unchanged, not a planned finally.
