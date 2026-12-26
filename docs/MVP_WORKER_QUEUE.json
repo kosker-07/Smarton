@@ -1,12 +1,12 @@
 {
-  "version": 2,
+  "version": 3,
   "owner_decision_trt": "2026-12-23T02:57:10+03:00",
   "scope": "restricted real SMARTon MVP only",
   "minimum_open_per_worker": 5,
   "round_minutes": 30,
   "worker_count": 12,
-  "open_task_count": 70,
-  "rule": "At each round check each worker's ACK, active exact branch/SHA and evidence. Close only independently verified completion, add distinct actionable in-scope tasks until each has at least 5 open; at least one executable while waiting for access. Do not mark ACK or running from assignment. If a worker is unavailable, PM reassigns to available replacement and records actual ownership. No duplicate file ownership. No dev model fallback; actual customer key delivery only, cap USD100 combined, no publishing/ad spend.",
+  "open_task_count": 102,
+  "rule": "At each round check each worker's ACK, active exact branch/SHA and evidence. Close only independently verified completion, add distinct actionable in-scope tasks until each has at least 5 open; at least one executable while waiting for access. Do not mark ACK or running from assignment. If a worker is unavailable, PM reassigns to available replacement and records actual ownership. No duplicate file ownership. No dev model fallback; actual customer key delivery only, cap USD100 combined, no publishing/ad spend. 26 Dec 03:00: latest round cards supersede old repeated pilot task; preserve completion as evidence-pending until independently verified. New immediate cards are source-review only and avoid active fixture edits. PC-local board sync via #1; no changes to runtime/provider/deploy.",
   "workers": [
     {
       "id": "D01",
@@ -154,8 +154,8 @@
       "role": "Independent controller",
       "task": "Independently review 017 encrypted key, typed generation/lease fencing and owner-wide monthly cap",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "IMMEDIATE"
+      "dispatch": "PC_REPORTED_DONE_EVIDENCE_REQUIRED",
+      "ready": "REVIEW_RECEIPT_ONLY"
     },
     {
       "id": "MVP-D03-02",
@@ -163,8 +163,8 @@
       "role": "Independent controller",
       "task": "Independently review real admin key panel redaction, role isolation and no fake status",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "dispatch": "PC_REPORTED_DONE_EVIDENCE_REQUIRED",
+      "ready": "REVIEW_RECEIPT_ONLY"
     },
     {
       "id": "MVP-D03-03",
@@ -172,8 +172,8 @@
       "role": "Independent controller",
       "task": "Independently review 018 actual tenant onboarding scoped grants and audit",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "dispatch": "PC_REPORTED_DONE_EVIDENCE_REQUIRED",
+      "ready": "REVIEW_RECEIPT_ONLY"
     },
     {
       "id": "MVP-D03-04",
@@ -181,8 +181,8 @@
       "role": "Independent controller",
       "task": "Verify actual #53/#54/#55+ PostgreSQL/Chrome/Docker artifact counts, decisions and exact SHA",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "dispatch": "PC_REPORTED_DONE_EVIDENCE_REQUIRED",
+      "ready": "REVIEW_RECEIPT_ONLY"
     },
     {
       "id": "MVP-D03-05",
@@ -190,8 +190,8 @@
       "role": "Independent controller",
       "task": "Execute integrated acceptance checklist: genuine login, persistent DB, genuine GA4 and authorized model draft when access available; otherwise record specific blocker",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "dispatch": "PC_REPORTED_DONE_EVIDENCE_REQUIRED",
+      "ready": "REVIEW_RECEIPT_ONLY"
     },
     {
       "id": "MVP-D04-01",
@@ -460,8 +460,8 @@
       "role": "AI orchestration",
       "task": "At delivery with authorized customer key and cap, execute one genuine strategy draft and record usage/receipt",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "dispatch": "HOLD_CUSTOMER_AUTHORIZED_KEY_CAP",
+      "ready": "BLOCKED_EXTERNAL_AUTHORIZATION"
     },
     {
       "id": "MVP-D10-01",
@@ -622,8 +622,8 @@
       "role": "Independent controller",
       "task": "Independently review profile import/read role isolation, private field redaction, evidence provenance and deny cross-tenant access.",
       "status": "OPEN",
-      "dispatch": "AWAITING_INDIVIDUAL_ACK",
-      "ready": "QUEUED"
+      "dispatch": "PC_REPORTED_DONE_EVIDENCE_REQUIRED",
+      "ready": "REVIEW_RECEIPT_ONLY"
     },
     {
       "id": "MVP-D04-06",
@@ -687,6 +687,360 @@
       "status": "OPEN",
       "dispatch": "AWAITING_INDIVIDUAL_ACK",
       "ready": "QUEUED"
+    },
+    {
+      "id": "MVP-D03-07",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Independently audit source-only round 1d4ada7e and CI 51863227186: exact 13 producers + A15 13/15; compare prior 19+21 regression; no rerun; publish a scoped evidence verdict and exact blobs, not 16/16.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D03-08",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Independently review GM source expiry diagnostic 51865986254 and natural-expiry negative 51867126599 job160355353807: current source must be denied before any new attempt; compare unchanged original guard and explicit test-only scope.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D03-09",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Read current115 restart/restore evidence 51862645232 and 51865009031, independently distinguish synthetic backup/PKI from production, confirm 3 stores and no worker/key authority.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D03-10",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Audit CR18 OpenCode optional SDK dependency review (388 entries) and CR19 white-label boundary for licensing, tenant isolation and default-off design; report concrete blockers only, no SDK install.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D03-11",
+      "owner": "D03",
+      "role": "Independent controller",
+      "task": "Crosswalk current release acceptance criteria with exact proof: native customer, actual GA4, actual authorized strategy and final host; identify unproven items, link source, no real external calls or arbitrary deployment.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D09-07",
+      "owner": "D09",
+      "role": "AI orchestration",
+      "task": "Inspect actual source-only round 1d4ada7e and map to latest current115 product queue. Produce bounded no-key integration gap report (PLANNED/CLAIMED/ACCEPTED/UNKNOWN), exact signatures/role boundaries, no edits to active A03/A11 fixtures.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D09-08",
+      "owner": "D09",
+      "role": "AI orchestration",
+      "task": "Design default-off scheduler continuation contract for completed GM and dependency ordering, using exact current existing grants and no new live provider; review-only proposal, no production code or overlapping fixtures.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D09-09",
+      "owner": "D09",
+      "role": "AI orchestration",
+      "task": "Review failure-state mapping from current source expiry to a safe panel state: expired source requires fresh approved request, unknown provider must not retry. Write isolated test-plan only against real existing routes.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D09-10",
+      "owner": "D09",
+      "role": "AI orchestration",
+      "task": "Analyze required independent A15 aggregate proof and all-role role contract hashes; compare exact accepted source artifacts without reading private contents or fabricating receipts; no provider/key.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D09-11",
+      "owner": "D09",
+      "role": "AI orchestration",
+      "task": "Prepare explicit final current115 integration check list for actual mixed chain (no production grant or architecture rewrite); identify single next necessary code seam and send exact review handoff.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D12-07",
+      "owner": "D12",
+      "role": "Test automation",
+      "task": "Independently inspect exact 14/16 composite terminal logs and build a reproducible CI evidence matrix: per stage original source/request lineage, accepted proof and no external calls; do not rerun unchanged jobs.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D12-08",
+      "owner": "D12",
+      "role": "Test automation",
+      "task": "Verify native customer restart and physical three-store backup test sources (208/215) with exact fixture-only mode, no public ports, no live data; propose only missing acceptance cases, never duplicate agent work.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D12-09",
+      "owner": "D12",
+      "role": "Test automation",
+      "task": "Prepare independently runnable smoke checklist for production customer path, health vs readiness, denial on absent permissions, rollback and actual support; do not touch production.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D12-10",
+      "owner": "D12",
+      "role": "Test automation",
+      "task": "Review existing TR/EN browser E2E for actual end-to-end user journey and stale/other tenant outcomes; identify any missing UI states using source only, no broad rerun.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D12-11",
+      "owner": "D12",
+      "role": "Test automation",
+      "task": "Create bounded final strict all16 proof parser requirements from existing CI JSON markers, not a fabricated log: counts/unique roles/current source/zero real spend and no duplicate dispatch; no edit to active shared round fixture.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D01-07",
+      "owner": "D01",
+      "role": "Project manager",
+      "task": "Collect actual D01-D12 newest branch/head/last completed card exact CI and timestamps, flag repeated idle rounds; no completion without independent source. Sync PC-local board with this handoff.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D01-08",
+      "owner": "D01",
+      "role": "Project manager",
+      "task": "Map each scope to current root review checkpoint and actual worker card; ensure one immediate non-key card and four distinct remaining per worker, report unavailable without claiming active.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D01-09",
+      "owner": "D01",
+      "role": "Project manager",
+      "task": "Reconcile actual deployment target/customer login/GA4/provider gate table from current evidence and separate third-party blockers; no outreach or DNS changes.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D01-10",
+      "owner": "D01",
+      "role": "Project manager",
+      "task": "Maintain user-facing delivery status with 14/16 controlled, actual two remaining and no live release; do not use test count as completion percent.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D01-11",
+      "owner": "D01",
+      "role": "Project manager",
+      "task": "Prepare a concise morning acceptance decision and gather evidence from D03 and D12; no additional paid resources or provider calls.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D05-07",
+      "owner": "D05",
+      "role": "Backend connectors",
+      "task": "Audit real GA4 connection status from existing redacted grant/receipt evidence; produce exact difference between Viewer, linked Firebase and actual authorized Data API, no external API/new access request.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D05-08",
+      "owner": "D05",
+      "role": "Backend connectors",
+      "task": "Prepare no-key connector preflight schema for current Google/Apple/Higgsfield each unavailable vs connected, use existing state and approved scope; no new account/credential.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D05-09",
+      "owner": "D05",
+      "role": "Backend connectors",
+      "task": "Review current GA4 consent exact receipt and private-source expiry handling for A13; document missing live data provenance and read-only aggregate acceptance.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D05-10",
+      "owner": "D05",
+      "role": "Backend connectors",
+      "task": "Check Higgsfield key ID/secret pair validation and empty funding no-wire behavior from existing 46-check source; do not read raw credentials or call provider.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D05-11",
+      "owner": "D05",
+      "role": "Backend connectors",
+      "task": "Produce consolidated integration acceptance checklist with explicit missing technical vs customer-team prerequisites, only repository documentation; no duplicate email or customer contact.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "QUEUED",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D02-07",
+      "owner": "D02",
+      "role": "Deputy technical lead",
+      "task": "Independently review current root release review source join and exact provenance pins; identify conflict-free dependency order for latest115, no merge or edits to active agent files.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D04-07",
+      "owner": "D04",
+      "role": "Backend data/auth",
+      "task": "Review current115 native reader runtime tenant scope and persistent DB restart/backup proof; identify runtime onboarding vs fixture-only gaps, no active DB edits.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D06-06",
+      "owner": "D06",
+      "role": "Backend budget/evidence",
+      "task": "Reconcile current budget/canonical hold versus receipts across 14-role controlled chain; confirm UNKNOWN held not settled, no actual cost, identify production metering gap.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D07-07",
+      "owner": "D07",
+      "role": "Frontend design",
+      "task": "Review existing customer TR/EN presentation for 14/16 partial, unavailable provider, current readiness and status wording; no fake connected/live or source edits to active work.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D08-07",
+      "owner": "D08",
+      "role": "Frontend workflows",
+      "task": "Trace actual job progress UI from current signed QUEUED request to separate durable round DTO, list required UI integration boundary; no new endpoint or production activation.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D10-07",
+      "owner": "D10",
+      "role": "AI skills/connectors",
+      "task": "Review current model skill selection and exact A15 role receipts across A06/remaining roles; distinguish installed skills from executed fixture tools, no provider or install.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
+    },
+    {
+      "id": "MVP-D11-06",
+      "owner": "D11",
+      "role": "DevOps/security",
+      "task": "Independently review intended host release preflight and actual scratch restart+restore evidence; verify existing topology/cutover blockers from docs, no live host login, DNS or environment changes.",
+      "status": "OPEN",
+      "dispatch": "AWAITING_INDIVIDUAL_ACK",
+      "ready": "IMMEDIATE",
+      "round": "2026-12-26T03:00:00+03:00",
+      "acceptance": "Return exact branch/SHA and independently verifiable receipt; source review only where specified. No secret, paid call, production changes or duplicate CI."
     }
-  ]
+  ],
+  "last_refresh_trt": "2026-12-26T03:00:00+03:00",
+  "worker_roster_observed": "PC #8076495986 at 00:07 TRT reports all12 scheduled, max10 concurrent; not verified 12 simultaneously active; no new credentials, no PC restart; D03 reported old cards done awaiting individual evidence"
 }
