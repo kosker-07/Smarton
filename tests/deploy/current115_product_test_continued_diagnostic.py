@@ -18,6 +18,8 @@ def begin():
 def mark(stage):
     if stage not in STAGES:raise ValueError("unknown continuation diagnostic stage")
     _STAGE.set(stage)
+def current_stage():
+    stage=_STAGE.get();return stage if stage in STAGES else "entry"
 def category(exc):
     if isinstance(exc,(TimeoutError,subprocess.TimeoutExpired)):return "timeout"
     if isinstance(exc,subprocess.SubprocessError):return "subprocess_error"
