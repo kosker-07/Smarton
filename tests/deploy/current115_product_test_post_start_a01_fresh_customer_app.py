@@ -27,7 +27,7 @@ from internal.auth.oidc_identity import SubjectBinding
 from internal.auth.session import PostgresSessionAuthority,VerifiedIdentity,_digest
 from internal.contracts.service import Context
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
-from internal.runtime.current115_product_test_canonical_customer import CustomerCodeExchange,Reply,AUTH,token,opaque,cookie,fields
+from tests.deploy.current115_product_test_post_start_a01_fresh_customer_exchange import CustomerCodeExchange,Reply,AUTH,token,opaque,cookie,fields
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,CUSTOMER_AUDIENCE,CUSTOMER_CALLBACK,canonical,digest
 from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE,CUSTOMER_ORIGIN
 from tests.deploy.current115_product_test_post_start_a01 import PhaseOne,need,hexn
