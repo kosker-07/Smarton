@@ -5,7 +5,12 @@ from pathlib import Path
 import os,time
 ROOT=Path(__file__).resolve().parents[2]
 EVIDENCE_ENV="SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY"
-REVIEWED_FRESH_ISSUER_EVIDENCE_PINS=()
+REVIEWED_FRESH_ISSUER_EVIDENCE_PINS=(
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","0bb8f08f25080a537ae5096007338863cd54996b"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","49a391b6cfc51599e875c8a49828804aca6a8dd2"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","90c59ef34df4a10e1aeb5db7b20f49c645f7d128"),
+    ("tests/deploy/current115_product_test_phase2_fresh_evidence_installer.py","216fdb6ed468f624f8d6779c288bfd6526c1cb21"),
+)
 
 def need(ok):
     if ok is not True:raise ValueError("independent fresh issuer evidence HOLD")
