@@ -55,6 +55,14 @@ class Cases(unittest.TestCase):
                     try:os.kill(pid,9)
                     except ProcessLookupError:pass
                     os.waitpid(pid,0)
+    def test_internal_network_missing_gateway_only_or_exact(self):
+        base={"Id":"id","Internal":True,"Driver":"bridge","IPAM":{"Config":[{"Subnet":"10.234.1.0/28"}]},"Containers":{}}
+        for gateway in (None,"10.234.1.1","10.234.1.8"):
+            item={**base,"IPAM":{"Config":[{"Subnet":"10.234.1.0/28",**({"Gateway":gateway} if gateway is not None else {})}]}}
+            with patch("current115_product_test_native_scratch.owned",return_value=item):
+                if gateway=="10.234.1.8":
+                    with self.assertRaises(Exception):exact_network("n","id","scope","10.234.1.0/28",{})
+                else:self.assertEqual(exact_network("n","id","scope","10.234.1.0/28",{}),item)
     def test_exact_reserved_cleanup_attempts_all_and_rejects_unowned(self):
         calls=[]
         def fake(cmd,kind,name,label,value):

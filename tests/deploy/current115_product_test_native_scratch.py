@@ -58,7 +58,7 @@ def owned(kind,name,label):
     need(labels.get(LABEL)==label);return item
 def exact_network(name,identity,label,cidr,expected):
     n=owned("network",name,label);need(n["Id"]==identity and n["Internal"] is True and n["Driver"]=="bridge" and type(n["IPAM"]["Config"]) is list and len(n["IPAM"]["Config"])==1)
-    ipam=n["IPAM"]["Config"][0];need(ipam["Subnet"]==cidr and ipam["Gateway"]==str(IPv4Network(cidr).network_address+1) and set(ipam)<={"Subnet","Gateway","IPRange","AuxiliaryAddresses"} and not ipam.get("IPRange") and not ipam.get("AuxiliaryAddresses"))
+    ipam=n["IPAM"]["Config"][0];need(ipam["Subnet"]==cidr and ("Gateway" not in ipam or ipam["Gateway"]==str(IPv4Network(cidr).network_address+1)) and set(ipam)<={"Subnet","Gateway","IPRange","AuxiliaryAddresses"} and not ipam.get("IPRange") and not ipam.get("AuxiliaryAddresses"))
     actual={x["Name"]:x["IPv4Address"].split("/")[0] for x in (n.get("Containers") or {}).values()}
     need(actual==expected);return n
 def no_ports(item):
