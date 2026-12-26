@@ -6,12 +6,13 @@ identity UI/step-up and protected operator metadata-only scope. No fake
 stored action, epoch, historical binding or provider.
 """
 from hashlib import sha1,sha256
-import os,re,time
+import json,os,re,time
 from pathlib import Path
 from internal.runtime.current115_metadata_application_repository import (
     MetadataAllocationRepository,MetadataCurrentContext,review_intent_from_context,
 )
 from internal.skills.role_execution import Authority
+from internal.runtime.current115_metadata_review_scope import ReviewScopeCandidate
 
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_UI_ACTIVATION_PINS=()
@@ -29,11 +30,16 @@ def require_reviewed_activation():
     # be reviewed first. Never replace this with a global true or caller flag.
     raise Hold("independent protected metadata UI activation adapter not installed")
 
-def run_actual_native_review(panel,*,runtime,authority,native_request,request_sha,protected_scope,
-                             proposed_reviewer,proposed_broker,nonce_sha,policy_sha,browser_driver,check):
+def run_actual_native_review(panel,*,runtime,authority,native_request,request_sha,protected_scope,browser_driver,check):
     """Conditional actual proof; not currently callable."""
     require_reviewed_activation()
-    need(type(runtime) is MetadataAllocationRepository and type(authority) is Authority and callable(browser_driver))
+    need(type(runtime) is MetadataAllocationRepository and type(authority) is Authority and type(protected_scope) is ReviewScopeCandidate and callable(browser_driver))
+    need(not protected_scope.enrollment_authorized and not protected_scope.transport_authorized)
+    approved=json.loads(protected_scope.canonical_record);approved_intent=json.loads(approved["intent_text"])["intent"]
+    proposed_reviewer=approved_intent["proposed_metadata_reviewer_actor"];proposed_broker=approved_intent["proposed_broker_actor"]
+    nonce_sha=approved["nonce_sha"];policy_sha=approved["identity_policy_sha"]
+    need(panel.admin("SELECT approval_sha,intent_sha,identity_policy_sha,nonce_sha FROM current115_metadata_review_scope_v1.approved_scope WHERE slot")==
+        [(protected_scope.digest,approved["intent_sha"],policy_sha,nonce_sha)])
     key=authority.key;t,s,j,w,g=key.tenant,key.subject,key.job_id,key.worker_actor,key.lease_generation
     need(g==1 and authority.role=="A01" and authority.model=="gpt-approved-test" and authority.provider=="openai"
         and runtime.current(key)==authority and time.time()<authority.lease_until)
@@ -43,11 +49,11 @@ def run_actual_native_review(panel,*,runtime,authority,native_request,request_sh
     need(type(ctx) is MetadataCurrentContext and not ctx.execution_authorized)
     # Actual trusted activation adapter supplies scope, not browser input.
     intent=review_intent_from_context(ctx,proposed_reviewer=proposed_reviewer,proposed_broker=proposed_broker,
-        native_approval_sha=protected_scope.native_approval_sha,native_approval_purpose=protected_scope.purpose,
-        native_approval_until=protected_scope.expires_at,scratch_sha=protected_scope.scratch_sha,
-        requested_until=protected_scope.review_until,now=int(time.time()))
-    need(not intent.execution_authorized and intent.broker_epoch is None)
-    import json
+        native_approval_sha=approved_intent["native_approval_sha"],native_approval_purpose=approved_intent["native_approval_purpose"],
+        native_approval_until=approved_intent["native_approval_until"],scratch_sha=approved_intent["scratch_identity_commitment_sha"],
+        requested_until=approved_intent["requested_review_until"],now=int(time.time()))
+    need(not intent.execution_authorized and intent.broker_epoch is None and intent.commitment_sha256==approved["intent_sha"]
+        and intent.canonical_record.decode("ascii")==approved["intent_text"])
     v=json.loads(intent.canonical_record)["intent"]
     need(v["budget_state"]=="HELD" and v["held_amount_minor"]*10000==v["reserved_microusd"]==authority.reserved_microusd)
     need(panel.admin("SELECT current_database(),current_user,session_user,inet_client_addr() IS NULL")==[("smarton","smarton_admin","smarton_admin",True)])
