@@ -1,0 +1,20 @@
+name: Current115 product-test visibility supervisor source review
+on:
+  push:
+    branches: [review/roky-current115-visibility-supervisor-source]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and isolated protected FD signature tests
+        run: |
+          test "$(git rev-parse HEAD^)" = cefa11728f579008b8dc3ea4ad95172232c54b2c
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_test_visibility_supervisor tests.unit.test_current115_product_test_visibility_overlay
+          echo 'visibility_supervisor_source_only=true protected_fd_signature_test=true sql_install=false policy_activation=false actual_authority=false receipt=false provider=false production=false'
