@@ -266,7 +266,9 @@ def observe_exact_reaped_final_work(work_fd):
     from its actual parent registry and original owned work descriptor.
     No caller-supplied absence boolean or work path. Missing: HOLD.
     """
-    gate();need(False)
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_final_signer_process import observe_exact_reaped_final_work as actual
+    return actual(work_fd)
 
 def retire_final_owned_custody(work_fd):
     """Expiry-independent exact owner/lock cleanup, private first, no authority."""

@@ -29,6 +29,7 @@ _host_scope_sha=None
 _host_public_sha=None
 _expanded_current=None
 _context=None
+_final_publication=None
 _wall_end=0
 _mono_end=0
 
@@ -188,6 +189,7 @@ def retained_live_context(origin):
     return _context
 
 def _capture_same_live():
+    global _final_publication
     from tests.deploy import current115_product_test_post_start_a01_final_customer_observer as customer
     from tests.deploy import current115_product_test_post_start_a01_final_expanded_native as native
     origin=require_final_history_origin(5);context=retained_live_context(origin)
@@ -197,10 +199,18 @@ def _capture_same_live():
     need(reviewer.execution_authorized is False and observed.execution_authorized is False and observed.witness.execution_authorized is False)
     need(int(time.time())<min(reviewer.expires_at,observed.witness.expires_at,_projection.expires_at,_intent.expires_at))
     need(native.observe_expanded_final_native(origin.fds[2])==(context.transport,context.native_token))
-    # Separate short-lived signer must be independently reaped while this
-    # resident process retains both actual one-shot browser observations.
-    # No sign or publication ACK from only caller/preliminary hashes.
-    need(False)
+    # Separate short-lived signer: actual independently signed source policy
+    # and fixed signer scope bridge are hard HOLD before Popen. No caller
+    # scope frame. Resident must retain actual one-shot browser witnesses.
+    from tests.deploy import current115_product_test_post_start_a01_final_signer_process as signer
+    from tests.deploy import current115_product_test_post_start_a01_final_decision_custody as custody
+    signer.launch_and_reap_final_signer(origin.fds[2],origin.fds[0],origin.fds[1])
+    need(signer.observe_exact_reaped_final_work(origin.fds[2])==origin.work)
+    publication=custody.observe_completed_final_publication(origin.fds[2],origin.fds[0],origin.fds[1])
+    need(type(publication) is custody.FinalDecisionPublication and publication.execution_authorized is False)
+    # Existing independent-publication scope gate still HOLD. Only actual
+    # reaped-signer readback permits the stage5 positive ACK.
+    _final_publication=publication
 
 def _capture_retire():
     require_final_history_origin(6)
