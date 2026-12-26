@@ -1,0 +1,20 @@
+name: SMARTon A01 worker broker isolated fixture only
+on:
+  push:
+    branches: ['review/roky-a01-broker-client-ci']
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact fixture checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Local synthetic peer tests
+        run: PYTHONPATH=. python3 -B -m unittest discover -s tests/unit -p 'test_a01_broker_review_client.py' -v
