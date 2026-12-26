@@ -1,0 +1,46 @@
+name: Corrected115 metadata UI/repository synthetic composition and scalar parser review
+on:
+  push:
+    branches: ['review/roky-current115-metadata-application-composition']
+permissions: {}
+jobs:
+  synthetic-only:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "c75f1a12c3936e2634643467bc4b0cf1d11a88d8"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "4192d6365154686234b01625ab31de7ae859c5c3"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned synthetic test dependencies
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+      - name: Network-isolated explicit UI action and reviewer transaction mocks
+        run: |
+          set -euo pipefail
+          for p in test_current115_a01_metadata_review_intent.py test_current115_metadata_reviewer_identity.py test_current115_metadata_application_repository.py; do
+            sudo unshare -n -- env PYTHONPATH="$PWD" "$RUNNER_TEMP/review/bin/python" -B -m unittest discover -s tests/unit -p "$p" -v
+          done
+          echo 'METADATA_APPLICATION_COMPOSITION_SYNTHETIC_ONLY actual_identity=false durable_DB=false allocation=false external=0 production=false'
+      - name: Synthetic PG16 scalar parser only, network none
+        run: |
+          set -euo pipefail
+          PYTHONPATH="$PWD" SMARTON_METADATA_INTENT_TYPING_DISPOSABLE_ONLY=yes "$RUNNER_TEMP/review/bin/python" -B tests/postgres/current115_metadata_intent_typing_case.py | tee "$RUNNER_TEMP/typing.jsonl"
+          python3 - "$RUNNER_TEMP/typing.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['synthetic_pg16_intent_typing_only'] and x['failed']==x['enrollment']==x['provider']==0 and not x['actual_current115'] and not x['production']
+          assert x['passed']==len(set(x['checks'])) and all(k in x['checks'] for k in ('parser_exact_pure_fixture','parser_both_reject_request_key','parser_both_reject_job_id','parser_both_reject_attempt_id','parser_both_reject_profile_cluster_identifier','parser_actual_container_destroyed'))
+          PY
