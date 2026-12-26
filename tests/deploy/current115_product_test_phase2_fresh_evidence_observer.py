@@ -73,6 +73,7 @@ def _budget(intent):
 # code is not provenance, authority, a cleanup barrier, or a success fact.
 _CHILD_HOLD_CODES={
     40:"old_live_after_initial_locator",41:"old_live_policy",42:"old_live_approval",43:"old_live_public_certs",44:"old_live_mount_first",45:"old_live_config_first",46:"old_live_db_first",47:"old_live_tls_before",48:"old_live_oidc_discovery",49:"old_live_jwks",50:"old_live_tls_after",51:"old_live_mount_repeat",52:"old_live_config_repeat",53:"old_live_db_repeat",54:"old_live_public_repeat",55:"old_live_scope_repeat",56:"old_live_locator_repeat",57:"old_live_after_locator_repeat",58:"old_live_terminal",59:"old_native_readback_complete",
+    10:"fresh_child_scope",11:"fresh_child_current_before",12:"fresh_child_old_history",13:"fresh_child_locator",14:"fresh_child_inventory_before",15:"fresh_child_native_observation",16:"fresh_child_disjoint_public",17:"fresh_child_topology",18:"fresh_child_current_repeat",19:"fresh_child_observation_complete",
     20:"wait_fresh_origin",21:"wait_fresh_peer_before",22:"wait_fresh_poll",23:"wait_fresh_frame",24:"wait_fresh_peer_after",25:"wait_fresh_stage_elapsed",26:"wait_fresh_budget_elapsed",27:"wait_fresh_near_stage_boundary",28:"wait_fresh_transition",
     60:"wait_retired_origin",61:"wait_retired_peer_before",62:"wait_retired_poll",63:"wait_retired_frame",64:"wait_retired_peer_after",65:"wait_retired_stage_elapsed",66:"wait_retired_budget_elapsed",67:"wait_retired_near_stage_boundary",68:"wait_retired_transition",
     80:"boot",81:"history",82:"wait_started",83:"started_scope",
@@ -105,7 +106,7 @@ _PARENT_SEND_LABELS=frozenset(("started_send","started_send_pre_peer","started_s
 _PARENT_STARTED_SEND_CHECKPOINT="started_send"
 _PARENT_RETIRED_SEND_LABELS=frozenset(("retired_send","retired_send_pre_peer","retired_send_poll","retired_send_write","retired_send_post_peer"))
 _PARENT_RETIRED_SEND_CHECKPOINT="retired_send"
-_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack","started_ack_stage_elapsed","started_ack_budget_elapsed","started_ack_near_stage_boundary"))|_PARENT_SEND_LABELS|_PARENT_RETIRED_SEND_LABELS
+_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack","fresh_ack_stage_elapsed","fresh_ack_budget_elapsed","fresh_ack_near_stage_boundary","started_ack_stage_elapsed","started_ack_budget_elapsed","started_ack_near_stage_boundary"))|_PARENT_SEND_LABELS|_PARENT_RETIRED_SEND_LABELS
 def _diagnostic_parent_failure(label,budget,ack0_monotonic_ns=None,ack1_monotonic_ns=None):
     if label not in _PARENT_HOLD_LABELS:return
     try:
@@ -711,6 +712,17 @@ def _classify_started_ack_failure(budget,deadline):
     except (ValueError,TypeError,AttributeError,OSError):pass
     return "started_ack"
 
+def _classify_fresh_ack_failure(budget,deadline):
+    # Observation-only classification of an existing refused ACK.
+    # No actual or passive window changes.
+    try:
+        wall,mono=common._clock()
+        if mono>=budget.mono_limit_ns or wall>=budget.wall_limit_us:return "fresh_ack_budget_elapsed"
+        if mono/1000000000>=deadline:return "fresh_ack_stage_elapsed"
+        if 0<deadline-mono/1000000000<=0.002:return "fresh_ack_near_stage_boundary"
+    except (ValueError,TypeError,AttributeError,OSError):pass
+    return "fresh_ack"
+
 def _parent_stage(c,stage):
     global _PARENT_STARTED_SEND_CHECKPOINT,_PARENT_RETIRED_SEND_CHECKPOINT
     need(type(c) is FreshEvidenceController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
@@ -729,6 +741,7 @@ def _parent_stage(c,stage):
     except Exception:
         if label=="started_send" and _PARENT_STARTED_SEND_CHECKPOINT in _PARENT_SEND_LABELS:label=_PARENT_STARTED_SEND_CHECKPOINT
         if label=="started_ack":label=_classify_started_ack_failure(c.budget,deadline)
+        if label=="fresh_ack":label=_classify_fresh_ack_failure(c.budget,deadline)
         if label=="retired_send" and _PARENT_RETIRED_SEND_CHECKPOINT in _PARENT_RETIRED_SEND_LABELS:label=_PARENT_RETIRED_SEND_CHECKPOINT
         _diagnostic_parent_failure(label,c.budget,c.ack0_monotonic_ns,c.ack1_monotonic_ns);raise
 
@@ -840,9 +853,11 @@ def run_fresh_evidence_child(fds):
         _set_child_hold_checkpoint(98)
         deadline=_child_when(3)
         _set_child_hold_checkpoint(99)
-        need(verify_child_current_again(work_fd,retired)==retired)
+        # The fixed independent child observer itself does exact original
+        # current reads before and after the fresh issuer proof. Retain that
+        # pair and the same started/peer checks here, not duplicate full reads.
         fresh=observe_fresh_issuer_only_independently(work_fd,retired,old_live);need(fresh.execution_authorized is False)
-        need(verify_child_current_again(work_fd,retired)==retired);common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
+        common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
         _set_child_hold_checkpoint(100)
         _exchange_frame(parent,write_fd,ACK[3],budget,deadline,True)
         _set_child_hold_checkpoint(101)

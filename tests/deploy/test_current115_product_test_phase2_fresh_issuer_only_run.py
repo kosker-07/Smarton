@@ -91,8 +91,26 @@ class Cases(unittest.TestCase):
                     self.assertEqual(observation.call_count,len(reads))
                     self.assertEqual(send.called,want_send);self.assertEqual(finish.called,want_send)
         code=inspect.getsource(evidence.run_fresh_issuer_only)
-        self.assertEqual(code.count("observe_evidence_dual_issuer_only("),1)
+        self.assertEqual(code.count("observe_evidence_dual_issuer_only("),0)
+        self.assertEqual(code.count("publish_evidence_native_public_locator("),1)
+        publish=inspect.getsource(evidence.publish_evidence_native_public_locator)
+        self.assertEqual(publish.count("observe_evidence_dual_issuer_only("),1)
+        self.assertLess(publish.index("observe_evidence_dual_issuer_only("),publish.index("write(s.work/locator.LOCATOR_NAME,raw)"))
+        self.assertLess(publish.index("protected_read(s.work/locator.LOCATOR_NAME,8192)==raw"),publish.index("return first"))
         self.assertIn("expected_observation=last",code)
+
+    def test_independent_child_observer_retains_exact_current_pair_not_wrapper_duplicate(self):
+        from tests.deploy import current115_product_test_phase2_fresh_evidence_observer as ctrl
+        child=inspect.getsource(evidence.observe_fresh_issuer_only_independently)
+        self.assertEqual(child.count("release.verify_child_current_again("),2)
+        self.assertLess(child.index("release.verify_child_current_again("),child.index("adapter.observe_independent_issuer("))
+        self.assertLess(child.index("adapter.observe_independent_issuer("),child.rindex("release.verify_child_current_again("))
+        self.assertIn("need(after==current",child)
+        run=inspect.getsource(ctrl.run_fresh_evidence_child)
+        final=run[run.index("deadline=_child_when(3)"):run.index("_set_child_hold_checkpoint(100)")]
+        self.assertNotIn("verify_child_current_again(",final)
+        self.assertIn("observe_fresh_issuer_only_independently(",final)
+        self.assertIn("common._same_started(",final);self.assertIn("_local_child(",final)
 
     def test_mount_readback_compares_all_fields_without_docker_list_order(self):
         a=evidence.adapter

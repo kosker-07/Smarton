@@ -143,6 +143,14 @@ class FreshEvidenceObserverTest(unittest.TestCase):
             m._diagnostic_parent_failure("retired_send_pre_peer",budget,1000000000,2000000000)
             out.assert_called_once_with("FRESH_EVIDENCE_PARENT_HOLD retired_send_pre_peer remaining_seconds=299 ack1_elapsed_seconds=60",flush=True)
 
+    def test_fresh_ack_classification_only_observes_existing_limits(self):
+        budget=m.common.ObserverBudget(300000000,300000000000)
+        for wall,mono,want in ((1000000,1000000000,"fresh_ack"),(1000000,40000000000,"fresh_ack_stage_elapsed"),(300000000,40000000000,"fresh_ack_budget_elapsed"),(1000000,39999000000,"fresh_ack_near_stage_boundary")):
+            with patch.object(m.common,"_clock",return_value=(wall,mono)):
+                self.assertEqual(m._classify_fresh_ack_failure(budget,40.0),want)
+                self.assertIn(want,m._PARENT_HOLD_LABELS)
+        self.assertEqual((budget.wall_limit_us,budget.mono_limit_ns),(300000000,300000000000))
+
     def test_started_ack_classification_only_observes_existing_limits(self):
         budget=m.common.ObserverBudget(1000000000,1000000000000)
         for wall,mono,want in ((1000000,1000000000,"started_ack"),(1000000,39999000000,"started_ack_near_stage_boundary"),(1000000,40000000000,"started_ack_stage_elapsed"),(1000000000,40000000000,"started_ack_budget_elapsed")):

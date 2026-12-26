@@ -137,11 +137,15 @@ def observe_evidence_dual_issuer_only(*,s,binding,scratch,runtime,context,prepar
     except Exception:
         adapter._diagnostic_native_failure(stage,started_ns);raise
 
-def publish_evidence_native_public_locator(*,s,binding,scratch,runtime,context,prepared,native,observed):
-    """Separate fixed publication using existing exact public locator format."""
+def publish_evidence_native_public_locator(*,s,binding,scratch,runtime,context,prepared,native):
+    """Observe actual fresh issuer once, then publish exact public locator.
+
+    The returned comparison target is not authority. Controller and child
+    still perform separate actual reads before and after their exact exchange.
+    """
     gate();first=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
-    need(type(observed) is dual.DualTopologyObservation and first==observed and observed.execution_authorized is False)
-    n=prepared.resource;work=Path("/tmp")/("smarton-product-native-"+n.token);a=work.lstat();f=observed.native
+    need(type(first) is dual.DualTopologyObservation and first.stage==dual.ISSUER_ONLY and first.execution_authorized is False)
+    n=prepared.resource;work=Path("/tmp")/("smarton-product-native-"+n.token);a=work.lstat();f=first.native
     need(n.work==work and work.resolve()==work and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
     meta=dict(purpose=locator.PURPOSE,binding_sha=binding.digest,scratch_sha=binding.record()["scratch_identity_commitment_sha"],
         phase1_commitment=first.original.commitment,retirement_sha=context.phase1.retirement_sha,original_deadline_us=first.original.deadline_us,
@@ -151,6 +155,7 @@ def publish_evidence_native_public_locator(*,s,binding,scratch,runtime,context,p
         retirement_sha=meta["retirement_sha"],original_deadline_us=first.original.deadline_us,now=int(time.time()))
     need(_current(s,binding,scratch,runtime,context)==first.original)
     write(s.work/locator.LOCATOR_NAME,raw);need(protected_read(s.work/locator.LOCATOR_NAME,8192)==raw)
+    return first
 
 def _child_inventory(token):
     gate();expected=dual._expected_resources(token,dual.ISSUER_ONLY);need(dual._label_inventory(token)==expected)
@@ -164,23 +169,31 @@ def _child_inventory(token):
 def observe_fresh_issuer_only_independently(work_fd,retired,old_live):
     """Fixed child internal API on independently captured old/current facts."""
     gate()
-    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin,_set_child_hold_checkpoint
+    _set_child_hold_checkpoint(10)
     require_fresh_evidence_child_origin(stages=(3,),work_fd=work_fd)
     from tests.deploy import current115_product_test_phase2_child_runtime_locator as release
     from tests.deploy.current115_product_test_phase2_old_native_live_observer import OldNativeLivePublicObservation
     need(type(retired) is release.ChildRetirementObservation and retired.execution_authorized is False and
         type(old_live) is OldNativeLivePublicObservation and old_live.execution_authorized is False and old_live.old_secret_material_equality_proved is False)
+    _set_child_hold_checkpoint(11)
     current=release.verify_child_current_again(work_fd,retired);need(current==retired)
+    _set_child_hold_checkpoint(12)
     hist=current.history;old=hist.native_public
     need((old_live.approval_sha,old_live.dual_policy_sha,old_live.public_map_sha,old_live.public_spki,old_live.work_inode,old_live.resources)==
         (old.approval_sha,old.dual_policy_sha,old.public_map_sha,old.public_spki,old.work_inode,current.pre.native_resources))
     need((old_live.ui_network_id,old_live.issuer_id,old_live.issuer_image_id)==hist.native_locator[1:] and old_live.work_inode==current.pre.native_inode)
+    _set_child_hold_checkpoint(13)
     b,sc,h,a=release._verified_scope(current.work,hist);_no_preliminary_material(current.work.path)
     lm=adapter._read_locator(work_fd,current);token=lm.record()["native_token"];need(token!=hist.native_locator[0])
-    before=_child_inventory(token);fresh=adapter.observe_independent_issuer(work_fd,current)
+    _set_child_hold_checkpoint(14)
+    before=_child_inventory(token);_set_child_hold_checkpoint(15)
+    fresh=adapter.observe_independent_issuer(work_fd,current)
+    _set_child_hold_checkpoint(16)
     _distinct_public(fresh=fresh,old_approval_sha=old.approval_sha,old_dual_sha=old.dual_policy_sha,old_keys=old.public_spki,
         old_cluster=old_live.identity_db_cluster,old_ca=old_live.issuer_ca_sha,old_leaf=old_live.issuer_cert_sha,actors=b["actors"],tenant=b["tenant"],
         old_subs=(b["customer_external_sub"],b["reviewer_external_sub"]),deadline_us=current.phase1.deadline_us)
+    _set_child_hold_checkpoint(17)
     prior={(k,n):v for k,n,v in current.pre.native_resources};new={(k,n):v for k,n,v in before}
     prefix="smarton-product-native-"+token
     need(not (set(prior)&set(new)) and (fresh.db_id,fresh.issuer_id,fresh.db_network_id,fresh.ui_network_id,fresh.identity_volume,fresh.issuer_image_id)==
@@ -192,9 +205,11 @@ def observe_fresh_issuer_only_independently(work_fd,retired,old_live):
     need(fresh.approval.record()["identity_db_cluster"]!=sc["cluster_identifier"])
     business=IPv4Network(sc["private_cidr"],strict=True);db=IPv4Network(fresh.db_cidr,strict=True);ui=IPv4Network(fresh.ui_cidr,strict=True)
     need(not business.overlaps(db) and not business.overlaps(ui) and not db.overlaps(ui))
+    _set_child_hold_checkpoint(18)
     after=release.verify_child_current_again(work_fd,retired)
     need(after==current and adapter._read_locator(work_fd,after)==lm and _child_inventory(token)==before)
     _no_preliminary_material(after.work.path)
+    _set_child_hold_checkpoint(19)
     return fresh
 
 def observe_after_issuer_only_cleanup(*,s,binding,scratch,runtime,context,prepared,last):
@@ -223,10 +238,8 @@ def run_fresh_issuer_only(*,s,binding,scratch,runtime,context,prepared,controlle
         _current(s,binding,scratch,runtime,context);_no_preliminary_material(s.work)
         stage="wrapper_native_start"
         native=adapter._fresh_native(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,controller=controller)
-        stage="wrapper_dual_observation"
-        last=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
         stage="wrapper_public_locator"
-        publish_evidence_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,observed=last)
+        last=publish_evidence_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
         # Fixed controller independently observes actual issuer before and
         # after exact child receipt/EOF/exit, comparing both to last. Its
         # post-child read is the final actual observation before cleanup;
