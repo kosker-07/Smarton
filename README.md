@@ -2,7 +2,7 @@
 
 AI marketing operations platform. The first restricted customer product includes an authenticated Turkish/English panel, persistent PostgreSQL, read-only GA4 and draft-only strategy workflows.
 
-**Release status: REVIEW / not live-ready.** Local controlled integration has passed customer login, backup/restore, secure separate identity services, GM and the eight additional GPT specialists; the final complete 16-role combined fixture is running. These tests do not constitute actual customer access, a live provider connection, a public deployment or readiness to spend advertising funds.
+**Release status: REVIEW / not live-ready.** Local controlled integration has passed customer login, backup/restore, secure separate identity services, GM and the eight additional GPT specialists; all 16 roles (GM, fourteen specialists and A15) passed a single guarded mixed PostgreSQL fixture. These tests do not constitute actual customer access, a live provider connection, a public deployment or readiness to spend advertising funds.
 
 - [Current one-page release checkpoint](docs/CHECKPOINT.md)
 - [Binding technical specification](docs/SPECIFICATION.md)
