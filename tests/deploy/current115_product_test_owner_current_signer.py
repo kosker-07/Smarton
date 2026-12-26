@@ -103,6 +103,15 @@ def _app(token,name,cid,image,entry,pins,network_ips,mounts):
     nets=app["NetworkSettings"]["Networks"];need({k:x["IPAddress"] for k,x in nets.items()}==network_ips)
     actual={m["Destination"]:(m["Type"],m["Source"],m["RW"]) for m in app["Mounts"] if m["Type"]!="tmpfs"}
     need(actual=={k:("bind",str(path),rw) for k,path,rw in mounts});return app
+def _status_credentials(status,uid,gid):
+    """Exact real procfs credential rows, not a regex shaped from escaped text."""
+    need(type(status) is str and type(uid) is int and type(gid) is int and uid>=0 and gid>=0)
+    for label,expected in (("Uid",uid),("Gid",gid)):
+        rows=[line for line in status.splitlines() if line.startswith(label+":")]
+        need(len(rows)==1)
+        m=re.fullmatch(label+r":[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]*",rows[0])
+        need(m is not None and tuple(map(int,m.groups()))==(expected,)*4)
+    return True
 def _browser_witness(work,auth,now):
     a=auth.record();raw=protected_read(work/"reviewer-browser-witness.json",16384)
     v=parse(raw,a["reviewer_browser_witness_sha"],BROWSER_FIELDS)
@@ -115,10 +124,9 @@ def _browser_witness(work,auth,now):
     # witness after its explicit current login confirmation. Check PID reuse,
     # uid and exact reviewed child source, not caller's bool/digest alone.
     proc=Path("/proc")/str(v["browser_pid"])
-    status=(proc/"status").read_text();uid=re.search(r"^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$",status,re.M)
-    need(uid is not None and tuple(map(int,uid.groups()))==(v["browser_uid"],)*4)
-    gid=re.search(r"^Gid:\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)$",status,re.M)
-    parent=plan.parent.lstat();need(gid is not None and tuple(map(int,gid.groups()))==(pa.st_gid,)*4 and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode))==(0,pa.st_gid,0o750))
+    status=(proc/"status").read_text()
+    need(_status_credentials(status,v["browser_uid"],pa.st_gid))
+    parent=plan.parent.lstat();need(stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode))==(0,pa.st_gid,0o750))
     ticks=(proc/"stat").read_text().rsplit(")",1)[1].split()[19];need(int(ticks)==v["browser_start_ticks"])
     argv=(proc/"cmdline").read_bytes().rstrip(b"\0").split(b"\0")
     # Exact future independently reviewed browser child source only; never
