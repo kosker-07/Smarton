@@ -78,10 +78,11 @@ class PreliminaryChildObserverTest(unittest.TestCase):
 
     def test_issuer_outer_refuses_changed_inner_current(self):
         from dataclasses import replace
+        from internal.runtime.current115_product_test_native_identity import Hold
         from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
         actual=replace(NativeIssuerObservation(*([None]*20)),expires_at=100)
         prior=m.ChildRetirementObservation(None,None,"a"*64,"b"*64,"c"*64)
         with patch.object(m,"_origin"),patch.object(native,"_child_gate"),patch.object(native,"_child_current",side_effect=[prior,replace(prior,retirement_sha="d"*64)]),patch.object(native,"_read_locator",return_value=self._mock_locator()),patch.object(native,"_native_work",return_value=object()),patch.object(native,"_observe_independent_issuer_public",return_value=actual):
-            with self.assertRaises(ValueError):m.observe_preliminary_independent_issuer(3,prior)
+            with self.assertRaises(Hold):m.observe_preliminary_independent_issuer(3,prior)
 
 if __name__=="__main__":unittest.main()
