@@ -1,0 +1,31 @@
+name: SMARTon corrected separate future resident expanded-source checks
+on:
+  push:
+    branches: [review/roky-a01-future-resident-expanded-12b08bd9]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source-only future graph with corrected TLS and protocol
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 12b08bd960209d34130e86fb003f1dd8a128b68b
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_expanded_native.py)" = fb2f30729db91122f3cd633bfda09102cac0891b
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_expanded_native.py)" = ab1e53d2f08c52094a3d28643cb2e481adeb433e
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_auth_host.py)" = 8c2e743fb4220e4f1b866ef79653cd063865676f
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_auth_host.py)" = 9be66fb54f48f2dfa10b3367046968a841b9681b
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_outer.py)" = 3bb017eebb0adddb9b2c39abfae0faf1648e5a9f
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_outer.py)" = b018f8fb70308462f7617b1b4b16439cd040ea21
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-resident-expanded-venv"
+          "$RUNNER_TEMP/a01-resident-expanded-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-resident-expanded-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_history tests.deploy.test_current115_product_test_post_start_a01_final_expanded_native tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_host tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_final_customer_observer tests.deploy.test_current115_product_test_post_start_a01_final_outer
+          echo 'FUTURE_DORMANT_RESIDENT_EXPANDED_SOURCE_ONLY actual_process=false actual_native=false actual_browser=false actual_role=false production=false'
