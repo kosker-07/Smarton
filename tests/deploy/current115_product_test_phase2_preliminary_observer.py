@@ -716,13 +716,18 @@ def verify_preliminary_retired_current(controller,*,s,binding,scratch,runtime,co
     need(actual==controller.phase1);common._same_started(controller.budget,actual,*common._clock())
     return True
 
-def advance_preliminary_instruction(controller,*,s,binding,scratch,runtime,context,prepared,native):
+def advance_preliminary_instruction(controller,*,s,binding,scratch,runtime,context,prepared,native,expected):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==3)
+    from tests.deploy.current115_product_test_phase2_dual_topology_observer import DualTopologyObservation,ISSUER_ONLY
+    need(type(expected) is DualTopologyObservation and expected.stage==ISSUER_ONLY and expected.execution_authorized is False)
     with _diagnostic_boundary("instruction_current",controller.budget):
         _parent_scope(controller,s)
         intent_fd,pin_fd=controller.peer.fds[:2]
         before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)
         need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.phase1==controller.phase1)
+        # Comparison only: actual independent parent provenance must match
+        # the preceding actual locator observation before child issuance.
+        need(before.issuer==expected.native and before.phase1==expected.original)
         _parent_scope(controller,s);common._same_started(controller.budget,before.phase1,*common._clock())
     _parent_stage(controller,3,fresh_until=before.fresh_policy.expires_at)
     with _diagnostic_boundary("instruction_recheck",controller.budget):

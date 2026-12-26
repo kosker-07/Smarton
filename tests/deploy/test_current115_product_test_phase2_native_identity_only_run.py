@@ -13,7 +13,7 @@ class Cases(unittest.TestCase):
         with self.assertRaises(Exception):run.run_identity_only(s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,intent_fd=None,intent_pin_fd=None,controller=None,check=None)
         with self.assertRaises(Exception):run._independent_custody_excluded(None,None)
         with self.assertRaises(Exception):run._independent_custody_retire(controller=None,s=None,binding=None,scratch=None,runtime=None)
-        with self.assertRaises(Exception):run._independent_instruction(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None)
+        with self.assertRaises(Exception):run._independent_instruction(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None,expected=None)
         with self.assertRaises(Exception):run._independent_scope(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None,dir=None,state=None)
         with self.assertRaises(Exception):host._reserve_stopped_reviewer(native=None,expected_identity_public_sha=None,expected_identity_instruction_sha=None,public_material=None)
         self.assertFalse(run.REVIEWED_IDENTITY_ONLY_RUN_PINS)
@@ -111,13 +111,19 @@ class Cases(unittest.TestCase):
         witness=inspect.getsource(run._browser_witness);self.assertIn("==launch_origin",witness)
     def test_instruction_uses_controller_actual_typed_comparison_only(self):
         from tests.deploy import current115_product_test_phase2_preliminary_observer as controller_module
-        actual=run.provenance.BeforeInstructionObservation(None,None,None,None,b"","",False)
-        kwargs=dict(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None)
-        with patch.object(run,"gate"),patch.object(controller_module,"advance_preliminary_instruction",return_value=actual):
+        actual=run.provenance.BeforeInstructionObservation(None,"phase","issuer",None,b"","",False)
+        expected=run.DualTopologyObservation(run.ISSUER_ONLY,"phase","issuer","token",(),False)
+        kwargs=dict(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None,expected=expected)
+        with patch.object(run,"gate"),patch.object(controller_module,"advance_preliminary_instruction",return_value=actual) as advance:
             self.assertIs(run._independent_instruction(**kwargs),actual)
-        for other in (None,{"execution_authorized":False},run.provenance.BeforeInstructionObservation(None,None,None,None,b"","",True)):
+            self.assertIs(advance.call_args.kwargs["expected"],expected)
+        for other in (None,{"execution_authorized":False},run.provenance.BeforeInstructionObservation(None,"phase","issuer",None,b"","",True),run.provenance.BeforeInstructionObservation(None,"different","issuer",None,b"","",False)):
             with patch.object(run,"gate"),patch.object(controller_module,"advance_preliminary_instruction",return_value=other):
                 with self.assertRaises(Exception):run._independent_instruction(**kwargs)
+        for bad in (None,{"stage":run.ISSUER_ONLY},run.DualTopologyObservation("STOPPED","phase","issuer","token",(),False),run.DualTopologyObservation(run.ISSUER_ONLY,"phase","issuer","token",(),True)):
+            with patch.object(run,"gate"),patch.object(controller_module,"advance_preliminary_instruction") as advance:
+                with self.assertRaises(Exception):run._independent_instruction(**(kwargs|{"expected":bad}))
+                advance.assert_not_called()
         route=inspect.getsource(run.run_identity_only)
         self.assertNotIn("provenance.observe_before_instruction(",route)
         self.assertLess(route.index("before=_independent_instruction("),route.index("before.issuer==first.native"))
