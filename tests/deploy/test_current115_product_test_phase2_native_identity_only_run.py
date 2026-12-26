@@ -1,5 +1,5 @@
 """Dormant fixed identity-only wrapper source checks; no real host/browser."""
-import ast,inspect,unittest
+import ast,inspect,unittest,os,tempfile
 from pathlib import Path
 from tests.deploy import current115_product_test_phase2_native_identity_only_run as run
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
@@ -22,6 +22,7 @@ class Cases(unittest.TestCase):
             "_start_exact_reserved(", "observe_dual_live_transport(", "_launch_browser(", "_observed_mfa(",
             "_retire_browser(", "host.cleanup(", "_independent_custody_retire(", "observe_after_identity_cleanup(")
         indexes=[src.index(x) for x in steps];self.assertEqual(indexes,sorted(indexes))
+        self.assertLess(src.index("public_material=_public_stage("),src.index('check("actual_phase2_preliminary_identity_instruction_signature"'))
         self.assertNotIn("customer_strategy_start",src);self.assertNotIn("approve_manifest",src);self.assertNotIn("final_A01",src)
         module=ast.parse(inspect.getsource(run))
         calls={n.func.attr for n in ast.walk(module) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute)}
@@ -30,6 +31,24 @@ class Cases(unittest.TestCase):
         self.assertEqual(markers,{"actual_phase2_fresh_native_issuer_db_jwks_disjoint","actual_phase2_preliminary_identity_instruction_signature",
             "actual_phase2_preliminary_stopped_scope_signature_private_retired","actual_phase2_identity_only_dual_topology_and_native_mfa_nonce_session",
             "actual_phase2_identity_only_fresh_custody_and_native_cleanup"})
+    def test_reviewed_browser_path_only_no_fallback(self):
+        with tempfile.TemporaryDirectory() as root:
+            home=Path(root)/"runner";tmp=home/"work"/"_temp";browsers=tmp/"stack-browsers"
+            browsers.mkdir(parents=True)
+            self.assertEqual(run._reviewed_browsers_path(str(tmp),str(browsers),str(home),os.getuid()),browsers)
+            other=tmp/"other-browsers";other.mkdir()
+            for bad in ((str(tmp),str(other),str(home),os.getuid()),
+                        (str(tmp),str(browsers),str(home),os.getuid()+1),
+                        (str(home),str(browsers),str(home),os.getuid()),
+                        (str(tmp),"",str(home),os.getuid())):
+                with self.assertRaises(Exception):run._reviewed_browsers_path(*bad)
+            browsers.chmod(0o777)
+            with self.assertRaises(Exception):run._reviewed_browsers_path(str(tmp),str(browsers),str(home),os.getuid())
+            browsers.chmod(0o755);browsers.rmdir();browsers.symlink_to(other,target_is_directory=True)
+            with self.assertRaises(Exception):run._reviewed_browsers_path(str(tmp),str(browsers),str(home),os.getuid())
+        launch=inspect.getsource(run._launch_browser)
+        self.assertIn('os.environ["RUNNER_TEMP"]',launch);self.assertIn('os.environ["PLAYWRIGHT_BROWSERS_PATH"]',launch)
+        self.assertIn('"PLAYWRIGHT_BROWSERS_PATH":str(browsers)',launch);self.assertNotIn("**os.environ",launch)
     def test_public_material_browser_and_variant_exact_contracts(self):
         pub=inspect.getsource(run._public_stage)
         self.assertIn("custody.SCOPE_SEALED",pub)

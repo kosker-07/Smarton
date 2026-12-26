@@ -127,17 +127,28 @@ def _start_exact_reserved(native,dir,state,publication,expected_app_id):
     preauth_network_stability(operator_until=v["expires_at"],preparation_until=until,health=health)
     return m
 
+def _reviewed_browsers_path(runner_temp,browsers_path,account_home,uid):
+    """Only the reviewed hosted-runner local stack-browsers directory."""
+    need(all(type(v) is str and bool(v) for v in (runner_temp,browsers_path,account_home)) and type(uid) is int)
+    home=Path(account_home);tmp=Path(runner_temp);browsers=Path(browsers_path)
+    need(home.is_absolute() and home.resolve(strict=True)==home and tmp==home/"work"/"_temp" and browsers==tmp/"stack-browsers")
+    for path in (tmp,browsers):
+        need(path.resolve(strict=True)==path)
+        a=path.lstat();need(stat.S_ISDIR(a.st_mode) and a.st_uid==uid and not stat.S_IMODE(a.st_mode)&0o022)
+    return browsers
+
 def _launch_browser(native,scope):
     """Exact unchanged native initial-only browser child, fresh plan."""
     gate();n=native["prepared"].resource
     pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,65534) and pw.pw_gid!=0)
+    browsers=_reviewed_browsers_path(os.environ["RUNNER_TEMP"],os.environ["PLAYWRIGHT_BROWSERS_PATH"],pw.pw_dir,pw.pw_uid)
     d=n.browser_dir;need(d==Path("/tmp")/(n.prefix+"-browser") and not os.path.lexists(d));mkdir(d,0o750,0,pw.pw_gid)
     raw=canonical(dict(purpose=BROWSER_PURPOSE,issuer_ip=native["issuer_ip"],reviewer_ip=native["reviewer_ip"],ui_cidr=native["ui_cidr"],
         issuer_pin=native["issuer_pin"],reviewer_pin=native["reviewer_pin"],reviewer=asdict(native["reviewer"]),expires_at=scope["expires_at"]))
     plan=d/"reviewer-plan.json";write(plan,raw,gid=pw.pw_gid,mode=0o440);pin=digest(raw)
     # No ambient provider/account tokens or old browser state inherited.
     env={"PATH":os.environ["PATH"],"HOME":pw.pw_dir,"PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),
-        "PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1","GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton",
+        "PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1","PLAYWRIGHT_BROWSERS_PATH":str(browsers),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton",
         "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1"}
     proc=subprocess.Popen(["setpriv","--reuid",str(pw.pw_uid),"--regid",str(pw.pw_gid),"--clear-groups",sys.executable,"-B",str(ROOT/BROWSER_CHILD),str(plan),pin],
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env=env)
@@ -219,8 +230,8 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         custody_attempted=True
         instruction=_independent_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
         need(type(instruction) is ops.PreliminaryInstructionPublication and instruction.execution_authorized is False)
-        check("actual_phase2_preliminary_identity_instruction_signature",True)
         public_material=_public_stage(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,publication=instruction,sealed=False)
+        check("actual_phase2_preliminary_identity_instruction_signature",True)
         item,dir,state=host._reserve_stopped_reviewer(native=native,expected_identity_public_sha=instruction.identity_public_sha,
             expected_identity_instruction_sha=instruction.identity_instruction_sha,public_material=public_material)
         stopped=observe_dual_stopped_reviewer(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
