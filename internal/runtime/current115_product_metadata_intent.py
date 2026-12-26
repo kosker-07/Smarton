@@ -54,13 +54,15 @@ def inspect_product_context(observed,*,authenticated_customer,verified_environme
     need((authenticated_customer.tenant,authenticated_customer.subject)==(v["tenant_id"],v["subject"]))
     need(v["stage"]=="A01" and v["review_profile"]==PROFILE and v["fixture_only"] is False)
     need(all(hexn(v[k],64) for k in DIGESTS))
+    need(hexn(verified_environment_sha,64) and hexn(verified_identity_policy_sha,64))
     need(v["product_environment_sha"]==verified_environment_sha and v["product_identity_policy_sha"]==verified_identity_policy_sha)
     need(all(type(v[k]) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}",v[k]) is not None for k in LABELS))
     need(hexn(v["request_key"],48) and hexn(v["job_id"],48) and hexn(v["attempt_id"],32))
     need(v["customer_request_sha"]==sha256(v["request_key"].encode("ascii")).hexdigest())
     need(v["job_id"]==sha256(("customer-strategy-stage-1|"+v["request_key"]+"|A01").encode("ascii")).hexdigest()[:48])
     need(type(v["generation"]) is int and v["generation"]==1 and type(v["reservation_generation"]) is int and v["reservation_generation"]==1)
-    need(all(type(v[k]) is int and 1<=v[k]<=999999999999 for k in ("run_policy_version","limit_version","credential_generation")))
+    need(all(type(v[k]) is int and 1<=v[k]<=2147483647 for k in ("run_policy_version","limit_version")))
+    need(type(v["credential_generation"]) is int and 1<=v["credential_generation"]<=999999999999)
     need(type(v["held_amount_minor"]) is int and 1<=v["held_amount_minor"]<=100000000 and type(v["reserved_microusd"]) is int and v["reserved_microusd"]==v["held_amount_minor"]*10000)
     need(v["hold_commitment_version"]=="smarton-a01-metadata-hold-v2" and v["reference_commitment_version"]=="smarton-a01-metadata-ref-v2")
     need(v["attempt_state"]=="PRESEND" and v["launch_observed"] is True and v["budget_state"]=="HELD")
@@ -73,7 +75,7 @@ def inspect_product_context(observed,*,authenticated_customer,verified_environme
     return ProductMetadataIntent(raw,sha256(raw).hexdigest())
 
 def compare_product_context(original,current,*,authenticated_customer,verified_environment_sha,
-                            verified_identity_policy_sha,now,review_receipt_consumed):
+                            verified_identity_policy_sha,now,authenticated_reviewer,review_receipt_consumed):
     """Pure stale/replay rejection; cannot consume, approve or persist a receipt.
 
     Receipt state MUST eventually be independently read and consumed atomically
@@ -84,4 +86,6 @@ def compare_product_context(original,current,*,authenticated_customer,verified_e
     rebuilt=inspect_product_context(current,authenticated_customer=authenticated_customer,
         verified_environment_sha=verified_environment_sha,verified_identity_policy_sha=verified_identity_policy_sha,now=now)
     need(rebuilt==original)
+    need(type(authenticated_reviewer) is VerifiedIdentity and authenticated_reviewer.mfa is True)
+    need((authenticated_reviewer.tenant,authenticated_reviewer.subject)==(current["tenant_id"],current["proposed_metadata_reviewer_actor"]))
     return rebuilt

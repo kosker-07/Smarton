@@ -53,6 +53,7 @@ class ProductMetadataProfileTests(unittest.TestCase):
 
     def test_stale_changed_and_replay_rejected(self):
         v=sample();k=kwargs(v);initial=inspect_product_context(v,**k)
+        k["authenticated_reviewer"]=VerifiedIdentity(v["tenant_id"],v["proposed_metadata_reviewer_actor"],True)
         self.assertEqual(compare_product_context(initial,v,**k,review_receipt_consumed=False),initial)
         for changed in (dict(v,run_policy_version=2),dict(v,limit_version=2),dict(v,generation=2),
             dict(v,manifest_sha="e"*64),dict(v,source_sha="e"*64),dict(v,held_amount_minor=2,reserved_microusd=20000),
@@ -61,6 +62,9 @@ class ProductMetadataProfileTests(unittest.TestCase):
                 compare_product_context(initial,changed,**k,review_receipt_consumed=False)
         with self.assertRaises(ValueError):
             compare_product_context(initial,v,**dict(k,now=v["requested_review_until"]),review_receipt_consumed=False)
+        for wrong in (VerifiedIdentity(v["tenant_id"],v["owner_actor"],True),VerifiedIdentity(v["tenant_id"],v["proposed_metadata_reviewer_actor"],False)):
+            with self.assertRaises(ValueError):
+                compare_product_context(initial,v,**dict(k,authenticated_reviewer=wrong),review_receipt_consumed=False)
         for replay in (True,None,0):
             with self.assertRaises(ValueError):
                 compare_product_context(initial,v,**k,review_receipt_consumed=replay)
