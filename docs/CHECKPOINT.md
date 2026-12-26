@@ -1,5 +1,9 @@
 # SMARTon — current checkpoint
 
+## Latest verified status — 26 December 2026, 12:00 TRT
+
+[GM to eight specialists controlled one-time planning](https://github.com/kosker-07/Smarton/actions/runs/51922305272) passed; no specialist execution/provider call. [Fresh customer-only business diagnostic](https://github.com/kosker-07/Smarton/actions/runs/51924934679/job/160540650855) stopped at exact TLS issuer identity comparison (server, SSL and serial matched, issuer false, challenge false, request uncalled). PC independent PG16 reproduction reported in [round 15](https://github.com/kosker-07/Smarton/issues/1#issuecomment-8089174103), narrow fixture representation correction pending review. Original archive unchanged; zero session/challenge/request/START/attempt/dispatch/usage; cleanup complete. Source-only independently reviewed readiness diagnostic a07c2d1 integrated at f15e47f2. Media planner positive currently HOLD; no real provider or production. At 12:00 no newer access email; Railway customer domain ownership/DNS/SSL not verified. **Not live-ready.** Next: exact narrow correction, fresh canonical browser request, independent scope/role chain and draft acceptance; no test receipt reuse.
+
 ## Latest verified status — 26 December 2026, 10:50 TRT
 
 Controlled native reviewer-only decision passed 280 checks; [separate normal product-test native customer and reviewer login plus explicit precursor actions 10/10](https://github.com/kosker-07/Smarton/actions/runs/51917619021). Both proofs isolated; actual normal product business consent/receipt, work execution, strategy output and live acceptance remain incomplete. [Detailed checkpoint](review/SMARTON-technical-checkpoint-20261225.md).
