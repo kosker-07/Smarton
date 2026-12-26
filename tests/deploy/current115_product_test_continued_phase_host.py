@@ -22,7 +22,20 @@ from tests.deploy.current115_product_test_native_scratch import inspect_resource
 from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
 from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_PHASE_HOST_PINS=()
+REVIEWED_PHASE_HOST_PINS=(
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","7a836cc2e2c05a600145cbc16c11ae5c431a002e"),
+    ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
+    ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("deploy/smarton/customer-current115-product-test-continued-runtime/phase-profile.json","c905c1a743ba1d81c3a57202690266444116471f"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("deploy/smarton/customer-current115-product-test-business-runtime/entry.sh","b8f393f36089beaa20aae3c0fbc30a8d9c2a7ff8"),
+    ("tests/deploy/current115_product_test_original_source.py","8bb148f6914c4308109650b341ee0b06dd726ccb"),
+    ("tests/deploy/current115_product_test_short_socket_path.py","50092e5da23932b5349b5de46e1dad619741e5dc"),
+)
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_V1"
 DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_SIGNATURE_V1\0"
 FILES=("pg_hba.conf","client-ca.pem","client-crl.pem")

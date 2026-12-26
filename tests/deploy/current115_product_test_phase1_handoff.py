@@ -15,7 +15,10 @@ from tests.deploy.current115_product_test_native_scratch import no_ports
 from tests.deploy.current115_product_test_live_owner_current_continuation import canonical,digest,need
 
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_PHASE1_HANDOFF_PINS=()
+REVIEWED_PHASE1_HANDOFF_PINS=(
+    ("tests/deploy/current115_product_test_post_start_a01.py","411092bbaa872b5b695f920eb582d8bf5a002057"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+)
 VERIFIER="tests/deploy/current115_product_test_post_start_a01.py"
 BUSINESS="tests/deploy/current115_product_test_business_scratch.py"
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
