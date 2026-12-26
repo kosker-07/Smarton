@@ -129,13 +129,30 @@ def reserve_reviewer(*,native,expected_identity_public_sha,expected_identity_ins
     # Missing independent identity-only instruction/public-key custody resolver. Final A01 approval is post-MFA only.
     # Never accept caller hashes as host provenance.
     need(False)
+
+def _reserve_stopped_reviewer(*,native,expected_identity_public_sha,expected_identity_instruction_sha,public_material):
+    """Private stopped reservation after independent preliminary publication.
+
+    The fixed identity-only coordinator must actually read issuer-owned
+    public artifacts first. This helper remains hard HOLD, no start.
+    """
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app import INSTRUCTION_DOMAIN,INSTRUCTION_FIELDS,_record
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    need(type(public_material) is dict and set(public_material)=={"identity-public.key","identity-instruction.json","identity-instruction.sig"})
+    pub=public_material["identity-public.key"];instruction=public_material["identity-instruction.json"];sig=public_material["identity-instruction.sig"]
+    need(type(pub) is bytes and len(pub)==32 and digest(pub)==expected_identity_public_sha and
+        type(instruction) is bytes and digest(instruction)==expected_identity_instruction_sha and type(sig) is bytes and len(sig)==64)
+    Ed25519PublicKey.from_public_bytes(pub).verify(sig,INSTRUCTION_DOMAIN+instruction)
+    v=_record(instruction,INSTRUCTION_FIELDS);need(v["identity_only"] is True and v["execution_authorized"] is False and int(time.time())<v["expires_at"]<=native["until"])
     s=native["prepared"].resource;dir=mkdir(s.work/"phase2-reviewer",0o750,0,65534);state=mkdir(s.work/"phase2-reviewer-state",0o700,65534,65534)
     for name,raw in (("identity-approval.json",protected_read(native["approval_path"],16384)),("keys.json",protected_read(native["keys_path"],16384)),
         ("issuer-ca.pem",native["issuer_ca"].read_bytes()),("issuer-cert.pem",native["issuer_cert"].read_bytes()),
         ("reviewer-client-secret",native["reviewer_secret"].encode("ascii")),("ui-ca.pem",native["reviewer_ca"].read_bytes()),("ui-cert.pem",native["reviewer_cert"].read_bytes()),("ui-key.pem",native["reviewer_key"].read_bytes())):
         write(dir/name,raw,gid=65534,mode=0o440)
-    # Missing identity-only scope/instruction signatures and trusted preliminary public-key pin are
-    # independently written after stopped app identity observation; do not start.
+    for name in sorted(public_material):write(dir/name,public_material[name],gid=65534,mode=0o440)
+    # Scope must be independently signed only after exact stopped observation;
+    # no scope or private key paths here, and no start.
     app=s.prefix+"-reviewer";s.reserve("container",app)
     cmd("docker","create","--name",app,"--label",LABEL+"="+s.token,"--network",native["ui_network"],"--ip",native["reviewer_ip"],
         "--network-alias","product-review.smarton.invalid","--cap-drop","ALL","--security-opt","no-new-privileges:true","--sysctl","net.ipv4.ip_unprivileged_port_start=0",
