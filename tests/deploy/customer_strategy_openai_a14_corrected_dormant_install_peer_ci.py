@@ -174,6 +174,12 @@ def main():
         if os.environ.get("SMARTON_FOUR_STAGE_115_PIN_PROBE_ONLY")=="yes":
             from tests.deploy import current115_four_stage_metadata_probe
             current115_four_stage_metadata_probe.inspect(sql,m.ADMIN,check,profile)
+        if os.environ.get("SMARTON_CURRENT115_A01_WRAPPER_DORMANT_ONLY")=="yes":
+            from tests.deploy import current115_a01_wrapper_dormant_probe
+            def wrapper_sql(path):
+                assert path=="internal/db/current115_a01_review_wrapper_v1.proposal.sql"
+                return cmd("docker","exec","-i","-u","postgres",db,"psql","-XAtw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-d","smarton","-U",m.ADMIN,"-f","-",data=(ROOT/path).read_bytes())
+            current115_a01_wrapper_dormant_probe.inspect(sql,m.ADMIN,check,wrapper_sql)
         if os.environ.get("SMARTON_SPECIALIST_115_ADDITIVE_ONLY")=="yes":
             from tests.deploy import specialist_115_additive_probe
             def apply_sql(path):

@@ -1,0 +1,26 @@
+"""Fresh corrected115 A01 owner-only compatibility wrapper negative probe."""
+import os,json
+def inspect(sql,admin,check,apply_sql):
+    assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_A01_WRAPPER_DORMANT_ONLY")=="yes"
+    query="""SELECT coalesce(json_object_agg(sig,v),'{}')::text FROM
+     (SELECT p.oid::regprocedure::text sig,json_build_array(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl) v
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1') x"""
+    before=json.loads(sql(admin,query))
+    check("a01_wrapper_exact_stopped_profile",sql(admin,"SELECT current_database()='smarton' AND current_setting('listen_addresses')='' AND snapshot_v1.manifest_launch_prerequisites() AND snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.broker_wire_prereqs() AND snapshot_v1.managed_a01_response_prereqs()")=="t")
+    apply_sql("internal/db/current115_a01_review_wrapper_v1.proposal.sql")
+    check("a01_wrapper_no_historical_function_or_acl_change",json.loads(sql(admin,query))==before)
+    check("a01_wrapper_original_guards_unchanged",sql(admin,"SELECT snapshot_v1.manifest_launch_prerequisites() AND snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.broker_wire_prereqs() AND snapshot_v1.managed_a01_response_prereqs()")=="t")
+    check("a01_wrapper_no_new_role_or_credential_activation",sql(admin,"SELECT (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)=19 AND NOT has_database_privilege('role_attempt_runtime','smarton','CONNECT') AND NOT has_database_privilege('production_usage_reviewer','smarton','CONNECT')")=="t")
+    check("a01_wrapper_all_new_functions_owner_only",sql(admin,"SELECT count(*)=6 AND bool_and(pg_get_userbyid(p.proowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) FROM pg_proc p WHERE p.pronamespace='current115_a01_review_v1'::regnamespace")=="t")
+    check("a01_wrapper_worker_reviewer_no_schema_or_function_access",sql(admin,"SELECT NOT has_schema_privilege('role_attempt_runtime','current115_a01_review_v1','USAGE') AND NOT has_schema_privilege('production_usage_reviewer','current115_a01_review_v1','USAGE') AND NOT EXISTS(SELECT FROM pg_proc p WHERE p.pronamespace='current115_a01_review_v1'::regnamespace AND (has_function_privilege('role_attempt_runtime',p.oid,'EXECUTE') OR has_function_privilege('production_usage_reviewer',p.oid,'EXECUTE')))")=="t")
+    check("a01_wrapper_no_raw_table_acl",sql(admin,"SELECT count(*)=2 AND bool_and(c.relrowsecurity AND c.relforcerowsecurity AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner)) FROM pg_class c WHERE c.relnamespace='current115_a01_review_v1'::regnamespace AND c.relkind='r'")=="t")
+    check("a01_wrapper_GM_hard_stops_retained",sql(admin,"SELECT count(*)=3 FROM pg_trigger WHERE tgname IN ('zz_gm_openai_grant_stopped','zz_gm_openai_dispatch_stopped','zz_gm_openai_deepseek_stopped') AND tgenabled='O' AND NOT tgisinternal")=="t")
+    dummy="'fixture-tenant','fixture-subject','"+"a"*48+"','fixture-worker',1,1,decode('"+("cd"*32)+"','hex'),'"+("b"*64)+"','"+("c"*64)+"','gpt-approved-test'"
+    for op in ("consume","consumed_current","arm","admit","current","unknown","other"):
+        check("a01_wrapper_wrong_login_or_operation_denied_"+op,sql(admin,"SELECT current115_a01_review_v1.wire_step('"+op+"',"+dummy+")")=="f")
+    extra=",'"+("d"*64)+"','"+("e"*64)+"','"+("f"*64)+"','"+("a"*64)+"',10,5,15"
+    check("a01_wrapper_wrong_login_observe_denied",sql(admin,"SELECT current115_a01_review_v1.observe("+dummy+extra+")")=="f")
+    confirm="'fixture-tenant','fixture-subject','"+"a"*48+"','"+("b"*64)+"','"+("c"*64)+"','"+("d"*64)+"','"+("e"*64)+"','"+("f"*64)+"','"+("a"*64)+"','"+("b"*64)+"',10,5,15"
+    check("a01_wrapper_wrong_login_confirm_denied",sql(admin,"SELECT current115_a01_review_v1.confirm("+confirm+")")=="f")
+    check("a01_wrapper_zero_scope_attempt_dispatch_and_usage",sql(admin,"SELECT (SELECT count(*) FROM current115_a01_review_v1.binding)+(SELECT count(*) FROM current115_a01_review_v1.revoked)+(SELECT count(*) FROM snapshot_v1.role_attempt)+(SELECT count(*) FROM snapshot_v1.manifest_broker_consumed)+(SELECT count(*) FROM snapshot_v1.manifest_broker_wire_admission)+(SELECT count(*) FROM snapshot_v1.manifest_broker_response_observed)+(SELECT count(*) FROM snapshot_v1.manifest_broker_response_reviewed)+(SELECT count(*) FROM snapshot_v1.production_dispatch)+(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0")
+    print("CURRENT115_A01_WRAPPER_DORMANT_RESULT owner_only=true prior_unchanged=true no_grants=true actual_binding=false actual_parent=false provider_calls=0 production=false",flush=True)
