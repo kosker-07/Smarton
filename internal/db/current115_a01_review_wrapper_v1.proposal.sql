@@ -43,7 +43,10 @@ BEGIN
  PERFORM set_config('smarton.launch_request',p.request_key,true);
  SELECT * INTO m FROM snapshot_v1.customer_strategy_manifest x WHERE (x.tenant_id,x.subject,x.request_key)=(t,s,p.request_key);
  IF NOT FOUND OR snapshot_v1.customer_strategy_stage_key(p.request_key,st)<>j THEN RETURN NULL;END IF;
- w:=m.envelope->st;g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p.execution_plan->'grant');v:=p.execution_plan->'provider';
+ w:=m.envelope->st;
+ -- Deferred A02 source must use a future stage-scoped exact launch binding. Never sign the initial marker or reuse A01 singleton.
+ IF st='A02' AND w->>'source_version_sha' IS NOT DISTINCT FROM snapshot_v1.manifest_a02_late_marker(t,s,p.request_key) THEN RETURN NULL;END IF;
+ g:=jsonb_populate_record(NULL::snapshot_v1.role_attempt_grant,p.execution_plan->'grant');v:=p.execution_plan->'provider';
  IF (g.tenant_id,g.subject,g.job_id,g.role,g.model,g.active,g.fixture_only) IS DISTINCT FROM (t,s,j,st,w->>'model',true,false) OR w->>'provider'<>'openai' OR g.model IS NULL OR g.model !~ '^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$' OR g.model LIKE 'gpt-fixture%' OR g.reserved_microusd>(w->>'cap_micro')::bigint OR p.execution_plan_sha IS DISTINCT FROM encode(sha256(convert_to(p.execution_plan::text,'UTF8')),'hex') THEN RETURN NULL;END IF;
  IF st='A01' AND p.execution_plan_sha IS DISTINCT FROM w->>'execution_plan_sha' THEN RETURN NULL;END IF;
  RETURN jsonb_build_object('request_key',p.request_key,'plan_sha',p.execution_plan_sha,'source_sha',w->>'source_version_sha','request_sha',v->>'request_sha256','payload_sha',v->>'payload_sha256','configuration_sha',w->>'config_sha','credential_ref',w->>'credential_ref','credential_generation',(w->>'credential_generation')::bigint,'provider',w->>'provider','model',g.model,'cap_micro',g.reserved_microusd,'owner_actor',m.owner_actor,'operator_actor',m.operator_actor,'worker_actor',g.worker_actor,'lease_until',g.lease_until,'generation',g.lease_generation);
