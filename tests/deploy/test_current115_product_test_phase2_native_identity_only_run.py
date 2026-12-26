@@ -19,7 +19,7 @@ class Cases(unittest.TestCase):
         self.assertFalse(run.REVIEWED_IDENTITY_ONLY_RUN_PINS)
     def test_exact_fixed_order_and_no_authority_or_process_fallback(self):
         src=inspect.getsource(run.run_identity_only)
-        steps=("verify_retired_identity_only_current(", "startup.fresh_native_after_preliminary_retirement(", "observe_dual_issuer_only(",
+        steps=("verify_retired_identity_only_current(", "startup.fresh_native_after_preliminary_retirement(", "publish_native_public_locator(",
             "provenance.observe_before_instruction(", "_independent_instruction(", "public_material=_public_stage(",
             "reviewer_startup.reserve_stopped_reviewer(", "observe_dual_stopped_reviewer(", "_independent_scope(", "sealed=_public_stage(",
             "_start_exact_reserved(", "observe_dual_live_transport(", "_launch_browser(", "_observed_mfa(",
@@ -109,6 +109,22 @@ class Cases(unittest.TestCase):
         ordered=("mkdir(d,","register_browser_directory(","write(plan,","mark_browser_launch_attempt(","subprocess.Popen(","_browser_origin(","register_browser_process(")
         seq=[code.index(x) for x in ordered];self.assertEqual(seq,sorted(seq))
         witness=inspect.getsource(run._browser_witness);self.assertIn("==launch_origin",witness)
+    def test_measured_mount_order_and_single_locator_publication(self):
+        from tests.deploy import current115_product_test_phase2_strict40_native_observation as profile
+        first=[{"Destination":"/a","RW":False,"extra":{"mode":"ro"}},{"Destination":"/b","RW":True}]
+        self.assertTrue(profile._same_mount_records(first,list(reversed(first))))
+        self.assertFalse(profile._same_mount_records(first,[first[0]|{"RW":0},first[1]]))
+        self.assertFalse(profile._same_mount_records(first,[first[0]|{"other":True},first[1]]))
+        with self.assertRaises(Exception):profile._same_mount_records(first,[first[0],first[0]])
+        pub=inspect.getsource(profile.publish_native_public_locator)
+        self.assertEqual(pub.count("observe_dual_issuer_only("),1)
+        self.assertNotIn("observe_preliminary_issuer(",pub)
+        self.assertLess(pub.index("verify_retired_identity_only_current("),pub.index("write(s.work/LOCATOR_NAME,raw)"))
+        self.assertLess(pub.index("protected_read(s.work/LOCATOR_NAME,8192)==raw"),pub.index("return first"))
+        route=inspect.getsource(run.run_identity_only)
+        self.assertNotIn("observe_dual_issuer_only(",route)
+        self.assertLess(route.index("first=publish_native_public_locator("),route.index("provenance.observe_before_instruction("))
+        self.assertIn("before.issuer==first.native",route)
     def test_reviewed_browser_path_only_no_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             home=Path(root)/"runner";tmp=home/"work"/"_temp";browsers=tmp/"stack-browsers"

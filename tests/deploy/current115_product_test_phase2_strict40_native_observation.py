@@ -86,6 +86,24 @@ def _verify_db_issuer_config(v,root,token,issuer,approval,projection):
     validate_endpoint(issuer,name=v["ui_network"],network_id=v["ui_network_id"],ip=v["issuer_ui_ip"],running=True)
     return db["Id"],volume["Name"]
 
+def _same_mount_records(first,second):
+    """Compare every actual mount field independent of Docker list order.
+
+    Both lists still separately undergo the exact effective-config recipe
+    validation. Destination must be unique; no extra row or omitted field.
+    """
+    def by_destination(rows):
+        need(type(rows) is list)
+        result={}
+        for row in rows:
+            need(type(row) is dict and type(row.get("Destination")) is str and bool(row["Destination"]) and row["Destination"] not in result)
+            result[row["Destination"]]=row
+        # Canonical bytes preserve every JSON value and distinguish typed
+        # booleans from integers, while sorting only the outer mount rows.
+        return canonical([result[name] for name in sorted(result)])
+    return by_destination(first)==by_destination(second)
+
+
 def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key_policy_sha,reviewer_ui_ca_sha,reviewer_ui_cert_sha,live_reviewer):
     """Private common actual read-only observer; no Supervisor/native object.
 
@@ -146,9 +164,13 @@ def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key
     exact_network(v["ui_network"],v["ui_network_id"],token,v["ui_cidr"],expected)
     again=owned("container",issuer_name,token);no_ports(again)
     need(_verify_db_issuer_config(v,root,token,again,approval,projection)==(db_id,volume))
-    need(protected_read(keys_path,16384)==before and protected_read(approval_path,16384)==raw and
-        read_policy(policy_path,pin)==(v,root) and (again["Id"],again["Image"],again["State"]["Running"],again["Mounts"])==(item["Id"],item["Image"],True,item["Mounts"])
-        and db_observation(v)==a["identity_db_cluster"] and int(time.time())<a["expires_at"])
+    need(protected_read(keys_path,16384)==before)
+    need(protected_read(approval_path,16384)==raw)
+    need(read_policy(policy_path,pin)==(v,root))
+    need((again["Id"],again["Image"],again["State"]["Running"])==(item["Id"],item["Image"],True))
+    need(_same_mount_records(item["Mounts"],again["Mounts"]))
+    need(db_observation(v)==a["identity_db_cluster"])
+    need(int(time.time())<a["expires_at"])
     work_current()
     return NativeIssuerObservation(approval,pin,key_policy_sha,pub,spki,item["Id"],item["Image"],v["ui_network_id"],
         a["ui_cidr"],a["issuer_ui_ip"],reviewer_ip,digest(rca),digest(rcert),a["expires_at"],db_id,v["db_network_id"],v["db_cidr"],v["db_ip"],v["issuer_db_ip"],volume)
@@ -260,25 +282,29 @@ def _read_locator(work_fd,current):
     return parse_metadata(raw,binding_sha=current.binding_sha,scratch_sha=current.scratch_sha,phase1_commitment=current.phase1.commitment,
         retirement_sha=current.retirement_sha,original_deadline_us=current.phase1.deadline_us,now=int(time.time()))
 
-def publish_native_public_locator(*,s,binding,scratch,runtime,retired,native,observed):
-    """Fixed supervisor-side publication of actual fresh nonsecret metadata."""
+def publish_native_public_locator(*,s,binding,scratch,runtime,context,prepared,native):
+    """One actual dual issuer read, then exact fixed public locator publication.
+
+    Returned observation is comparison only, not authority. Separate parent
+    provenance and child independent actual observations remain mandatory.
+    """
     gate()
-    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
-    from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
-    phase=verify_retired_identity_only_current(s,binding,scratch,runtime,retired)
-    need(type(observed) is obs.NativeIssuerObservation and observed.execution_authorized is False and observe_preliminary_issuer(native)==observed)
-    need(type(native["prepared"]) is PreparedImages)
+    first=observe_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+    need(type(first) is DualTopologyObservation and first.stage==ISSUER_ONLY and first.execution_authorized is False)
+    phase=first.original;observed=first.native
+    need(type(observed) is obs.NativeIssuerObservation and observed.execution_authorized is False)
     n=native["prepared"].resource;work=Path("/tmp")/("smarton-product-native-"+n.token);a=work.lstat()
     need(n.work==work and work.resolve()==work and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
     meta=dict(purpose=PURPOSE,binding_sha=binding.digest,scratch_sha=binding.record()["scratch_identity_commitment_sha"],phase1_commitment=phase.commitment,
-        retirement_sha=retired.phase1.retirement_sha,original_deadline_us=phase.deadline_us,native_token=n.token,native_work_dev=a.st_dev,native_work_ino=a.st_ino,
+        retirement_sha=context.phase1.retirement_sha,original_deadline_us=phase.deadline_us,native_token=n.token,native_work_dev=a.st_dev,native_work_ino=a.st_ino,
         operator_policy_sha=observed.operator_policy_sha,approval_sha=observed.approval.digest,native_key_policy_sha=observed.native_key_policy_sha,
         reviewer_ui_ca_sha=observed.reviewer_ui_ca_sha,reviewer_ui_cert_sha=observed.reviewer_ui_cert_sha,execution_authorized=False)
     raw=canonical(meta);parse_metadata(raw,binding_sha=binding.digest,scratch_sha=meta["scratch_sha"],phase1_commitment=phase.commitment,
         retirement_sha=meta["retirement_sha"],original_deadline_us=phase.deadline_us,now=int(time.time()))
-    need(verify_retired_identity_only_current(s,binding,scratch,runtime,retired)==phase)
+    need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==phase)
     write(s.work/LOCATOR_NAME,raw) # fixed O_EXCL root0400 public evidence only
     need(protected_read(s.work/LOCATOR_NAME,8192)==raw)
+    return first
 
 def _native_work(locator):
     gate();need(type(locator) is LocatorMetadata and locator.execution_authorized is False)
