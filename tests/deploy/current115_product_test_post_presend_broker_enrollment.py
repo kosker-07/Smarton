@@ -70,6 +70,15 @@ class CurrentPresendObservation:
     execution_authorized:bool=False
 
 @dataclass(frozen=True,slots=True,repr=False)
+class HistoricalActorObservation:
+    """Separate observed history projection, never caller authority."""
+    owner_actor:str
+    operator_actor:str
+    worker_actor:str
+    launch_reviewer:str
+    additional_actors:tuple=()
+
+@dataclass(frozen=True,slots=True,repr=False)
 class ReviewedEnrollmentMetadata:
     decision_sha:str
     expires_at:int
@@ -79,7 +88,7 @@ def _h(raw):return sha256(raw).hexdigest()
 
 def validate_enrollment_metadata(*,raw,signature,public,expected_decision_sha,expected_public_sha,
                                  retired_public_shas,expected_authorizer,expected_broker_actor,
-                                 current,now):
+                                 current,expected_history,now):
     """Compare signed new scope against separately obtained expected current.
 
     No database reads, key custody, grant, enrollment consumption or send.
@@ -92,7 +101,8 @@ def validate_enrollment_metadata(*,raw,signature,public,expected_decision_sha,ex
     need(type(public) is bytes and len(public)==32 and _h(public)==expected_public_sha)
     need(type(signature) is bytes and len(signature)==64)
     need(type(retired_public_shas) is tuple and len(retired_public_shas)>=2
-         and all(hexn(x,64) for x in retired_public_shas) and expected_public_sha not in retired_public_shas)
+         and all(hexn(x,64) for x in retired_public_shas) and len(set(retired_public_shas))==len(retired_public_shas)
+         and expected_public_sha not in retired_public_shas)
     v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs)
     need(type(v) is dict and set(v)==FIELDS and raw==canonical(v))
     need(v["purpose"]==PURPOSE and v["fixture_only"] is True and v["metadata_only"] is True
@@ -104,7 +114,15 @@ def validate_enrollment_metadata(*,raw,signature,public,expected_decision_sha,ex
     need(expected_decision_sha!=current.final_decision_sha)
     for field in ("tenant","subject","job","worker_actor","launch_reviewer"):
         want=getattr(current,field);need(type(want) is str and bool(want) and v[field]==want)
-    need(type(current.historical_actors) is tuple and all(type(x) is str and bool(x) for x in current.historical_actors))
+    need(type(expected_history) is HistoricalActorObservation and type(expected_history.additional_actors) is tuple)
+    historical=(expected_history.owner_actor,expected_history.operator_actor,expected_history.worker_actor,
+                expected_history.launch_reviewer,*expected_history.additional_actors)
+    need(all(type(x) is str and bool(x) for x in historical) and len(set(historical))==len(historical))
+    need(expected_history.worker_actor==current.worker_actor and expected_history.launch_reviewer==current.launch_reviewer
+         and current.worker_actor!=current.launch_reviewer)
+    need(type(current.historical_actors) is tuple and all(type(x) is str and bool(x) for x in current.historical_actors)
+         and len(set(current.historical_actors))==len(current.historical_actors)
+         and set(current.historical_actors)==set(historical))
     need(type(expected_authorizer) is type(expected_broker_actor) is str and bool(expected_authorizer) and bool(expected_broker_actor))
     need(expected_authorizer!=expected_broker_actor and
          not {expected_authorizer,expected_broker_actor}&(set(current.historical_actors)|{current.worker_actor,current.launch_reviewer,current.subject}))
