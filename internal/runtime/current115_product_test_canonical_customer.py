@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs,urlencode
 from http.client import HTTPSConnection
-import base64,json,os,re,secrets,socket,sqlite3,ssl,stat,time
+import base64,errno,json,os,re,secrets,socket,sqlite3,ssl,stat,time
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
@@ -21,8 +21,24 @@ from internal.runtime.customer_strategy_request import CustomerStrategyRequest
 from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE,CUSTOMER_ORIGIN
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,CUSTOMER_AUDIENCE,CUSTOMER_CALLBACK,need,canonical,digest
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,ROLES,gate
-from internal.runtime.current115_product_test_business_roles import role_factories
+from internal.runtime.current115_product_test_business_roles import role_factories,role_start_stage,ROLE_START_STAGES
 
+APP_START_STAGES=frozenset(("entry_arity","application_gate","application_mount","application_directory","native_approval","identity_approval","canonical_binding","public_keys","ui_certificate","request_marker_and_app","app_guard","app_identity","app_key_policy","role_factories","session_authority","rpc_readiness","code_exchange","authorization_coordinator","ui_tls","listener_bind","listener_tls","serve"))|ROLE_START_STAGES
+APP_START_ERRORS=frozenset(("guard_hold","os_error","value_error","type_error","import_error","other"))
+APP_START_ERRNOS=frozenset(("not_os_error","EACCES","EPERM","ENOENT","EINVAL","EADDRNOTAVAIL","EADDRINUSE","ECONNREFUSED","ETIMEDOUT","other"))
+_start_stage="entry_arity"
+def _trace_start(stage):
+    global _start_stage
+    if stage in APP_START_STAGES:_start_stage=stage
+def startup_failure(exc):
+    from internal.runtime.current115_product_test_native_identity import Hold
+    stage=role_start_stage() if _start_stage=="role_factories" else _start_stage
+    category="guard_hold" if isinstance(exc,Hold) else "os_error" if isinstance(exc,OSError) else "value_error" if isinstance(exc,ValueError) else "type_error" if isinstance(exc,TypeError) else "import_error" if isinstance(exc,ImportError) else "other"
+    err=errno.errorcode.get(exc.errno,"other") if isinstance(exc,OSError) else "not_os_error"
+    return (stage,category,err if err in APP_START_ERRNOS else "other")
+def startup_hold_line(exc):
+    stage,category,err=startup_failure(exc)
+    return "PRODUCT_TEST_CUSTOMER_APP_START_HOLD "+json.dumps({"stage":stage,"category":category,"errno":err},sort_keys=True,separators=(",",":"))
 AUTH=ISSUER+"/protocol/openid-connect/auth"
 TOKEN_PATH=urlsplit(ISSUER).path+"/protocol/openid-connect/token"
 FORM="/request/strategy";STATUS="/request/status"
@@ -128,21 +144,29 @@ class CustomerCodeExchange:
 class CanonicalCustomerRequestApp:
     """New test-only HTTP wrapper, not production customer ORIGINS widening."""
     def __init__(self,binding,identity,*,keys,issuer_ca,issuer_cert,customer_client_secret,cookie_key,expected_role_material_sha,request_gate):
+        _trace_start("app_guard")
         gate();need(type(binding) is ProductTestCanonicalBinding and type(identity) is NativePrecursorApproval and type(request_gate) is OneShotRequest and type(cookie_key) is bytes and len(cookie_key)==32)
+        _trace_start("app_identity")
         v=binding.record();i=identity.record();need(identity.digest==v["identity_approval_sha"] and (v["tenant"],v["actors"],v["customer_external_sub"],v["reviewer_external_sub"])==(i["tenant"],i["actors"],i["customer_external_sub"],i["reviewer_external_sub"]))
         need(type(keys) is dict and 1<=len(keys)<=4 and all(type(k) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",k) is not None and isinstance(x,RSAPublicKey) and x.key_size>=2048 for k,x in keys.items()))
+        _trace_start("app_key_policy")
         policy={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":identity.digest,"issuer":ISSUER,"audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[i["customer_external_sub"],i["reviewer_external_sub"]],"public":{k:digest(x.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)) for k,x in keys.items()}}
         need(digest(canonical(policy))==v["native_key_policy_sha"] and int(time.time())<v["expires_at"])
+        _trace_start("role_factories")
         factory=role_factories(binding,expected_material_sha=expected_role_material_sha)
+        _trace_start("session_authority")
         self._authority=PostgresSessionAuthority(factory("session_resolver"),factory("session_issuer"),factory("session_revoker"),expected_database="smarton")
         challenge=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database="smarton")
         self._request=CustomerStrategyRequest(factory("customer_strategy_requester"),expected_database="smarton")
+        _trace_start("rpc_readiness")
         need(challenge.ready() is True and self._request.ready() is True)
         self._v=v;self._request_gate=request_gate
+        _trace_start("code_exchange")
         exchange=CustomerCodeExchange(identity,native_policy_sha=v["native_key_policy_sha"],ca_pem=issuer_ca,cert_pem=issuer_cert,client_secret=customer_client_secret)
         def issue(verified,ttl):
             need(type(verified) is VerifiedIdentity and (verified.tenant,verified.subject,verified.mfa)==(v["tenant"],v["actors"]["customer_subject"],True))
             remaining=v["expires_at"]-int(time.time());need(remaining>0);return self._authority.issue(verified,min(ttl,remaining))
+        _trace_start("authorization_coordinator")
         self._coordinator=AuthorizationCoordinator(challenge,cookie_key=cookie_key,origin=CUSTOMER_ORIGIN,callback_path=urlsplit(CUSTOMER_CALLBACK).path,provider_ref=exchange.provider_ref,issuer=ISSUER,audience=CUSTOMER_AUDIENCE,keys=keys,bindings={v["customer_external_sub"]:SubjectBinding(v["tenant"],v["actors"]["customer_subject"])},mfa_acr={"2"},exchange=exchange,issue_session=issue,challenge_ttl=min(120,v["expires_at"]-int(time.time())),session_ttl=120,max_auth_age=300,max_token_age=300)
     def current(self,value):
         if not opaque(value) or int(time.time())>=self._v["expires_at"]:return None
@@ -194,12 +218,15 @@ def load_protected_customer(*,native_sha,binding_sha,identity_sha,native_policy_
     from internal.runtime.current115_product_test_canonical_binding import parse_native,parse_binding
     from cryptography.hazmat.primitives.serialization import load_der_public_key
     from cryptography.hazmat.primitives.asymmetric import padding
+    _trace_start("application_gate")
     gate();need(os.geteuid()!=0 and all(type(x) is str and re.fullmatch(r"[a-f0-9]{64}",x) is not None for x in (native_sha,binding_sha,identity_sha,native_policy_sha,reviewer_policy_sha,scratch_sha,material_sha)))
+    _trace_start("application_mount")
     root=Path("/run/smarton-product-test-canonical-customer");records=[]
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         f=line.split(" ");need(len(f)>=10 and "-" in f and f.index("-")>=6 and len(f)==f.index("-")+4)
         if f[4]==str(root):records.append(f[5].split(","))
     need(len(records)==1 and records[0].count("ro")==1 and "rw" not in records[0])
+    _trace_start("application_directory")
     d=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         s=os.fstat(d);need(stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode))==(0,os.getegid(),0o750))
@@ -212,8 +239,13 @@ def load_protected_customer(*,native_sha,binding_sha,identity_sha,native_policy_
                 ident=lambda q:(q.st_dev,q.st_ino,q.st_uid,q.st_gid,q.st_mode,q.st_nlink,q.st_size,q.st_mtime_ns,q.st_ctime_ns)
                 need(len(raw)==a.st_size and ident(a)==ident(z));return raw
             finally:os.close(fd)
-        now=int(time.time());native=parse_native(rd("native-approval.txt",4096),expected_sha=native_sha,now=now);identity=parse_approval(rd("identity-approval.json",16384),expected_sha=identity_sha,now=now)
+        _trace_start("native_approval")
+        now=int(time.time());native=parse_native(rd("native-approval.txt",4096),expected_sha=native_sha,now=now)
+        _trace_start("identity_approval")
+        identity=parse_approval(rd("identity-approval.json",16384),expected_sha=identity_sha,now=now)
+        _trace_start("canonical_binding")
         binding=parse_binding(rd("binding.json",16384),expected_sha=binding_sha,native=native,identity=identity,expected_native_policy_sha=native_policy_sha,expected_reviewer_policy_sha=reviewer_policy_sha,expected_scratch_sha=scratch_sha,now=now)
+        _trace_start("public_keys")
         key_raw=rd("keys.json",16384)
         def unique(items):
             o={}
@@ -223,12 +255,15 @@ def load_protected_customer(*,native_sha,binding_sha,identity_sha,native_policy_
         keys={}
         for kid,encoded in kv.items():
             der=base64.b64decode(encoded,validate=True);need(base64.b64encode(der).decode("ascii")==encoded);keys[kid]=load_der_public_key(der)
+        _trace_start("ui_certificate")
         ca=rd("ui-ca.pem",65536);cert=rd("ui-cert.pem",65536);rd("ui-key.pem",65536);v=binding.record()
         need(digest(ca)==v["customer_ui_ca_sha"] and digest(cert)==v["customer_ui_cert_sha"])
         rootcert=x509.load_pem_x509_certificate(ca);leaf=x509.load_pem_x509_certificate(cert)
         need(rootcert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is True and not leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca and leaf.issuer==rootcert.subject and leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)==[urlsplit(CUSTOMER_ORIGIN).hostname])
         rootcert.public_key().verify(leaf.signature,leaf.tbs_certificate_bytes,padding.PKCS1v15(),leaf.signature_hash_algorithm)
+        _trace_start("request_marker_and_app")
         app=CanonicalCustomerRequestApp(binding,identity,keys=keys,issuer_ca=rd("issuer-ca.pem",65536),issuer_cert=rd("issuer-cert.pem",65536),customer_client_secret=rd("customer-client-secret",120).decode("ascii"),cookie_key=rd("cookie-key",32),expected_role_material_sha=material_sha,request_gate=OneShotRequest(Path("/run/smarton-product-test-canonical-state/request.sqlite")))
+        _trace_start("ui_tls")
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2;ctx.load_cert_chain(root/"ui-cert.pem",root/"ui-key.pem")
         return app,ctx,binding
     finally:os.close(d)
@@ -261,7 +296,11 @@ def serve_private(**pins):
             except Exception:pass
             self.close_connection=True
         do_GET=dispatch;do_POST=dispatch
-    server=HTTPServer((binding.record()["customer_ui_ip"],443),Handler);server.socket=ctx.wrap_socket(server.socket,server_side=True)
+    _trace_start("listener_bind")
+    server=HTTPServer((binding.record()["customer_ui_ip"],443),Handler)
+    _trace_start("listener_tls")
+    server.socket=ctx.wrap_socket(server.socket,server_side=True)
+    _trace_start("serve")
     try:server.serve_forever(poll_interval=.1)
     finally:server.server_close()
 if __name__=="__main__":
@@ -269,4 +308,5 @@ if __name__=="__main__":
         import sys
         k=("native_sha","binding_sha","identity_sha","native_policy_sha","reviewer_policy_sha","scratch_sha","material_sha")
         need(len(sys.argv)==len(k)+1);serve_private(**dict(zip(k,sys.argv[1:])))
-    except Exception:raise SystemExit(78)
+    except Exception as exc:
+        print(startup_hold_line(exc),file=sys.stderr,flush=True);raise SystemExit(78)

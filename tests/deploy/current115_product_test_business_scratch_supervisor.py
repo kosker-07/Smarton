@@ -73,13 +73,17 @@ def failure_diagnostic(s,local,exc):
     """Only fixed categories and bounded local readonly counts; no raw context.
     No retry, no new authority, unavailable remains null.
     """
-    cat,err=failure_category(exc);out={"product_test_customer_business_diagnostic":True,"stage":s.stage if s.stage in BUSINESS_STAGES else "unknown","category":cat,"errno":err,"production":False,"providerCalls":0,"resources":{},"catalog":{},"local_marker":None,"original_archive_unchanged":None,"runtime_hold":None,"browser":None}
+    cat,err=failure_category(exc);out={"product_test_customer_business_diagnostic":True,"stage":s.stage if s.stage in BUSINESS_STAGES else "unknown","category":cat,"errno":err,"production":False,"providerCalls":0,"resources":{},"catalog":{},"local_marker":None,"original_archive_unchanged":None,"runtime_hold":None,"customer_app_hold":None,"browser":None}
     for label,namekey in (("policy","policy_db"),("runtime","runtime"),("customer_app","app")):
         name=local.get(namekey)
         if type(name) is not str:continue
         try:
             item=s.owned("container",name);state=item["State"];status=state.get("Status")
             out["resources"][label]={"state":status if status in ("created","running","paused","restarting","removing","exited","dead") else "unknown","exit":state.get("ExitCode") if type(state.get("ExitCode")) is int else None,"oom":state.get("OOMKilled") is True}
+            if label=="customer_app":
+                q=subprocess.run(["docker","logs","--tail","20",name],capture_output=True,timeout=3)
+                if q.returncode==0 and len(q.stdout)+len(q.stderr)<=65536:
+                    out["customer_app_hold"]=parse_customer_app_hold(q.stdout+b"\n"+q.stderr)
             if label=="runtime":
                 q=subprocess.run(["docker","logs","--tail","20",name],capture_output=True,timeout=3)
                 matches=[]
@@ -106,6 +110,17 @@ def failure_diagnostic(s,local,exc):
     try:out["browser"]=parse_browser_diagnostic(s.browser_last_line)
     except Exception:pass
     print(json.dumps(out,sort_keys=True),flush=True)
+def parse_customer_app_hold(raw):
+    from internal.runtime.current115_product_test_canonical_customer import APP_START_STAGES,APP_START_ERRORS,APP_START_ERRNOS
+    prefix=b"PRODUCT_TEST_CUSTOMER_APP_START_HOLD "
+    if type(raw) is not bytes or len(raw)>65536:return None
+    lines=[x for x in raw.splitlines() if x.startswith(prefix)]
+    if len(lines)!=1 or len(lines[0])>256:return None
+    try:
+        value=json.loads(lines[0][len(prefix):])
+        need(type(value) is dict and set(value)=={"stage","category","errno"} and value["stage"] in APP_START_STAGES and value["category"] in APP_START_ERRORS and value["errno"] in APP_START_ERRNOS)
+        return value
+    except Exception:return None
 def parse_browser_diagnostic(line):
     from current115_product_test_canonical_customer_browser import BROWSER_STAGES,HTTP_ROUTES,HTTP_STATES
     from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
