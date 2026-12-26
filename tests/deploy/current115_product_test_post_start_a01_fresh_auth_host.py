@@ -13,6 +13,7 @@ from internal.runtime.current115_product_test_canonical_binding import ProductTe
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval
 from tests.deploy.current115_product_test_post_start_a01 import PhaseOne
 from tests.deploy.current115_product_test_phase1_retired_revalidation import RetiredPhaseOneFacts
+from tests.deploy.current115_product_test_phase1_handoff import PhaseOneRetiredObservation
 from tests.deploy.current115_product_test_continued_runtime_profile import root_client_ca,_server_ca
 from tests.deploy.current115_product_test_continued_phase_host import INITIAL_IDENT
 from tests.deploy.current115_product_test_business_scratch import sha_scratch
@@ -68,7 +69,7 @@ class AuthOnlyProjection:
 
 def verify_signed_projection(*,raw,signature,public,expected_sha,expected_public_sha,binding,scratch,phase1,facts,identity,native_policy_sha,material_raw,server_ca,client_ca,client_crl,now):
     """Pure exact signature/material/retirement comparison; not live authority."""
-    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and type(facts) is RetiredPhaseOneFacts and facts.execution_authorized is False and facts.phase1.phase1==phase1)
+    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and phase1.execution_authorized is False and type(facts) is RetiredPhaseOneFacts and facts.execution_authorized is False and type(facts.phase1) is PhaseOneRetiredObservation and facts.phase1.execution_authorized is False and facts.phase1.phase1==phase1)
     need(type(identity) is NativePrecursorApproval and type(now) is int and type(raw) is bytes and 0<len(raw)<=16384)
     need(hex64(expected_sha) and digest(raw)==expected_sha and type(public) is bytes and len(public)==32 and digest(public)==expected_public_sha and type(signature) is bytes and len(signature)==64)
     v=json.loads(raw.decode("ascii"),object_pairs_hook=_unique);need(type(v) is dict and set(v)==FIELDS and canonical(v)==raw)
@@ -79,7 +80,13 @@ def verify_signed_projection(*,raw,signature,public,expected_sha,expected_public
     need(all(v[k] is True for k in ("fixture_only","auth_only")) and all(v[k] is False for k in ("execution_authorized","requester_authorized","start_authorized","provider_authorized","production_authorized")))
     until=v["expires_at"];need(type(until) is int and now<until<=min(now+120,phase1.deadline_us//1_000_000,identity.record()["expires_at"]))
     need(b["business_db_host"]==DB_HOST and (b["business_db_ip"],b["customer_business_ip"],b["business_cidr"])==(scratch["db_ip"],scratch["customer_business_ip"],scratch["private_cidr"]))
+    fresh=identity.record()
+    need(identity.digest!=b["identity_approval_sha"] and (fresh["tenant"],fresh["actors"])==(b["tenant"],b["actors"]))
+    need(fresh["customer_external_sub"]!=fresh["reviewer_external_sub"] and not {fresh["customer_external_sub"],fresh["reviewer_external_sub"]}&{b["customer_external_sub"],b["reviewer_external_sub"]})
+    need(fresh["identity_db_cluster"]!=scratch["cluster_identifier"])
     network=IPv4Network(scratch["private_cidr"],strict=True);peer=v["peer_ip"]
+    fresh_db=IPv4Network(fresh["db_cidr"],strict=True);fresh_ui=IPv4Network(fresh["ui_cidr"],strict=True)
+    need(not network.overlaps(fresh_db) and not network.overlaps(fresh_ui) and not fresh_db.overlaps(fresh_ui))
     need(peer==b["customer_business_ip"] and type(peer) is str and str(IPv4Address(peer))==peer and IPv4Address(peer) in network and peer not in (scratch["db_ip"],scratch["reviewer_business_ip"]))
     need(type(v["peer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["peer_image_id"]) is not None)
     need(v["initial_hashes"]==dict(facts.initial_hashes) and set(v["initial_hashes"])==CONFIG_NAMES and all(hex64(x) for x in v["initial_hashes"].values()))

@@ -24,4 +24,47 @@ class Cases(unittest.TestCase):
         with self.assertRaises(ValueError):m.verify_restored_projection(replace(p,execution_authorized=True),**args)
     def test_signed_projection_requires_exact_types(self):
         with self.assertRaises(ValueError):m.verify_signed_projection(raw=b"",signature=b"",public=b"",expected_sha="",expected_public_sha="",binding=None,scratch={},phase1=None,facts=None,identity=None,native_policy_sha="",material_raw=b"",server_ca=b"",client_ca=b"",client_crl=b"",now=0)
+    def test_signed_synthetic_projection_and_false_authority_flags(self):
+        import time,secrets
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+        from internal.runtime.current115_product_test_canonical_binding import parse_binding
+        from internal.runtime.current115_product_test_native_identity import compile_realm,parse_approval
+        from tests.deploy.current115_product_test_business_scratch import SCRATCH_FIELDS
+        from tests.deploy.current115_product_test_post_start_a01_fresh_customer_app import MATERIAL_PURPOSE
+        from test_current115_product_test_canonical_customer_source import fixture
+        from test_current115_product_test_native_precursor_source import user,scope
+        now=int(time.time());v,_,_,native,old=fixture()
+        scratch=dict.fromkeys(SCRATCH_FIELDS,"synthetic");scratch.update(db_ip=v["business_db_ip"],customer_business_ip=v["customer_business_ip"],private_cidr=v["business_cidr"],reviewer_business_ip="10.234.23.4",cluster_identifier=v["business_cluster"])
+        sh=m.sha_scratch(scratch);v.update(scratch_identity_commitment_sha=sh,product_environment_sha=sh)
+        raw=m.canonical(v);binding=parse_binding(raw,expected_sha=m.digest(raw),native=native,identity=old,expected_native_policy_sha=v["native_key_policy_sha"],expected_reviewer_policy_sha=v["product_identity_policy_sha"],expected_scratch_sha=sh,now=now)
+        customer,reviewer=user("customer"),user("reviewer")
+        realm=compile_realm(customer=customer,reviewer=reviewer,customer_secret=secrets.token_urlsafe(32),reviewer_secret=secrets.token_urlsafe(32))
+        f=scope(customer,reviewer,realm,now)|dict(identity_db_cluster="2234567890123456790",db_cidr="10.234.30.0/28",ui_cidr="10.234.31.0/28",db_ip="10.234.30.2",issuer_db_ip="10.234.30.3",issuer_ui_ip="10.234.31.2",app_ui_ip="10.234.31.3")
+        fr=m.canonical(f);fresh=parse_approval(fr,expected_sha=m.digest(fr),now=now)
+        phase=m.PhaseOne("a"*64,binding.digest,"a01",(now+100)*1000000)
+        retired=m.PhaseOneRetiredObservation(phase,"b"*64,"c"*64)
+        initial={k:m.digest(k.encode()) for k in m.CONFIG_NAMES}
+        facts=m.RetiredPhaseOneFacts(retired,tuple(sorted(initial.items())),m.digest(m.INITIAL_IDENT),"d"*64,"e"*64,(),(),(),(),(),(),())
+        key=Ed25519PrivateKey.generate();public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
+        server,ca,crl=b"synthetic-server",b"synthetic-fresh-ca",b"synthetic-fresh-crl"
+        policy="f"*64;until=now+60
+        material=m.canonical(dict(purpose=MATERIAL_PURPOSE,binding_sha=binding.digest,phase1_commitment=phase.commitment,identity_approval_sha=fresh.digest,native_policy_sha=policy,expires_at=until,db_ca_sha=m.digest(server),client_issuer_dn="/CN="+m.CLIENT_CN,roles={r:dict(cert_sha="1"*64,key_sha="2"*64,password_sha="3"*64) for r in m.AUTH_ROLES}))
+        data=dict(purpose=m.PURPOSE,binding_sha=binding.digest,scratch_sha=sh,phase1_commitment=phase.commitment,original_deadline_us=phase.deadline_us,fresh_identity_sha=fresh.digest,native_policy_sha=policy,material_sha=m.digest(material),peer_ip=v["customer_business_ip"],peer_image_id="sha256:"+"1"*64,server_ca_sha=m.digest(server),client_ca_sha=m.digest(ca),client_crl_sha=m.digest(crl),old_client_spki="4"*64,root_public_sha=m.digest(public),initial_hashes=initial,initial_ident_sha=facts.initial_ident_sha,role_baseline_sha=facts.role_baseline_sha,catalogue_sha=facts.catalogue_sha,expires_at=until,fixture_only=True,auth_only=True,execution_authorized=False,requester_authorized=False,start_authorized=False,provider_authorized=False,production_authorized=False)
+        def verify(value=None,**changes):
+            raw=m.canonical(data if value is None else value)
+            args=dict(raw=raw,signature=key.sign(m.DOMAIN+raw),public=public,expected_sha=m.digest(raw),expected_public_sha=m.digest(public),binding=binding,scratch=scratch,phase1=phase,facts=facts,identity=fresh,native_policy_sha=policy,material_raw=material,server_ca=server,client_ca=ca,client_crl=crl,now=now)
+            return m.verify_signed_projection(**(args|changes))
+        # Certificate proof is verified separately by the exact existing CA
+        # validator. This source test uses mocked SPKI observations only.
+        with patch.object(m,"_server_ca",return_value="5"*64),patch.object(m,"root_client_ca",return_value="6"*64):
+            result=verify()
+            self.assertFalse(result.execution_authorized);self.assertEqual(result.roles,m.AUTH_ROLES)
+            for flag in ("execution_authorized","requester_authorized","start_authorized","provider_authorized","production_authorized"):
+                with self.subTest(flag=flag),self.assertRaises(ValueError):verify(data|{flag:True})
+            for changes in (dict(phase1=replace(phase,execution_authorized=True),facts=replace(facts,phase1=replace(retired,phase1=replace(phase,execution_authorized=True)))),dict(facts=replace(facts,phase1=replace(retired,execution_authorized=True))),dict(identity=old)):
+                with self.assertRaises(ValueError):verify(**changes)
+            for field,bad in (("old_client_spki","6"*64),("peer_ip",scratch["db_ip"]),("original_deadline_us",phase.deadline_us+1),("fresh_identity_sha",old.digest),("expires_at",now+121)):
+                with self.subTest(field=field),self.assertRaises(ValueError):verify(data|{field:bad})
 if __name__=="__main__":unittest.main()
