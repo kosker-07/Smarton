@@ -1,0 +1,20 @@
+name: Current115 product step-up static structure gate
+on:
+  push:
+    branches: [review/roky-current115-product-stepup-static]
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and offline static lexical structure
+        run: |
+          test "$(git rev-parse HEAD^)" = 56d9c50a1b4f5138c335238e432154e19aa66bba
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_stepup_sql_structure
+          echo 'static_structure_only=true sql_install=false actual_identity=false receipt=false provider=false production=false'
