@@ -1,0 +1,24 @@
+name: SMARTon dormant owner phase adjacent read source tests
+on:
+  push:
+    branches: [review/roky-strict40-owner-phase-adjacent-source-baa87b3c]
+    paths: ['.github/workflows/strict40-owner-phase-adjacent-source-baa87b3c.yml']
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact dormant mock and local certificate tests only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = baa87b3c316f5870100a0be9eb7ea9326649b728
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/owner-phase-test-venv"
+          "$RUNNER_TEMP/owner-phase-test-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/owner-phase-test-venv/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_owner_current_panel tests.deploy.test_current115_product_test_continued_host
