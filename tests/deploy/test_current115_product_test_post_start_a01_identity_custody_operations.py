@@ -161,4 +161,39 @@ class Cases(unittest.TestCase):
             with self.assertRaises(ValueError):m._check_dir(identity,7)
             unlink.assert_not_called()
 
+
+    def test_explicit_retire_private_first_even_if_later_inventory_or_delete_fails(self):
+        owned=m.DirectoryIdentity(m.custody.CUSTODY,3,4)
+        work=m.DirectoryIdentity(Path("/synthetic-work"),1,2)
+        @contextmanager
+        def fake_fd(expected):yield 7
+        for failure in ("malformed-known","unknown","public-delete"):
+            with self.subTest(failure=failure):
+                names={m.PRIVATE,"identity-public.key"}
+                if failure=="unknown":names.add("unexpected")
+                events=[]
+                def regular(expected,fd,name):
+                    if failure=="malformed-known" and name=="identity-public.key":
+                        raise ValueError("synthetic malformed public file")
+                    return (1,2,3,4,5)
+                def unlink(expected,fd,name,identity):
+                    events.append("unlink:"+name)
+                    if failure=="public-delete" and name=="identity-public.key":
+                        raise ValueError("synthetic public deletion failure")
+                    names.remove(name)
+                with ExitStack() as st:
+                    def mock(target,key,**kw):return st.enter_context(patch.object(target,key,**kw))
+                    mock(m,"operational_gate");mock(m,"_work",return_value=work)
+                    mock(m,"_owned_from_record",return_value=(owned,{}))
+                    mock(m.os.path,"lexists",return_value=True)
+                    mock(m,"_dir_fd",side_effect=fake_fd);mock(m,"_names",side_effect=lambda expected,fd:frozenset(names))
+                    mock(m,"_regular",side_effect=regular);mock(m,"_unlink_exact",side_effect=unlink)
+                    rmdir=mock(Path,"rmdir")
+                    with self.assertRaises(ValueError):m.retire_owned_identity_custody(s=None,binding=None,scratch=None,runtime=None)
+                    self.assertEqual(events[0],"unlink:"+m.PRIVATE)
+                    self.assertNotIn(m.PRIVATE,names);self.assertIn("identity-public.key",names)
+                    if failure=="unknown":self.assertIn("unexpected",names)
+                    rmdir.assert_not_called()
+                    if failure=="public-delete":self.assertEqual(events,["unlink:"+m.PRIVATE,"unlink:identity-public.key"])
+                    else:self.assertEqual(events,["unlink:"+m.PRIVATE])
 if __name__=="__main__":unittest.main(verbosity=2)

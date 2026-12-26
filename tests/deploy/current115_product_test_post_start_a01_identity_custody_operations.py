@@ -293,6 +293,11 @@ def retire_owned_identity_custody(*,s,binding,scratch,runtime):
     # cleanup. The dedicated outer observer must separately prove lineage.
     if not os.path.lexists(custody.CUSTODY):return True
     owned,_=_owned_from_record(work,binding,scratch)
+    # Once exact ownership/inode is established, retire the eligible exact
+    # private file first. An unrelated malformed/unknown entry or later
+    # public-file deletion failure must not preserve the new private key.
+    # Unknown/foreign/mismatched entries still HOLD; no broad cleanup.
+    _retire_private(owned)
     _retire_directory(owned)
     need(not os.path.lexists(custody.CUSTODY))
     return True
