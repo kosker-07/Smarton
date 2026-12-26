@@ -30,7 +30,20 @@ ISSUED=(issuer.PREPARED_FILES-{"policy-private.key"})|{"policy.json","policy.sig
 RETIREMENT_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_PHASE1_RESTORED_OBSERVATION_V1"
 ROOT=Path(__file__).resolve().parents[2]
 REVALIDATION_ENV="SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY"
-REVIEWED_OLD_PUBLIC_REVALIDATION_PINS=()
+REVIEWED_OLD_PUBLIC_REVALIDATION_PINS=(
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","cda2888d5ddc4128881a89992f6e13fddd8f4b90"),
+    ("tests/deploy/current115_product_test_continued_authorizer.py","1db67d37a102906c08e3edbdcfbd45aef17222ad"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","27043b33af25c3d885378ff9c199b02397e0f22e"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","fefff2b3d814eb39f6ee7f43d3a27e10c54ad34a"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","1f74a559db3340c7585b6f4d98795deb59df1445"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_continued_host.py","f40143e8410014062886c0c1891082259edff619"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_phase1_handoff.py","f68a64e685acf3a363d1214c0c463dc889ecf7c6"),
+    ("tests/deploy/current115_product_test_post_start_a01_current_read.py","9a8e997d05d5face76f4455b9e8b29523b381fbe"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+)
 # The outer dedicated setup/supervisor/launcher pins this file and the
 # retirement helper independently. Do not pin either importer here.
 _REQUIRED_REVALIDATION_SOURCES=frozenset((

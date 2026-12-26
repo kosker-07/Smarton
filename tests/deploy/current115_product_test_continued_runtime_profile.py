@@ -19,7 +19,13 @@ from internal.runtime.current115_product_test_canonical_binding import ProductTe
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
 from tests.deploy.current115_product_test_live_owner_current_continuation import verify_owner_current_permission_fds
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_PHASE_PINS=()
+REVIEWED_PHASE_PINS=(
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","6b0d44f6220f20c7dd4bf4e0a0c612e3ae518aea"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("deploy/smarton/customer-current115-product-test-continued-runtime/phase-profile.json","c905c1a743ba1d81c3a57202690266444116471f"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("deploy/smarton/customer-current115-product-test-business-runtime/entry.sh","b8f393f36089beaa20aae3c0fbc30a8d9c2a7ff8"),
+)
 INITIAL="CUSTOMER_ONLY";START="START";A01="A01"
 CUSTOMER_ROLES=("customer_strategy_requester","oidc_challenge_runtime","session_issuer","session_resolver","session_revoker")
 CUSTOMER_CN="product-test-business-client-ca"

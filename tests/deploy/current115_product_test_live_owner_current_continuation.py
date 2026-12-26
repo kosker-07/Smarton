@@ -25,7 +25,17 @@ PANEL_PATH="tests/deploy/current115_product_test_owner_current_panel.py"
 # Source-only. A future independent review must pin exact integrated host,
 # panel and this continuation recipe. Do not copy actual old customer-only
 # activation pins or derive authority from its retired receipt.
-REVIEWED_CONTINUATION_PINS=()
+REVIEWED_CONTINUATION_PINS=(
+    ("tests/deploy/current115_product_test_owner_current_panel.py","325f359dea26fc2e13f4c636b7cb218115966932"),
+    ("tests/deploy/current115_product_test_continued_host.py","f40143e8410014062886c0c1891082259edff619"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","6b0d44f6220f20c7dd4bf4e0a0c612e3ae518aea"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_owner_current_diagnostic.py","faf754f695f07d7d441f554a3d799d0c6db48b7e"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+    ("tests/deploy/current115_product_test_phase1_handoff.py","f68a64e685acf3a363d1214c0c463dc889ecf7c6"),
+)
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha",
     "identity_policy_sha","request_key","session_commitment_sha",
     "owner_actor","operator_actor","independent_authorizer_actor","public_sha",

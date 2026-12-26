@@ -15,7 +15,18 @@ from tests.deploy.current115_product_test_owner_current_bridge import START_ROLE
 from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
 ROOT=Path(__file__).resolve().parents[2]
 CUSTODY=Path("/run/smarton-current115-product-test-owner-current-authorizer")
-REVIEWED_PERMIT_ISSUER_PINS=()
+REVIEWED_PERMIT_ISSUER_PINS=(
+    ("tests/deploy/current115_product_test_owner_current_signer.py","27043b33af25c3d885378ff9c199b02397e0f22e"),
+    ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","6b0d44f6220f20c7dd4bf4e0a0c612e3ae518aea"),
+    ("tests/deploy/current115_product_test_continued_host.py","f40143e8410014062886c0c1891082259edff619"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","1f74a559db3340c7585b6f4d98795deb59df1445"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+    ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+)
 INSTRUCTION_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_ROOT_APPROVE_INSTRUCTION_V1"
 ACTION="APPROVE_ONE_FRESH_SYNTHETIC_OWNER_CURRENT"
 KEY_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_PREPARED_EXTERNAL_POLICY_KEY_V1"

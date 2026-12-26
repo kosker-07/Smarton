@@ -21,7 +21,23 @@ from tests.deploy.current115_product_test_short_socket_path import short_socket_
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_RETIRED_REVALIDATION_PINS=()
+REVIEWED_RETIRED_REVALIDATION_PINS=(
+    ("tests/deploy/current115_product_test_phase1_handoff.py","f68a64e685acf3a363d1214c0c463dc889ecf7c6"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_native_scratch_supervisor.py","404981cafab9d701e284d7be5ee1d6115d0bf6f5"),
+    ("tests/deploy/current115_product_test_business_identity_only.py","0399ed9bf964633fa6ffa182828d41ef6cc34742"),
+    ("tests/deploy/current115_product_test_continued_host.py","f40143e8410014062886c0c1891082259edff619"),
+    ("tests/deploy/current115_product_test_owner_current_panel.py","325f359dea26fc2e13f4c636b7cb218115966932"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","1f74a559db3340c7585b6f4d98795deb59df1445"),
+    ("tests/deploy/current115_product_test_original_source.py","8bb148f6914c4308109650b341ee0b06dd726ccb"),
+    ("tests/deploy/current115_product_test_operator_prestage.py","bfce4863c06c5ba0a956becc5bcf5b526cb4f90b"),
+    ("tests/deploy/current115_product_test_short_socket_path.py","50092e5da23932b5349b5de46e1dad619741e5dc"),
+    ("tests/deploy/current115_product_test_business_entitlement.py","72fc3d293979da08df0d374de9e6f705c9afcf49"),
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","cda2888d5ddc4128881a89992f6e13fddd8f4b90"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+)
 _REQUIRED_SOURCE_NAMES=frozenset(("current115_product_test_phase1_handoff.py","current115_product_test_business_scratch.py","current115_product_test_native_scratch.py","current115_product_test_native_scratch_supervisor.py","current115_product_test_business_identity_only.py","current115_product_test_continued_host.py","current115_product_test_owner_current_panel.py","current115_product_test_continued_phase_host.py","current115_product_test_original_source.py","current115_product_test_operator_prestage.py","current115_product_test_short_socket_path.py","current115_product_test_business_entitlement.py","current115_product_test_continued_permit_issuer.py"))
 REVALIDATION_ENV="SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY"
 def need(ok):
