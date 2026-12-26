@@ -188,15 +188,13 @@ def register_reviewed_visibility_only(panel,*,policy_fd,approval_fd,signature_fd
         owner.commit()
     return approval,witness
 
-def retire_reviewed_active_visibility(panel,*,scope_digest,visibility_digest):
-    """Source recipe after observer lane and release's exact service retirement.
+def revoke_reviewed_active_visibility(panel,*,scope_digest,visibility_digest):
+    """Revoke regardless of original lease expiry. No fresh identity needed.
 
-    Never remove unrelated policies/roles. Failed catalogue witness means
-    protected outer disposable scratch teardown, not broad cleanup.
+    Outer independently reviewed protected scratch host verifies same actual
+    target before calling and retires exact temporary service afterwards.
     """
     require_reviewed_active_host();verify_visibility_catalogue(panel)
-    binding=panel.verify_fresh_product_test_business_binding();need(validate_binding_shape(binding))
-    # Revoke exact visibility and root scope even if expired. No renewal.
     with panel.connect("snapshot_owner") as owner:
         need(owner.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
         for fn,sha,table,rev in (("revoke_visibility_approval",visibility_digest,"visibility_approval","visibility_revoked"),("revoke_approved_scope",scope_digest,"approved_scope","revoked")):
@@ -205,16 +203,38 @@ def retire_reviewed_active_visibility(panel,*,scope_digest,visibility_digest):
             need(len(rows)==1 and rows[0][0]==sha)
             if not rows[0][1]:need(owner.execute("SELECT "+S+"."+fn+"(%s)",(sha,)).fetchone()==(True,))
         owner.commit()
-    # Exact service role/grants/cert must already be retired by separately
-    # reviewed native test supervisor. Cannot drop arbitrary roles here.
+
+@dataclass(frozen=True,slots=True,repr=False)
+class ProtectedProductTestRetirementBinding:
+    """Independent actual scratch retirement witness; may be expired identity.
+
+    Future reviewed release host verifies exact protected scratch/descriptor
+    and actual service credential/role retirement, never fresh user approval.
+    """
+    scope_digest:str
+    visibility_digest:str
+    scratch_sha:str
+    historical_catalog_sha:str
+
+def retire_reviewed_active_visibility(panel,*,scope_digest,visibility_digest):
+    """After exact scope/visibility revoke and release's service retirement.
+
+    Cleanup must not depend on fresh reviewer/customer identity or old lease.
+    Never remove unrelated policies/roles. Failed catalogue witness means
+    protected outer disposable scratch teardown, not broad cleanup.
+    """
+    require_reviewed_active_host();verify_visibility_catalogue(panel)
+    binding=panel.verify_product_test_retirement_binding(scope_digest,visibility_digest)
+    need(type(binding) is ProtectedProductTestRetirementBinding and (binding.scope_digest,binding.visibility_digest)==(scope_digest,visibility_digest))
+    need(hexn(binding.scratch_sha,64) and hexn(binding.historical_catalog_sha,64))
+    need(panel.admin("SELECT a.approval_sha,a.scratch_sha,EXISTS(SELECT FROM "+S+".revoked),v.approval_sha,EXISTS(SELECT FROM "+S+".visibility_revoked) FROM "+S+".approved_scope a JOIN "+S+".visibility_approval v ON v.scope_approval_sha=a.approval_sha WHERE a.slot")==[(scope_digest,binding.scratch_sha,True,visibility_digest,True)])
     need(panel.admin("SELECT to_regrole('customer_strategy_metadata_review_service') IS NULL")==[(True,)])
     verify_visibility_catalogue(panel)
-    # Existing actual baseline was captured in this scratch, not reused EMPTY.
+    # Exact baseline from this scratch, never reused EMPTY catalogue hash.
     def sql(actor,q):
         need(actor=="smarton_admin")
         with panel.admin_connect("smarton") as c:
-            row=c.execute(q).fetchall()
-            c.rollback()
+            row=c.execute(q).fetchall();c.rollback()
         need(len(row)==1 and len(row[0])==1)
         return str(row[0][0])
     need(old_without_test_policies(sql,"smarton_admin")==binding.historical_catalog_sha)
