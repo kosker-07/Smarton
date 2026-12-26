@@ -7,6 +7,8 @@ root-only credential custody. Panel owns canonical role mutations/retirement.
 No provider, allocation, enrollment, receipt, transport or production.
 """
 from contextlib import ExitStack,contextmanager
+from contextvars import ContextVar
+from functools import wraps
 from dataclasses import dataclass
 from datetime import datetime,timezone,timedelta
 from hashlib import sha1,sha256
@@ -26,7 +28,7 @@ from tests.deploy.current115_product_test_peer_root_operator import compile_peer
 from tests.deploy.current115_product_test_live_owner_current_continuation import verify_owner_current_permission_fds
 from tests.deploy.current115_product_test_continued_runtime_profile import INITIAL,START,A01,START_CN,A01_CN,SERVER_CN,pure_projection,PhaseProjection
 from tests.deploy import current115_product_test_continued_phase_host as h
-from tests.deploy.current115_product_test_continued_session_witness import parse_witness
+from tests.deploy.current115_product_test_continued_session_witness import parse_witness,parse_witness_diagnostic,WITNESS_STAGES
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
 from tests.deploy.current115_product_test_business_scratch import read_request,read_only,business_catalog,BUSINESS_LABEL
 from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports,remove_labeled,cmd
@@ -155,6 +157,58 @@ def _peer_bytes(project,role):
     local=("local smarton "+role+" peer map=product_test_business_local\n").encode("ascii")
     ident=ROOT_MAP if role=="smarton_admin" else ("product_test_business_local root "+role+"\n").encode("ascii")
     return local+project.hba[len(initial):],ident
+OWNER_HOST_STAGES={
+    "live_scope":frozenset(("scope_binding","scope_signature","scope_target")),
+    "customer_witness":frozenset(("customer_scope","customer_container","customer_topology","customer_exec","customer_exec_can_submit_false","customer_parse"))|frozenset("customer_exec_"+x for x in WITNESS_STAGES),
+    "reviewer_identity":frozenset(("reviewer_scope","reviewer_container","reviewer_topology","reviewer_mount","reviewer_observe","reviewer_match")),
+    "peer_identity":frozenset(("peer_scope","peer_current_scope","peer_profile","peer_readback","peer_write","peer_reload_verify","peer_rollback","peer_check")),
+    "phase_publish":frozenset(("phase_scope","phase_apply")),
+    "role_material":frozenset(("material_scope","material_identity","material_issuer","material_certificate","material_validity","material_signature","material_key")),
+    "root_operator":frozenset(("operator_scope","operator_material","operator_compile","operator_protected_input","operator_process","operator_result","operator_retire")),
+}
+OWNER_HOST_CATEGORY=frozenset(("value_error","os_error","timeout","database_error","other"))
+_OWNER_HOST_FIRST=ContextVar("owner_host_first",default=None)
+_OWNER_HOST_STAGE=ContextVar("owner_host_stage",default=None)
+def validate_owner_host_diagnostic(v):
+    return type(v) is dict and set(v)=={"operation","stage","category"} and type(v["operation"]) is str and v["operation"] in OWNER_HOST_STAGES and type(v["stage"]) is str and v["stage"] in OWNER_HOST_STAGES[v["operation"]] and type(v["category"]) is str and v["category"] in OWNER_HOST_CATEGORY
+def reset_owner_host_diagnostic():_OWNER_HOST_FIRST.set(None)
+def consume_owner_host_diagnostic():
+    v=_OWNER_HOST_FIRST.get();_OWNER_HOST_FIRST.set(None)
+    return v if validate_owner_host_diagnostic(v) else None
+def _owner_host_mark(stage):_OWNER_HOST_STAGE.set(stage)
+def _owner_host_category(exc):
+    if isinstance(exc,(TimeoutError,subprocess.TimeoutExpired)):return "timeout"
+    if isinstance(exc,psycopg.Error):return "database_error"
+    if isinstance(exc,ValueError):return "value_error"
+    if isinstance(exc,OSError):return "os_error"
+    return "other"
+def _owner_host_observe(operation,initial):
+    def decorate(f):
+        @wraps(f)
+        def observed(*args,**kwargs):
+            token=_OWNER_HOST_STAGE.set(initial)
+            try:return f(*args,**kwargs)
+            except Exception as exc:
+                v={"operation":operation,"stage":_OWNER_HOST_STAGE.get(),"category":_owner_host_category(exc)}
+                # Retirement or secondary failures must not replace the first
+                # actual escaping host failure. No new operations or retries.
+                if _OWNER_HOST_FIRST.get() is None and validate_owner_host_diagnostic(v):_OWNER_HOST_FIRST.set(v)
+                raise
+            finally:_OWNER_HOST_STAGE.reset(token)
+        return observed
+    return decorate
+def _customer_witness_exec(container_id,pins):
+    # Same one-shot exact owned app command, timeout and stdout predicate as
+    # phase_host._run; only classify the already captured child on failure.
+    p=subprocess.run(("docker","exec","-u","65534:65534",container_id,"/usr/bin/python3","-I","/deployment/current115-product-test-continued-session-witness.py",*pins),input=None,capture_output=True,timeout=10)
+    if p.returncode!=0:
+        observed=parse_witness_diagnostic(p.stderr)
+        if observed is not None:
+            flags=observed["context"]
+            if observed["stage"]=="context_exact" and type(flags) is dict and flags["can_submit_true"] is False and all(v is True for k,v in flags.items() if k!="can_submit_true"):_owner_host_mark("customer_exec_can_submit_false")
+            else:_owner_host_mark("customer_exec_"+observed["stage"])
+    need(p.returncode==0 and len(p.stdout)<=2048)
+    return p.stdout
 class ProductTestContinuedHost:
     """Only exact independently signed same-live fresh native continuation."""
     def __init__(self,live):
@@ -179,9 +233,11 @@ class ProductTestContinuedHost:
     def _target(self):
         l=self._l;s=l.scratch;r=inspect_resource("container",l.runtime_name);need(r is not None and r["Id"]==s["target_container_id"] and r["Image"]==s["target_image_id"] and r["State"]["Running"] is True and r["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(r)
         need(set(r["NetworkSettings"]["Networks"])=={s["network_name"]} and r["NetworkSettings"]["Networks"][s["network_name"]]["IPAddress"]==s["db_ip"]);return s["target_container_id"]
+    @_owner_host_observe("live_scope","scope_binding")
     def verify_live_scope(self,binding,scratch,permission,session_digest):
         gate();need(not self._retired and binding==self._l.binding and scratch==self._l.scratch and permission==self._permission and session_digest==self._l.session_digest and int(time.time())<min(permission.expires_at,self._host.record()["expires_at"]))
-        need(self.verify_owner_current_permission(binding,scratch,session_digest)==permission);self._target()
+        _owner_host_mark("scope_signature")
+        need(self.verify_owner_current_permission(binding,scratch,session_digest)==permission);_owner_host_mark("scope_target");self._target()
         # Full immutable archive/socket/peer/catalog verification occurs at
         # construction and each protected phase application/retirement.
         return True
@@ -190,18 +246,27 @@ class ProductTestContinuedHost:
         return read_request(self._l.runtime_name,binding,1)
     def catalogue_current(self):return catalogue_fingerprint(self._l.runtime_name)==self._host.record()["catalogue_sha"]
     def catalogue_retired(self):return self.catalogue_current()
+    @_owner_host_observe("customer_witness","customer_scope")
     def customer_session_witness(self,key,digest):
         l=self._l;b=l.binding.record();need(key==b["request_key"] and digest==l.session_digest)
+        _owner_host_mark("customer_container")
         app=inspect_resource("container","smarton-product-business-"+self._host.record()["scratch_token"]+"-customer");need(app is not None and app["Id"]==l.customer_id and app["Image"]==l.customer_image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(app)
+        _owner_host_mark("customer_topology")
         need(app["Config"]["User"]=="65534:65534" and app["HostConfig"]["ReadonlyRootfs"] is True and app["NetworkSettings"]["Networks"][l.scratch["network_name"]]["IPAddress"]==b["customer_business_ip"])
-        raw=h._run("docker","exec","-u","65534:65534",l.customer_id,"/usr/bin/python3","-I","/deployment/current115-product-test-continued-session-witness.py",*l.customer_pins,timeout=10,limit=2048)
-        d,c=parse_witness(raw,binding=l.binding,expected_digest=digest,now=int(time.time()));need(d==digest);return c
+        _owner_host_mark("customer_exec");raw=_customer_witness_exec(l.customer_id,l.customer_pins)
+        _owner_host_mark("customer_parse");d,c=parse_witness(raw,binding=l.binding,expected_digest=digest,now=int(time.time()));need(d==digest);return c
+    @_owner_host_observe("reviewer_identity","reviewer_scope")
     def verified_reviewer_identity(self,binding):
         l=self._l;b=binding.record();need(binding==l.binding and l.reviewer_policy.binding_sha==binding.digest)
+        _owner_host_mark("reviewer_container")
         app=inspect_resource("container","smarton-product-business-"+self._host.record()["scratch_token"]+"-reviewer");need(app is not None and app["Id"]==l.reviewer_id and app["Image"]==l.reviewer_image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(app)
+        _owner_host_mark("reviewer_topology")
         need(app["Config"]["User"]=="65534:65534" and app["HostConfig"]["ReadonlyRootfs"] is True and len(app["NetworkSettings"]["Networks"])==1 and next(iter(app["NetworkSettings"]["Networks"].values()))["IPAddress"]==b["reviewer_ui_ip"])
+        _owner_host_mark("reviewer_mount")
         mounts=[x for x in app["Mounts"] if x["Destination"]=="/run/smarton-product-test-reviewer-state"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["Source"]==str(l.reviewer_state.parent) and mounts[0]["RW"] is True)
+        _owner_host_mark("reviewer_observe")
         observed=observe_initial_identity(l.reviewer_state,l.reviewer_policy,l.reviewer_session_sha,file_identity=l.reviewer_inode,now=int(time.time()))
+        _owner_host_mark("reviewer_match")
         need((observed.binding_sha,observed.policy_sha,observed.session_sha)==(binding.digest,b["product_identity_policy_sha"],l.reviewer_session_sha))
         return VerifiedIdentity(b["tenant"],b["actors"]["metadata_reviewer_actor"],True)
     def _peer_check(self,role):
@@ -212,6 +277,7 @@ class ProductTestContinuedHost:
         target=self._target();raw=h._docker_exec(target,"0","sh","-ec",'p="'+h.DIR+'/pg_ident.conf"; test -f "$p" && test ! -L "$p" && test "$(stat -c "%u:%g:%a:%h" "$p")" = "$(id -u postgres):$(id -g postgres):400:1" && cat "$p"',limit=2048)
         return h._read_config(target)["pg_hba.conf"],raw
     def _peer_write(self,old,new,role):
+        _owner_host_mark("peer_readback")
         target=self._target();need(self._peer_read()==old)
         def publish(parts):
             for name,raw in (("pg_ident.conf",parts[1]),("pg_hba.conf",parts[0])):h._docker_exec(target,"0","sh","-ec",PEER_PUBLISH,"sh",name,data=raw)
@@ -230,55 +296,74 @@ class ProductTestContinuedHost:
                 try:proof(actor);return
                 except (psycopg.Error,ValueError):time.sleep(.05)
             need(False)
-        try:publish(new);wait(role)
+        try:_owner_host_mark("peer_write");publish(new);_owner_host_mark("peer_reload_verify");wait(role)
         except BaseException:
-            try:publish(old);wait(self._peer)
+            failed_stage=_OWNER_HOST_STAGE.get()
+            try:_owner_host_mark("peer_rollback");publish(old);wait(self._peer)
             except BaseException:raise RuntimeError("private peer restoration HOLD; retire isolated scratch") from None
-            raise
+            _owner_host_mark(failed_stage);raise
+    @_owner_host_observe("peer_identity","peer_scope")
     def peer_admin_identity(self,role):
         gate();need(role in LOCAL and not self._retired)
+        _owner_host_mark("peer_current_scope")
         if role!="smarton_admin":need(self.verify_live_scope(self.binding,self._l.scratch,self._permission,self._l.session_digest))
+        _owner_host_mark("peer_profile")
         old=(self._project.hba,h.INITIAL_IDENT) if self._peer=="initial" else _peer_bytes(self._project,self._peer)
         new=_peer_bytes(self._project,role)
         if old!=new:self._peer_write(old,new,role);self._peer=role
-        else:need(self._peer_read()==new);self._peer_check(role)
+        else:_owner_host_mark("peer_readback");need(self._peer_read()==new);_owner_host_mark("peer_check");self._peer_check(role)
         return True
+    @_owner_host_observe("phase_publish","phase_scope")
     def publish_phase(self,phase):
         gate();need(self._peer=="smarton_admin" and self._panel is not None and phase in (START,A01))
+        _owner_host_mark("phase_apply")
         l=self._l
         with l.host.fds() as (ha,hs,hp),l.owner.fds() as (oa,osig,op):
             desired=h.apply_forward_phase(panel=self._panel,binding=l.binding,scratch=l.scratch,source_archive=l.source_archive,phase=phase,previous_phase=self._phase,host_approval_fd=ha,host_signature_fd=hs,host_public_fd=hp,expected_host_sha=l.host.approval_sha,owner_approval_fd=oa,owner_signature_fd=osig,owner_public_fd=op,expected_permission_sha=l.owner.approval_sha,expected_public_sha=l.owner.public_sha,expected_authorizer=l.owner.authorizer,session_digest=l.session_digest,client_policy=self.client_policy,phase_material=l.phase_pki.material,baseline=l.baseline,lock_fd=l.lock_fd)
         self._project=desired;self._phase=phase;return True
     def verify_phase(self,phase):
         return phase==self._phase and self._peer=="smarton_admin" and h._read_config(self._target())==h._projection_parts(self._project) and self._peer_read()==_peer_bytes(self._project,"smarton_admin")
+    @_owner_host_observe("role_material","material_scope")
     def role_material(self,role):
         gate();need(role in self._project.permitted_roles and role in self._l.phase_pki.roles and self.verify_phase(self._phase))
+        _owner_host_mark("material_identity")
         m=self._l.phase_pki.roles[role];need(type(m) is PhaseRoleMaterial and m.role==role)
+        _owner_host_mark("material_issuer")
         k="start" if role in START_ROLES else "a01";ca=x509.load_pem_x509_certificate(self._l.phase_pki.material[k+"_ca"]);cert=x509.load_pem_x509_certificate(protected_bytes(m.certificate));key=load_pem_private_key(protected_bytes(m.private_key),password=None)
         need(m.client_issuer_dn=="/CN="+(START_CN if k=="start" else A01_CN))
+        _owner_host_mark("material_certificate")
         need(sha(self._l.phase_pki.material[k+"_ca"])==self.client_policy[k+"_client_ca_sha"] and cert.issuer==ca.subject and cert.serial_number==m.client_serial and len(cert.subject)==1 and cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value==role and not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca and set(cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value)=={ExtendedKeyUsageOID.CLIENT_AUTH})
+        _owner_host_mark("material_validity")
         at=datetime.now(timezone.utc);need(cert.not_valid_before_utc<=at<cert.not_valid_after_utc)
+        _owner_host_mark("material_signature")
         ca.public_key().verify(cert.signature,cert.tbs_certificate_bytes,padding.PKCS1v15(),cert.signature_hash_algorithm)
+        _owner_host_mark("material_key")
         spki=lambda pub:pub.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
         need(spki(key.public_key())==spki(cert.public_key()) and sha(protected_bytes(m.server_ca))==self.client_policy["server_ca_sha"])
         return m
     def existing_browser_password(self):
         need(self._phase==A01 and type(self._l.browser_password) is str and len(self._l.browser_password)>=32);return self._l.browser_password
+    @_owner_host_observe("root_operator","operator_scope")
     def run_root_operator(self,mode,key,variant,password,material,expires_at):
         gate();need(mode in ("start","round") and variant in ("normal","wrong_uid") and key==self.binding.record()["request_key"] and type(material) is PhaseRoleMaterial and type(password) is str and 0<int(time.time())<expires_at<=self._permission.expires_at)
+        _owner_host_mark("operator_material")
         role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher";need(material==self.role_material(role))
+        _owner_host_mark("operator_compile")
         _,fixture=compile_peer_operator(start_peer_ip=material.relay_ip,db_ip=material.db_ip,private_cidr=self._l.scratch["private_cidr"],issuer_dn=material.client_issuer_dn)
         script=self._l.work/("root-operator-"+mode+"-"+secrets_name()+".py");private_write(script,fixture.encode("utf-8"))
+        _owner_host_mark("operator_protected_input")
         plan=dict(purpose="product-test-strategy-operator-once-v1",mode=mode,subject=self.binding.record()["actors"]["customer_subject"],expires_at=expires_at)
         if mode=="start":plan.update(request_key=key,minutes=240)
         else:plan.update(tenant=self.binding.record()["tenant"])
         data=canonical(dict(fixture="disposable-product-test-strategy-operator-mtls-v1",plan=plan,variant=variant,password=password,ca=protected_bytes(material.server_ca).decode("ascii"),cert=protected_bytes(material.certificate).decode("ascii"),key=protected_bytes(material.private_key).decode("ascii")))
         try:
+            _owner_host_mark("operator_process")
             q=subprocess.Popen([sys.executable,"-B",str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes"})
             try:out,_=q.communicate(data,timeout=min(90,max(1,expires_at-int(time.time()))))
             except BaseException:
                 if q.poll() is None:os.killpg(q.pid,signal.SIGKILL);q.wait()
                 raise
+            _owner_host_mark("operator_result")
             need(q.returncode==0 and len(out)<=4096);v=json.loads(out);need(type(v) is dict and v.get("actual_root_fd_process") is True and v.get("outcome") in ("HOLD","REFUSED","STARTED","ALREADY"))
             return v["outcome"]
         finally:script.unlink()

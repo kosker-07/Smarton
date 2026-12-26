@@ -14,6 +14,7 @@ import ast,json,os,secrets,sys,time
 from psycopg.types.json import Jsonb
 from internal.contracts.service import Context
 from internal.auth.session import VerifiedIdentity
+from tests.deploy.current115_product_test_owner_current_diagnostic import mark_owner
 from internal.runtime.profile_repository import ProfileRepository
 from internal.runtime.openai_managed_preflight import OpenAIReviewedConfiguration
 from internal.skills.role_execution import _json
@@ -94,6 +95,18 @@ def compile_owner_current_sources():
     check("product_test_actual_independently_enrolled_owner_start_principals",panel.admin("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,))==[("POLICY",owner,True),("START",actor,True)])
     check("product_test_actual_independent_owner_start_memberships",panel.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[owner,actor]))==sorted([(owner,"customer_strategy_owner",True),(actor,"customer_strategy_operator",True)]))
 """+start[b:]
+    # Diagnostics only inside exact regenerated historical START/round path.
+    for needle,stage in (('    panel.activate_product_test_start_roles(START_ROLES)','owner_bridge_start_activate'),
+        ('    check("product_test_actual_independently_enrolled_owner_start_principals"','owner_bridge_start_principals'),
+        ('    check("product_test_actual_independent_owner_start_memberships"','owner_bridge_start_memberships'),
+        ('    check("bridge_wrong_operator_OS_identity_refused"','owner_bridge_wrong_uid'),
+        ('    check("bridge_start_without_independent_owner_window_refused"','owner_bridge_no_window'),
+        ('    check("bridge_actual_independent_policy_window"','owner_bridge_window'),
+        ('    check("bridge_actual_signed_root_START"','owner_bridge_actual_start'),
+        ('    check("bridge_duplicate_START_closed"','owner_bridge_duplicate_start'),
+        ('    check("bridge_actual_independent_round"','owner_bridge_round'),
+        ('    check("bridge_exact_five_planned_zero_generation"','owner_bridge_five_jobs')):
+        start=swap(start,needle,'    mark_owner("'+stage+'")\n'+needle)
     # Original root operator script untouched, product scope checked outside.
     profile=function(launch,"profiles_before_manifest")
     profile=swap(profile,"    guard()","    product_owner_current_guard()")
@@ -190,20 +203,27 @@ def run_product_test_owner_current(panel,binding,permission,check):
     against PG, and fresh independent reviewer identity readiness is required
     before claiming original lease for eventual continued scope. No provider.
     """
+    mark_owner("owner_bridge_gate")
     product_owner_current_guard()
+    mark_owner("owner_bridge_binding")
     from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
     need(type(binding) is ProductTestCanonicalBinding and type(permission) is ProductTestOwnerCurrentPermission)
     v=binding.record();key=v["request_key"];actors=v["actors"]
+    mark_owner("owner_bridge_permission")
     need(panel.verify_fresh_product_test_queued_binding()==binding and panel.verify_product_test_owner_current_permission()==permission)
     need(type(permission.approval_sha) is str and len(permission.approval_sha)==64 and all(x in "0123456789abcdef" for x in permission.approval_sha) and type(permission.expires_at) is int and permission.binding_sha==binding.digest and permission.request_key==key and permission.owner_actor==actors["owner_actor"] and permission.operator_actor==actors["operator_actor"] and permission.owner_cap_micro==50000 and permission.execution_authorized is False and time.time()<permission.expires_at<=v["expires_at"])
+    mark_owner("owner_bridge_actor")
     need((panel.tenant,panel.subject)==(v["tenant"],actors["customer_subject"]))
+    mark_owner("owner_bridge_request")
     need(panel.admin("""SELECT count(*) FROM snapshot_v1.customer_strategy_request r
       WHERE (r.tenant_id,r.subject,r.request_key)=(%s,%s,%s) AND r.valid_until>clock_timestamp()
       AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_run u WHERE (u.tenant_id,u.subject,u.request_key)=(r.tenant_id,r.subject,r.request_key))
       AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))""",(panel.tenant,panel.subject,key))==[(1,)])
+    mark_owner("owner_bridge_zero")
     need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job),(SELECT count(*) FROM snapshot_v1.customer_strategy_manifest),(SELECT count(*) FROM snapshot_v1.role_attempt),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0,0)])
     # Actual request session must independently reverify before START, not
     # just a claimed QUEUED row. No raw token or issue() from a constructed identity.
+    mark_owner("owner_bridge_session")
     d=panel.verify_fresh_product_test_customer_session_digest(key)
     need(type(d) is bytes and len(d)==32)
     # Existing customer app's fixed witness revalidates the actual PG
@@ -211,34 +231,45 @@ def run_product_test_owner_current(panel,binding,permission,check):
     # into root/A01 clients or infer Context from a digest alone.
     need(panel.verify_fresh_product_test_customer_session_context(key,d)==Context(panel.tenant,panel.subject,True,True))
     panel.product_test_binding=binding
+    mark_owner("owner_bridge_compile")
     sources=compile_owner_current_sources()
     common=dict(globals(),product_owner_current_guard=product_owner_current_guard)
     exec(compile(sources["start"],"<reviewed-product-test-start>","exec"),common)
+    mark_owner("owner_bridge_start")
     common["run_start"](panel,key,check)
+    mark_owner("owner_bridge_profiles_compile")
     hs=dict(common);exec(compile(sources["handoff"],"<reviewed-product-test-manifest-preflight>","exec"),hs)
     common["product_prepare_manifest"]=hs["prepare_manifest"]
     exec(compile(sources["profiles"],"<reviewed-product-test-profile-import>","exec"),common)
     exec(compile(sources["prospective"],"<reviewed-product-test-prospective>","exec"),common)
+    mark_owner("owner_bridge_claim_compile")
     ns=dict(common,__name__="product_test_owner_current",__file__=str(ROOT/POS))
     exec(compile(sources["claim_launch"],"<reviewed-product-test-A01-current>","exec"),ns)
     ns["connect"]=lambda _panel,role:panel.tls(role)
     ns["ROLES"]=A01_ROLES;ns["secrets_material"]=secrets.token_bytes(32)
     ns["open_roles"]=lambda _panel,_cmd:panel.activate_product_test_A01_roles(A01_ROLES)
     ns["prospective_profiles"]=lambda p,d:common["profiles_before_manifest"](p,d,check)
+    mark_owner("owner_bridge_configuration")
     envelope={}
     for stage in STAGES:
         d=lambda x:h("unbound-product-test:"+stage+":"+x)
         cfg=OpenAIReviewedConfiguration(panel.tenant,"openai","gpt-approved-test",d("tokenizer"),d("pricing"),4096,256,1,1,int(time.time())+1800)
         envelope[stage]={"provider":"openai","model":cfg.model,"config_sha":cfg.commitment(),"credential_ref":"ref-unbound-product-test-"+stage,"credential_generation":1,"source_version_sha":d("unattested"),"purpose":"strategy-draft:"+stage,"cap_micro":1000}
     # Genuine fresh reviewer identity readiness before lease acquisition.
+    mark_owner("owner_bridge_reviewer")
     identity=panel.verify_fresh_product_test_reviewer_identity_before_claim(binding)
     need(type(identity) is VerifiedIdentity and (identity.tenant,identity.subject,identity.mfa)==(v["tenant"],actors["metadata_reviewer_actor"],True))
+    mark_owner("owner_bridge_before_manifest")
     ns["before_manifest"](panel,key,envelope,panel.cmd)
+    mark_owner("owner_bridge_prospective")
     envelope=common["prospective_setup"](panel,key,v["native_request_sha"],envelope,ns,check)
+    mark_owner("owner_bridge_owner_manifest")
     with panel.tls(LIMIT) as c:
         need(c.execute("SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '30 minutes',50000,%s)",(panel.subject,key,Jsonb(envelope))).fetchone()==(True,))
         c.commit()
+    mark_owner("owner_bridge_after_manifest")
     ns["after_manifest"](panel,key,envelope,panel.cmd)
+    mark_owner("owner_bridge_capsule")
     capsule=ns["STATE"]["product_current_capsule"]
     need(type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
     return capsule

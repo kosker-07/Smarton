@@ -36,4 +36,24 @@ class Cases(unittest.TestCase):
             self.assertIsNone(s.consume_exact_setup_live_host_observation())
         with patch.dict("sys.modules",{"tests.deploy.current115_product_test_continued_signer_setup":None}):
             self.assertIsNone(s.consume_exact_setup_live_host_observation())
+    def test_owner_host_diagnostic_only_allowlisted_and_once(self):
+        from tests.deploy import current115_product_test_continued_host as host
+        good={"operation":"customer_witness","stage":"customer_parse","category":"value_error"}
+        with patch.object(host,"consume_owner_host_diagnostic",side_effect=[good,None]) as consume:
+            self.assertEqual(s.consume_exact_owner_host_diagnostic(),good)
+            self.assertIsNone(s.consume_exact_owner_host_diagnostic())
+            self.assertEqual(consume.call_count,2)
+        with patch.object(host,"consume_owner_host_diagnostic",return_value=good|{"raw":"private"}):
+            self.assertIsNone(s.consume_exact_owner_host_diagnostic())
+        from tests.deploy import current115_product_test_owner_current_diagnostic as owner
+        good_owner={"stage":"owner_continue_live_scope","category":"value_error","role":None,"expiry_class":"over15"}
+        self.assertTrue(owner.validate_owner_current_diagnostic(good_owner))
+        with patch.object(owner,"consume_owner_current_diagnostic",side_effect=[good_owner,None]) as consume:
+            self.assertEqual(s.consume_exact_owner_current_diagnostic(),good_owner)
+            self.assertIsNone(s.consume_exact_owner_current_diagnostic())
+            self.assertEqual(consume.call_count,2)
+        with patch.object(owner,"consume_owner_current_diagnostic",return_value=good_owner|{"raw":"private"}):
+            self.assertIsNone(s.consume_exact_owner_current_diagnostic())
+        with patch.dict("sys.modules",{"tests.deploy.current115_product_test_owner_current_diagnostic":None}):
+            self.assertIsNone(s.consume_exact_owner_current_diagnostic())
 if __name__=="__main__":unittest.main(verbosity=2)
