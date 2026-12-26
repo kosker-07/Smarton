@@ -48,11 +48,16 @@ def _write_exclusive(dirfd,name,raw,*,gid,mode):
     finally:os.close(fd)
     os.fsync(dirfd);return a
 
-def _start_ticks(proc):
-    gate();need(type(proc) is subprocess.Popen and proc.poll() is None)
+def _owned_ticks(proc):
+    # Cleanup after expiry must not depend on the expired authorization gate.
+    # This verifies ONLY the exact already-created child of this parent.
+    need(type(proc) is subprocess.Popen and proc.poll() is None)
     value=profile.common._proc_stat((Path("/proc")/str(proc.pid)/"stat").read_bytes(),proc.pid)
     need(value[0]==os.getpid() and type(value[1]) is int and value[1]>0 and os.getpgid(proc.pid)==proc.pid)
     return value[1]
+
+def _start_ticks(proc):
+    gate();return _owned_ticks(proc)
 
 def _fixed_env(uid,gid):
     gate()
@@ -72,10 +77,12 @@ class CustomerBrowserProcess:
     execution_authorized:bool=False
 
 def _terminate_owned(proc,startticks):
-    gate()
     if proc.poll() is None:
-        need(_start_ticks(proc)==startticks)
-        os.killpg(proc.pid,signal.SIGKILL)
+        try:
+            need(_owned_ticks(proc)==startticks)
+            os.killpg(proc.pid,signal.SIGKILL)
+        except ProcessLookupError:
+            if proc.poll() is None:raise
         proc.wait(timeout=3)
 
 @contextmanager
@@ -85,9 +92,9 @@ def launch_customer_only(*,work_fd,native_token,binding,phase1,identity,projecti
     work=profile.common._scope_fd(work_fd);need(type(native_token) is str and re.fullmatch(r"[a-f0-9]{12}",native_token) is not None)
     raw=plan_bytes(binding=binding,phase1=phase1,identity=identity,projection=projection,scope_sha=scope_sha,customer=customer,issuer_pin=issuer_pin,customer_pin=customer_pin,now=int(time.time()))
     pin=digest(raw);directory=Path("/tmp")/("smarton-product-native-"+native_token+"-customer-browser")
-    need(not os.path.lexists(directory));os.mkdir(directory,0o750);os.chown(directory,0,gid)
+    need(not os.path.lexists(directory));os.mkdir(directory,0o750);os.chown(directory,0,gid);os.chmod(directory,0o750)
     df=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC);before=os.fstat(df)
-    proc=None;ticks=None;rd=None;wr=None;timer=None;locator=None
+    proc=None;ticks=None;rd=None;wr=None;timer=None;locator=None;ps=None;ls=None
     try:
         need((before.st_uid,before.st_gid,stat.S_IMODE(before.st_mode))==(0,gid,0o750) and _identity(before)==_identity(directory.lstat()) and not os.listdir(df))
         ps=_write_exclusive(df,"fresh-customer-plan.json",raw,gid=gid,mode=0o440);del raw
@@ -110,10 +117,19 @@ def launch_customer_only(*,work_fd,native_token,binding,phase1,identity,projecti
         proc.stdin.write(b"RETIRE_ONLY\n");proc.stdin.flush()
         proc.wait(timeout=max(.01,min(3,projection.expires_at-time.time())));need(proc.returncode==0)
     finally:
-        if timer is not None:timer.cancel()
-        if proc is not None and ticks is not None and proc.poll() is None:_terminate_owned(proc,ticks)
-        if rd is not None:os.close(rd)
-        if wr is not None:os.close(wr)
-        # Protected plan and locator cleanup belongs to the reviewed owning
-        # fixture cleanup; do not remove unexpected/replaced filesystem state.
-        os.close(df)
+        try:
+            if timer is not None:timer.cancel();timer.join(timeout=4)
+            if proc is not None and proc.poll() is None:
+                # If origin collection failed immediately after Popen, we
+                # still own the exact Popen child; do not leave it running.
+                if ticks is None:proc.kill();proc.wait(timeout=3)
+                else:_terminate_owned(proc,ticks)
+        finally:
+            try:
+                if proc is not None and proc.stdin is not None:proc.stdin.close()
+            finally:
+                if rd is not None:os.close(rd)
+                if wr is not None:os.close(wr)
+                os.close(df)
+        # Separate reviewed fixture cleanup owns the protected locator/plan
+        # and any Chromium residue; do not claim removal or touch drifted paths.
