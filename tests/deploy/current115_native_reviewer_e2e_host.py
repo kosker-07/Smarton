@@ -8,7 +8,7 @@ own exact per-request metadata-only registration and NEW function ACLs.
 from contextlib import contextmanager
 from dataclasses import asdict
 from hashlib import sha1,sha256
-from ipaddress import IPv4Address,IPv4Network
+from ipaddress import IPv4Address,IPv4Network,ip_network
 from pathlib import Path
 import base64,json,os,pwd,re,secrets,shutil,signal,stat,subprocess,sys,tempfile,time,uuid
 from cryptography import x509
@@ -54,14 +54,29 @@ def directory(p,mode=0o700,uid=0,gid=0):
 def root_fd(p):return os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
 def mount(p,dst,readonly=True):return "type=bind,source="+str(p)+",target="+dst+(",readonly" if readonly else "")
 def private_subnets(panel):
-    ids=panel.cmd("docker","network","ls","-q").decode().splitlines()
-    rows=json.loads(panel.cmd("docker","network","inspect",*ids)) if ids else []
-    used=[]
+    # Docker's built-in Linux host/none networks allocate no container
+    # IPv4 subnet; their inspected IPAM.Config can legitimately be null.
+    # No custom or ambiguous network is interpreted as subnet-free.
+    ids=panel.cmd("docker","network","ls","--no-trunc","-q").decode("ascii").splitlines()
+    need(bool(ids) and len(ids)==len(set(ids)) and all(re.fullmatch(r"[a-f0-9]{64}",x) is not None for x in ids))
+    rows=json.loads(panel.cmd("docker","network","inspect",*ids))
+    need(isinstance(rows,list) and len(rows)==len(ids) and all(isinstance(n,dict) for n in rows))
+    need(all(isinstance(n.get("Id"),str) for n in rows) and {n["Id"] for n in rows}==set(ids))
+    used=[];builtins=set()
     for n in rows:
-        for item in n.get("IPAM",{}).get("Config",[]):
-            if "Subnet" in item:
-                try:used.append(IPv4Network(item["Subnet"]))
-                except ValueError:pass
+        name=n.get("Name");driver=n.get("Driver");scope=n.get("Scope");ipam=n.get("IPAM")
+        need(isinstance(name,str) and bool(name) and isinstance(driver,str) and bool(driver) and isinstance(scope,str) and isinstance(ipam,dict) and "Config" in ipam)
+        config=ipam["Config"]
+        if name in ("host","none"):
+            need(name not in builtins and scope=="local" and driver=={"host":"host","none":"null"}[name] and config in (None,[]))
+            builtins.add(name);continue
+        need(driver not in ("host","null") and isinstance(config,list) and bool(config))
+        for item in config:
+            need(isinstance(item,dict) and isinstance(item.get("Subnet"),str) and "/" in item["Subnet"])
+            try:subnet=ip_network(item["Subnet"],strict=True)
+            except ValueError:raise Hold("invalid Docker IPAM subnet") from None
+            if isinstance(subnet,IPv4Network):used.append(subnet)
+    need(builtins=={"host","none"})
     chosen=[]
     for n in IPv4Network("10.231.0.0/16").subnets(new_prefix=24):
         if not any(n.overlaps(x) for x in used+chosen):chosen.append(n)
