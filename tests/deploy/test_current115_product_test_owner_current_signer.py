@@ -63,6 +63,29 @@ class Tests(unittest.TestCase):
         self.assertTrue(s._status_credentials(synthetic,42171,42171))
         for bad in (synthetic.replace("Gid:",r"Gid:\\s+"),synthetic+"Gid: 42171 42171 42171 42171\n",synthetic.replace("Gid:\t42171","Gid:\t42172",1)):
             with self.assertRaises(ValueError):s._status_credentials(bad,42171,42171)
+    def test_exact_joined_host_mandatory_signed_catalogue_schema(self):
+        from tests.deploy import current115_product_test_continued_phase_host as h
+        from tests.deploy import current115_product_test_continued_host as actual
+        from test_current115_product_test_continued_phase_host import Cases as HostCases
+        self.assertTrue(s._require_host_fields(h.FIELDS))
+        s._require_actual_host_contract()
+        with self.assertRaises(ValueError):s._require_host_fields(h.FIELDS-{"catalogue_sha"})
+        with self.assertRaises(ValueError):s._require_host_fields(h.FIELDS|{"unreviewed_field"})
+        # Existing exact protected verifier from joined host source, no mock
+        # shape acceptance: this is an ephemeral synthetic signature test only.
+        HostCases.setUpClass()
+        case=HostCases("test_signed_host_scope_and_separate_peer_identity")
+        self.assertEqual(set(case.record),s.HOST_FIELDS)
+        accepted=case.verify(case.record);self.assertEqual(accepted.record()["catalogue_sha"],"f"*64)
+        for bad in ({k:v for k,v in case.record.items() if k!="catalogue_sha"},case.record|{"catalogue_sha":"invalid"}):
+            with self.assertRaises(ValueError):case.verify(bad)
+        signed=s.canonical(case.record);original_sig=case.key.sign(h.DOMAIN+signed)
+        with self.assertRaises(ValueError):case.verify(case.record|{"catalogue_sha":"d"*64},signature=original_sig)
+        self.assertIn("read_only(runtime,catalogue_query())",inspect.getsource(actual.catalogue_fingerprint))
+        query=actual.catalogue_query()
+        for required in ("pg_namespace","pg_proc","p.prosrc","p.proacl","pg_attribute","pg_policy","pg_trigger","pg_auth_members","pg_database","sha256("):
+            self.assertIn(required,query)
+        self.assertNotIn("rolpassword",query)
     def test_actual_source_requires_fresh_context_and_reserved_stopped_host(self):
         actual=inspect.getsource(s._actual_queued);host=inspect.getsource(s._actual_host_descriptor);peer=inspect.getsource(s._reserved_peer)
         for witness in ("read_request(runtime,binding,1)","POLICY","valid_until>clock_timestamp()","parse_witness","Context(b[","observe_initial_identity","_browser_witness","verify_operator_packet"):
