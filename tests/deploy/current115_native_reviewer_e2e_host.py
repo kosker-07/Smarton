@@ -152,6 +152,30 @@ def operator_process(path,args,*,fds=(),timeout=30):
     need(p.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",p.stdout) is not None)
     return p.stdout.decode().strip()
 
+def browser_phase_diagnostic(process,path,phase,uid,gid,until):
+    # Only bounded fixed event and exit state. Never print child stdout/stderr,
+    # exception text, URLs, plan, credential, token, form or callback data.
+    from current115_native_metadata_reviewer_browser import DIAGNOSTIC_STAGES
+    allowed=("INITIAL_AUTHENTICATED","READY_FOR_NATIVE_CLAIM","FORM_OPENED","ACTION_STORED","REVIEW_CALLBACK","CALLBACK_REPLAY_REFUSED","FORM_REPLAY_REFUSED")
+    categories=("guard_hold","playwright_timeout","timeout","import_error","os_error","value_error","playwright_error","other")
+    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","production":False}
+    if state["event_present"]:
+        try:state["event_verified"]=read_phase(path,uid,gid)==phase
+        except Exception:pass
+    if state["child_exit"] is not None and process.stdout is not None:
+        try:
+            fd=process.stdout.fileno();os.set_blocking(fd,False)
+            try:raw=os.read(fd,8192)
+            except BlockingIOError:raw=b""
+            for line in raw.splitlines():
+                if not line.startswith(b"{"):continue
+                try:d=json.loads(line)
+                except Exception:continue
+                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories:
+                    state["child_stage"]=d["stage"];state["child_category"]=d["category"]
+        except Exception:pass
+    print(json.dumps(state,sort_keys=True),flush=True)
+
 def cleanup_steps(actions):
     """Run every exact reserved cleanup even if earlier operations fail.
     No broad discovery/delete and never report cleanup success after failure.
@@ -402,8 +426,12 @@ class ReviewerEnvironment:
         self.event("READY_FOR_NATIVE_CLAIM",until);self.ready=True
     def event(self,phase,until):
         path=self.events/phase
-        wait(lambda:path.exists() or (self.browser.poll() is not None),until=until)
-        need(self.browser.poll() is None and read_phase(path,self.browser_uid,self.browser_gid)==phase)
+        try:
+            wait(lambda:path.exists() or (self.browser.poll() is not None),until=until)
+            need(self.browser.poll() is None and read_phase(path,self.browser_uid,self.browser_gid)==phase)
+        except Exception:
+            browser_phase_diagnostic(self.browser,path,phase,self.browser_uid,self.browser_gid,until)
+            raise
     def ack(self,phase,**extra):
         private_write(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),gid=self.browser_gid,mode=0o440)
     def counts(self):

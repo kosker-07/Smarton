@@ -20,6 +20,7 @@ ORIGIN="https://metadata-reviewer.smarton.invalid"
 UI="metadata-reviewer.smarton.invalid"
 IDP="identity.metadata-reviewer.smarton.invalid"
 WAITING="Independent reviewer authenticated; awaiting independently opened metadata review."
+DIAGNOSTIC_STAGES=["child_guard","plan_read","plan_validate","ipc_directories","browser_guard","browser_launch","context_create","initial_ui_navigation","initial_authorize_wait","initial_authorize_exact","initial_username_form","initial_password_submit","initial_otp_form","initial_otp_submit","initial_callback_wait","initial_waiting_message","initial_identity_check","initial_ipc_checkpoint","fresh_otp_wait","scope_wait","review_navigation","form_check","form_checkpoint","action_submit","action_checkpoint","stepup_authorize_wait","stepup_authorize_exact","stepup_username_form","stepup_password_submit","stepup_otp_form","stepup_otp_submit","stepup_callback_wait","callback_checkpoint","callback_replay","form_replay","complete"]
 class Hold(RuntimeError):pass
 def need(ok):
     if ok is not True:raise Hold("native reviewer browser HOLD")
@@ -65,11 +66,14 @@ def otp(secret,counter):
     digest=hmac.new(secret.encode("ascii"),struct.pack(">Q",counter),sha1).digest();i=digest[-1]&15
     return f"{(int.from_bytes(digest[i:i+4],'big')&0x7fffffff)%1000000:06d}"
 
-def run_browser(plan,*,wait_current_scope,checkpoint,check,choice):
+def run_browser(plan,*,wait_current_scope,checkpoint,check,choice,diagnostic_stage=None):
     """Actual UI clicks only; wait_current_scope must be trusted supervisor IPC.
     Initial native auth happens BEFORE fresh A01 claim. Caller verifies actual
     durable scope/decision in DB; this function cannot establish authority.
     """
+    def stage(name):
+        if diagnostic_stage is not None:diagnostic_stage(name)
+    stage("browser_guard")
     guard();need(type(plan) is BrowserPlan and callable(wait_current_scope) and callable(checkpoint) and callable(check) and choice in CHOICES and time.time()<plan.operator_until)
     from playwright.sync_api import sync_playwright
     blocked=[]
@@ -77,44 +81,48 @@ def run_browser(plan,*,wait_current_scope,checkpoint,check,choice):
         p=urlsplit(route.request.url)
         if p.scheme=="https" and p.netloc in (UI,IDP):route.continue_()
         else:blocked.append(True);route.abort()
-    def login(page,until):
+    def login(page,until,prefix):
         need(time.time()<until)
-        page.wait_for_url(ISSUER+"/protocol/openid-connect/auth?**")
-        oauth=exact_authorize(page.url)
-        page.locator("input[name=username]").wait_for();page.locator("input[name=username]").fill(plan.username)
+        stage(prefix+"_authorize_wait");page.wait_for_url(ISSUER+"/protocol/openid-connect/auth?**")
+        stage(prefix+"_authorize_exact");oauth=exact_authorize(page.url)
+        stage(prefix+"_username_form");page.locator("input[name=username]").wait_for();page.locator("input[name=username]").fill(plan.username)
         page.locator("input[name=password]").fill(plan.password)
-        page.locator("input[type=submit],button[type=submit]").first.click()
-        page.locator("input[name=otp]").wait_for();need(time.time()<until)
+        stage(prefix+"_password_submit");page.locator("input[type=submit],button[type=submit]").first.click()
+        stage(prefix+"_otp_form");page.locator("input[name=otp]").wait_for();need(time.time()<until)
         counter=int(time.time())//30;page.locator("input[name=otp]").fill(otp(plan.otp_secret,counter))
-        page.locator("input[type=submit],button[type=submit]").first.click()
+        stage(prefix+"_otp_submit");page.locator("input[type=submit],button[type=submit]").first.click()
         return oauth,counter
+    stage("browser_launch")
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(headless=True,chromium_sandbox=True,args=["--ignore-certificate-errors-spki-list="+plan.issuer_pin+","+plan.ui_pin,"--host-resolver-rules=MAP "+IDP+" "+plan.issuer_ip+",MAP "+UI+" "+plan.ui_ip+",MAP * ~NOTFOUND"])
         try:
-            ctx=chrome.new_context(service_workers="block",locale="en-GB");ctx.route("**/*",allowed)
+            stage("context_create");ctx=chrome.new_context(service_workers="block",locale="en-GB");ctx.route("**/*",allowed)
             page=ctx.new_page();page.set_default_timeout(10000)
-            page.goto(ORIGIN+ACTION_PATH,wait_until="domcontentloaded")
-            first,counter=login(page,plan.operator_until)
-            page.wait_for_url(ORIGIN+ACTION_PATH);page.get_by_text(WAITING,exact=True).wait_for()
-            check("actual_native_reviewer_initial_identity_only",not blocked and page.locator("form[action='"+ACTION_PATH+"']").count()==0)
-            checkpoint("INITIAL_AUTHENTICATED")
+            stage("initial_ui_navigation");page.goto(ORIGIN+ACTION_PATH,wait_until="domcontentloaded")
+            first,counter=login(page,plan.operator_until,"initial")
+            stage("initial_callback_wait");page.wait_for_url(ORIGIN+ACTION_PATH)
+            stage("initial_waiting_message");page.get_by_text(WAITING,exact=True).wait_for()
+            stage("initial_identity_check");check("actual_native_reviewer_initial_identity_only",not blocked and page.locator("form[action='"+ACTION_PATH+"']").count()==0)
+            stage("initial_ipc_checkpoint");checkpoint("INITIAL_AUTHENTICATED")
             # OTP policy forbids reuse. Wait for a fresh counter BEFORE the
             # supervisor starts the short new A01 lease, never after claim.
+            stage("fresh_otp_wait")
             while int(time.time())//30==counter:
                 need(time.time()+1<plan.operator_until);time.sleep(.1)
-            scope=wait_current_scope();need(type(scope) is CurrentScopeReady and time.time()<scope.lease_until<=plan.operator_until)
+            stage("scope_wait");scope=wait_current_scope();need(type(scope) is CurrentScopeReady and time.time()<scope.lease_until<=plan.operator_until)
             page.set_default_timeout(min(10000,max(1,int((scope.lease_until-time.time())*1000))))
-            page.goto(ORIGIN+ACTION_PATH,wait_until="domcontentloaded")
-            page.get_by_role("heading",name="Metadata-only review",exact=True).wait_for()
+            stage("review_navigation");page.goto(ORIGIN+ACTION_PATH,wait_until="domcontentloaded")
+            stage("form_check");page.get_by_role("heading",name="Metadata-only review",exact=True).wait_for()
             form=page.locator("form[method=POST][action='"+ACTION_PATH+"']")
             check("actual_exact_current_intent_display_and_action_fields",form.count()==1 and page.get_by_text(scope.intent_sha,exact=True).count()==1 and form.locator("input[type=hidden][name=state_token]").count()==1 and form.locator("input[type=hidden][name=csrf_token]").count()==1)
-            checkpoint("FORM_OPENED")
+            stage("form_checkpoint");checkpoint("FORM_OPENED")
             # Exact original hidden state retained ONLY in synthetic browser
             # memory for denial/replay proof; no logging, file or root output.
             original_form={"state_token":form.locator("input[name=state_token]").input_value(),"csrf_token":form.locator("input[name=csrf_token]").input_value(),"choice":choice}
             need(all(opaque(original_form[k]) for k in ("state_token","csrf_token")))
             # Actual human-equivalent native UI submit. Never read hidden raw
             # tokens nor dispatch a direct RPC/fabricated receipt.
+            stage("action_submit")
             with page.expect_response(lambda response: response.request.method=="POST" and response.url==ORIGIN+ACTION_PATH) as action:
                 form.locator("button[name=choice][value='"+choice+"']").click(no_wait_after=True)
             response=action.value
@@ -122,24 +130,25 @@ def run_browser(plan,*,wait_current_scope,checkpoint,check,choice):
                 check("actual_explicit_denial_no_stepup",response.status==200 and response.headers.get("x-smarton-review-state")=="NO_APPROVAL_OR_HOLD" and not blocked)
                 return {"actualUiDenial":True,"actualBrokerEpoch":False,"actualTransport":False}
             check("actual_explicit_POST_stepup_required_not_decision",response.status==303 and response.headers.get("x-smarton-review-state")=="STEP_UP_REQUIRED")
-            checkpoint("ACTION_STORED")
-            second,current=login(page,scope.lease_until)
+            stage("action_checkpoint");checkpoint("ACTION_STORED")
+            second,current=login(page,scope.lease_until,"stepup")
             check("actual_new_issuer_state_nonce_pkce_and_fresh_otp",all(a!=b for a,b in zip(first,second)) and current!=counter and not blocked)
-            page.wait_for_url(ORIGIN+"/review/oidc/callback?**")
+            stage("stepup_callback_wait");page.wait_for_url(ORIGIN+"/review/oidc/callback?**")
             page.get_by_text("Independent metadata-only reviewer decision recorded. No provider call, enrollment epoch or transport permission.",exact=True).wait_for()
             check("actual_UI_callback_review_recorded_requires_DB_confirmation",time.time()<scope.lease_until and not blocked)
             callback_replay=page.url # same actual code/state, private memory only
-            checkpoint("REVIEW_CALLBACK")
+            stage("callback_checkpoint");checkpoint("REVIEW_CALLBACK")
             need(time.time()<scope.lease_until)
-            replay=page.goto(callback_replay,wait_until="domcontentloaded")
+            stage("callback_replay");replay=page.goto(callback_replay,wait_until="domcontentloaded")
             check("actual_same_callback_replay_refused",replay.status==403 and replay.headers.get("x-smarton-review-state")=="HOLD")
             checkpoint("CALLBACK_REPLAY_REFUSED")
             # Same exact original browser form, same session; no direct RPC.
             # Actual durable store must refuse a second action/decision.
+            stage("form_replay")
             with page.expect_response(lambda res: res.request.method=="POST" and res.url==ORIGIN+ACTION_PATH) as replay_post:
                 page.evaluate("""([path,values])=>{const f=document.createElement('form');f.method='POST';f.action=path;for(const [k,v] of Object.entries(values)){const i=document.createElement('input');i.type='hidden';i.name=k;i.value=v;f.appendChild(i)}document.body.appendChild(f);f.requestSubmit()}""",[ACTION_PATH,original_form])
             rr=replay_post.value
             check("actual_same_form_replay_refused",rr.status in (200,403) and rr.headers.get("x-smarton-review-state") in ("NO_APPROVAL_OR_HOLD","HOLD"))
             checkpoint("FORM_REPLAY_REFUSED")
-            return {"actualUiReviewResponse":True,"requiresIndependentDurableDbConfirmation":True,"actualReplayRefused":True,"actualBrokerEpoch":False,"actualTransport":False}
+            stage("complete");return {"actualUiReviewResponse":True,"requiresIndependentDurableDbConfirmation":True,"actualReplayRefused":True,"actualBrokerEpoch":False,"actualTransport":False}
         finally:chrome.close()
