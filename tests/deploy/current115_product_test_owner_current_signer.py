@@ -16,6 +16,7 @@ import base64,json,os,re,stat,subprocess,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
 from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,child_failure
 from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
+from tests.deploy.current115_product_test_business_entitlement import load_verified_entitlement,verify_actual_entitlement_rows
 from internal.runtime.current115_product_test_canonical_binding import parse_native,parse_binding,ProductTestCanonicalBinding
 from internal.runtime.current115_product_test_native_identity import parse_approval
 from internal.contracts.service import Context
@@ -34,7 +35,7 @@ BROWSER_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_LIVE_REVIEWER_BROWSER_WITNESS_V
 CUSTOMER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-canonical-test-entry.py"]
 REVIEWER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-test-reviewer-native-entry.py"]
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha","identity_policy_sha","request_key",
- "actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","customer_only_packet_sha","customer_only_public_sha",
+ "actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","customer_only_packet_sha","customer_only_public_sha","business_entitlement_sha","business_entitlement_until",
  "customer_container_id","customer_image_id","customer_material_sha","reviewer_container_id","reviewer_image_id","reviewer_state_dev","reviewer_state_ino",
  "relay_image_id","native_identity_token","native_ui_network_id","native_issuer_container_id","native_issuer_image_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha","session_commitment_sha","expires_at","owner_cap_micro","client_policy","start_roles","a01_roles",
  "owner_current_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
@@ -74,6 +75,7 @@ def _validate_actor_decision_scope(*,raw,expected_sha,expected_public_sha,expect
     need(hexn(expected_public_sha,64) and expected_public_sha==v["approval_public_sha"])
     need(hexn(expected_signer_public_sha,64) and v["signer_public_sha"]==expected_signer_public_sha!=expected_public_sha)
     actor=v["independent_authorizer_actor"];need(type(actor) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,96}",actor) is not None and actor not in b["actors"].values())
+    need(type(now) is int and hexn(v["business_entitlement_sha"],64) and type(v["business_entitlement_until"]) is int and b["expires_at"]<v["business_entitlement_until"]<=now+600 and now+300<v["business_entitlement_until"])
     need(type(now) is int and type(v["expires_at"]) is int and now<v["expires_at"]<=b["expires_at"] and type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000)
     need(v["start_roles"]==sorted(START_ROLES) and v["a01_roles"]==sorted(A01_ROLES))
     client=v["client_policy"];need(type(client) is dict and set(client)=={"start_client_ip","a01_client_ip","server_ca_sha","start_client_ca_sha","a01_client_ca_sha"})
@@ -202,6 +204,9 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     packet=protected_read(work/"customer-only-packet.json",8192);sig=protected_read(work/"customer-only-packet.sig",64)
     need(digest(packet)==a["customer_only_packet_sha"] and digest(customer_public)==a["customer_only_public_sha"])
     need(verify_operator_packet(raw=packet,signature=sig,public=customer_public,expected_public_sha=a["customer_only_public_sha"],binding=binding,scratch=scratch,now=int(time.time())).binding==binding)
+    mark("witness_entitlement")
+    entitlement=load_verified_entitlement(work=work,binding=binding,scratch=scratch,expected_sha=a["business_entitlement_sha"],expected_public_sha=a["customer_only_public_sha"],now=int(time.time()))
+    need(entitlement.entitlement_until==a["business_entitlement_until"] and verify_actual_entitlement_rows(runtime,binding,entitlement) is True)
     mark("witness_policy")
     # Each separate issuer/authorizer/signer still independently observes
     # every original count under its own held request lock. One root read-only

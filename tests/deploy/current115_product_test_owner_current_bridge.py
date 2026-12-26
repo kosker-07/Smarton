@@ -107,6 +107,11 @@ def compile_owner_current_sources():
         ('    check("bridge_actual_independent_round"','owner_bridge_round'),
         ('    check("bridge_exact_five_planned_zero_generation"','owner_bridge_five_jobs')):
         start=swap(start,needle,'    mark_owner("'+stage+'")\n'+needle)
+    # Independently signed NEW initial business entitlement, not a renewal
+    # of operation TTL or archived START gate. Recheck actual exact q/l
+    # after owner window approval, immediately before actual START only.
+    start=swap(start,'    mark_owner("owner_bridge_actual_start")\n    check("bridge_actual_signed_root_START"',
+        '    mark_owner("owner_panel_business_entitlement")\n    check("product_test_fresh_business_entitlement_before_start",panel.verify_business_entitlement_before_start(panel.product_test_binding))\n    mark_owner("owner_bridge_actual_start")\n    check("bridge_actual_signed_root_START"')
     # Original root operator script untouched, product scope checked outside.
     profile=function(launch,"profiles_before_manifest")
     profile=swap(profile,"    guard()","    product_owner_current_guard()")

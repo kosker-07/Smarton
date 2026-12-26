@@ -14,10 +14,11 @@ def cmd(*args,timeout=30):
 class Cases(unittest.TestCase):
     def test_exact_compiled_original_only_mount_predicate_and_distinct_purpose(self):
         old=(ROOT/c.ORIGINAL).read_text();new=c.compile_continued_customer_operator();compile(new,"<continued-operator>","exec")
-        self.assertEqual(new.replace(c.NEW_TARGET,c.OLD_TARGET,1).replace(c.CONTINUED_PURPOSE,c.OLD_PURPOSE,1),old)
+        self.assertEqual(new.replace(c.NEW_TARGET,c.OLD_TARGET,1).replace(c.CONTINUED_PURPOSE,c.OLD_PURPOSE,1).replace(c.NEW_FIELDS_END,c.OLD_FIELDS_END,1).replace(c.NEW_RETURN,c.OLD_RETURN,1),old)
         self.assertEqual(c.REVIEWED_CONTINUED_CUSTOMER_OPERATOR_PINS,())
         with self.assertRaises(Exception):c.gate()
         self.assertIn("customer_request_only=True,owner_start=False,claim=False,product_receipt=False,provider=False",new)
+        self.assertIn("continued-entitlement.json",new);self.assertIn("sign_business_entitlement(",new)
     def test_actual_stopped_exact_image_and_three_mounts_negative_paths(self):
         self.assertEqual(os.geteuid(),0)
         token=secrets.token_hex(6);prefix="smarton-product-business-"+token;image=prefix+"-mount-test:review";vol=prefix+"-mount-data";names=[]

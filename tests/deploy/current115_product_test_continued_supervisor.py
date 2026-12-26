@@ -17,6 +17,7 @@ from tests.deploy.current115_product_test_continued_host import prepare_phase_pk
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
 from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 from tests.deploy.current115_product_test_operator_prestage import prepare_operator_stage,retire_operator_stage
+from tests.deploy.current115_product_test_continued_entitlement_policy import apply_continued_customer_policy
 from tests.deploy.current115_product_test_continued_runtime_profile import START_CN
 from tests.deploy.current115_product_test_native_scratch import cmd,mkdir,write,mount,protected_read,check_cert,inspect_resource,no_ports,wait
 from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
@@ -54,6 +55,8 @@ def compile_continued_sources():
     customer=swap(customer,'tests/deploy/current115_product_test_business_operator.py','tests/deploy/current115_product_test_continued_customer_operator.py')
     customer=swap(customer,'SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1','SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1')
     customer=swap(customer,'image=s.prefix+"-runtime:review";image_id=s.build(image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")','base_image=s.prefix+"-runtime-base:review";s.build(base_image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")\n        image,image_id=build_continued_runtime(s,base_image)')
+    customer=swap(customer,'        fd=os.open(privpath,os.O_RDONLY|os.O_NOFOLLOW)','        policy["business_entitlement_until"]=int(time.time())+600\n        fd=os.open(privpath,os.O_RDONLY|os.O_NOFOLLOW)')
+    customer=swap(customer,'        need(apply_customer_only_policy(policy_db,binding=binding,scratch=scratch,packet_raw=packet_raw,packet_signature=packet_signature,public=pub,expected_public_sha=pubsha,diagnostic=lambda v:setattr(s,"stage",v)))','        entitlement_raw=protected_read(s.work/"continued-entitlement.json",8192);entitlement_signature=protected_read(s.work/"continued-entitlement.sig",64)\n        need(apply_continued_customer_policy(policy_db,binding=binding,scratch=scratch,packet_raw=packet_raw,packet_signature=packet_signature,entitlement_raw=entitlement_raw,entitlement_signature=entitlement_signature,public=pub,expected_public_sha=pubsha,diagnostic=lambda v:setattr(s,"stage",v)))')
     customer=swap(customer,'        check("actual_independent_signed_customer_only_business_binding",True)','        write(s.work/"customer-only-public.key",pub)\n        need(protected_read(s.work/"customer-only-public.key",32)==pub and digest(pub)==pubsha)\n        check("actual_independent_signed_customer_only_business_binding",True)')
     customer=swap(customer,'runtime=s.prefix+"-runtime"\n        ri=s.create','runtime=s.prefix+"-runtime"\n        socket_dir=short_socket_path(s.work);socket_parent=mkdir(socket_dir.parent,0o700,0,0);socket_dir=mkdir(socket_dir,0o700,70,70)\n        ri=s.create')
     customer=swap(customer,'"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),image],start=False)','"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),"--mount",mount(socket_dir,"/var/run/postgresql",False),image],start=False)')
@@ -262,7 +265,7 @@ def main():
     gate();identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 if __name__=="__main__":
