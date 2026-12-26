@@ -179,6 +179,11 @@ def main():
             def apply_sql(path):
                 return cmd("docker","exec","-i","-u","postgres",db,"psql","-XAtw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-d","smarton","-U",m.ADMIN,"-f","-",data=(ROOT/path).read_bytes())
             specialist_115_additive_probe.inspect(sql,m.ADMIN,check,apply_sql)
+        if os.environ.get("SMARTON_CURRENT115_METADATA_OWNER_DECISION_REVIEW_ONLY")=="yes":
+            from tests.deploy import current115_metadata_owner_decision_probe
+            def apply_owner_sql(path):
+                return cmd("docker","exec","-i","-u","postgres",db,"psql","-XAtw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-d","smarton","-U",m.ADMIN,"-f","-",data=(ROOT/path).read_bytes())
+            current115_metadata_owner_decision_probe.inspect(sql,m.ADMIN,check,apply_owner_sql,profile,cmd,db)
         print(json.dumps({"actualPG16":True,"actualKernelPeer":True,"freshVolume":True,"distinctOpenAIProfile":True,"distinctA02DormantProfile":True,"distinctA13DormantProfile":True,"A13WorkerHold":True,"A14WorkerHold":True,"A14WireGrants":0,"A14ResponseGrants":0,"A02WireGrants":0,"A13WireGrants":0,"A02V4ExactCurrent":True,"GMCommitmentDormant":True,"A02BrokerMetadataDormant":True,"phases":len(m.STEPS),
           "checks":CHECKS,"passed":len(CHECKS),"failed":0,"readerRoles":19,"GA4NetworkRolesActivated":0,
           "providerCalls":0,"production":False,"activationAuthorized":False},sort_keys=True))
