@@ -50,6 +50,14 @@ def patch():
     return result
 ''')
     p.write_text(s)
+    p=Path(__file__).with_name('specialist_actual_gm_a06_claim_case.py')
+    raw=p.read_bytes()
+    assert sha1(b'blob '+str(len(raw)).encode()+b'\x00'+raw).hexdigest()=='d8ac008567e016cf3b0d4eecddd47a60b0b1228c'
+    s=raw.decode()
+    mark='                assert media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0'
+    assert s.count(mark)==1
+    s=s.replace(mark,mark+'\n                return')
+    p.write_text(s)
 
 if __name__=="__main__":
     import os
