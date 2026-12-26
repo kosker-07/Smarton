@@ -1,0 +1,101 @@
+{
+  "schema": "smarton-current115-product-test-closed-package-v1",
+  "state": "HOLD_PRODUCT_TEST_NO_AUTHORITY",
+  "production": false,
+  "activationAuthorized": false,
+  "receiptAuthorized": false,
+  "executionAuthorized": false,
+  "existingHostingerTopology": {
+    "manifest": "deploy/smarton/customer-current115-hostinger-hold.review.json",
+    "manifestBlob": "35b371675ddc1f928e59947f59dc8617bbdc969c",
+    "compose": "deploy/smarton/compose.customer-current115-hostinger-hold.yaml",
+    "composeBlob": "67ee602663703239d31e46dcb1154948c991bb6a",
+    "slots": 8,
+    "stores": 3,
+    "networks": 7,
+    "ownerReuse": false,
+    "sourcePinDrift": [
+      {
+        "path": "internal/db/current115_metadata_owner_decision_v1.proposal.sql",
+        "want": "5878318ae35fb1dea28730b2c93187e3925c8b75",
+        "actual": "262c8f288acafeae591587c42e28ee3762d96450"
+      },
+      {
+        "path": "internal/runtime/current115_a01_metadata_review_intent.py",
+        "want": "a88ec944b34c8e27163fa68190e7f2098840dfba",
+        "actual": "abb620301bee3044e024e0dc5c61aa3b6b0605a4"
+      }
+    ],
+    "currentOperatorValidation": "HOLD_SOURCE_PIN_DRIFT"
+  },
+  "historicalInstaller": {
+    "commit": "09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e",
+    "tree": "e5c37349c0cb251977e2feaf560e21ae508090b8",
+    "phases": 115,
+    "journalRecords": 230
+  },
+  "testNamespace": {
+    "purpose": "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_V1",
+    "profile": "current115-product-a01-metadata-test-v1",
+    "audience": "smarton-product-metadata-review-test-v1",
+    "issuer": "https://identity.product-review.smarton.invalid/realms/smarton-product-review-test",
+    "customerOrigin": "https://customer.product-test.smarton.invalid",
+    "reviewOrigin": "https://product-review.smarton.invalid",
+    "callback": "https://product-review.smarton.invalid/review/oidc/callback",
+    "actualPublicKeySha": null,
+    "actualCanonicalRequest": null,
+    "actualScope": null
+  },
+  "closedGates": [
+    "HOLD-actual-private-customer-namespace-runtime",
+    "HOLD-product-owner-current-authority",
+    "HOLD-product-explicit-durable-action",
+    "HOLD-product-trusted-stepup-transaction",
+    "HOLD-product-receipt",
+    "HOLD-enrollment-epoch-transport",
+    "HOLD-real-provider-GA4-customer",
+    "HOLD-intended-host-DNS-release",
+    "HOLD-actual-immutable-release-image-archive-and-rollback-witness"
+  ],
+  "sourcePins": {
+    "Dockerfile.railway-customer-mtls": "1007070e532dc8667d5940c3372169358f27add3",
+    "deploy/smarton/requirements.customer.txt": "5fe701f16fa7b8e4bd1370eb861caeaa4779af4e",
+    "deploy/smarton/customer-current115-hostinger-hold.review.json": "35b371675ddc1f928e59947f59dc8617bbdc969c",
+    "deploy/smarton/compose.customer-current115-hostinger-hold.yaml": "67ee602663703239d31e46dcb1154948c991bb6a",
+    "deploy/smarton/customer_current115_hostinger_hold_operator.py": "30ecd3d157d41ef646dda4ed5cd0b75c89f89854",
+    "internal/auth/oidc_identity.py": "d1d4a63b40a0349ebbc5a4355d72d09b90184102",
+    "internal/runtime/current115_product_metadata_intent.py": "e4dc4cf60d9d4cf9ecc39971ede74c3e05c70d92",
+    "internal/runtime/current115_product_metadata_identity_receipt.py": "eac1e948c8d71cafa70d60825fc0f9d25e5176cd",
+    "internal/runtime/current115_product_reviewer_verifier.py": "454ca9104da61b32e4dc11d4df2a1c3345b7d3cf",
+    "internal/db/current115_product_metadata_callback_receipt_v1.proposal.sql": "06c0f5ee017bd8b39c7fa17c183004e2b4e6922c",
+    "Dockerfile.railway-customer-mtls.dockerignore": "41e5f8d131e89663c27d02205322c2896c51c1da",
+    "deploy/smarton/railway-customer-mtls-entry.py": "410d2269956a2ef7bb99c914af999ceb2fcda55f",
+    "deploy/smarton/compose.customer-prospective115-peer-review.yaml": "3c1e4dfbbe9434b045e67db16575ca65451ac846",
+    "deploy/smarton/compose.customer-prospective115-runtime-review.yaml": "c0bb40d3ff21247bf6a411eddf168d28a8116c35",
+    "deploy/smarton/compose.customer-current115-optimized-native-stack-review.yaml": "673773ab55fbedddc6eee64bfdaa88b0790a8127",
+    "deploy/smarton/customer-prospective115-runtime/Dockerfile": "b4677f5c9dbf5ef36298279a99fec07b4eecd0d2",
+    "deploy/smarton/customer-prospective115-runtime/entry.sh": "cff5e955d8704f2d4518f6997606108834dbcc67",
+    "deploy/smarton/customer-idp/Dockerfile": "aa991597965cab0b7eb52293de47d3b5603c5778",
+    "deploy/smarton/customer-idp/entry.sh": "35df72d229696dd8cbf69455b97da0545ad455b7",
+    "deploy/smarton/ga4-consent-idp/Dockerfile": "101ab6bbd0a87229b2135a515726724922529b8f",
+    "deploy/smarton/ga4-consent-idp/entry.sh": "4191d703320c0ae61b2d6ef86d8f9a51dc71ce30",
+    "deploy/smarton/customer-two-realm-edge-optimized/Dockerfile": "951a30fa4e88d7c1dcaded286519019210db9ae6",
+    "deploy/smarton/customer-two-realm-edge/entry.sh": "dc5b1bc4339c372bbfc9b0dd45dafe2eb635b795",
+    "deploy/smarton/customer-stack-https/Dockerfile": "609e0992bc615f0649a4e79a2cd3cd74e79d2460",
+    "deploy/smarton/customer-stack-https/entry.sh": "a3b68e05f65196544b9ed1143e93fca9075d3646",
+    "deploy/smarton/customer_strategy_openai_a14_corrected_dormant_install_review.py": "5ff02140932bcbb24686684ad2d4387d61236964",
+    "tests/deploy/customer_current115_merged_packaging_preflight_ci.py": "a9c16839844a05d52b20c3942678f92627c40ef6",
+    "tests/deploy/customer_current115_native_backup_restore_ci.py": "189c432f576f47a851368f39d9fef0f9be94bc43",
+    "tests/deploy/customer_current115_native_restart_ci.py": "14ab5bbd88c7c03e770e47ccb3eeaebb1caf3d03",
+    "internal/db/current115_metadata_owner_decision_v1.proposal.sql": "262c8f288acafeae591587c42e28ee3762d96450",
+    "internal/runtime/current115_a01_metadata_review_intent.py": "abb620301bee3044e024e0dc5c61aa3b6b0605a4",
+    "internal/db/current115_product_stepup_transaction_v1.proposal.sql": "c783d1a214a38f12d31f29d3da1c5134c1293a2b",
+    "docs/review/current115-product-stepup-transaction-disposable-review.md": "5395064d02e5f33e3f82fd6fd094f4b925b9bf95",
+    "tests/deploy/current115_product_stepup_transaction_probe.py": "2b52739db02f3d93072dd5859c04629fd3f2512d",
+    "tests/unit/test_current115_product_stepup_sql_structure.py": "791d520007c5cc6d923ae2b497887799ef938132"
+  },
+  "approvedSourceReference": {
+    "commit": "91cc0cd07cb72b3531cd865ffc4e02e3c048c183",
+    "scope": "source-only-current115-reviewed-not-release"
+  }
+}
