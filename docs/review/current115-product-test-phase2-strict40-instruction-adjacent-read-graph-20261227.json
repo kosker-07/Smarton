@@ -1,7 +1,7 @@
 {
   "purpose": "SMARTON_STRICT40_MEASURED_INSTRUCTION_ACK_ADJACENT_READ_FIXTURE",
   "state": "UNPUSHED_INDEPENDENT_REVIEW_REQUIRED",
-  "dormant_source": "317cb2dc28305fe589f09d9b406a2afb5d082c82",
+  "dormant_source": "1285647a090e5682aeacd6ec0d309b3ff7a09bf7",
   "prior_graph": "6ca640ec8869021f6cc4315c4e1853ca10bae25e",
   "failed_actual_run": 52012163635,
   "failed_job": 160816825121,
@@ -19,11 +19,11 @@
   "changes": {
     "tests/deploy/current115_product_test_phase2_native_identity_only_run.py": {
       "old": "d2ad460cf6f73b503f93dadc017e78d1eff35210",
-      "new": "4634926921d63a5ab35a5c11d88968a8d01262ac"
+      "new": "dda967b3cb684f88fa7ff51d2e77a6d54861c52f"
     },
     "tests/deploy/current115_product_test_phase2_preliminary_observer.py": {
       "old": "3c7d1f9106c97c52fc52adae91a5d14569c46eed",
-      "new": "c318925a193f8af4223408e8789e74b43aee45d1"
+      "new": "e77b700df5d48e870cefa1bf223e18a814a3f255"
     },
     "tests/deploy/current115_product_test_phase2_preliminary_child_observers.py": {
       "old": "55c466cb24a654c1cd5acdb8cc1c8eeac3a8cbcd",
@@ -31,15 +31,17 @@
     },
     "tests/deploy/current115_product_test_continued_signer_setup.py": {
       "old": "66de68d6bd1cfc01310490041636cb5ea7ec261c",
-      "new": "9b63cc4a1b005c5be978cb287853e565304b2ef0"
+      "new": "9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67"
     },
     "tests/deploy/current115_product_test_continued_supervisor.py": {
       "old": "e84033a9f4490e6cc3a1edb46aaecdba7c2f48f7",
-      "new": "0e942c28c09dcbdcbb75952d36d45507f96768d6"
+      "new": "933da0c3cde0ff172f197bff2e6192600050f49d"
     },
     "tests/deploy/current115_product_test_continued_fixture_launcher.py": {
       "old": "49b941acd77b603b8469ba4951d2e47f02057a3c",
-      "new": "d7bf62500aff8981c8d00932fbcbd3d42f30e2cc"
+      "new": "deb3879e86bba2e8d47602c1dc8b908c9a0f5a81"
     }
-  }
+  },
+  "corrected_pre_send_comparison": true,
+  "corrected_unreferenced_graph": "7333bfe68bb97dbb46952e6bfa57d8e5f23496df"
 }

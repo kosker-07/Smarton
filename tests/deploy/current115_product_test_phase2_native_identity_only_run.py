@@ -14,7 +14,7 @@ from internal.runtime.current115_product_test_native_identity import need,canoni
 from tests.deploy.current115_product_test_native_scratch import ROOT,cmd,mkdir,write,wait
 from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
 from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import RetiredIdentityOnlyContext,verify_retired_identity_only_current
-from tests.deploy.current115_product_test_phase2_dual_topology_observer import DualTopologyObservation
+from tests.deploy.current115_product_test_phase2_dual_topology_observer import DualTopologyObservation,ISSUER_ONLY
 from tests.deploy.current115_product_test_phase2_strict40_native_observation import (
     observe_dual_issuer_only,observe_dual_stopped_reviewer,observe_dual_live_transport,observe_after_identity_cleanup,_owned_reviewer,publish_native_public_locator)
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
@@ -77,11 +77,14 @@ def gate(*,intent_fds=None):
     _profile_preconditions(roles=("parent",),intent_fds=intent_fds)
     _reviewed_leaf_sources()
 
-def _independent_instruction(*,controller,s,binding,scratch,runtime,context,prepared,native):
+def _independent_instruction(*,controller,s,binding,scratch,runtime,context,prepared,native,expected):
     gate()
     from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_instruction
-    before=advance_preliminary_instruction(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
-    need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False)
+    need(type(expected) is DualTopologyObservation and expected.stage==ISSUER_ONLY and expected.execution_authorized is False)
+    # Comparison target only: controller independently observes actual
+    # provenance and checks issuer/phase equality BEFORE child SEND.
+    before=advance_preliminary_instruction(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,expected=expected)
+    need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==expected.native and before.phase1==expected.original)
     return before
 
 def _independent_scope(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state):
@@ -316,7 +319,7 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         _diagnostic_fresh_approval_remaining(native)
         custody_attempted=True
         stage="child_instruction"
-        before=_independent_instruction(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        before=_independent_instruction(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,expected=first)
         stage="before_instruction"
         need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
         check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)

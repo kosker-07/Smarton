@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.serialization import load_der_public_key
 import base64
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_CONTINUED_SUPERVISOR_PINS=(
-    ("tests/deploy/current115_product_test_continued_signer_setup.py","9b63cc4a1b005c5be978cb287853e565304b2ef0"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67"),
     ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
     ("tests/deploy/current115_product_test_continued_authorizer.py","d38f20c9a9b15d362a94d5cba31e105f2e2e4c8f"),
     ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
@@ -77,9 +77,9 @@ REVIEWED_CONTINUED_SUPERVISOR_PINS=(
     ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
     ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
     ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","c318925a193f8af4223408e8789e74b43aee45d1"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","e77b700df5d48e870cefa1bf223e18a814a3f255"),
     ("tests/deploy/current115_product_test_phase2_preliminary_installer.py","cae58db42fb2c5c6225832f6e04fab3da4b96d15"),
-    ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","4634926921d63a5ab35a5c11d88968a8d01262ac"),
+    ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","dda967b3cb684f88fa7ff51d2e77a6d54861c52f"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_resources.py","13cde599c93ec54251032cc370f308d3ba8c3896"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_startup.py","924e06f2fa2eb7ee640c8eb2bcd81ca791f4d099"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","991c0d557e0486579b5f97ee2ce48f19779a21d8"),
