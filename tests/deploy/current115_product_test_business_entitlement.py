@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from hashlib import sha256
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
-import json,re
+import json,re,time
+from pathlib import Path
+from tests.deploy.current115_product_test_native_scratch import protected_read
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from tests.deploy.current115_product_test_business_scratch import SCRATCH_FIELDS,sha_scratch,verify_operator_packet,literal,read_only
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_BUSINESS_ENTITLEMENT_V1"
@@ -88,3 +90,37 @@ def verify_actual_entitlement_rows(runtime,binding,entitlement):
     """
     need(type(runtime) is str and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}-runtime",runtime) is not None)
     return validate_entitlement_rows_vector(read_only(runtime,business_entitlement_rows_sql(binding,entitlement)))
+
+def load_verified_entitlement(*,work,binding,scratch,expected_sha,expected_public_sha,now,initial=False):
+    """Protected same fresh initial operator packet and separate entitlement."""
+    work=Path(work);need(work.is_absolute() and work.resolve()==work and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",work.name) is not None)
+    return verify_business_entitlement(raw=protected_read(work/"continued-entitlement.json",8192),signature=protected_read(work/"continued-entitlement.sig",64),
+        public=protected_read(work/"customer-only-public.key",32),expected_sha=expected_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,
+        operation_packet=protected_read(work/"customer-only-packet.json",8192),operation_signature=protected_read(work/"customer-only-packet.sig",64),now=now,initial=initial)
+def load_entitlement_from_signed_current_decision(*,work,binding,scratch,session_digest,expected_signer_public_sha,expected_authorizer,expected_permission_until,now):
+    """Before actual START: reverify same root-owned actor decision which the
+    actual independent owner signer consumed. No previous fixture receipt.
+    The owner signer wrote the exact one-shot decision digest before issuing
+    its separately verified owner permission; outer host already verifies
+    that owner permission and original current scope independently.
+    """
+    work=Path(work);need(work.is_absolute() and work.resolve()==work and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",work.name) is not None)
+    raw=protected_read(work/"independent-owner-current-decision.json",16384)
+    sig=protected_read(work/"independent-owner-current-decision.sig",64)
+    pub=protected_read(work/"independent-owner-current-authorizer-public.key",32)
+    marker=protected_read(work/"owner-current-sign-once",64)
+    need(marker==digest(raw).encode("ascii") and type(session_digest) is bytes and len(session_digest)==32 and len(pub)==32 and len(sig)==64)
+    a=json.loads(raw.decode("ascii"),object_pairs_hook=pairs);b=binding.record()
+    need(type(a) is dict and raw==canonical(a) and a["purpose"]=="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_AUTHORIZE_V1")
+    need((a["binding_sha"],a["scratch_sha"],a["native_approval_sha"],a["identity_policy_sha"],a["request_key"],a["actor_map"],a["session_commitment_sha"])==
+        (binding.digest,sha_scratch(scratch),b["native_approval_sha"],b["product_identity_policy_sha"],b["request_key"],b["actors"],digest(session_digest)))
+    need(a["owner_current_only"] is True and all(a[k] is False for k in ("provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized")))
+    need(a["approval_public_sha"]==digest(pub) and a["signer_public_sha"]==expected_signer_public_sha and a["independent_authorizer_actor"]==expected_authorizer)
+    need(type(a["expires_at"]) is int and a["expires_at"]==expected_permission_until and now<a["expires_at"]<=b["expires_at"] and type(a["owner_cap_micro"]) is int and a["owner_cap_micro"]==50000)
+    # Exact original actor decision domain; marker+separately verified owner
+    # permission bind this actual consumed decision, not a self-signed file.
+    try:Ed25519PublicKey.from_public_bytes(pub).verify(sig,b"SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_AUTHORIZATION_SIGNATURE_V1\0"+raw)
+    except Exception:raise ValueError("fresh synthetic signed current entitlement HOLD") from None
+    entitlement=load_verified_entitlement(work=work,binding=binding,scratch=scratch,expected_sha=a["business_entitlement_sha"],expected_public_sha=a["customer_only_public_sha"],now=now)
+    need(entitlement.entitlement_until==a["business_entitlement_until"])
+    return entitlement
