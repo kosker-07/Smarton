@@ -1,5 +1,9 @@
 # SMARTon — current checkpoint
 
+## Latest verified status — 26 December 2026, 10:50 TRT
+
+Controlled native reviewer-only decision passed 280 checks; [separate normal product-test native customer and reviewer login plus explicit precursor actions 10/10](https://github.com/kosker-07/Smarton/actions/runs/51917619021). Both proofs isolated; actual normal product business consent/receipt, work execution, strategy output and live acceptance remain incomplete. [Detailed checkpoint](review/SMARTON-technical-checkpoint-20261225.md).
+
 ## Latest verified status — 26 December 2026, 10:00 TRT
 
 **Controlled native reviewer-only decision passed [280 checks](https://github.com/kosker-07/Smarton/actions/runs/51911881287).** Current customer request, A01 claim/launch, independent reviewer explicit action and separate step-up, durable decision and replay refusal together; exact cleanup, no provider, epoch or production. All 16 marketing roles also passed prior mixed controlled round; actual normal product authority and strategy execution remain separate incomplete gates. **Not live-ready.** [Detailed checkpoint](review/SMARTON-technical-checkpoint-20261225.md).
