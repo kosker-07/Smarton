@@ -1,0 +1,61 @@
+name: Actual fresh canonical customer-only QUEUED synthetic test
+on:
+  push:
+    branches: [ci/current115-product-test-customer-business-actual-20261226]
+    paths: ['.github/workflows/current115-product-test-customer-business-actual.yml']
+permissions: {}
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact reviewed source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "fd8a0cd57019814290a85a14713f040b7e258f2e"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned dependencies and browser
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" "$RUNNER_TEMP/review/bin/python" -m playwright install --with-deps chromium
+      - name: One independently approved customer-only canonical request test
+        run: |
+          set -euo pipefail
+          old="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+          trap 'sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns="$old"' EXIT
+          probe="$RUNNER_TEMP/stack-browser-probe.log"
+          launch() {
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" "$RUNNER_TEMP/review/bin/python" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True,chromium_sandbox=True); b.new_page().goto("about:blank"); b.close(); p.stop()'
+          }
+          if ! launch >"$probe" 2>&1; then
+            grep -Eqi 'No usable sandbox|namespace.*Operation not permitted|Failed to move to new namespace' "$probe" || { echo 'Unclassified browser launch failure'; exit 1; }
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+            launch >"$probe" 2>&1
+          fi
+          rm -f "$probe"
+          installer="$RUNNER_TEMP/exact-115-installer"
+          git init -q "$installer"
+          git -C "$installer" fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e
+          git -C "$installer" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$installer" rev-parse HEAD^{tree})" = "e5c37349c0cb251977e2feaf560e21ae508090b8"
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-host-customer-reader:review .
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/stack-browsers" SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE_INSTALLER_SOURCE="$installer" "$RUNNER_TEMP/review/bin/python" -B tests/deploy/current115_product_test_business_scratch_supervisor.py | tee "$RUNNER_TEMP/canonical-customer.log"
+          test -z "$(git -C "$installer" status --porcelain)"
+          python - "$RUNNER_TEMP/canonical-customer.log" <<'PY'
+          import json,sys
+          vals=[json.loads(x) for x in open(sys.argv[1]) if x.startswith("{")]
+          actual=[x for x in vals if x.get("actual_current115_compose_peer_install")]
+          cleanup=[x for x in vals if x.get("product_test_customer_business_cleanup")]
+          assert len(actual)==1 and len(cleanup)==1
+          a=actual[0]
+          required={"actual_current115_complete_journal","actual_only_19_reader_passwords","actual_business_fresh_archive_clone_exact_cluster","actual_independent_signed_customer_only_business_binding","actual_canonical_customer_queuegrant_policy_limit_no_start_or_request","actual_same_reserved_tls_business_runtime_zero_request","actual_private_customer_app_vetted_pg_roles_no_provider","actual_customer_native_pg_session_no_request_same_verified_pg_session","actual_customer_canonical_request_committed_queued_same_verified_pg_session","actual_exact_one_canonical_queued_no_execution_or_receipt","actual_original_archive_source_unchanged"}
+          assert required.issubset(a["checks"]) and a["failed"]==0 and a["phases"]==115 and a["production"] is False and a["external_provider_calls"]==0
+          assert cleanup[0]["providerCalls"]==0 and cleanup[0]["production"] is False
+          print("ACTUAL_NATIVE_PRODUCT_TEST_CUSTOMER_ONLY_QUEUED_STRICT_TERMINAL",len(required),a["passed"])
+          PY
