@@ -8,7 +8,7 @@ class Cases(unittest.TestCase):
         with self.assertRaises(ValueError):m.gate()
         with self.assertRaises(Exception):supervisor.main_two_phase_revalidation()
         live=inspect.getsource(supervisor._continue_fresh)
-        self.assertLess(live.index("capture_old_key_fingerprints(native,keys)"),live.index("independently_authorize_fresh_continuation(s=s"))
+        self.assertLess(live.index("capture_old_key_fingerprints(native,keys,binding)"),live.index("independently_authorize_fresh_continuation(s=s"))
         self.assertLess(live.index("capture_old_identity_binding(live,binding,scratch,session_digest,permission)"),live.index("continue_new_product_test_start_only("))
         self.assertIn("load_entitlement_from_signed_current_decision",inspect.getsource(m.capture_old_identity_binding))
         self.assertLess(live.index("finish_phase1_handoff("),live.index("retire_identity_revalidate_only("))

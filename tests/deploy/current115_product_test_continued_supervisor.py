@@ -218,7 +218,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         keys=_reviewer_keys(native);policy=ReviewerPolicy.from_binding(binding,native["approval"],keys,now=int(time.time()))
         if retired_revalidation:
             from tests.deploy.current115_product_test_phase1_retired_revalidation import capture_old_key_fingerprints
-            old_key_fingerprints=capture_old_key_fingerprints(native,keys)
+            old_key_fingerprints=capture_old_key_fingerprints(native,keys,binding)
         net=IPv4Network(scratch["private_cidr"],strict=True);start_ip=str(net.network_address+13);a01_ip=str(net.network_address+14)
         phase_pki=prepare_phase_pki(s.work/"continued-phase-pki",binding=binding,scratch=scratch,server_ca=runtime_dir/"server-ca.pem",customer_ca=runtime_dir/"client-ca.pem",customer_crl=runtime_dir/"client-crl.pem",start_ip=start_ip,a01_ip=a01_ip)
         stage="reviewer_app"

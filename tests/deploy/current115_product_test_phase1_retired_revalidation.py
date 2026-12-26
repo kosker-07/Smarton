@@ -38,19 +38,30 @@ def require_revalidation_mode(enabled):
     if enabled:gate()
     else:need(not REVIEWED_RETIRED_REVALIDATION_PINS and os.getenv(REVALIDATION_ENV) is None)
 
-def capture_old_key_fingerprints(native,keys):
+def capture_old_key_fingerprints(native,keys,binding):
     """Before old identity retirement. Public fingerprints only, not keys."""
     gate()
-    raw=protected_read(native["keys_path"],16384)
-    need(digest(raw)==native["key_sha"] and type(keys) is dict and 1<=len(keys)<=4)
-    # Same independently pinned key policy already parsed by reviewer setup.
+    from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval
+    from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_AUDIENCE,AUDIENCE
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
     import base64,json
-    values=json.loads(raw.decode("ascii"));need(type(values) is dict and set(values)==set(keys))
+    identity=native["approval"];need(type(identity) is NativePrecursorApproval and type(binding) is ProductTestCanonicalBinding)
+    a=identity.record();b=binding.record()
+    need(digest(identity.raw)==identity.digest==b["identity_approval_sha"] and digest(binding.raw)==binding.digest)
+    need((a["tenant"],a["actors"],a["customer_external_sub"],a["reviewer_external_sub"])==(b["tenant"],b["actors"],b["customer_external_sub"],b["reviewer_external_sub"]))
+    need((a["issuer"],a["customer_audience"],a["reviewer_audience"])==(b["issuer"],b["customer_audience"],b["reviewer_audience"])==(ISSUER,CUSTOMER_AUDIENCE,AUDIENCE))
+    raw=protected_read(native["keys_path"],16384)
+    need(type(keys) is dict and 1<=len(keys)<=4 and all(type(k) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",k) is not None and isinstance(v,RSAPublicKey) and v.key_size>=2048 for k,v in keys.items()))
+    values=json.loads(raw.decode("ascii"));need(type(values) is dict and raw==canonical(values) and set(values)==set(keys))
     fingerprints=[]
     for kid,key in sorted(keys.items()):
         der=key.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
         need(values[kid]==base64.b64encode(der).decode("ascii"))
         fingerprints.append((kid,digest(der)))
+    # Original independent native key_policy returns the canonical dual policy
+    # commitment, not a hash of its separately written public-key map.
+    dual={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":identity.digest,"issuer":ISSUER,"audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[a["customer_external_sub"],a["reviewer_external_sub"]],"public":dict(fingerprints)}
+    need(digest(canonical(dual))==native["key_sha"]==b["native_key_policy_sha"])
     return tuple(fingerprints)
 
 def capture_old_identity_binding(live,binding,scratch,session_digest,permission):
