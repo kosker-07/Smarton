@@ -20,6 +20,7 @@ class Cases(unittest.TestCase):
         for k,x in (("phase","BROKER"),("db_ip","8.8.8.8"),("db_ip",v["peer_ip"]),("gateway_ip","10.199.8.3"),("port",443),("network_cidr","0.0.0.0/0"),("provider_authorized",True),("admin_authorized",True),("expires_at",int(time.time())-1),("client_ca_sha",v["server_ca_sha"])):
             with self.assertRaises(Exception):self.parse(v|{k:x})
         with self.assertRaises(Exception):self.parse(v|{"host":"other"})
+        profile=r.reviewed_profile();self.assertEqual(profile["phases"],["START","A01"]);self.assertEqual(profile["target_port"],5432);self.assertTrue(profile["opaque_tls"]);self.assertFalse(profile["generic_forwarding"]);self.assertFalse(profile["admin_authorized"]);self.assertFalse(profile["provider_authorized"])
         self.assertEqual(r.REVIEWED_PRIVATE_RELAY_PINS,())
         with self.assertRaises(Exception):r.gate()
     def test_actual_opaque_end_to_end_mutual_TLS_socketpairs(self):

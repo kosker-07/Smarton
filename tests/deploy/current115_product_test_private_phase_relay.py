@@ -18,6 +18,7 @@ PORT=5432
 MAX_ACTIVE=8
 MAX_ACCEPTED=128
 MAX_BYTES=16*1024*1024
+MANIFEST_PATH="deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json"
 FIELDS=frozenset(("purpose","phase","scratch_token","binding_sha","scratch_sha","native_approval_sha","owner_permission_sha","network_cidr","peer_ip","db_ip","gateway_ip","client_ca_sha","server_ca_sha","expires_at","port","fixture_only","admin_authorized","provider_authorized","receipt_authorized","transport_authorized"))
 def need(ok):
     if ok is not True:raise ValueError("private product-test phase relay HOLD")
@@ -28,10 +29,16 @@ def pairs(items):
     d={}
     for k,v in items:need(k not in d);d[k]=v
     return d
+def reviewed_profile():
+    raw=(ROOT/MANIFEST_PATH).read_bytes();v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs)
+    expected={"purpose":"SMARTON_CURRENT115_PRODUCT_TEST_PRIVATE_PHASE_TLS_RELAY_REVIEWED_PROFILE_V1","fixture_only":True,"phases":["START","A01"],"listen_port":5432,"target_port":5432,"target":"exact separately approved private business database IP","source":"exact private bridge gateway IP only","max_active":8,"max_accepted":128,"max_bytes_per_direction":16777216,"expires":"original independently approved expiry","opaque_tls":True,"generic_forwarding":False,"admin_authorized":False,"provider_authorized":False,"receipt_authorized":False,"transport_authorized":False,"production_authorized":False}
+    need(v==expected and raw==canonical(v) and (v["listen_port"],v["target_port"],v["max_active"],v["max_accepted"],v["max_bytes_per_direction"])==(PORT,PORT,MAX_ACTIVE,MAX_ACCEPTED,MAX_BYTES))
+    return v
 def gate():
-    need(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_PRIVATE_RELAY_PINS))
+    need(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_PRIVATE_RELAY_PINS) and MANIFEST_PATH in {path for path,_ in REVIEWED_PRIVATE_RELAY_PINS})
     for path,want in REVIEWED_PRIVATE_RELAY_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    reviewed_profile()
 @dataclass(frozen=True,slots=True,repr=False)
 class RelayPolicy:
     raw:bytes
