@@ -10,6 +10,12 @@ from internal.runtime.railway_mtls_customer import verified_mtls_factory
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,ROLES,DB_HOST,gate,need,digest,canonical,hex64
 MOUNT=Path("/run/smarton-product-test-business-role")
 ROLE_MATERIAL_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ROLE_MATERIAL_V1"
+ROLE_START_STAGES=frozenset(("role_guard","role_mount","role_directory","role_material","role_files","role_certificates","role_driver","role_connection_proof","role_factory_ready"))
+_role_start_stage="role_guard"
+def role_start_stage():return _role_start_stage
+def _trace_role_start(stage):
+    global _role_start_stage
+    if stage in ROLE_START_STAGES:_role_start_stage=stage
 def parse_material(raw,*,expected_sha,binding):
     need(type(binding) is ProductTestCanonicalBinding and type(raw) is bytes and 0<len(raw)<=16384 and hex64(expected_sha) and digest(raw)==expected_sha)
     def unique(items):
@@ -26,13 +32,16 @@ def role_factories(binding,*,expected_material_sha):
     """Actual test-only construction remains HOLD until reviewed source pins.
     Exact protected endpoint and credentials; no generic DSN or caller role.
     """
+    _trace_role_start("role_guard")
     gate();need(os.geteuid()!=0 and type(binding) is ProductTestCanonicalBinding and not any(k.startswith(("PG","POSTGRES_","DATABASE_","OPENAI_","DEEPSEEK_","HIGGSFIELD_")) for k in os.environ))
     v=binding.record();need(v["business_db_host"]==DB_HOST)
+    _trace_role_start("role_mount")
     records=[]
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         f=line.split(" ");need(len(f)>=10 and "-" in f and f.index("-")>=6 and len(f)==f.index("-")+4)
         if f[4]==str(MOUNT):records.append(f[5].split(","))
     need(len(records)==1 and records[0].count("ro")==1 and "rw" not in records[0])
+    _trace_role_start("role_directory")
     d=os.open(MOUNT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         s=os.fstat(d);need(stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode))==(0,os.getegid(),0o750))
@@ -44,9 +53,12 @@ def role_factories(binding,*,expected_material_sha):
                 ident=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
                 need(len(raw)==a.st_size and ident(a)==ident(z));return raw
             finally:os.close(fd)
+        _trace_role_start("role_material")
         material=parse_material(rd("role-material.json",16384,0,os.getegid(),0o440),expected_sha=expected_material_sha,binding=binding)
         need(digest(rd("db-ca.pem",65536,0,os.getegid(),0o440))==material["db_ca_sha"])
+        _trace_role_start("role_files")
         need(set(os.listdir(d))=={"role-material.json","db-ca.pem"}|{r+suffix for r in ROLES for suffix in (".crt",".key",".password")})
+        _trace_role_start("role_certificates")
         params={};serials={}
         for role in sorted(ROLES):
             m=material["roles"][role]
@@ -63,8 +75,10 @@ def role_factories(binding,*,expected_material_sha):
             serials[role]=cert.serial_number
             params[role]={"host":DB_HOST,"hostaddr":v["business_db_ip"],"port":"5432","dbname":"smarton","user":role,"password":pw.decode("ascii"),"sslmode":"verify-full","sslrootcert":str(MOUNT/"db-ca.pem"),"sslcert":str(MOUNT/(role+".crt")),"sslkey":str(MOUNT/(role+".key")),"connect_timeout":3}
     finally:os.close(d)
+    _trace_role_start("role_driver")
     import psycopg
     cfg=SimpleNamespace(database="smarton",connections=params)
+    _trace_role_start("role_connection_proof")
     actual=verified_mtls_factory(cfg,lambda c,r:(params[r],serials[r]),psycopg.connect)
     def factory(role):
         need(role in ROLES)
@@ -77,4 +91,5 @@ def role_factories(binding,*,expected_material_sha):
                 db.autocommit=False;return db
             except BaseException:db.close();raise
         return open_exact
+    _trace_role_start("role_factory_ready")
     return factory
