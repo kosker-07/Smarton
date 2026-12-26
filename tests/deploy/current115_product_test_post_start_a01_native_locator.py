@@ -138,7 +138,7 @@ def _public_custody(work_fd,current,locator,issuer,*,sealed):
     raw=_read_relative(work_fd,current.work.path,ops.OWNER_RECORD)
     v=json.loads(raw,object_pairs_hook=_pairs);need(type(v) is dict and set(v)==ops.OWNER_FIELDS and canonical(v)==raw and v["purpose"]==ops.OWNER_PURPOSE)
     w=os.fstat(work_fd);need((v["binding_sha"],v["scratch_sha"],v["work_dev"],v["work_ino"])==(current.binding_sha,current.scratch_sha,w.st_dev,w.st_ino))
-    p=custody.CUSTODY;a=p.lstat();need(p.resolve()==p and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,v["custody_dev"],v["custody_ino"]))
+    p=custody.CUSTODY;directory=p.lstat();need(p.resolve()==p and stat.S_ISDIR(directory.st_mode) and (directory.st_uid,directory.st_gid,stat.S_IMODE(directory.st_mode),directory.st_dev,directory.st_ino)==(0,0,0o700,v["custody_dev"],v["custody_ino"]))
     expected=custody.SCOPE_SEALED if sealed else custody.INSTRUCTION_ISSUED
     need(frozenset(os.listdir(p))==expected)
     if sealed:need(not os.path.lexists(p/ops.PRIVATE))
@@ -156,6 +156,7 @@ def _public_custody(work_fd,current,locator,issuer,*,sealed):
     policy=dict(purpose=child.IDENTITY_PURPOSE,binding_sha=current.binding_sha,phase1_commitment=current.phase1.commitment,original_deadline_us=current.phase1.deadline_us,
         a01_job=current.phase1.a01_job,generation=0,approval_sha=issuer.approval.digest,issuer=ISSUER,audience=AUDIENCE,tenant=a["tenant"],reviewer_actor=a["actors"]["metadata_reviewer_actor"],
         external_sub=a["reviewer_external_sub"],public=dict(issuer.public_spki),expires_at=issuer.expires_at,identity_only=True,consent=False)
+    need((instruction["issuer"],instruction["audience"])==(ISSUER,AUDIENCE))
     need(digest(canonical(policy))==instruction["fresh_reviewer_policy_sha"] and custody.scope_reference_sha(instruction)==v["scope_commitment_sha"])
     need(instruction["fixture_only"] is True and instruction["identity_only"] is True and type(instruction["generation"]) is int and
         all(instruction[k] is False for k in ("reviewer_consent","product_owner_authenticated","request_resubmission","start_authorized","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","execution_authorized"))
@@ -163,7 +164,7 @@ def _public_custody(work_fd,current,locator,issuer,*,sealed):
         instruction["expires_at"]*1000000<=current.phase1.deadline_us and instruction["independent_authorizer_actor"]==custody.OPERATOR)
     if sealed:
         need(len(out["scope.sig"])==64);public_key.verify(out["scope.sig"],child.DOMAIN+out["scope.json"])
-    b=p.lstat();need((directory.st_dev,directory.st_ino)==(b.st_dev,b.st_ino) and frozenset(os.listdir(p))==expected and _read_relative(work_fd,current.work.path,ops.OWNER_RECORD)==canonical(v))
+    b=p.lstat();need(p.resolve()==p and stat.S_ISDIR(b.st_mode) and (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_dev,b.st_ino)==(0,0,0o700,directory.st_dev,directory.st_ino) and frozenset(os.listdir(p))==expected and _read_relative(work_fd,current.work.path,ops.OWNER_RECORD)==canonical(v))
     return out
 
 def _material_equality(work,issuer,material):
