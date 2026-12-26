@@ -40,6 +40,11 @@ ROLE_SQL="""SELECT a.rolcanlogin,a.rolpassword IS NULL,
 ROLE_VECTOR_SQL=ROLE_SQL.replace("SELECT a.rolcanlogin","SELECT a.rolname,a.rolcanlogin",1).replace("WHERE a.rolname=%s","WHERE a.rolname=ANY(%s::name[]) ORDER BY a.rolname",1)
 def need(ok):
     if ok is not True:raise ValueError("product-test current panel HOLD")
+def exact_original_role_vector(vector):
+    roles=sorted(TEMP_ROLES|{"snapshot_seed","snapshot_owner",BROWSER})
+    need(type(vector) is list and len(vector)==len(roles) and all(type(row) is tuple and len(row)==12 for row in vector) and [row[0] for row in vector]==roles)
+    return vector
+
 def digest_file(path):
     need(type(path) is Path or isinstance(path,Path))
     a=path.lstat();need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
@@ -137,8 +142,7 @@ class ProductTestOwnerCurrentPanel:
         mark_owner("owner_panel_baseline_role")
         with self.admin_connect("smarton") as c:
             c.execute("SET TRANSACTION READ ONLY")
-            vector=c.execute(ROLE_VECTOR_SQL,(roles,)).fetchall()
-            need(len(vector)==len(roles) and all(len(row)==12 for row in vector) and [row[0] for row in vector]==roles)
+            vector=exact_original_role_vector(c.execute(ROLE_VECTOR_SQL,(roles,)).fetchall())
             for row in vector:
                 role=row[0];old=tuple(row[1:]);baseline[role]=old
                 mark_owner("owner_panel_baseline_flags", role)
