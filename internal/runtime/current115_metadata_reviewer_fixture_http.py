@@ -23,6 +23,7 @@ from internal.runtime.current115_metadata_reviewer_native_identity import (
     ISSUER,CALLBACK,AUDIENCE,ACTION_PATH,CHOICES,INITIAL_AUTH,DECISION_STEP_UP,
 )
 from internal.runtime.current115_metadata_review_ui import NativeMetadataReviewUI
+from internal.runtime.current115_metadata_application_repository import MetadataReviewerRepository,StoredReview
 
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_LISTENER_PINS=()  # independently reviewed successor required
@@ -218,13 +219,18 @@ class FixtureCodeExchange:
 
 @dataclass(frozen=True,slots=True,repr=False)
 class CurrentReviewWitness:
-    """Shape-only witness; the independently reviewed root scope store is authority."""
+    """Protected root registered-scope projection; actual SQL still authoritative."""
     root_scope_sha:str
     intent_sha:str
     identity_policy_sha:str
     nonce_sha:str
     reviewer_actor:str
     expires_at:int
+
+@dataclass(frozen=True,slots=True,repr=False)
+class RootBoundProjection:
+    witness:CurrentReviewWitness
+    file_sha:str
 
 @dataclass(frozen=True,slots=True,repr=False)
 class Reply:
@@ -234,24 +240,93 @@ class Reply:
     location:str|None=None
     cookies:tuple=()
 
+BIND_PURPOSE="SMARTON_CURRENT115_METADATA_REVIEWER_BIND_V1"
+BIND_FIELDS=frozenset(("purpose","root_scope_sha","intent_sha","identity_policy_sha","nonce_sha","reviewer_actor","expires_at"))
+def parse_root_bound_projection(raw):
+    """Shape check only. Root file and actual registered scope verifier required.
+    The server nonce is never in this projection, only its digest.
+    """
+    def pairs(items):
+        d={}
+        for k,v in items:need(k not in d);d[k]=v
+        return d
+    need(type(raw) is bytes and 0<len(raw)<=8192)
+    v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs)
+    need(type(v) is dict and set(v)==BIND_FIELDS and raw==(json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n").encode("ascii"))
+    need(v["purpose"]==BIND_PURPOSE)
+    need(all(hex64(v[k]) for k in ("root_scope_sha","intent_sha","identity_policy_sha","nonce_sha")))
+    need(type(v["reviewer_actor"]) is str and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}",v["reviewer_actor"])) and type(v["expires_at"]) is int)
+    return RootBoundProjection(CurrentReviewWitness(*(v[k] for k in ("root_scope_sha","intent_sha","identity_policy_sha","nonce_sha","reviewer_actor","expires_at"))),sha(raw))
+
+def read_root_bound_projection(path,*,digest_path,expected_gid):
+    """Nonroot child reads root-owned readonly projection and separately
+    delivered approved digest, not root FD/socket/SQL or browser input.
+    """
+    require_reviewed_listener()
+    p=Path(path);q=Path(digest_path)
+    need(p.is_absolute() and p.parent.resolve()==p.parent and q.parent==p.parent and p.name=="registered-review-bind.json" and q.name=="registered-review-bind.sha256")
+    d=p.parent.lstat();need(stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,expected_gid,0o750))
+    def read(x,limit):
+        fd=os.open(x,os.O_RDONLY|os.O_NOFOLLOW)
+        try:
+            a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,expected_gid,0o440,1) and 0<a.st_size<=limit)
+            raw=os.pread(fd,limit+1,0);z=os.fstat(fd)
+            ident=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+            need(len(raw)==a.st_size and ident(a)==ident(z));return raw
+        finally:os.close(fd)
+    expected=read(q,65)
+    need(re.fullmatch(rb"[a-f0-9]{64}\n",expected) is not None)
+    raw=read(p,8192)
+    need(sha(raw)==expected.decode("ascii").strip())
+    return parse_root_bound_projection(raw)
+
+def registered_scope_current(*,projection,ui,binding,server_nonce,clock=time.time):
+    """Exact legitimate service NEW read_review_challenge RPC current gate.
+    Root peer approved/register/bind proof is independently produced before
+    projection; child never receives root connection or arbitrary SQL.
+    """
+    try:
+        need(type(projection) is RootBoundProjection and type(ui) is NativeMetadataReviewUI and type(binding) is ReviewerBinding)
+        w=projection.witness;n=server_nonce;need(opaque(n))
+        repo=ui._repository;need(type(repo) is MetadataReviewerRepository and repo.native_review_policy_sha==w.identity_policy_sha)
+        need(w.reviewer_actor==binding.reviewer_actor and sha(n.encode("ascii"))==w.nonce_sha and now_s(clock)<w.expires_at)
+        stored=repo._read_stored(n)
+        need(type(stored) is StoredReview)
+        c=stored.challenge;v=json.loads(stored.canonical_record.decode("ascii"))["intent"]
+        need((c.tenant,c.customer_subject,c.reviewer_actor,c.owner_actor,c.operator_actor,c.worker_actor,c.launch_reviewer_actor,c.broker_actor)==
+            (binding.tenant,binding.customer_subject,binding.reviewer_actor,binding.owner_actor,binding.operator_actor,binding.worker_actor,binding.launch_reviewer_actor,binding.proposed_broker_actor))
+        need(v["configuration_reviewer_actor"]==binding.a15_reviewer_actor and c.intent_sha==w.intent_sha and c.nonce_sha==w.nonce_sha and c.identity_policy_sha==w.identity_policy_sha and sha(stored.canonical_record)==w.intent_sha)
+        need(now_s(clock)<c.expires_at<=w.expires_at<=v["lease_until"])
+        # Exact actual canonical intent digest commits native approval, request and scratch;
+        # registered scope gate in the SQL RPC denies revoked/mismatched owner/challenge.
+        need(v["attempt_state"]=="PRESEND" and v["launch_observed"] is True and v["budget_state"]=="HELD" and v["actual_broker_epoch"] is None and v["broker_binding_present"] is False and v["fixture_only"] is True)
+        return True
+    except Exception:return False
+
 def _cookie(name,value,age):
     return name+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+str(age)
 
 class ReviewerFixtureHTTP:
     """Closed synthetic app boundary. No direct DB, no general route/authority."""
-    def __init__(self,*,binding,keys,transactions,exchange,operator_until,clock=time.time):
+    def __init__(self,*,binding,keys,transactions,exchange,operator_until,server_nonce,clock=time.time):
         require_reviewed_listener()
-        need(type(binding) is ReviewerBinding and type(transactions) is FixtureAuthTransactions and type(exchange) is FixtureCodeExchange and type(operator_until) is int and now_s(clock)<operator_until<=now_s(clock)+1800)
-        self._binding=binding;self._tx=transactions;self._exchange=exchange;self._clock=clock;self._until=operator_until
+        need(type(binding) is ReviewerBinding and type(transactions) is FixtureAuthTransactions and type(exchange) is FixtureCodeExchange and type(operator_until) is int and now_s(clock)<operator_until<=now_s(clock)+1800 and opaque(server_nonce))
+        self._binding=binding;self._tx=transactions;self._exchange=exchange;self._clock=clock;self._until=operator_until;self._server_nonce=server_nonce
         self._identity=ReviewerNativeIdentityVerifier(binding=binding,keys=keys,redeem_nonce=transactions.redeem_initial,clock=clock)
         self._scope=None;self._bind_lock=threading.Lock()
-    def bind_current_scope(self,*,witness,server_nonce,ui):
-        # Trusted operator composition only AFTER actual shared locked root
-        # context/owner decision and gate; shape alone is not scope approval.
+    def bind_current_scope(self,*,projection,ui):
+        # Trusted root host adapter independently verifies actual registration,
+        # original current authority/owner/challenge, then root writes handoff.
+        # Child also checks actual scoped service RPC; shape alone is denied.
         require_reviewed_listener();now=now_s(self._clock)
         with self._bind_lock:
-            need(self._scope is None and type(witness) is CurrentReviewWitness and all(hex64(x) for x in (witness.root_scope_sha,witness.intent_sha,witness.identity_policy_sha,witness.nonce_sha)) and witness.reviewer_actor==self._binding.reviewer_actor and opaque(server_nonce) and sha(server_nonce.encode("ascii"))==witness.nonce_sha and now<witness.expires_at<=self._until and type(ui) is NativeMetadataReviewUI and ui._repository.native_review_policy_sha==witness.identity_policy_sha)
-            self._scope=(witness,server_nonce,ui)
+            need(self._scope is None and type(projection) is RootBoundProjection and now<projection.witness.expires_at<=self._until and registered_scope_current(projection=projection,ui=ui,binding=self._binding,server_nonce=self._server_nonce,clock=self._clock))
+            self._scope=(projection,ui)
+    def _current_scope(self):
+        need(self._scope is not None)
+        projection,ui=self._scope
+        need(registered_scope_current(projection=projection,ui=ui,binding=self._binding,server_nonce=self._server_nonce,clock=self._clock))
+        return projection.witness,self._server_nonce,ui
     def handle(self,*,method,target,host,cookie="",origin=None,content_type=None,body=b""):
         """Only actual fixed decision path/callback. No generic auth route."""
         try:
@@ -265,12 +340,12 @@ class ReviewerFixtureHTTP:
                     a=self._tx.open(purpose=INITIAL_AUTH,binding_token=token,nonce=secrets.token_urlsafe(32),expires_at=min(self._until,now+120))
                     return Reply(303,"INITIAL_AUTH_REQUIRED",location=reviewer_authorization_url(purpose=a.purpose,server_state=a.state,server_nonce=a.nonce,pkce_challenge=a.challenge),cookies=(_cookie(INIT_COOKIE,token,min(120,self._until-now)),))
                 if self._scope is None:return Reply(200,"AUTHENTICATED_WAITING_SCOPE","<p>"+WAITING+"</p>")
-                w,n,ui=self._scope;need(now<w.expires_at)
+                w,n,ui=self._current_scope();need(now<w.expires_at)
                 rr=ui.get_decision(path=ACTION_PATH,identity=session[0],server_nonce=n)
                 return Reply(rr.status,rr.state,rr.html or "")
             if u.path==ACTION_PATH and method=="POST" and not u.query:
                 need(session is not None and self._scope is not None and origin==UI_ORIGIN and content_type=="application/x-www-form-urlencoded")
-                w,n,ui=self._scope;need(now<w.expires_at)
+                w,n,ui=self._current_scope();need(now<w.expires_at)
                 form=decision_form(body);rr=ui.post_decision(path=ACTION_PATH,identity=session[0],server_nonce=n,form=form)
                 if rr.state!="STEP_UP_REQUIRED":return Reply(rr.status,rr.state,rr.html or "")
                 # Actual UI recorded explicit action before this separate auth.
@@ -288,7 +363,7 @@ class ReviewerFixtureHTTP:
                         value=self._tx.make_session(identity,binding=self._binding,expires_at=until)
                         return Reply(303,"INITIAL_AUTHENTICATED",location=ACTION_PATH,cookies=(_cookie(SESSION_COOKIE,value,until-now_s(self._clock)),_cookie(INIT_COOKIE,"",0)))
                     need(claim.purpose==DECISION_STEP_UP and session is not None and self._scope is not None)
-                    w,n,ui=self._scope;need(now_s(self._clock)<w.expires_at and claim.nonce==n and claim.expires_at<=w.expires_at)
+                    w,n,ui=self._current_scope();need(now_s(self._clock)<w.expires_at and claim.nonce==n and claim.expires_at<=w.expires_at)
                     rr=ui.complete_step_up(path=CALLBACK_PATH,token=self._exchange.exchange(code,claim),server_nonce=n)
                     # Actual independently reviewed repository is the ONLY
                     # decision authority; local callback status is not one.
