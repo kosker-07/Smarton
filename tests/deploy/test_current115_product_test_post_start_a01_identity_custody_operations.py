@@ -38,6 +38,8 @@ class Harness:
         def mock(target,name,**kw):return stack.enter_context(patch.object(target,name,**kw))
         self.mock=mock
         mock(m,"operational_gate");mock(m,"_work",return_value=self.work);mock(m,"_directory",return_value=self.owned)
+        mock(m.operation_lock,"hold_operation_lock",side_effect=self._lock)
+        mock(m.operation_lock,"assert_current",side_effect=lambda lease:self.events.append("lock-check"))
         mock(m.os.path,"lexists",return_value=False);mock(Path,"mkdir",side_effect=lambda **_:self.events.append("mkdir"))
         mock(m,"_owner_raw",return_value=b"owner")
         mock(m,"_owned_from_record",return_value=(self.owned,self.owner_record))
@@ -53,6 +55,11 @@ class Harness:
         # Replace cryptography class entirely: no actual key generation or sign.
         mock(m,"Ed25519PrivateKey",new=SimpleNamespace(generate=lambda:self._generate(),from_private_bytes=lambda raw:self._load_key()))
         mock(m.provenance,"observe_stopped_before_scope",side_effect=self._stopped)
+    @contextmanager
+    def _lock(self,*args):
+        self.events.append("lock-acquire")
+        try:yield object()
+        finally:self.events.append("lock-release")
     @contextmanager
     def _fd(self,obj):yield 7
     def _observe(self):
@@ -105,6 +112,8 @@ class Cases(unittest.TestCase):
             self.assertLess(e.index("write:instruction-attempt-once"),e.index("sign-instruction"))
             self.assertLess(e.index("sign-instruction"),e.index("write:identity-instruction.sig"))
             self.assertEqual(e.count("observe-current"),2)
+            self.assertLess(e.index("lock-acquire"),e.index("observe-current"))
+            self.assertEqual(e[-1],"lock-release")
             self.assertIn(m.PRIVATE,h.files);self.assertNotIn("retire-private",e)
         with ExitStack() as st:
             h=Harness(st,stopped=True)
@@ -115,6 +124,8 @@ class Cases(unittest.TestCase):
             self.assertLess(e.index("write:scope-attempt-once"),e.index("sign-scope"))
             self.assertLess(e.index("sign-scope"),e.index("retire-private"))
             self.assertLess(e.index("retire-private"),e.index("write:complete.pin"))
+            self.assertLess(e.index("lock-acquire"),e.index("observe-stopped"))
+            self.assertEqual(e[-1],"lock-release")
             self.assertNotIn(m.PRIVATE,h.files)
 
     def test_collision_partial_failure_expiry_and_retirement_failure(self):
@@ -136,12 +147,14 @@ class Cases(unittest.TestCase):
             h=Harness(st,stopped=True);h.fail_observe=True
             with self.assertRaises(ValueError):m.issue_stopped_identity_scope(**h.kw,dir=None,state=None)
             self.assertIn("retire-private",h.events);self.assertNotIn("sign-scope",h.events);self.assertNotIn("write:complete.pin",h.events)
+            self.assertEqual(h.events[-1],"lock-release")
         with ExitStack() as st:
             h=Harness(st,stopped=True);f=h.f;raw=m.canonical(f.scope|{"expires_at":f.now-1})
             stale=m.provenance.StoppedScopeObservation(h.before,object(),f.ins_sha,m.digest(f.public),raw,m.digest(raw))
             h.mock(m.provenance,"observe_stopped_before_scope",return_value=stale)
             with self.assertRaises(ValueError):m.issue_stopped_identity_scope(**h.kw,dir=None,state=None)
             self.assertIn("retire-private",h.events);self.assertNotIn("sign-scope",h.events);self.assertNotIn("write:complete.pin",h.events)
+            self.assertEqual(h.events[-1],"lock-release")
         with ExitStack() as st:
             h=Harness(st,stopped=True);h.fail_retire=True
             with self.assertRaises(ValueError):m.issue_stopped_identity_scope(**h.kw,dir=None,state=None)
@@ -184,6 +197,10 @@ class Cases(unittest.TestCase):
                 with ExitStack() as st:
                     def mock(target,key,**kw):return st.enter_context(patch.object(target,key,**kw))
                     mock(m,"operational_gate");mock(m,"_work",return_value=work)
+                    @contextmanager
+                    def fake_lock(*args):yield object()
+                    mock(m.operation_lock,"hold_operation_lock",side_effect=fake_lock)
+                    mock(m.operation_lock,"assert_current")
                     mock(m,"_owned_from_record",return_value=(owned,{}))
                     mock(m.os.path,"lexists",return_value=True)
                     mock(m,"_dir_fd",side_effect=fake_fd);mock(m,"_names",side_effect=lambda expected,fd:frozenset(names))

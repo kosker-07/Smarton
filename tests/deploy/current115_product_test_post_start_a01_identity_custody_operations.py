@@ -20,6 +20,7 @@ from tests.deploy.current115_product_test_old_public_custody import require_new_
 from tests.deploy import current115_product_test_post_start_a01_identity_custody as custody
 from tests.deploy import current115_product_test_post_start_a01_identity_provenance as provenance
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
+from tests.deploy import current115_product_test_post_start_a01_identity_custody_lock as operation_lock
 
 OWNER_RECORD="phase2-identity-only-custody-owner.json"
 OWNER_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_IDENTITY_ONLY_OWNED_DIRECTORY_V1"
@@ -184,18 +185,27 @@ def _verify_signature(public,domain,raw,signature):
 def prepare_and_issue_identity_instruction(*,s,binding,scratch,runtime,retired,native,intent_fd,intent_pin_fd):
     """Future one exact preliminary instruction; no output private key."""
     operational_gate()
+    with operation_lock.hold_operation_lock(s,binding,scratch,runtime) as lease:
+        return _prepare_and_issue_identity_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=retired,native=native,
+            intent_fd=intent_fd,intent_pin_fd=intent_pin_fd,lease=lease)
+
+def _prepare_and_issue_identity_instruction(*,s,binding,scratch,runtime,retired,native,intent_fd,intent_pin_fd,lease):
+    operation_lock.assert_current(lease)
     before=_observe(s,binding,scratch,runtime,retired,native,intent_fd,intent_pin_fd)
     work=_work(s,runtime);need(not os.path.lexists(custody.CUSTODY))
+    operation_lock.assert_current(lease)
     with _dir_fd(work) as wf:
         names=_names(work,wf);need(not names&WORK_NAMES)
         prepare=custody._burn(custody.PREPARE_BURN_PURPOSE,intent=before.intent,scope_sha=before.scope_commitment_sha)
         _write_at(work,wf,provenance.PREPARE_MARKER_NAME,prepare)
     owned=None;key=None;completed=False
     try:
+        operation_lock.assert_current(lease)
         custody.CUSTODY.mkdir(mode=0o700);owned=_directory(custody.CUSTODY)
         with _dir_fd(work) as wf:_write_at(work,wf,OWNER_RECORD,_owner_raw(work,owned,binding,scratch,before))
         now=int(time.time());until=_key_expiry(before,now)
         # First actual generation is after external burn and exclusive ownership.
+        operation_lock.assert_current(lease)
         key=Ed25519PrivateKey.generate();public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
         public_sha,spki=require_new_public_disjoint(retired.old_public,public)
         raw_intent=_read_fd(intent_fd,8192)
@@ -207,9 +217,11 @@ def prepare_and_issue_identity_instruction(*,s,binding,scratch,runtime,retired,n
             need(not _names(owned,fd))
             for name,raw in (("intent.json",raw_intent),("key-policy.json",policy),("policy-key.pin",(digest(policy)+"\n").encode("ascii")),("identity-public.key",public)):
                 _write_at(owned,fd,name,raw)
+            operation_lock.assert_current(lease)
             _write_at(owned,fd,PRIVATE,key.private_bytes(Encoding.Raw,PrivateFormat.Raw,NoEncryption()))
         prepared=_inventory(work,owned,before,retired.old_public);need(prepared.stage=="PREPARED")
         current=_observe(s,binding,scratch,runtime,retired,native,intent_fd,intent_pin_fd);need(current==before)
+        operation_lock.assert_current(lease)
         now=int(time.time());need(now<until)
         common=json.loads(current.scope_reference.decode("ascii"));need(custody.scope_reference_sha(common)==current.scope_commitment_sha)
         instruction=canonical(dict(purpose=child.INSTRUCTION_PURPOSE,action=child.INSTRUCTION_ACTION,public_sha=public_sha,**common,
@@ -221,8 +233,11 @@ def prepare_and_issue_identity_instruction(*,s,binding,scratch,runtime,retired,n
             _write_at(owned,fd,"instruction-attempt-once",custody._burn(custody.INSTRUCTION_BURN_PURPOSE,intent=current.intent,
                 scope_sha=current.scope_commitment_sha,identity_instruction_sha=instruction_sha,public_sha=public_sha))
             need(int(time.time())<until)
+            operation_lock.assert_current(lease)
             sig=key.sign(child.INSTRUCTION_DOMAIN+instruction);_verify_signature(public,child.INSTRUCTION_DOMAIN,instruction,sig)
+            operation_lock.assert_current(lease)
             _write_at(owned,fd,"identity-instruction.json",instruction);_write_at(owned,fd,"identity-instruction.sig",sig)
+        operation_lock.assert_current(lease)
         issued=_inventory(work,owned,current,retired.old_public);custody.validate_transition(prepared,issued)
         need((issued.instruction_sha,issued.public_sha)==(instruction_sha,public_sha))
         completed=True
@@ -232,17 +247,26 @@ def prepare_and_issue_identity_instruction(*,s,binding,scratch,runtime,retired,n
         if not completed and owned is not None:
             # Burn remains in scratch. Retire known private first even on a
             # partial write; foreign directory or file mismatch stays HOLD.
+            operation_lock.assert_current(lease)
             _retire_private(owned)
+            operation_lock.assert_current(lease)
             _retire_directory(owned)
 
 def issue_stopped_identity_scope(*,s,binding,scratch,runtime,retired,native,dir,state,intent_fd,intent_pin_fd):
     """Future exact stopped app scope; retire private before sealed output."""
     operational_gate()
+    with operation_lock.hold_operation_lock(s,binding,scratch,runtime) as lease:
+        return _issue_stopped_identity_scope(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=retired,native=native,dir=dir,state=state,
+            intent_fd=intent_fd,intent_pin_fd=intent_pin_fd,lease=lease)
+
+def _issue_stopped_identity_scope(*,s,binding,scratch,runtime,retired,native,dir,state,intent_fd,intent_pin_fd,lease):
+    operation_lock.assert_current(lease)
     work=_work(s,runtime);owned,owner=_owned_from_record(work,binding,scratch)
     key=None
     try:
         stopped=provenance.observe_stopped_before_scope(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=retired,native=native,dir=dir,state=state,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
         need(type(stopped) is provenance.StoppedScopeObservation and stopped.execution_authorized is False)
+        operation_lock.assert_current(lease)
         before=stopped.current;_matches_owner(owner,before)
         issued=_inventory(work,owned,before,retired.old_public);need(issued.stage=="INSTRUCTION_ISSUED"
             and (issued.instruction_sha,issued.public_sha)==(stopped.identity_instruction_sha,stopped.identity_public_sha))
@@ -255,18 +279,23 @@ def issue_stopped_identity_scope(*,s,binding,scratch,runtime,retired,native,dir,
             ins=child._record(instruction,child.INSTRUCTION_FIELDS)
             now=int(time.time());v=custody._scope(scope,instruction=ins,instruction_sha=issued.instruction_sha,public_sha=issued.public_sha,now=now)
             need(now<v["expires_at"])
+            operation_lock.assert_current(lease)
             key=Ed25519PrivateKey.from_private_bytes(_read_at(owned,fd,PRIVATE,32))
             need(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)==public)
             _write_at(owned,fd,"scope-attempt-once",custody._burn(custody.SCOPE_BURN_PURPOSE,intent=before.intent,scope_sha=before.scope_commitment_sha,
                 identity_instruction_sha=issued.instruction_sha,reviewer_scope_sha=stopped.unsigned_scope_sha,public_sha=issued.public_sha))
             need(int(time.time())<v["expires_at"])
+            operation_lock.assert_current(lease)
             scope_sig=key.sign(child.DOMAIN+scope);_verify_signature(public,child.DOMAIN,scope,scope_sig)
+            operation_lock.assert_current(lease)
             _write_at(owned,fd,"scope.json",scope);_write_at(owned,fd,"scope.sig",scope_sig)
     finally:
         del key
         # Never complete before actual private-path absence, even when
         # provenance or publication failed/expired. Burn is not cleared.
+        operation_lock.assert_current(lease)
         _retire_private(owned)
+    operation_lock.assert_current(lease)
     with _dir_fd(owned) as fd:
         need(_names(owned,fd)==custody.SCOPE_SEALED-{"complete.pin"} and PRIVATE not in _names(owned,fd))
         scope_sig=_read_at(owned,fd,"scope.sig",64)
@@ -275,7 +304,9 @@ def issue_stopped_identity_scope(*,s,binding,scratch,runtime,retired,native,dir,
         complete=custody._burn(custody.COMPLETE_PURPOSE,intent=before.intent,scope_sha=before.scope_commitment_sha,
             identity_instruction_sha=issued.instruction_sha,identity_instruction_signature_sha=issued.instruction_signature_sha,
             reviewer_scope_sha=stopped.unsigned_scope_sha,reviewer_scope_signature_sha=digest(scope_sig),public_sha=issued.public_sha)
+        operation_lock.assert_current(lease)
         _write_at(owned,fd,"complete.pin",complete)
+    operation_lock.assert_current(lease)
     sealed=_inventory(work,owned,before,retired.old_public);custody.validate_transition(issued,sealed)
     need((sealed.instruction_sha,sealed.public_sha,sealed.scope_sha)==(issued.instruction_sha,issued.public_sha,stopped.unsigned_scope_sha))
     return PreliminaryScopePublication(sealed.instruction_sha,sealed.public_sha,sealed.scope_sha)
@@ -288,6 +319,11 @@ def retire_owned_identity_custody(*,s,binding,scratch,runtime):
     work burn/owner records persist until the entire fresh scratch teardown.
     """
     operational_gate()
+    with operation_lock.hold_operation_lock(s,binding,scratch,runtime) as lease:
+        return _retire_owned_identity_custody(s=s,binding=binding,scratch=scratch,runtime=runtime,lease=lease)
+
+def _retire_owned_identity_custody(*,s,binding,scratch,runtime,lease):
+    operation_lock.assert_current(lease)
     work=_work(s,runtime)
     # This reports actual absence only, not a claim of prior issuance or
     # cleanup. The dedicated outer observer must separately prove lineage.
@@ -297,7 +333,10 @@ def retire_owned_identity_custody(*,s,binding,scratch,runtime):
     # private file first. An unrelated malformed/unknown entry or later
     # public-file deletion failure must not preserve the new private key.
     # Unknown/foreign/mismatched entries still HOLD; no broad cleanup.
+    operation_lock.assert_current(lease)
     _retire_private(owned)
+    operation_lock.assert_current(lease)
     _retire_directory(owned)
+    operation_lock.assert_current(lease)
     need(not os.path.lexists(custody.CUSTODY))
     return True
