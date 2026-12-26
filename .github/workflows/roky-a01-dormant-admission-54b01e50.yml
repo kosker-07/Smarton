@@ -1,0 +1,34 @@
+name: SMARTon dormant final source signer pin and retirement source checks
+on:
+  push:
+    branches: [review/roky-a01-dormant-admission-54b01e50]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source-only final intent and last ACK checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 54b01e503fd1d8b62baa90ca7ce1430d1920c3a6
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_outer.py)" = 3bb017eebb0adddb9b2c39abfae0faf1648e5a9f
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_outer.py)" = b018f8fb70308462f7617b1b4b16439cd040ea21
+          test "$(git hash-object tests/deploy/current115_product_test_config_registry_enrollment.py)" = a6ac5c6dd5bf9ab7027b472680c9dfe922f60a66
+          test "$(git hash-object tests/deploy/current115_product_test_config_registry_enrollment_migration_notes.md)" = 8a01ca1275297d00548abe00b67a5b7d7109b0f7
+          test "$(git hash-object tests/deploy/test_current115_product_test_config_registry_enrollment.py)" = 74ca9923229b09dff7c49b5652b195edbfb28b48
+          test "$(git hash-object tests/deploy/current115_product_test_post_presend_protected_intake.py)" = e180ceb3ed4c60d721c77bba558c7934bdee41c2
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_presend_protected_intake.py)" = 12be53474dddc01a1db3731b4598e240b29c3731
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_decision_custody.py)" = 8834fa8fbc6f24ade779f3d6cd6d7584f67e6452
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_decision_custody.py)" = 4355b1193bf52fae0f43abbcdc464d5f5e476e18
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-dormant-intent-venv"
+          "$RUNNER_TEMP/a01-dormant-intent-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-dormant-intent-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_outer tests.deploy.test_current115_product_test_post_start_a01_final_decision_custody
+          echo 'DORMANT_FINAL_SOURCE_PIN_RETIREMENT_SOURCE_ONLY actual_process=false actual_provider=false production=false'
