@@ -31,7 +31,6 @@ from internal.runtime.current115_product_test_canonical_customer import Customer
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,CUSTOMER_AUDIENCE,CUSTOMER_CALLBACK,canonical,digest
 from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE,CUSTOMER_ORIGIN
 from tests.deploy.current115_product_test_post_start_a01 import PhaseOne,need,hexn
-from tests.deploy.current115_product_test_post_start_a01_continuation import fresh_customer_session_commitment
 
 AUTH_ROLES=frozenset(("oidc_challenge_runtime","session_issuer","session_resolver","session_revoker"))
 BIND="__Host-product-test-post-start-bind"
@@ -40,6 +39,7 @@ CURRENT="/post-start/session"
 REVIEWED_FRESH_CUSTOMER_APP_PINS=()
 AUTH_MOUNT=Path("/run/smarton-product-test-post-start-customer-auth")
 MATERIAL_PURPOSE="SMARTON_PRODUCT_TEST_POST_START_FRESH_CUSTOMER_AUTH_V1"
+TLS_FIELDS=("db_ca_sha","issuer_ca_sha","issuer_cert_sha","ui_ca_sha","ui_cert_sha")
 
 def gate():
     # Separate future host, exact four-role material and independent native
@@ -66,7 +66,8 @@ def _cookies(raw):
 def _h_text(value):
     return sha256(value.encode("ascii")).hexdigest()
 
-def validate_fresh_scope(*,binding,phase1,identity,old_identity,native_policy_sha,keys,old_public_until,expires_at,now):
+def validate_fresh_scope(*,binding,phase1,identity,old_identity,native_policy_sha,keys,old_key_fingerprints,
+                         old_tls_fingerprints,fresh_tls_fingerprints,old_public_until,expires_at,now):
     """Pure metadata comparison, never an independent signature/custody proof."""
     need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and phase1.binding_sha==binding.digest and phase1.execution_authorized is False)
     need(type(identity) is NativePrecursorApproval and hexn(native_policy_sha,64))
@@ -80,10 +81,27 @@ def validate_fresh_scope(*,binding,phase1,identity,old_identity,native_policy_sh
     need(len({i["customer_external_sub"],i["reviewer_external_sub"],b["customer_external_sub"],b["reviewer_external_sub"]})==4)
     need(type(now) is type(expires_at) is type(old_public_until) is int and now<expires_at<=min(old_public_until,i["expires_at"],phase1.deadline_us//1_000_000,now+120))
     need(type(keys) is dict and 1<=len(keys)<=4 and all(type(k) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",k) is not None and isinstance(x,RSAPublicKey) and x.key_size>=2048 for k,x in keys.items()))
+    # The independently observed old issuer signing SPKI map must reconstruct
+    # the historical native policy binding exactly; a changed kid/approval
+    # alone does not mean new key material.
+    need(type(old_key_fingerprints) is tuple and 1<=len(old_key_fingerprints)<=4 and all(type(x) is tuple and len(x)==2 and type(x[0]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",x[0]) is not None and hexn(x[1],64) for x in old_key_fingerprints))
+    old_public=dict(old_key_fingerprints);need(len(old_public)==len(old_key_fingerprints))
+    old_policy={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":old_identity.digest,"issuer":ISSUER,
+        "audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[old["customer_external_sub"],old["reviewer_external_sub"]],"public":old_public}
+    need(digest(canonical(old_policy))==b["native_key_policy_sha"])
+    # Both old and new TLS raw hashes must match their exact protected
+    # native approvals, and independently observed certificate public-key
+    # fingerprints must be disjoint too (even if encoding or leaf changed).
+    def tls_fingerprints(values,approval):
+        need(type(values) is tuple and len(values)==len(TLS_FIELDS) and all(type(x) is tuple and len(x)==3 and x[0] in TLS_FIELDS and hexn(x[1],64) and hexn(x[2],64) for x in values))
+        need(tuple(x[0] for x in values)==TLS_FIELDS and all(x[1]==approval[x[0]] for x in values))
+        return ({x[1] for x in values},{x[2] for x in values})
+    old_raw,old_tls=tls_fingerprints(old_tls_fingerprints,old);new_raw,new_tls=tls_fingerprints(fresh_tls_fingerprints,i)
+    need(old_raw.isdisjoint(new_raw) and old_tls.isdisjoint(new_tls))
     policy={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":identity.digest,"issuer":ISSUER,
         "audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[i["customer_external_sub"],i["reviewer_external_sub"]],
         "public":{k:digest(x.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)) for k,x in keys.items()}}
-    need(digest(canonical(policy))==native_policy_sha)
+    need(digest(canonical(policy))==native_policy_sha and (set(old_public.values())|old_tls).isdisjoint(set(policy["public"].values())|new_tls))
     return i
 
 def parse_auth_material(raw,*,expected_sha,binding,phase1,identity,native_policy_sha,expires_at):
@@ -184,11 +202,19 @@ class PostStartFreshCustomerApp:
     are capabilities from a caller. No request repository or requester role.
     """
     def __init__(self,*,binding,phase1,identity,old_identity,native_policy_sha,keys,issuer_ca,issuer_cert,
-                 customer_client_secret,cookie_key,expected_material_sha,old_public_until,expires_at):
+                 customer_client_secret,cookie_key,expected_material_sha,old_key_fingerprints,
+                 old_tls_fingerprints,fresh_tls_fingerprints,old_public_until,expires_at):
         gate()
         need(type(cookie_key) is bytes and len(cookie_key)==32)
         i=validate_fresh_scope(binding=binding,phase1=phase1,identity=identity,old_identity=old_identity,native_policy_sha=native_policy_sha,keys=keys,
+            old_key_fingerprints=old_key_fingerprints,old_tls_fingerprints=old_tls_fingerprints,fresh_tls_fingerprints=fresh_tls_fingerprints,
             old_public_until=old_public_until,expires_at=expires_at,now=int(time.time()))
+        # Compare the material actually used by this app against its exact
+        # fresh independently observed TLS entries. Other native certificates
+        # remain verified by the independent host, never inferred here.
+        for name,pem in (("issuer_ca_sha",issuer_ca),("issuer_cert_sha",issuer_cert)):
+            cert=x509.load_pem_x509_certificate(pem);spki=digest(cert.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo))
+            need((name,digest(pem),spki) in fresh_tls_fingerprints)
         factory=_auth_factories(binding=binding,phase1=phase1,identity=identity,native_policy_sha=native_policy_sha,
             expires_at=expires_at,expected_material_sha=expected_material_sha)
         challenge=PostgresAuthorizationChallenges(factory("oidc_challenge_runtime"),expected_database="smarton")
@@ -198,7 +224,7 @@ class PostStartFreshCustomerApp:
         self._binding=binding;self._phase1=phase1;self._policy=native_policy_sha;self._identity_approval=identity.digest
         self._tenant=b["tenant"];self._subject=b["actors"]["customer_subject"];self._external=i["customer_external_sub"]
         self._authority=authority;self._until=expires_at;self._lock=RLock();self._pending=None;self._active_nonce=None
-        self._attempted=False;self._issued_digest=None;self._issued_until=None;self._witness=None;self._retired=False
+        self._attempted=False;self._issued_digest=None;self._issue_ceiling=None;self._observed_identity_sha=None;self._authenticated=False;self._retired=False
         self._coordinator=AuthorizationCoordinator(challenge,cookie_key=cookie_key,origin=CUSTOMER_ORIGIN,callback_path=urlsplit(CUSTOMER_CALLBACK).path,
             provider_ref=exchange.provider_ref,issuer=ISSUER,audience=CUSTOMER_AUDIENCE,keys=keys,
             bindings={self._external:SubjectBinding(self._tenant,self._subject)},mfa_acr={"2"},exchange=exchange,
@@ -214,18 +240,25 @@ class PostStartFreshCustomerApp:
         now=int(time.time());need(type(ttl) is int and 1<=ttl<=120 and now<self._until)
         ttl=min(ttl,self._until-now);session=self._authority.issue(verified,ttl)
         need(opaque(session));d=_digest(session);need(type(d) is bytes and len(d)==32)
-        self._issued_digest=d;self._issued_until=now+ttl
+        # Requested TTL is a local upper bound only. The DB uses its own
+        # clock; this is NOT an independently observed session expiry.
+        self._issued_digest=d;self._issue_ceiling=now+ttl
         return session
 
     def _context(self,d):
         need(type(d) is bytes and len(d)==32)
         ctx=self._authority.verify_digest(d)
-        need(type(ctx) is Context and ctx==Context(self._tenant,self._subject,True,True))
+        need(type(ctx) is Context and (ctx.tenant,ctx.subject,ctx.mfa)==(self._tenant,self._subject,True))
+        # Archived resolver eligibility remains True for the original
+        # customer policy. Do not misrepresent it as False or as an app
+        # permission: this profile has no requester role, submit route,
+        # request repository, or consumer of that eligibility.
+        need(ctx.can_submit is True)
         return ctx
 
-    def _commit(self,session):
+    def _observe_authenticated_session(self,session):
         self._live()
-        d=_digest(session);need(type(d) is bytes and d==self._issued_digest and int(time.time())<self._issued_until<=self._until)
+        d=_digest(session);need(type(d) is bytes and d==self._issued_digest and int(time.time())<self._issue_ceiling<=self._until)
         self._context(d)
         # The verified OIDC coordinator supplied the actual identity to _issue.
         # Independent host must reobserve the live native browser/issuer and
@@ -233,14 +266,14 @@ class PostStartFreshCustomerApp:
         identity_sha=digest(canonical(dict(purpose="SMARTON_POST_START_CUSTOMER_CALLBACK_V1",approval_sha=self._identity_approval,
             policy_sha=self._policy,tenant=self._tenant,customer_subject=self._subject,external_sub=self._external,
             nonce_sha=self._active_nonce,mfa=True)))
-        session_sha=sha256(d).hexdigest()
-        commitment=fresh_customer_session_commitment(binding=self._binding,phase1=self._phase1,issuer_policy_sha=self._policy,
-            customer_identity_sha=identity_sha,nonce_sha=self._active_nonce,session_digest_sha=session_sha,expires_at=self._issued_until)
-        self._witness=FreshCustomerWitness(commitment,identity_sha,self._active_nonce,session_sha,self._issued_until)
+        # Authentication observation only; no signed-session commitment or
+        # FreshCustomerWitness until exact actual DB expiry is observed.
+        self._observed_identity_sha=identity_sha;self._authenticated=True
 
     def handle(self,*,host,scheme,method,target,cookie_header="",origin=None,content_type=None,body=b""):
         self._live()
         with self._lock:
+            claimed_callback=False
             try:
                 self._live();route,query=auth_route(host=host,scheme=scheme,method=method,target=target,body=body)
                 c=_cookies(cookie_header);session=c.get(SESSION)
@@ -254,42 +287,42 @@ class PostStartFreshCustomerApp:
                     return Reply(303,"FRESH_CUSTOMER_LOGIN_REQUIRED",location=location,cookies=(cookie(BIND,browser_binding,min(120,self._until-int(time.time()))),start.set_cookie))
                 if route=="callback":
                     need(session is None and self._pending is not None and self._attempted is False and opaque(c.get(BIND)) and _h_text(c[BIND])==self._pending[0])
-                    self._attempted=True;self._active_nonce=self._pending[1];self._pending=None
+                    self._attempted=True;claimed_callback=True;self._active_nonce=self._pending[1];self._pending=None
                     try:q=fields(query,("code","state","iss","session_state"),4096)
                     except Exception:q=fields(query,("code","state","iss"),4096)
                     need(q["iss"]==ISSUER)
                     result=self._coordinator.callback(browser_binding=c[BIND],request_origin=CUSTOMER_ORIGIN,cookie_value=c.get(_COOKIE),state=q["state"],code=q["code"])
                     need(type(result) is CallbackResult and opaque(result.session_token))
-                    self._commit(result.session_token)
+                    self._observe_authenticated_session(result.session_token)
+                    remaining=self._issue_ceiling-int(time.time());need(remaining>0)
                     return Reply(303,"FRESH_CUSTOMER_AUTHENTICATED",location=CURRENT,
-                        cookies=(cookie(SESSION,result.session_token,self._issued_until-int(time.time())),cookie(BIND,"",0),result.clear_cookie))
-                need(type(self._witness) is FreshCustomerWitness and opaque(session) and _digest(session)==self._issued_digest and int(time.time())<self._witness.expires_at)
+                        cookies=(cookie(SESSION,result.session_token,remaining),cookie(BIND,"",0),result.clear_cookie))
+                need(self._authenticated is True and opaque(session) and _digest(session)==self._issued_digest and int(time.time())<self._issue_ceiling)
                 self._context(self._issued_digest)
                 return Reply(200,"FRESH_CUSTOMER_SESSION_ONLY","<p>Identity verified. No request or strategy operation is authorized.</p>")
             except Exception:
                 # An attempted callback is never retried. Retain exact
                 # digest for cleanup if revocation cannot be confirmed.
-                if self._attempted and self._witness is None and self._issued_digest is not None:self.retire()
+                if claimed_callback and self._issued_digest is not None:self.retire()
                 return Reply(403,"HOLD")
 
     def protected_witness(self):
         """Fixed in-process trusted host only; never an HTTP handler.
 
-        Returns hash-only witness, not the browser token or session digest.
-        The future protected host must independently retain the actual
-        same-live PG digest for the profile service and fresh scope decision.
+        The native resolver exposes Context, not actual stored DB expiry.
+        Independent protected same-live DB observation of the exact current
+        active session row/expiry is missing. Never turn the requested TTL
+        or host clock into a signed witness; do not return any witness yet.
+        Future observer must verify actual DB expiry, exact digest and
+        original scope and build the hash-only commitment independently.
         """
-        self._live()
-        with self._lock:
-            need(type(self._witness) is FreshCustomerWitness and int(time.time())<self._witness.expires_at)
-            self._context(self._issued_digest)
-            return self._witness
+        gate();need(False)
 
     def retire(self):
         """Exact known session cleanup; no expiry extension or new session."""
         gate()
         with self._lock:
-            self._retired=True;self._pending=None;self._active_nonce=None;self._witness=None
+            self._retired=True;self._pending=None;self._active_nonce=None;self._observed_identity_sha=None;self._authenticated=False
             if self._issued_digest is not None:
                 need(self._authority.revoke_digest(self._issued_digest) is True)
                 self._issued_digest=None
