@@ -8,7 +8,7 @@ START state. Process origin/WHEN barrier intentionally remains HARD HOLD.
 from dataclasses import dataclass
 from pathlib import Path
 from ipaddress import IPv4Network
-import fcntl,json,os,re,stat,sys,time
+import fcntl,json,os,re,stat,subprocess,sys,time
 import psycopg
 from tests.deploy.current115_product_test_phase2_public_history import PublicHistory,NativePublicHistory,_public_map_fingerprints
 from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation
@@ -166,6 +166,48 @@ def _expected_old_native_resources(work,token,a,h):
     expected|={("container",name) for name in business}
     return frozenset(expected),business
 
+def _batch_owned_old_native_resources(work,token,a,h):
+    """Exact per-type read-only inventory and inspect, no cached observation.
+    Names are derived solely from the fixed native and signed business
+    resource contract; no caller-supplied Docker target or command.
+    """
+    expected,_=_expected_old_native_resources(work,token,a,h)
+    items={}
+    for kind,field,count in (("container","Names",6),("image","Repository",6),("network","Name",2),("volume","Name",1)):
+        names=tuple(sorted(name for k,name in expected if k==kind))
+        need(len(names)==count and all(re.fullmatch(r"[a-z0-9][a-z0-9_.:-]{1,127}",name) is not None for name in names))
+        args=["docker",kind,"ls"]
+        if kind in ("container","image"):args.append("--all")
+        args+=["--format","{{json .}}"]
+        listed=subprocess.run(args,capture_output=True,timeout=10)
+        need(listed.returncode==0 and not listed.stderr and type(listed.stdout) is bytes and len(listed.stdout)<=4194304)
+        counts={name:0 for name in names}
+        for line in listed.stdout.splitlines():
+            row=json.loads(line);need(type(row) is dict and type(row.get(field)) is str)
+            name=row[field]
+            if kind=="image":
+                need(type(row.get("Tag")) is str);name+=":"+row["Tag"]
+            if name in counts:counts[name]+=1
+        need(all(n==1 for n in counts.values()))
+        result=subprocess.run(["docker",kind,"inspect",*names],capture_output=True,timeout=10)
+        need(result.returncode==0 and not result.stderr and type(result.stdout) is bytes and len(result.stdout)<=len(names)*1048576)
+        rows=json.loads(result.stdout);need(type(rows) is list and len(rows)==len(names))
+        for name,item in zip(names,rows):
+            need(type(item) is dict)
+            if kind=="image":
+                need(type(item.get("RepoTags")) is list and name in item["RepoTags"])
+                need(type(item.get("Id")) is str and re.fullmatch(r"sha256:[0-9a-f]{64}",item["Id"]) is not None)
+            else:
+                need(item.get("Name")==("/"+name if kind=="container" else name))
+                if kind!="volume":need(type(item.get("Id")) is str and re.fullmatch(r"[0-9a-f]{64}",item["Id"]) is not None)
+            if kind in ("image","container"):
+                need(type(item.get("Config")) is dict);labels=item["Config"].get("Labels")
+            else:labels=item.get("Labels")
+            need(type(labels) is dict and labels.get(LABEL)==token)
+            items[(kind,name)]=item
+    need(set(items)==expected)
+    return items
+
 def _verify_inherited_business_resources(items,business,native_token,business_token):
     for name,(cid,image) in business.items():
         item=items[("container",name)]
@@ -215,7 +257,8 @@ def _old_native(work,b,a,h,history):
                         _set_child_hold_checkpoint(code);break
         need(actual_inventory==expected)
         _set_child_hold_checkpoint(70)
-        items={(k,n):owned(k,n,token) for k,n in expected}
+        items=_batch_owned_old_native_resources(work,token,a,h)
+        need(set(items)==expected)
         need(_verify_inherited_business_resources(items,business,token,h["scratch_token"]) is True)
         _set_child_hold_checkpoint(114)
         issuer=items[("container",prefix+"-issuer")];no_ports(issuer)
