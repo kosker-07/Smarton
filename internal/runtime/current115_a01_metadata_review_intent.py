@@ -22,15 +22,17 @@ FIELDS=frozenset((
     "hold_commitment_sha","credential_ref_commitment_sha","credential_generation",
     "owner_review_until","launch_review_until","lease_until","hold_until","requested_review_until",
     "profile_scope","profile_plan_sha","profile_journal_sha","profile_cluster_identifier",
-    "native_request_sha","review_profile","broker_binding_present","actual_broker_epoch",
+    "native_request_sha","native_approval_sha","native_approval_purpose","native_approval_until",
+    "scratch_identity_commitment_sha","review_profile","broker_binding_present","actual_broker_epoch",
     "launch_observed","budget_state","fixture_only",
 ))
 DIGESTS=frozenset(("manifest_sha","launch_sha","plan_sha","source_sha","request_sha",
     "payload_sha","configuration_sha","hold_commitment_sha","credential_ref_commitment_sha",
-    "profile_plan_sha","profile_journal_sha","native_request_sha"))
+    "profile_plan_sha","profile_journal_sha","native_request_sha","native_approval_sha","scratch_identity_commitment_sha"))
 LABELS=frozenset(("tenant_id","subject","worker_actor","owner_actor","operator_actor",
     "launch_reviewer_actor","proposed_metadata_reviewer_actor","proposed_broker_actor","reservation_id"))
-TIMES=frozenset(("owner_review_until","launch_review_until","lease_until","hold_until","requested_review_until"))
+TIMES=frozenset(("owner_review_until","launch_review_until","lease_until","hold_until","requested_review_until","native_approval_until"))
+NATIVE_PURPOSE="SMARTON_CURRENT115_NATIVE_A01_METADATA_REVIEW_DISPOSABLE_V1"
 SCOPE="SMARTON_FRESH_OPENAI_A14_CORRECTED_DORMANT_STRATEGY_GA4_SCHEMA_REVIEW_V1"
 PLAN="e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58"
 
@@ -57,7 +59,7 @@ def prepare_review_intent(record,*,now):
     """
     _need(type(record) is dict and set(record)==FIELDS and type(now) is int and now>0)
     v=dict(record)
-    _need(v["stage"]==STAGE and v["review_profile"]==REVIEW_PROFILE and v["profile_scope"]==SCOPE and v["profile_plan_sha"]==PLAN)
+    _need(v["stage"]==STAGE and v["review_profile"]==REVIEW_PROFILE and v["profile_scope"]==SCOPE and v["profile_plan_sha"]==PLAN and v["native_approval_purpose"]==NATIVE_PURPOSE)
     _need(all(_hex(v[k],64) for k in DIGESTS))
     _need(all(type(v[k]) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}",v[k]) is not None for k in LABELS))
     _need(_hex(v["request_key"],48) and _hex(v["job_id"],48) and _hex(v["attempt_id"],32))
@@ -74,6 +76,6 @@ def prepare_review_intent(record,*,now):
             "proposed_metadata_reviewer_actor","proposed_broker_actor")
     _need(len({v[k] for k in actors})==len(actors))
     _need(all(type(v[k]) is int for k in TIMES))
-    _need(now<v["requested_review_until"]<=min(v["owner_review_until"],v["launch_review_until"],v["lease_until"],v["hold_until"]))
+    _need(now<v["requested_review_until"]<=min(v["owner_review_until"],v["launch_review_until"],v["lease_until"],v["hold_until"],v["native_approval_until"]))
     raw=json.dumps({"purpose":PURPOSE,"intent":v},sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
     return MetadataReviewIntent(sha256(raw).hexdigest(),raw)

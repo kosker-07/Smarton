@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 import unittest
 from internal.runtime.current115_a01_metadata_review_intent import (
-    MetadataReviewIntent,prepare_review_intent,PLAN,SCOPE,REVIEW_PROFILE,PURPOSE,
+    MetadataReviewIntent,prepare_review_intent,PLAN,SCOPE,REVIEW_PROFILE,PURPOSE,NATIVE_PURPOSE,
 )
 NOW=1700000000
 def h(v):return sha256(v.encode("ascii")).hexdigest()
@@ -23,7 +23,8 @@ def fixture():
         hold_until=NOW+50,requested_review_until=NOW+30,
         profile_scope=SCOPE,profile_plan_sha=PLAN,profile_journal_sha=h("journal"),
         profile_cluster_identifier="12345678901234567890",native_request_sha=h(request),
-        review_profile=REVIEW_PROFILE,broker_binding_present=False,actual_broker_epoch=None,
+        native_approval_sha=h("native-approval"),native_approval_purpose=NATIVE_PURPOSE,native_approval_until=NOW+80,
+        scratch_identity_commitment_sha=h("scratch-identity"),review_profile=REVIEW_PROFILE,broker_binding_present=False,actual_broker_epoch=None,
         launch_observed=True,budget_state="HELD",fixture_only=True)
 
 class MetadataReviewIntentTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class MetadataReviewIntentTests(unittest.TestCase):
         for field,val in (("actual_broker_epoch",1),("broker_binding_present",True),
                           ("fixture_only",False),("generation",True),("reservation_generation",2),
                           ("stage","GM"),("attempt_state","CLAIMED"),("launch_observed",False),
-                          ("budget_state","SETTLED"),("profile_plan_sha","a"*64)):
+                          ("budget_state","SETTLED"),("profile_plan_sha","a"*64),("native_approval_purpose","SMARTON_CURRENT115_NATIVE_PROSPECTIVE_A01_ACCEPT_DISPOSABLE_V1")):
             with self.subTest(field=field),self.assertRaises(ValueError):
                 prepare_review_intent(dict(fixture(),**{field:val}),now=NOW)
     def test_owner_operator_launch_proposal_actors_distinct(self):
@@ -62,14 +63,14 @@ class MetadataReviewIntentTests(unittest.TestCase):
         v=fixture()
         for key,val in (("request_key","c"*48),("job_id","c"*48),("native_request_sha","d"*64),
                         ("requested_review_until",NOW+46),("launch_review_until",NOW+29),
-                        ("lease_until",NOW+29),("hold_until",NOW+29),("owner_review_until",NOW+29)):
+                        ("lease_until",NOW+29),("hold_until",NOW+29),("owner_review_until",NOW+29),("native_approval_until",NOW+29)):
             with self.subTest(key=key),self.assertRaises(ValueError):
                 prepare_review_intent(dict(v,**{key:val}),now=NOW)
         with self.assertRaises(ValueError):prepare_review_intent(v,now=NOW+30)
         # No database verification occurs here: a different syntactically valid
         # tenant or commitment creates a DIFFERENT HOLD intent, never enrollment.
         baseline=prepare_review_intent(v,now=NOW)
-        for key,val in (("tenant_id","tenant-b"),("manifest_sha",h("other manifest")),("launch_sha",h("other launch"))):
+        for key,val in (("tenant_id","tenant-b"),("manifest_sha",h("other manifest")),("launch_sha",h("other launch")),("native_approval_sha",h("different native approval")),("scratch_identity_commitment_sha",h("different scratch"))):
             out=prepare_review_intent(dict(v,**{key:val}),now=NOW)
             self.assertNotEqual(out.commitment_sha256,baseline.commitment_sha256)
             self.assertFalse(out.execution_authorized)

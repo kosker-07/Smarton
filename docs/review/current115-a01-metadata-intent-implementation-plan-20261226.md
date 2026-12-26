@@ -60,10 +60,12 @@ payload, provider URL, or send flag) deny. It accepts only a first-slot
 fixture review with no observed broker binding or epoch, the exact A01 mapped
 job/generation/PRESEND/observed launch, existing held-budget and credential-ref
 commitments, exact owner/worker/operator/reviewer/broker identities, current
-profile/native request identity, and original bounded review windows. The
+profile/native request identity, exact distinct metadata-review native approval digest/purpose and scratch identity commitment, and original bounded review windows. The
 digest binds those references; every return remains
 `HOLD_METADATA_ENROLLMENT_NOT_IMPLEMENTED`. A digest from the caller is not
 a verified witness, signature, independent approval, or grant.
+
+The previous prospective launch approval purpose is rejected by this new metadata-review intent. The exact distinct negative/metadata-only root operator scope and nonsecret physical scratch identity recipe (image, volume, private network, readonly approval mount, original immutable source and verified destruction) are missing review prerequisites, not implied by a fixture digest.
 
 For actual use, a separately reviewed root-peer or application read-only
 collector must reconstruct the intent under a current locked snapshot from
