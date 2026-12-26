@@ -1,5 +1,9 @@
 # SMARTon — current checkpoint
 
+## Latest verified status — 26 December 2026, 06:42 TRT
+
+All 16 marketing roles worked together in a controlled mixed database test; latest native customer request reaches first launch, package built and verified. New independent reviewer fixture source passed 13 cleanup/inventory checks, but actual reviewer test stopped before decision. The corrected disposable run is in progress. No complete native customer-to-GM output or production acceptance. See the [detailed checkpoint](review/SMARTON-technical-checkpoint-20261225.md).
+
 ## Release status — 26 December 2026, 04:47 TRT (review branch only)
 
 **Goal:** working, authenticated TR/EN marketing SaaS with PostgreSQL, real read-only GA4, authorized GPT strategy draft, no ads/publication. Current release is **not live-ready**, and no real provider calls or credit spend are authorized by this status.

@@ -1,0 +1,121 @@
+"""Future dedicated NONROOT reviewer fixture child; no role or root DB access.
+
+Requires independently reviewed source/profile and protected synthetic config.
+Current revision cannot start (empty reviewed pin list). Root supervisor
+starts initial auth before fresh A01 claim, then writes exact approved bind
+projection+digest from actual shared registered scope and current owner/
+challenge. Child only uses dedicated reviewer mTLS NEW RPCs through the
+existing exact store/repository, no root peer, transport, worker or key.
+"""
+from hashlib import sha1,sha256
+from ipaddress import IPv4Address,IPv4Network
+from pathlib import Path
+import json,os,re,stat,threading,time
+import psycopg
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+from internal.auth.oidc_identity import SubjectBinding
+from internal.runtime.current115_metadata_reviewer_native_identity import ReviewerBinding,ISSUER
+from internal.runtime.current115_metadata_reviewer_identity import native_policy_commitment
+from internal.runtime.current115_metadata_ui_store_repository import PostgresMetadataActionStore
+from internal.runtime.current115_metadata_review_action import MetadataReviewActionService
+from internal.runtime.current115_metadata_application_repository import MetadataReviewerRepository,REVIEW_ROLE
+from internal.runtime.current115_metadata_review_ui import NativeMetadataReviewUI
+from internal.runtime.current115_metadata_reviewer_fixture_http import (
+    FixtureAuthTransactions,FixtureCodeExchange,ReviewerFixtureHTTP,read_root_bound_projection,serve_fixture,require_reviewed_listener,
+)
+
+ROOT=Path(__file__).resolve().parents[2]
+REVIEWED_CHILD_PINS=()
+APP_UID=1365;APP_GID=1365
+CONFIG_ROOT=Path("/run/smarton-reviewer-app")
+BIND_ROOT=Path("/run/smarton-reviewer-bind")
+STATE_ROOT=Path("/run/smarton-reviewer-state")
+DBHOST="smarton-customer-db.railway.internal"
+CONFIG_FIELDS=frozenset(("purpose","fixture_only","issuer_approval_sha","native_approval_sha","native_request_sha","binding","keys_pem","identity_policy_sha","issuer_ip","ui_ip","ui_cidr","db_ip","db_cidr","db_client_dn","db_issuer_dn","issuer_ca_sha","issuer_cert_sha","ui_cert_sha","db_ca_sha","db_client_cert_sha","operator_until"))
+class Hold(RuntimeError):pass
+def need(ok):
+    if ok is not True:raise Hold("reviewer fixture child HOLD")
+def sha(raw):return sha256(raw).hexdigest()
+def hex64(v):return type(v) is str and re.fullmatch(r"[a-f0-9]{64}",v) is not None
+def private(ip,cidr):
+    ip=IPv4Address(ip);n=IPv4Network(cidr,strict=True)
+    need(ip in n and ip not in (n.network_address,n.broadcast_address) and any(n.subnet_of(IPv4Network(x)) for x in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")));return ip
+def guard():
+    need((os.geteuid(),os.getegid())==(APP_UID,APP_GID) and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_CURRENT115_NATIVE_METADATA_UI_DISPOSABLE_ONLY")=="yes")
+    need(bool(REVIEWED_CHILD_PINS))
+    for path,want in REVIEWED_CHILD_PINS:
+        raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    require_reviewed_listener()
+def read(name,limit):
+    d=CONFIG_ROOT.lstat();need(stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,APP_GID,0o750))
+    need(re.fullmatch(r"[a-z0-9.-]+",name) is not None and ".." not in name)
+    fd=os.open(CONFIG_ROOT/name,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,APP_GID,0o440,1) and 0<a.st_size<=limit)
+        raw=os.pread(fd,limit+1,0);b=os.fstat(fd)
+        ident=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+        need(len(raw)==a.st_size and ident(a)==ident(b));return raw
+    finally:os.close(fd)
+def parse_config(raw,expected_sha):
+    def pairs(items):
+        d={}
+        for k,v in items:need(k not in d);d[k]=v
+        return d
+    need(type(raw) is bytes and hex64(expected_sha) and sha(raw)==expected_sha)
+    v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs)
+    need(type(v) is dict and set(v)==CONFIG_FIELDS and raw==(json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n").encode("ascii"))
+    need(v["purpose"]=="SMARTON_CURRENT115_NATIVE_METADATA_REVIEWER_CHILD_FIXTURE_V1" and v["fixture_only"] is True)
+    need(all(hex64(v[x]) for x in ("issuer_approval_sha","native_approval_sha","native_request_sha","identity_policy_sha","issuer_ca_sha","issuer_cert_sha","ui_cert_sha","db_ca_sha","db_client_cert_sha")))
+    need(private(v["issuer_ip"],v["ui_cidr"])!=private(v["ui_ip"],v["ui_cidr"]) and not IPv4Network(v["ui_cidr"]).overlaps(IPv4Network(v["db_cidr"])))
+    private(v["db_ip"],v["db_cidr"])
+    need(v["db_client_dn"] in ("CN="+REVIEW_ROLE,"/CN="+REVIEW_ROLE) and type(v["db_issuer_dn"]) is str and 0<len(v["db_issuer_dn"])<=512 and all(32<=ord(c)<127 for c in v["db_issuer_dn"]))
+    need(type(v["operator_until"]) is int and time.time()<v["operator_until"]<=time.time()+1800)
+    binding=ReviewerBinding(**v["binding"])
+    need(type(v["keys_pem"]) is dict and 1<=len(v["keys_pem"])<=16)
+    keys={name:load_pem_public_key(p.encode("ascii")) for name,p in v["keys_pem"].items()}
+    need(all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}",k) is not None and isinstance(key,RSAPublicKey) and key.key_size>=2048 for k,key in keys.items()))
+    need(native_policy_commitment(binding=binding,keys=keys)==v["identity_policy_sha"])
+    return v,binding,keys
+def main():
+    guard()
+    raw=read("app-config.json",32768);v,binding,keys=parse_config(raw,os.getenv("SMARTON_REVIEWER_CHILD_CONFIG_SHA256"))
+    for file,field in (("issuer-ca.pem","issuer_ca_sha"),("issuer-cert.pem","issuer_cert_sha"),("ui-cert.pem","ui_cert_sha"),("review-db-ca.pem","db_ca_sha"),("review-db-client.pem","db_client_cert_sha")):
+        need(sha(read(file,65536))==v[field])
+    for file in ("ui-key.pem","review-db-client.key"):read(file,65536) # protected mode/size only, no logging
+    nonce=read("server-nonce",128).decode("ascii");need(re.fullmatch(r"[A-Za-z0-9_-]{43}",nonce) is not None)
+    secret=read("issuer-client-secret",128).decode("ascii")
+    need(re.fullmatch(r"[A-Za-z0-9_-]{43,120}",secret) is not None)
+    db_password=read("review-db-password",128).decode("ascii");need(re.fullmatch(r"[A-Za-z0-9_-]{43,120}",db_password) is not None)
+    # Dedicated service cert/key/role only, no ambient DSN or root connection.
+    def connections():
+        return psycopg.connect(host=DBHOST,hostaddr=v["db_ip"],port=5432,dbname="smarton",user=REVIEW_ROLE,password=db_password,sslmode="verify-full",
+            sslrootcert=str(CONFIG_ROOT/"review-db-ca.pem"),sslcert=str(CONFIG_ROOT/"review-db-client.pem"),sslkey=str(CONFIG_ROOT/"review-db-client.key"),connect_timeout=3,application_name="smarton-reviewer-fixture")
+    kwargs=dict(expected_server=IPv4Address(v["db_ip"]),client_dn=v["db_client_dn"],issuer_dn=v["db_issuer_dn"],enabled=True)
+    store=PostgresMetadataActionStore(connections,**kwargs);actions=MetadataReviewActionService(store)
+    repo=MetadataReviewerRepository(connections,actions,**kwargs,issuer=ISSUER,keys=keys,bindings={binding.external_sub:SubjectBinding(binding.tenant,binding.reviewer_actor)},mfa_acr={"2"},native_binding=binding)
+    ui=NativeMetadataReviewUI(repo,enabled=True)
+    tx=FixtureAuthTransactions(STATE_ROOT/"auth.sqlite")
+    exchange=FixtureCodeExchange(issuer_ip=v["issuer_ip"],issuer_cidr=v["ui_cidr"],ca_pem=read("issuer-ca.pem",65536),issuer_cert_pem=read("issuer-cert.pem",65536),expected_ca_sha=v["issuer_ca_sha"],expected_cert_sha=v["issuer_cert_sha"],client_secret=secret)
+    app=ReviewerFixtureHTTP(binding=binding,keys=keys,transactions=tx,exchange=exchange,operator_until=v["operator_until"],server_nonce=nonce)
+    # Preclaim initial auth allowed. Only root-protected one-shot bind
+    # projection appears after actual signed registered scope and
+    # owner/challenge. No root socket, generic IPC or root DB access.
+    def wait_bind():
+        try:
+            bind=BIND_ROOT/"registered-review-bind.json";digest=BIND_ROOT/"registered-review-bind.sha256"
+            while time.time()<v["operator_until"]:
+                if bind.exists() and digest.exists():
+                    projection=read_root_bound_projection(bind,digest_path=digest,expected_gid=APP_GID)
+                    need(projection.witness.identity_policy_sha==v["identity_policy_sha"] and projection.witness.nonce_sha==sha(nonce.encode("ascii")))
+                    app.bind_current_scope(projection=projection,ui=ui)
+                    print("REVIEWER_CHILD_ACTUAL_REGISTERED_SCOPE_BOUND",flush=True);return
+                time.sleep(.05)
+        except Exception:pass
+        print("REVIEWER_CHILD_BIND_HOLD",flush=True)
+    threading.Thread(target=wait_bind,daemon=True).start()
+    serve_fixture(app,bind_ip=v["ui_ip"],ui_cidr=v["ui_cidr"],cert_path=CONFIG_ROOT/"ui-cert.pem",key_path=CONFIG_ROOT/"ui-key.pem",expected_ui_cert_sha=v["ui_cert_sha"])
+if __name__=="__main__":
+    try:main()
+    except Exception:
+        print("REVIEWER_CHILD_HOLD",flush=True);raise SystemExit(78)
