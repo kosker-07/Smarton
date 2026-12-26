@@ -12,12 +12,42 @@ ROLES="internal/runtime/current115_product_test_business_roles.py"
 ENTRY="deploy/smarton/customer-current115-product-canonical-test/entry.py"
 class Strip(ast.NodeTransformer):
     def visit_Expr(self,n):
-        if isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name) and n.value.func.id in ("_trace_start","_trace_role_start"):return None
+        if isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name) and n.value.func.id in ("_trace_start","_trace_role_start","_trace_role_session"):return None
+        return self.generic_visit(n)
+    def visit_Call(self,n):
+        if isinstance(n.func,ast.Name) and n.func.id=="_readiness_result":
+            assert ast.unparse(n)=="_readiness_result(challenge, self._request)"
+            return ast.parse("challenge.ready() is True and self._request.ready() is True",mode="eval").body
         return self.generic_visit(n)
 def selected(tree,name,cls=None):
     if cls:tree=next(x for x in tree.body if isinstance(x,ast.ClassDef) and x.name==cls)
     return next(x for x in tree.body if isinstance(x,ast.FunctionDef) and x.name==name)
 class Cases(unittest.TestCase):
+    def test_actual_readiness_short_circuit_exact_true_and_uncalled(self):
+        class Probe:
+            def __init__(self,value):self.value=value;self.calls=0
+            def ready(self):
+                self.calls+=1
+                if isinstance(self.value,Exception):raise self.value
+                return self.value
+        for first,second,want,states,calls in ((False,True,False,("false","uncalled"),(1,0)),(1,True,False,("false","uncalled"),(1,0)),(True,False,False,("true","false"),(1,1)),(True,True,True,("true","true"),(1,1))):
+            a,b=Probe(first),Probe(second);self.assertIs(app._readiness_result(a,b),want);self.assertEqual(tuple(app._readiness.values()),states);self.assertEqual((a.calls,b.calls),calls)
+        a,b=Probe(ValueError("raw-secret")),Probe(True)
+        with self.assertRaises(ValueError):app._readiness_result(a,b)
+        self.assertEqual(tuple(app._readiness.values()),("raised","uncalled"));self.assertEqual(b.calls,0)
+        a,b=Probe(True),Probe(ValueError("raw-secret"))
+        with self.assertRaises(ValueError):app._readiness_result(a,b)
+        self.assertEqual(tuple(app._readiness.values()),("true","raised"));self.assertEqual((a.calls,b.calls),(1,1))
+    def test_role_proof_match_is_not_authorization_and_reports_no_raw(self):
+        actual=("raw-address",True,"raw-issuer",123);want=("raw-address",True,"other-issuer",123)
+        checked=roles._role_session_match(actual,want)
+        self.assertEqual(checked,{"server":True,"ssl":True,"issuer":False,"serial":True});self.assertNotEqual(actual,want)
+        roles._trace_role_session("oidc_challenge_runtime","exact_compared",checked)
+        app._trace_start("rpc_readiness")
+        line=app.startup_hold_line(Hold("raw-secret"));self.assertNotIn("raw-",line)
+        self.assertEqual(parse_customer_app_hold(line.encode())["role_session"]["match"],checked)
+        self.assertIsNone(parse_customer_app_hold(line.replace('"issuer":false','"issuer":"raw-secret"').encode()))
+        roles.reset_role_session_diagnostic();self.assertIsNone(roles.role_session_diagnostic()["match"])
     def test_startup_guard_and_constructor_ast(self):
         for path,fn,cls in ((APP,"load_protected_customer",None),(APP,"serve_private",None),(APP,"__init__","CanonicalCustomerRequestApp"),(APP,"handle","CanonicalCustomerRequestApp"),(ROLES,"role_factories",None)):
             raw=subprocess.run(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show",OLD+":"+path],check=True,capture_output=True).stdout

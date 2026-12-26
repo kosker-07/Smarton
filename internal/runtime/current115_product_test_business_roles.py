@@ -13,6 +13,22 @@ ROLE_MATERIAL_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ROLE_MATERIAL_V1
 ROLE_START_STAGES=frozenset(("role_guard","role_mount","role_directory","role_material","role_files","role_certificates","role_driver","role_connection_proof","role_factory_ready"))
 _role_start_stage="role_guard"
 def role_start_stage():return _role_start_stage
+ROLE_SESSION_STAGES=frozenset(("uncalled","base_open","exact_autocommit","exact_query","exact_compared","ready"))
+_role_session={"role":None,"stage":"uncalled","match":None}
+def role_session_diagnostic():return dict(_role_session)
+def reset_role_session_diagnostic():
+    global _role_session
+    _role_session={"role":None,"stage":"uncalled","match":None}
+def _trace_role_session(role,stage,match=None):
+    global _role_session
+    if role in ROLES and stage in ROLE_SESSION_STAGES:_role_session={"role":role,"stage":stage,"match":match}
+def _role_session_match(row,expected):
+    # Observe only the four already required comparisons. The original tuple
+    # equality below still makes the decision.
+    try:
+        if type(row) is tuple and len(row)==4:return dict(zip(("server","ssl","issuer","serial"),(bool(a==b) for a,b in zip(row,expected))))
+    except Exception:pass
+    return None
 def _trace_role_start(stage):
     global _role_start_stage
     if stage in ROLE_START_STAGES:_role_start_stage=stage
@@ -83,12 +99,18 @@ def role_factories(binding,*,expected_material_sha):
     def factory(role):
         need(role in ROLES)
         def open_exact():
+            _trace_role_session(role,"base_open")
             db=actual(role)()
             try:
+                _trace_role_session(role,"exact_autocommit")
                 db.autocommit=True
+                _trace_role_session(role,"exact_query")
                 row=db.execute("SELECT host(inet_server_addr()),s.ssl,s.issuer_dn,s.client_serial FROM pg_stat_ssl s WHERE pid=pg_backend_pid()").fetchone()
+                _trace_role_session(role,"exact_compared",_role_session_match(row,(v["business_db_ip"],True,material["client_issuer_dn"],serials[role])))
                 need(row==(v["business_db_ip"],True,material["client_issuer_dn"],serials[role]))
-                db.autocommit=False;return db
+                db.autocommit=False
+                _trace_role_session(role,"ready",{"server":True,"ssl":True,"issuer":True,"serial":True})
+                return db
             except BaseException:db.close();raise
         return open_exact
     _trace_role_start("role_factory_ready")
