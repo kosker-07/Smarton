@@ -36,9 +36,9 @@ class OldNativeLivePublicObservation:
     execution_authorized:bool=False
 
 def gate():
-    # Public-only historical observation is not complete old secret equality
-    # or proof of a current identity. Independent actual route not approved.
-    need(False)
+    # Separate evidence-only gate; stronger old secret equality stays HOLD.
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_only_run import gate as evidence_gate
+    evidence_gate()
 
 def require_old_secret_material_equality():
     """No public-only observation can satisfy this stronger gate."""
@@ -85,6 +85,8 @@ def observe_old_native_live(work_fd,history):
     supplied hashes or generic dicts. No old credential equality is inferred.
     """
     gate();need(os.geteuid()==0)
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
     from tests.deploy.current115_product_test_phase2_public_history import PublicHistory,NativePublicHistory
     from tests.deploy import current115_product_test_phase2_child_runtime_locator as release
     need(type(history) is PublicHistory and history.execution_authorized is False and type(history.native_public) is NativePublicHistory
@@ -123,7 +125,8 @@ def observe_old_native_live(work_fd,history):
     def config():
         item=owned("container",prefix+"-issuer",token);no_ports(item)
         need((item["Id"],item["Image"],item["State"]["Running"])==(issuer_id,issuer_image,True))
-        return native._verify_db_issuer_config(policy,root,token,item,approval,projection)
+        from tests.deploy.current115_product_test_phase2_fresh_issuer_native_adapter import _verify_db_issuer_config
+        return _verify_db_issuer_config(policy,root,token,item,approval,projection)
     public_mounted();first_config=config();need(db_observation(policy)==a["identity_db_cluster"])
     spki=_public_live_keys(policy,root,approval,approved,old,ca,leaf)
     public_mounted();need(config()==first_config and db_observation(policy)==a["identity_db_cluster"])

@@ -16,11 +16,11 @@ def gate():
     retired_gate();require_preliminary_mode(False)
     need(os.getenv(EVIDENCE_ENV)=="yes" and bool(REVIEWED_FRESH_ISSUER_EVIDENCE_PINS))
     required={"tests/deploy/current115_product_test_phase1_retired_revalidation.py","tests/deploy/current115_product_test_old_public_custody.py","tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","tests/deploy/current115_product_test_phase2_fresh_evidence_installer.py"}
-    need(required.issubset({p for p,_ in REVIEWED_FRESH_ISSUER_EVIDENCE_PINS}))
+    need(type(REVIEWED_FRESH_ISSUER_EVIDENCE_PINS) is tuple and len(REVIEWED_FRESH_ISSUER_EVIDENCE_PINS)==len(required) and {p for p,_ in REVIEWED_FRESH_ISSUER_EVIDENCE_PINS}==required)
     for path,want in REVIEWED_FRESH_ISSUER_EVIDENCE_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
-    # Actual independent child and native evidence package still unreviewed.
-    need(False)
+    # Outer exact launcher and separate child/native gates independently
+    # verify the remaining evidence-only source graph. No authority here.
 
 def require_evidence_mode(enabled):
     need(type(enabled) is bool)

@@ -1,5 +1,5 @@
 """Pure source-only checks for the separate fresh issuer evidence route."""
-import inspect,unittest
+import inspect,unittest,ast
 from dataclasses import replace
 from unittest.mock import Mock,patch
 from types import SimpleNamespace as NS
@@ -45,7 +45,7 @@ class Cases(unittest.TestCase):
                 prepared=evidence.host.PreparedImages(None,"issuer","issuer-id","image","image-id")
                 supervisor=NS(work="fixed-work");native={"owned":"preserve"};seen=object();marker=Mock()
                 with patch.object(evidence,"gate"),patch.object(evidence,"_current"),patch.object(evidence,"_no_preliminary_material"),\
-                    patch.object(evidence.host,"_fresh_native",return_value=native),patch.object(evidence,"observe_evidence_dual_issuer_only",return_value=seen),\
+                    patch.object(evidence.adapter,"_fresh_native",return_value=native),patch.object(evidence,"observe_evidence_dual_issuer_only",return_value=seen),\
                     patch.object(evidence,"publish_evidence_native_public_locator"),patch.object(controller_module,"advance_fresh_evidence_issuer",return_value=None),\
                     patch.object(controller_module,"retire_fresh_evidence_child",side_effect=ValueError("reaping HOLD") if problem=="reaping" else None) as reap,\
                     patch.object(controller_module,"verify_fresh_evidence_child_absent",return_value=problem!="registry") as barrier,\
@@ -56,12 +56,28 @@ class Cases(unittest.TestCase):
                     self.assertEqual(native,{"owned":"preserve"})
                     if problem=="registry":barrier.assert_called_once_with(supervisor.work)
                     else:barrier.assert_not_called()
+    def test_adapter_projection_preserves_full_gates_and_only_issuer_path(self):
+        a=evidence.adapter
+        for fn in (evidence.host.gate,evidence.native_obs.gate,evidence.locator.gate,a.gate):
+            with self.assertRaises(Exception):fn()
+        for name in ("_reserve_stopped_reviewer","observe_stopped_reviewer","observe_live_reviewer_transport","_launch_browser","_public_custody"):
+            self.assertFalse(hasattr(a,name))
+        for name,original in (("prepare_images",evidence.host.prepare_images),("_verify_db_issuer_config",evidence.native_obs._verify_db_issuer_config),
+                              ("_child_current",evidence.locator._child_current),("_read_locator",evidence.locator._read_locator),("_native_work",evidence.locator._native_work)):
+            self.assertEqual(ast.dump(ast.parse(inspect.getsource(getattr(a,name)))),ast.dump(ast.parse(inspect.getsource(original))))
+        for fn in (a._observe_issuer_public,a._observe_issuer,a._actual_issuer):
+            self.assertNotIn("live_reviewer",inspect.signature(fn).parameters)
+        source=inspect.getsource(a._fresh_native)
+        self.assertLess(source.index("_parent_scope(controller,s)"),source.index("network_pairs()"))
+        self.assertLess(source.index("verify_evidence_retired_current(s,binding,scratch,runtime,context)"),source.index("network_pairs()"))
+        self.assertNotIn("_retire_resource(s)",source)
+        self.assertIn("except BaseException:",source)
     def test_separate_route_closed_order_no_signer_or_reviewer_path(self):
         for fn,args in ((evidence.gate,()),(evidence.prepare_evidence_images_before_clock,()),(evidence.retire_evidence_images,(None,)),
                         (evidence.observe_fresh_issuer_only_independently,(None,None,None))):
             with self.assertRaises(Exception):fn(*args)
         code=inspect.getsource(evidence.run_fresh_issuer_only)
-        self.assertLess(code.index("host._fresh_native"),code.index("publish_evidence_native_public_locator("))
+        self.assertLess(code.index("adapter._fresh_native"),code.index("publish_evidence_native_public_locator("))
         self.assertLess(code.index("publish_evidence_native_public_locator("),code.index("advance_fresh_evidence_issuer(controller,"))
         self.assertLess(code.index("advance_fresh_evidence_issuer(controller,"),code.index('check("actual_phase2_evidence_independent_fresh_native_issuer_db_jwks"'))
         self.assertLess(code.index("retire_fresh_evidence_child(controller)"),code.index("verify_fresh_evidence_child_absent(s.work)"))
@@ -74,6 +90,6 @@ class Cases(unittest.TestCase):
         self.assertIn("dual.ISSUER_ONLY",inspect.getsource(evidence.observe_after_issuer_only_cleanup))
         self.assertNotIn("dual.LIVE",inspect.getsource(evidence.observe_after_issuer_only_cleanup))
         child=inspect.getsource(evidence.observe_fresh_issuer_only_independently)
-        self.assertIn("locator.observe_independent_issuer",child);self.assertEqual(child.count("release.verify_child_current_again("),2)
+        self.assertIn("adapter.observe_independent_issuer",child);self.assertEqual(child.count("release.verify_child_current_again("),2)
         self.assertIn("old_live.resources",child);self.assertIn("old_live.old_secret_material_equality_proved is False",child)
 if __name__=="__main__":unittest.main(verbosity=2)

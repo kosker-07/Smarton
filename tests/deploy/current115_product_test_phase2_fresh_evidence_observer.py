@@ -2,7 +2,7 @@
 No signing intent, preliminary custody, stopped reviewer, MFA, A01 or role.
 Fixed finite process frames carry WHEN only, never a hash or authority.
 """
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 from pathlib import Path
 from hashlib import sha1
 import errno,fcntl,json,os,re,select,stat,subprocess,sys,time
@@ -30,7 +30,11 @@ REQUIRED_RECIPE=frozenset((
 # Parent launcher pins this module, parent entry and native wrapper separately;
 # do not introduce a reciprocal/self source hash.
 def gate():
-    need(False)
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import gate as parent_gate
+    parent_gate()
+    need(os.getenv(ENV)=="yes" and os.geteuid()==os.getegid()==0)
+    reviewed_recipe_manifest_sha()
+    _self_profile()
 
 @dataclass(frozen=True,slots=True,repr=False)
 class FreshEvidenceIntent:
@@ -83,6 +87,20 @@ def _expected_argv(role,fds):
     else:need(False)
     return tuple(os.fsencode(x) for x in (sys.executable,"-B",str(source),*(y for flag,fd in zip(flags,fds) for y in (flag,str(fd)))))
 
+def _self_profile():
+    # Actual kernel-reported command line, not caller-provided argv/role.
+    root=Path("/proc/self")
+    common._root_status((root/"status").read_bytes())
+    first=common._proc_stat((root/"stat").read_bytes(),os.getpid())
+    raw=(root/"cmdline").read_bytes()
+    parts=raw.split(b"\0");need(parts[-1]==b"" and len(parts) in (8,14))
+    argv=tuple(parts[:-1]);role="parent" if len(argv)==7 else "child"
+    numbers=argv[4::2]
+    need(all(re.fullmatch(rb"[1-9][0-9]{0,8}",n) is not None for n in numbers))
+    fds=tuple(int(n) for n in numbers)
+    need(argv==_expected_argv(role,fds) and common._proc_stat((root/"stat").read_bytes(),os.getpid())==first)
+    return role,fds,os.getpid(),first[1]
+
 @dataclass(frozen=True,slots=True,repr=False)
 class FreshPeer:
     pid:int
@@ -132,6 +150,72 @@ def _local_child(parent,fds):
         if fd==fds[2]:need(stat.S_ISDIR(a.st_mode) and stat.S_IMODE(a.st_mode)==0o700)
         else:need(stat.S_ISREG(a.st_mode) and stat.S_IMODE(a.st_mode)==0o400 and a.st_nlink==1)
     return common._scope_fd(fds[2])
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _ChildOrigin:
+    parent:FreshPeer
+    fds:tuple
+    pid:int
+    startticks:int
+    work:Path
+    inode:tuple
+    pipes:tuple
+    budget:object
+    deadline:float
+    stage:int
+
+_CHILD_ORIGIN=None
+_CHILD_ORIGIN_STATE="UNUSED"
+
+def _reobserve_child_origin(*,stage_deadline=True):
+    need(_CHILD_ORIGIN_STATE=="BOUND" and type(_CHILD_ORIGIN) is _ChildOrigin)
+    origin=_CHILD_ORIGIN
+    role,fds,pid,startticks=_self_profile()
+    need(role=="child" and (fds,pid,startticks)==(origin.fds,origin.pid,origin.startticks))
+    need(_local_child(origin.parent,origin.fds)==(origin.work,origin.inode))
+    need((_pipe(origin.parent,origin.fds[3],os.O_RDONLY),_pipe(origin.parent,origin.fds[4],os.O_WRONLY))==origin.pipes)
+    common._stage_check(origin.budget,origin.deadline if stage_deadline else common._stage_deadline(origin.budget))
+    need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
+    return origin
+
+def require_fresh_evidence_child_origin(*,stages,work_fd=None,work_path=None):
+    # An actual fixed child stage and owned work descriptor are mandatory;
+    # no caller-supplied observation or state can establish origin.
+    gate();need(type(stages) is tuple and bool(stages) and all(type(n) is int and 0<=n<=3 for n in stages))
+    origin=_reobserve_child_origin()
+    need(origin.stage in stages)
+    if work_fd is not None:need(type(work_fd) is int and work_fd==origin.fds[2])
+    if work_path is not None:need(type(work_path) is type(Path()) and work_path==origin.work)
+    return None
+
+def _bind_child_origin(parent,fds,work,inode,budget,deadline):
+    global _CHILD_ORIGIN,_CHILD_ORIGIN_STATE
+    need(_CHILD_ORIGIN_STATE=="STARTING" and _CHILD_ORIGIN is None)
+    role,actual,pid,startticks=_self_profile();need(role=="child" and actual==fds)
+    need(_local_child(parent,fds)==(work,inode))
+    pipes=(_pipe(parent,fds[3],os.O_RDONLY),_pipe(parent,fds[4],os.O_WRONLY));need(pipes[0]!=pipes[1])
+    common._stage_check(budget,deadline)
+    _CHILD_ORIGIN=_ChildOrigin(parent,fds,pid,startticks,work,inode,pipes,budget,deadline,0)
+    _CHILD_ORIGIN_STATE="BOUND"
+
+def _child_when(stage):
+    global _CHILD_ORIGIN
+    origin=_reobserve_child_origin(stage_deadline=False)
+    need(type(stage) is int and stage==origin.stage+1 and 1<=stage<=3)
+    deadline=common._stage_deadline(origin.budget)
+    _exchange_frame(origin.parent,origin.fds[3],WHEN[stage],origin.budget,deadline,False)
+    need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
+    _CHILD_ORIGIN=replace(origin,stage=stage,deadline=deadline)
+    _reobserve_child_origin()
+    return deadline
+
+def _clip_child_started(phase):
+    global _CHILD_ORIGIN
+    origin=_reobserve_child_origin();need(origin.stage==1)
+    budget=common._clip_started(origin.budget,phase,*common._clock())
+    need(budget.wall_limit_us<=origin.budget.wall_limit_us and budget.mono_limit_ns<=origin.budget.mono_limit_ns)
+    _CHILD_ORIGIN=replace(origin,budget=budget);_reobserve_child_origin()
+    return budget
 
 def _read_frame(fd,frame,budget,deadline):
     need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
@@ -387,7 +471,7 @@ def start_fresh_evidence_child(*,work_fd,intent_fd,intent_pin_fd):
         child_read,parent_write,parent_read,child_write=_make_pipes(entry)
         fds=(*fixed,child_read,child_write);need(len(set(fds))==5)
         argv=[os.fsdecode(x) for x in _expected_argv("child",fds)]
-        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY":"yes",ENV:"yes"}
+        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_PHASE1_ONLY_DISPOSABLE_ONLY":"yes","SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY":"yes",ENV:"yes"}
         # Mark unknown before invoking Popen. A failure without a returned
         # exact child is not proof that no child was created.
         entry.launched=True;entry.state="LAUNCH_UNKNOWN"
@@ -463,7 +547,10 @@ def retire_fresh_evidence_child(controller):
     need(verify_fresh_evidence_child_absent(entry.work) is True)
 
 def run_fresh_evidence_child(fds):
-    gate();need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5)
+    global _CHILD_ORIGIN_STATE,_CHILD_ORIGIN
+    gate();need(type(fds) is tuple and len(fds)==5 and len(set(fds))==5 and _CHILD_ORIGIN_STATE=="UNUSED" and _CHILD_ORIGIN is None)
+    role,actual,_,_=_self_profile();need(role=="child" and actual==fds)
+    _CHILD_ORIGIN_STATE="STARTING"
     intent_fd,pin_fd,work_fd,read_fd,write_fd=fds
     try:
         from tests.deploy.current115_product_test_phase2_public_history import _capture,PublicHistory
@@ -472,29 +559,34 @@ def run_fresh_evidence_child(fds):
         from tests.deploy.current115_product_test_phase2_fresh_issuer_only_run import observe_fresh_issuer_only_independently
         parent=_peer(os.getppid(),"parent",fds[:2]);work,inode=_local_child(parent,fds)
         budget=_budget(read_fresh_evidence_intent_fds(intent_fd,pin_fd));deadline=common._stage_deadline(budget)
-        _child_boot(parent,fds,budget,deadline);located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
+        _child_boot(parent,fds,budget,deadline);_bind_child_origin(parent,fds,work,inode,budget,deadline)
+        located=_resolve_work(work_fd);need(located.path==work and located.inode==inode)
         history=_capture(work);need(type(history) is PublicHistory and history.execution_authorized is False and history.work_inode==inode and history.capture_time<history.original_binding_expiry)
         need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[0],budget,deadline,True)
-        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,WHEN[1],budget,deadline,False)
+        deadline=_child_when(1)
         pre=observe_child_start_current(work_fd,history);need(pre.execution_authorized is False and pre.phase1.binding_sha==history.public.binding_sha)
-        budget=common._clip_started(budget,pre.phase1,*common._clock())
+        budget=_clip_child_started(pre.phase1)
         old_live=observe_old_native_live(work_fd,history);need(old_live.execution_authorized is False and old_live.old_secret_material_equality_proved is False)
         need(pre.native_root==Path("/tmp")/("smarton-product-native-"+history.native_locator[0]) and old_live.work_inode==pre.native_inode and old_live.resources==pre.native_resources)
         need((old_live.approval_sha,old_live.dual_policy_sha,old_live.public_map_sha,old_live.public_spki)==(history.native_public.approval_sha,history.native_public.dual_policy_sha,history.native_public.public_map_sha,history.native_public.public_spki))
         need((old_live.issuer_id,old_live.issuer_image_id,old_live.ui_network_id)==(history.native_locator[2],history.native_locator[3],history.native_locator[1]))
         need(_local_child(parent,fds)==(work,inode));common._stage_check(budget,deadline);_exchange_frame(parent,write_fd,ACK[1],budget,min(deadline,common._stage_deadline(budget)),True)
-        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,WHEN[2],budget,deadline,False)
+        deadline=_child_when(2)
         retired=verify_child_retired_current(work_fd,pre);need(retired.execution_authorized is False and verify_child_current_again(work_fd,retired)==retired)
         common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode));_exchange_frame(parent,write_fd,ACK[2],budget,deadline,True)
-        deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,WHEN[3],budget,deadline,False)
+        deadline=_child_when(3)
         need(verify_child_current_again(work_fd,retired)==retired)
         fresh=observe_fresh_issuer_only_independently(work_fd,retired,old_live);need(fresh.execution_authorized is False)
         need(verify_child_current_again(work_fd,retired)==retired);common._same_started(budget,retired.phase1,*common._clock());need(_local_child(parent,fds)==(work,inode))
         _exchange_frame(parent,write_fd,ACK[3],budget,deadline,True)
         deadline=common._stage_deadline(budget);_exchange_frame(parent,read_fd,FINAL_RELEASE,budget,deadline,False)
         _exchange_frame(parent,write_fd,FINAL_RECEIVED,budget,deadline,True);_final_eof(parent,read_fd,budget,deadline)
-    finally:common._close_exact(fds)
+    finally:
+        _CHILD_ORIGIN_STATE="BURNED";_CHILD_ORIGIN=None
+        common._close_exact(fds)
 
 if __name__=="__main__":
-    try:gate();run_fresh_evidence_child(common.exact_fd_args(sys.argv))
+    # All guarded sibling modules import this canonical module, not __main__.
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import run_fresh_evidence_child as _canonical_child
+    try:_canonical_child(common.exact_fd_args(sys.argv))
     except Exception:raise SystemExit(78)

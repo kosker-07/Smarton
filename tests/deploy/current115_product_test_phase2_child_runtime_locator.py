@@ -31,9 +31,8 @@ PHASE_PUBLIC_NAMES=frozenset(("server-ca.pem","client-ca.pem","client-crl.pem","
 def need(ok):
     if ok is not True:raise ValueError("independent child runtime locator HOLD")
 def gate():
-    # Actual fixed child origin/process lifetime and WHEN barriers missing.
-    # Do not permit even metadata reads from a caller-shaped history.
-    need(False)
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(1,2,3))
 
 @dataclass(frozen=True,slots=True,repr=False)
 class OwnedWork:
@@ -292,7 +291,10 @@ class PreRetirementObservation:
 
 def _observe_start_before_retirement(work_fd,history):
     """Fixed trusted child internal use only, after actual START and round."""
-    gate();work=_resolve_work(work_fd);b,sc,h,a=_verified_scope(work,history)
+    gate()
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
+    work=_resolve_work(work_fd);b,sc,h,a=_verified_scope(work,history)
     runtime=_runtime(work,sc,h,retired=False);_socket(work,h)
     need(_ident(sc["target_container_id"])==ROOT_MAP);_verify_start_config(work,sc,h,a);_before_start_roles(runtime)
     old=tuple(sorted((p["name"],p["container_id"]) for p in h["peers"].values()))+((work.path.name+"-reviewer",a["reviewer_container_id"]),)
@@ -318,7 +320,10 @@ class ChildRetirementObservation:
     def history(self):return self.pre.history
 
 def _observe_retired(work_fd,pre):
-    gate();need(type(pre) is PreRetirementObservation and pre.execution_authorized is False)
+    gate()
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(2,3),work_fd=work_fd)
+    need(type(pre) is PreRetirementObservation and pre.execution_authorized is False)
     work=_resolve_work(work_fd);need(work==pre.work)
     b,sc,h,a=_verified_scope(work,pre.history);runtime=_runtime(work,sc,h,retired=True)
     need(verify_runtime_live(sc,h["scratch_token"]) is True and _business_containers(h["scratch_token"])=={runtime})
@@ -352,7 +357,10 @@ def observe_child_start_current(work_fd,history):
     gate();return _observe_start_before_retirement(work_fd,history)
 
 def verify_child_retired_current(work_fd,pre):
-    gate();return _observe_retired(work_fd,pre)
+    gate()
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(2,),work_fd=work_fd)
+    return _observe_retired(work_fd,pre)
 
 def verify_child_current_again(work_fd,retired):
     gate();need(type(retired) is ChildRetirementObservation and retired.execution_authorized is False)

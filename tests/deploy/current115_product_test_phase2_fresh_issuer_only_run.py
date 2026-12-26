@@ -5,6 +5,7 @@ browser, signing, stopped-app, MFA, A01, role, consent or provider action.
 No preliminary signing intent or material accepted. Actual gates CLOSED.
 """
 from pathlib import Path
+from hashlib import sha1
 from ipaddress import IPv4Network
 import os,stat,time
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,need,canonical,digest
@@ -12,17 +13,54 @@ from tests.deploy import current115_product_test_post_start_a01_native_host as h
 from tests.deploy import current115_product_test_post_start_a01_native_observer as native_obs
 from tests.deploy import current115_product_test_post_start_a01_native_locator as locator
 from tests.deploy import current115_product_test_phase2_dual_topology_observer as dual
+from tests.deploy import current115_product_test_phase2_fresh_issuer_native_adapter as adapter
 from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import RetiredIdentityOnlyContext
 from tests.deploy.current115_product_test_native_scratch import protected_read,write,owned,inspect_resource
 
-REVIEWED_FRESH_ISSUER_ONLY_PINS=()
+ROOT=Path(__file__).resolve().parents[2]
+REVIEWED_FRESH_ISSUER_ONLY_PINS=(
+    ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_observer.py","e3451ad71de5486b4f7ff806e2a3b16f3cf26d33"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_locator.py","eafb474845363255f417913aa101363f67ab79a4"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_effective_config.py","8d114a612000152d89f7769cad5647124605f9d9"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
+    ("tests/deploy/current115_product_test_native_scratch.py","71dca95f79a944f8fb4f70a5a7c00b091727d11b"),
+    ("tests/deploy/current115_product_test_native_scratch_operator.py","bc119264099374b76c74e23ccda98ef7c929b0ad"),
+    ("tests/deploy/current115_product_test_native_scratch_supervisor.py","404981cafab9d701e284d7be5ee1d6115d0bf6f5"),
+    ("tests/deploy/current115_product_test_business_identity_only.py","0399ed9bf964633fa6ffa182828d41ef6cc34742"),
+    ("tests/deploy/current115_product_test_phase2_dual_topology_observer.py","c2cc16887cf3ea87eed75b117b4748aa926af057"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","0dab18d830954ac8916252d4cc8b7a36c9be4f9d"),
+    ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","540b762e1e3ecd86cb7a30a1aefd90b9d51a4c73"),
+)
 EVIDENCE_ENV="SMARTON_PRODUCT_TEST_PHASE2_FRESH_ISSUER_EVIDENCE_ONLY"
 
 def gate():
-    # Distinct future graph, defaults closed. The common native issuer-only
-    # recipe/readers remain hard HOLD pending exact evidence-specific pins;
-    # do not enable the full preliminary/stopped/MFA public route.
-    need(False)
+    # Only the separate exact evidence profile; ordinary full native gates
+    # remain unchanged. Outer launcher pins this module, not vice versa.
+    from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import gate as parent_gate
+    parent_gate()
+    need(os.geteuid()==0 and os.getenv(EVIDENCE_ENV)=="yes" and os.getenv("SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY") is None)
+    required={
+        "tests/deploy/current115_product_test_post_start_a01_native_host.py",
+        "tests/deploy/current115_product_test_post_start_a01_native_observer.py",
+        "tests/deploy/current115_product_test_post_start_a01_native_locator.py",
+        "tests/deploy/current115_product_test_post_start_a01_native_effective_config.py",
+        "tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py",
+        "tests/deploy/current115_product_test_native_scratch.py",
+        "tests/deploy/current115_product_test_native_scratch_operator.py",
+        "tests/deploy/current115_product_test_native_scratch_supervisor.py",
+        "tests/deploy/current115_product_test_business_identity_only.py",
+        "tests/deploy/current115_product_test_phase2_dual_topology_observer.py",
+        "internal/runtime/current115_product_test_native_identity.py",
+        "internal/runtime/current115_product_test_profile.py",
+        "tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py",
+        "tests/deploy/current115_product_test_phase2_old_native_live_observer.py",
+    }
+    need(type(REVIEWED_FRESH_ISSUER_ONLY_PINS) is tuple and len(REVIEWED_FRESH_ISSUER_ONLY_PINS)==len(required) and {p for p,_ in REVIEWED_FRESH_ISSUER_ONLY_PINS}==required)
+    for path,want in REVIEWED_FRESH_ISSUER_ONLY_PINS:
+        p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
 def _current(s,binding,scratch,runtime,context):
     gate()
@@ -41,7 +79,7 @@ def _no_preliminary_material(work):
 
 def prepare_evidence_images_before_clock():
     gate()
-    prepared=host.prepare_images();need(type(prepared) is host.PreparedImages and type(prepared.resource) is host.Supervisor)
+    prepared=adapter.prepare_images();need(type(prepared) is host.PreparedImages and type(prepared.resource) is host.Supervisor)
     try:
         n=prepared.resource
         expected={("image",prepared.issuer_image),("image",prepared.reviewer_image)}
@@ -49,12 +87,12 @@ def prepare_evidence_images_before_clock():
         need(not any(n.work.iterdir()) and not os.path.lexists(n.browser_dir))
         return prepared
     except Exception:
-        host.cleanup(prepared,browser=None,browser_dir=None);raise
+        adapter.cleanup(prepared);raise
 
 def retire_evidence_images(prepared):
     # Expiry-independent exact ownership cleanup, not evidence of issuance.
     gate();need(type(prepared) is host.PreparedImages and type(prepared.resource) is host.Supervisor)
-    host.cleanup(prepared,browser=None,browser_dir=None)
+    adapter.cleanup(prepared)
 
 def _distinct_public(*,fresh,old_approval_sha,old_dual_sha,old_keys,old_cluster,old_ca,old_leaf,actors,tenant,old_subs,deadline_us):
     """Public metadata comparison only, callers must retain actual evidence."""
@@ -73,7 +111,7 @@ def observe_evidence_dual_issuer_only(*,s,binding,scratch,runtime,context,prepar
     gate();first=_current(s,binding,scratch,runtime,context)
     _no_preliminary_material(s.work)
     inventory=dual._prepared_inventory(prepared,native,dual.ISSUER_ONLY)
-    observed=native_obs.observe_preliminary_issuer(native)
+    observed=adapter.observe_issuer_only(native)
     dual._exact_native_topology(scratch,context,prepared,native,dual.ISSUER_ONLY,observed,inventory)
     old=context.old_identity;need(type(old) is NativePrecursorApproval)
     a=old.record();b=binding.record()
@@ -115,6 +153,8 @@ def _child_inventory(token):
 def observe_fresh_issuer_only_independently(work_fd,retired,old_live):
     """Fixed child internal API on independently captured old/current facts."""
     gate()
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(3,),work_fd=work_fd)
     from tests.deploy import current115_product_test_phase2_child_runtime_locator as release
     from tests.deploy.current115_product_test_phase2_old_native_live_observer import OldNativeLivePublicObservation
     need(type(retired) is release.ChildRetirementObservation and retired.execution_authorized is False and
@@ -125,8 +165,8 @@ def observe_fresh_issuer_only_independently(work_fd,retired,old_live):
         (old.approval_sha,old.dual_policy_sha,old.public_map_sha,old.public_spki,old.work_inode,current.pre.native_resources))
     need((old_live.ui_network_id,old_live.issuer_id,old_live.issuer_image_id)==hist.native_locator[1:] and old_live.work_inode==current.pre.native_inode)
     b,sc,h,a=release._verified_scope(current.work,hist);_no_preliminary_material(current.work.path)
-    lm=locator._read_locator(work_fd,current);token=lm.record()["native_token"];need(token!=hist.native_locator[0])
-    before=_child_inventory(token);fresh=locator.observe_independent_issuer(work_fd,current)
+    lm=adapter._read_locator(work_fd,current);token=lm.record()["native_token"];need(token!=hist.native_locator[0])
+    before=_child_inventory(token);fresh=adapter.observe_independent_issuer(work_fd,current)
     _distinct_public(fresh=fresh,old_approval_sha=old.approval_sha,old_dual_sha=old.dual_policy_sha,old_keys=old.public_spki,
         old_cluster=old_live.identity_db_cluster,old_ca=old_live.issuer_ca_sha,old_leaf=old_live.issuer_cert_sha,actors=b["actors"],tenant=b["tenant"],
         old_subs=(b["customer_external_sub"],b["reviewer_external_sub"]),deadline_us=current.phase1.deadline_us)
@@ -142,7 +182,7 @@ def observe_fresh_issuer_only_independently(work_fd,retired,old_live):
     business=IPv4Network(sc["private_cidr"],strict=True);db=IPv4Network(fresh.db_cidr,strict=True);ui=IPv4Network(fresh.ui_cidr,strict=True)
     need(not business.overlaps(db) and not business.overlaps(ui) and not db.overlaps(ui))
     after=release.verify_child_current_again(work_fd,retired)
-    need(after==current and locator._read_locator(work_fd,after)==lm and _child_inventory(token)==before)
+    need(after==current and adapter._read_locator(work_fd,after)==lm and _child_inventory(token)==before)
     _no_preliminary_material(after.work.path)
     return fresh
 
@@ -170,7 +210,7 @@ def run_fresh_issuer_only(*,s,binding,scratch,runtime,context,prepared,controlle
     native=None;last=None
     try:
         _current(s,binding,scratch,runtime,context);_no_preliminary_material(s.work)
-        native=host._fresh_native(prepared,binding,context.phase1)
+        native=adapter._fresh_native(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,controller=controller)
         last=observe_evidence_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
         publish_evidence_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,observed=last)
         # Fixed controller independently observes fresh actual issuer, then

@@ -7,6 +7,51 @@ class FreshEvidenceObserverTest(unittest.TestCase):
     def _intent(self,**changes):
         value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,observer_actor=m.INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha="a"*64,expires_at=900,fixture_only=True,read_only_evidence_only=True,**{k:False for k in m.FALSE_FIELDS})
         value.update(changes);return m.canonical(value)
+    def test_child_origin_hard_gate_and_missing_state_before_reads(self):
+        with patch.object(m,"gate"),patch.object(m,"_CHILD_ORIGIN_STATE","UNUSED"),patch.object(m,"_self_profile") as profile,patch.object(m,"_local_child") as local:
+            with self.assertRaises(ValueError):m.require_fresh_evidence_child_origin(stages=(0,),work_path=m.Path("/mock"))
+            profile.assert_not_called();local.assert_not_called()
+        with patch.object(m,"gate"),patch.object(m,"_reobserve_child_origin",return_value=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),None,1.0,1)):
+            m.require_fresh_evidence_child_origin(stages=(1,),work_fd=5,work_path=m.Path("/mock"))
+            for scope in (dict(stages=(0,)),dict(stages=(1,),work_fd=6),dict(stages=(1,),work_path=m.Path("/other")),dict(stages=(True,))):
+                with self.assertRaises(ValueError):m.require_fresh_evidence_child_origin(**scope)
+
+    def test_origin_stage_advances_only_after_exact_when_read(self):
+        original=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),None,1.0,0)
+        with patch.object(m,"_CHILD_ORIGIN",original),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_stage_deadline",return_value=2.0),patch.object(m,"_exchange_frame",side_effect=ValueError("bad frame")) as exchange:
+            with self.assertRaises(ValueError):m._child_when(1)
+            self.assertIs(m._CHILD_ORIGIN,original)
+            with self.assertRaises(ValueError):m._child_when(2)
+            self.assertEqual(exchange.call_count,1)
+            exchange.side_effect=None
+            self.assertEqual(m._child_when(1),2.0)
+            exchange.assert_called_with(None,6,m.WHEN[1],None,2.0,False)
+            self.assertEqual(m._CHILD_ORIGIN.stage,1)
+
+    def test_origin_reobserves_actual_process_scope_and_pipes(self):
+        peer=Mock()
+        origin=m._ChildOrigin(peer,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),((3,4),(5,6)),None,1.0,0)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_self_profile",return_value=("child",origin.fds,8,9)) as profile,patch.object(m,"_local_child",return_value=(origin.work,origin.inode)) as local,patch.object(m,"_pipe",side_effect=[(3,4),(5,6)]) as pipes,patch.object(m.common,"_stage_check") as clock:
+            self.assertIs(m._reobserve_child_origin(),origin)
+            local.assert_called_once_with(peer,origin.fds);self.assertEqual(pipes.call_count,2);clock.assert_called_once_with(None,1.0)
+            profile.return_value=("child",origin.fds,8,10)
+            with self.assertRaises(ValueError):m._reobserve_child_origin()
+            self.assertEqual(local.call_count,1)
+            profile.return_value=("child",origin.fds,8,9);local.return_value=(origin.work,(1,3))
+            with self.assertRaises(ValueError):m._reobserve_child_origin()
+            self.assertEqual(pipes.call_count,2)
+
+    def test_child_minimal_env_retired_gate_literal(self):
+        import ast,inspect
+        tree=ast.parse(inspect.getsource(m.start_fresh_evidence_child))
+        assignments=[node.value for node in ast.walk(tree) if isinstance(node,ast.Assign) and len(node.targets)==1 and isinstance(node.targets[0],ast.Name) and node.targets[0].id=="env"]
+        self.assertEqual(len(assignments),1)
+        env=assignments[0];self.assertIsInstance(env,ast.Dict)
+        self.assertNotIn(None,env.keys)
+        kv={k.value:v for k,v in zip(env.keys,env.values) if isinstance(k,ast.Constant)}
+        self.assertEqual(kv["SMARTON_PRODUCT_TEST_RETIRED_PHASE1_REVALIDATION_ONLY"].value,"yes")
+        self.assertNotIn("os.environ",inspect.getsource(m.start_fresh_evidence_child))
+
     def test_intent_distinct_no_authority(self):
         raw=self._intent();actual=m.validate_fresh_evidence_intent(raw,m.digest(raw),"a"*64,100)
         self.assertEqual(actual.expires_at,900);self.assertFalse(actual.execution_authorized)

@@ -23,7 +23,8 @@ from tests.deploy.current115_product_test_continued_phase_host import verify_hos
 from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,public_fingerprints,_issued_inventory,_validate_observation,NAMES
 
 def gate():
-    need(False)
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(0,))
 
 def _historical_actor(*,raw,expected_sha,expected_public_sha,expected_signer_public_sha,binding,scratch,now):
     """Historical signed-record shape only; no session proof or authority."""
@@ -157,6 +158,8 @@ class PublicHistory:
 
 def _capture(work):
     gate()
+    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+    require_fresh_evidence_child_origin(stages=(0,),work_path=work)
     need(type(work) is type(Path()) and work.is_absolute() and work.resolve()==work and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",work.name) is not None)
     ws=work.lstat();need(stat.S_ISDIR(ws.st_mode) and (ws.st_uid,ws.st_gid,stat.S_IMODE(ws.st_mode))==(0,0,0o700))
     custody=_issued_inventory();instruction,kp=issuer.read_prepared_key_policy(allow_issued=True)
