@@ -1,0 +1,27 @@
+name: SMARTon dormant strict40 native gate preconditions source checks
+on:
+  push:
+    branches: [smarton-strict40-native-preconditions-source-931f3c7f]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact reviewed source tests in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 931f3c7fe62d343f40b98c75137604c7b4f39e39
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_phase2_strict40_native_gate_preconditions.Cases tests.deploy.test_current115_product_test_phase2_native_identity_only_run.Cases tests.deploy.test_current115_product_test_phase2_strict40_native_resources.Cases
+          echo 'source_only=true actual_origin=false actual_resource=false actual_identity=false actual_browser=false actual_provider=false production=false'
