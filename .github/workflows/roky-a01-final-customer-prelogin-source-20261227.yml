@@ -1,0 +1,25 @@
+name: SMARTon dormant A01 final customer mounted witness and prelogin focused tests
+on:
+  push:
+    branches: [review/roky-a01-final-customer-prelogin-source-20261227]
+    paths: [.github/workflows/roky-a01-final-customer-prelogin-source-20261227.yml]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact dormant source and mocks only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9b50990b3a8c357733a3d29d01590110e1813bec
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/fresh-evidence-test-venv"
+          "$RUNNER_TEMP/fresh-evidence-test-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/fresh-evidence-test-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_final_observer tests.deploy.test_current115_product_test_post_start_a01_final_customer_observer
