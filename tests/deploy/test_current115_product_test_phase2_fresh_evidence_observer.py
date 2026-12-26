@@ -7,6 +7,31 @@ class FreshEvidenceObserverTest(unittest.TestCase):
     def _intent(self,**changes):
         value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,observer_actor=m.INTENT_ACTOR,tenant="product-test-tenant",reviewed_recipe_manifest_sha="a"*64,expires_at=900,fixture_only=True,read_only_evidence_only=True,**{k:False for k in m.FALSE_FIELDS})
         value.update(changes);return m.canonical(value)
+    def test_parent_send_checkpoint_distinguishes_pre_poll_write_post(self):
+        peer=m.FreshPeer(8,7,9,"child",(3,4,5,6,7))
+        for case,want in (("pre","started_send_pre_peer"),("poll","started_send_poll"),("write","started_send_write"),("post","started_send_post_peer")):
+            with self.subTest(case=case),patch.object(m,"gate"),patch.object(m.common,"_stage_check"),patch.object(m,"_PARENT_STARTED_SEND_CHECKPOINT","started_send"),patch.object(m,"_pipe",side_effect=[ValueError("pre")] if case=="pre" else [(1,2),ValueError("post")] if case=="post" else [(1,2),(1,2)]),patch.object(m.common,"_ready",side_effect=ValueError("poll") if case=="poll" else None),patch.object(m.os,"write",side_effect=ValueError("write") if case=="write" else None,return_value=len(m.WHEN[1])):
+                with self.assertRaises(ValueError):m._exchange_frame(peer,8,m.WHEN[1],None,1.0,True)
+                self.assertEqual(m._PARENT_STARTED_SEND_CHECKPOINT,want)
+
+    def test_wait_started_clock_distinguishes_measured_stage_global_and_other(self):
+        budget=m.common.ObserverBudget(1000000000,1000000000000)
+        with patch.object(m,"_CHILD_HOLD_CODE",104),patch.object(m.common,"_clock") as clock:
+            clock.return_value=(1000000,1000000000)
+            m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,104)
+            clock.return_value=(1000000,39999000000)
+            m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,110)
+            clock.return_value=(1000000,40000000000)
+            m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,107)
+            clock.return_value=(1000000000,40000000000)
+            m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,108)
+            self.assertEqual(budget.wall_limit_us,1000000000)
+
+    def test_parent_ack0_elapsed_is_observation_only(self):
+        with patch("builtins.print") as out,patch.object(m.common,"_clock",return_value=(1000000,1000000000)),patch.object(m.time,"monotonic_ns",return_value=42000000000):
+            m._diagnostic_parent_failure("started_send",m.common.ObserverBudget(1000000000,1000000000000),1000000000)
+            out.assert_called_once_with("FRESH_EVIDENCE_PARENT_HOLD started_send remaining_seconds=900 ack0_elapsed_seconds=41",flush=True)
+
     def test_failure_diagnostic_only_fixed_code_and_bounded_seconds(self):
         with patch("builtins.print") as out:
             m._diagnostic_child_failure(88)

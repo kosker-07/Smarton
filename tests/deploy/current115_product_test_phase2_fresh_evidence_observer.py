@@ -79,7 +79,9 @@ _CHILD_HOLD_CODES={
     92:"started_clock_clip",93:"old_live_public",94:"started_ack",
     95:"wait_retired",96:"retired_current",97:"retired_ack",
     98:"wait_fresh_issuer",99:"fresh_issuer_current",100:"fresh_issuer_ack",
-    101:"terminal_receipt",
+    101:"terminal_receipt",102:"wait_started_origin",103:"wait_started_peer_before",
+    104:"wait_started_poll",105:"wait_started_frame",106:"wait_started_peer_after",
+    107:"wait_started_stage_elapsed",108:"wait_started_budget_elapsed",109:"wait_started_transition",110:"wait_started_near_stage_boundary",
 }
 _CHILD_HOLD_CODE=78
 def _set_child_hold_checkpoint(code):
@@ -96,15 +98,20 @@ def _diagnostic_child_failure(code):
     try:print("FRESH_EVIDENCE_CHILD_HOLD "+_child_hold_label(code),flush=True)
     except (OSError,ValueError):pass
 
-_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_send","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack"))
-def _diagnostic_parent_failure(label,budget):
+_PARENT_SEND_LABELS=frozenset(("started_send","started_send_pre_peer","started_send_poll","started_send_write","started_send_post_peer"))
+_PARENT_STARTED_SEND_CHECKPOINT="started_send"
+_PARENT_HOLD_LABELS=frozenset(("started_entry","started_scope","started_parent_read","started_clip","started_ack","started_recheck","retired_send","retired_ack","fresh_send","fresh_ack"))|_PARENT_SEND_LABELS
+def _diagnostic_parent_failure(label,budget,ack0_monotonic_ns=None):
     if label not in _PARENT_HOLD_LABELS:return
     try:
         remaining="unknown"
         if type(budget) is common.ObserverBudget:
             wall,mono=common._clock()
             remaining=str(max(0,min(900,(budget.wall_limit_us-wall)//1000000,(budget.mono_limit_ns-mono)//1000000000)))
-        print("FRESH_EVIDENCE_PARENT_HOLD "+label+" remaining_seconds="+remaining,flush=True)
+        elapsed=""
+        if label in (_PARENT_SEND_LABELS|{"started_ack"}) and type(ack0_monotonic_ns) is int and ack0_monotonic_ns>0:
+            elapsed=" ack0_elapsed_seconds="+str(max(0,min(900,(time.monotonic_ns()-ack0_monotonic_ns)//1000000000)))
+        print("FRESH_EVIDENCE_PARENT_HOLD "+label+" remaining_seconds="+remaining+elapsed,flush=True)
     except (OSError,ValueError,TypeError,AttributeError):pass
 
 FLAGS=common.FLAGS
@@ -242,12 +249,26 @@ def _bind_child_origin(parent,fds,work,inode,budget,deadline):
     _CHILD_ORIGIN=_ChildOrigin(parent,fds,pid,startticks,work,inode,pipes,budget,deadline,0)
     _CHILD_ORIGIN_STATE="BOUND"
 
+def _diagnostic_wait_started_clock(budget,deadline):
+    # Diagnose only measured expiry; never make a refusal pass.
+    try:
+        wall,mono=common._clock()
+        if mono>=budget.mono_limit_ns or wall>=budget.wall_limit_us:_set_child_hold_checkpoint(108)
+        elif mono/1000000000>=deadline:_set_child_hold_checkpoint(107)
+        elif 0<deadline-mono/1000000000<=0.002:_set_child_hold_checkpoint(110)
+    except (ValueError,TypeError,AttributeError,OSError):pass
+
 def _child_when(stage):
     global _CHILD_ORIGIN
+    if type(stage) is int and stage==1:_set_child_hold_checkpoint(102)
     origin=_reobserve_child_origin(stage_deadline=False)
     need(type(stage) is int and stage==origin.stage+1 and 1<=stage<=3)
     deadline=common._stage_deadline(origin.budget)
-    _exchange_frame(origin.parent,origin.fds[3],WHEN[stage],origin.budget,deadline,False)
+    try:_exchange_frame(origin.parent,origin.fds[3],WHEN[stage],origin.budget,deadline,False)
+    except Exception:
+        if stage==1:_diagnostic_wait_started_clock(origin.budget,deadline)
+        raise
+    if stage==1:_set_child_hold_checkpoint(109)
     need(_CHILD_ORIGIN is origin and _CHILD_ORIGIN_STATE=="BOUND")
     _CHILD_ORIGIN=replace(origin,stage=stage,deadline=deadline)
     _reobserve_child_origin()
@@ -262,17 +283,30 @@ def _clip_child_started(phase):
     return budget
 
 def _read_frame(fd,frame,budget,deadline):
-    need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
+    need(frame in FRAMES);common._stage_check(budget,deadline)
+    if frame==WHEN[1]:_set_child_hold_checkpoint(104)
+    common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
+    if frame==WHEN[1]:_set_child_hold_checkpoint(105)
     raw=os.read(fd,max(map(len,FRAMES))+1);common._stage_check(budget,deadline);need(raw==frame)
 
 def _write_frame(fd,frame,budget,deadline):
-    need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLOUT,deadline,budget);common._stage_check(budget,deadline)
+    global _PARENT_STARTED_SEND_CHECKPOINT
+    need(frame in FRAMES);common._stage_check(budget,deadline)
+    if frame==WHEN[1]:_PARENT_STARTED_SEND_CHECKPOINT="started_send_poll"
+    common._ready(fd,select.POLLOUT,deadline,budget);common._stage_check(budget,deadline)
+    if frame==WHEN[1]:_PARENT_STARTED_SEND_CHECKPOINT="started_send_write"
     n=os.write(fd,frame);common._stage_check(budget,deadline);need(n==len(frame))
 
 def _exchange_frame(peer,fd,frame,budget,deadline,send):
+    global _PARENT_STARTED_SEND_CHECKPOINT
     gate();need(type(send) is bool);direction=os.O_WRONLY if send else os.O_RDONLY
+    if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[1] and send is False:_set_child_hold_checkpoint(103)
+    parent_send=type(peer) is FreshPeer and peer.role=="child" and frame==WHEN[1] and send is True
+    if parent_send:_PARENT_STARTED_SEND_CHECKPOINT="started_send_pre_peer"
     common._stage_check(budget,deadline);before=_pipe(peer,fd,direction)
     (_write_frame if send else _read_frame)(fd,frame,budget,deadline)
+    if parent_send:_PARENT_STARTED_SEND_CHECKPOINT="started_send_post_peer"
+    if type(peer) is FreshPeer and peer.role=="parent" and frame==WHEN[1] and send is False:_set_child_hold_checkpoint(106)
     need(_pipe(peer,fd,direction)==before);common._stage_check(budget,deadline)
 
 def _child_boot(parent,fds,budget,deadline):
@@ -301,6 +335,7 @@ class FreshEvidenceController:
     budget:common.ObserverBudget
     stage:int=1
     phase1:object=None
+    ack0_monotonic_ns:int|None=None
 
 @dataclass(slots=True,repr=False)
 class _OwnedLaunch:
@@ -526,7 +561,7 @@ def start_fresh_evidence_child(*,work_fd,intent_fd,intent_pin_fd):
         peer=_peer(entry.pid,"child",fds);need(peer.startticks==entry.startticks);entry.peer=peer;_current(peer)
         need(_pipe(peer,parent_write,os.O_WRONLY)!=_pipe(peer,parent_read,os.O_RDONLY))
         _exchange_frame(peer,parent_write,BOOT,budget,deadline,True);_exchange_frame(peer,parent_read,ACK[0],budget,deadline,False)
-        result=FreshEvidenceController(entry.process,peer,parent_read,parent_write,owned_work,budget)
+        result=FreshEvidenceController(entry.process,peer,parent_read,parent_write,owned_work,budget,ack0_monotonic_ns=time.monotonic_ns())
         entry.controller=result;entry.state="RUNNING";return result
     except BaseException:
         _failed_launch(entry);raise
@@ -535,10 +570,12 @@ def _parent_scope(c,s):
     entry=_controller_entry(c);work,inode=common._scope_fd(c.work_fd);need(entry.state=="RUNNING" and work==s.work==entry.work and inode==entry.inode)
 
 def _parent_stage(c,stage):
+    global _PARENT_STARTED_SEND_CHECKPOINT
     need(type(c) is FreshEvidenceController and type(stage) is int and 1<=stage<len(WHEN) and c.stage==stage)
     need(_controller_entry(c).state=="RUNNING")
     phase={1:"started",2:"retired",3:"fresh"}[stage]
     label=phase+"_send"
+    if stage==1:_PARENT_STARTED_SEND_CHECKPOINT="started_send"
     try:
         deadline=common._stage_deadline(c.budget)
         _exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
@@ -546,7 +583,8 @@ def _parent_stage(c,stage):
         _exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
         c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
     except Exception:
-        _diagnostic_parent_failure(label,c.budget);raise
+        if label=="started_send" and _PARENT_STARTED_SEND_CHECKPOINT in _PARENT_SEND_LABELS:label=_PARENT_STARTED_SEND_CHECKPOINT
+        _diagnostic_parent_failure(label,c.budget,c.ack0_monotonic_ns);raise
 
 def advance_fresh_evidence_started(controller,*,s,binding,scratch,runtime):
     try:gate();need(type(controller) is FreshEvidenceController and controller.stage==1 and controller.phase1 is None)
