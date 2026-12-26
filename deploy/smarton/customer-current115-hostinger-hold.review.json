@@ -1,0 +1,339 @@
+{
+  "schema": "smarton-current115-hostinger-production-operator-hold-v1",
+  "state": "HOLD",
+  "activationAuthorized": false,
+  "productionReady": false,
+  "deployable": false,
+  "reviewSourceCommit": "d73da43d4d5de5c6d205ba8e6e9aa00ba7f420db",
+  "packageEvidence": {
+    "sourceCommit": "60922370d5267c63f1abb04cb190fd484ae33281",
+    "tree": "a14b3fe1b68d14a396c96ebd129058f01e0c64b5",
+    "ciCommit": "b3d335126e2eed512665d8b7880765f6a7b11972",
+    "run": 51880727429,
+    "job": 160399209596,
+    "checks": 59,
+    "sourceFiles": 1863,
+    "sourceManifestSha256": "705e4b17c0cdff5fb97a91ed12f3d4c7618e496ded33d4a1fcf801da8dbdd0af",
+    "archiveSha256": "58a293285db90a26d8ad01a157ddee8d5174683dc42b0c56c337380faccfc52b",
+    "scope": "actual six image build, fixed PG16 and eight-slot credentialless package topology; not installed or active",
+    "imageWitnesses": {
+      "reader": {
+        "id": "sha256:d292f497cbcf37514730e9ea35e30057a334a3f3bbd2aec9d177f7f2fc57b52c",
+        "assets": "07952600cf601790c07283fec20bc3fdec9dacae6f316ae7faa04adca6eb0e3b",
+        "files": 66,
+        "exit": 1,
+        "entry": [
+          "/usr/bin/python3",
+          "-I",
+          "/deployment/railway-customer-mtls-entry.py"
+        ]
+      },
+      "business": {
+        "id": "sha256:f4781e437dc6de52ac967fe527032872f8581ca7d9f417cc6faa8a397150eaed",
+        "assets": "d4ff120e8ef5b8394ca6b163c2734efb87324693efa3453404139f84deb2a74d",
+        "files": 1,
+        "exit": 78,
+        "entry": [
+          "/usr/local/bin/smarton-prospective115-runtime"
+        ]
+      },
+      "customer_issuer": {
+        "id": "sha256:50ea516e9cfd323127c42291be57aef4e3ce1d9ad47790b9cea652f46d8ed15f",
+        "assets": "6e6c2a8852d843826672ab492719a53df1d10ba6e2e5221a029d023611c48ab8",
+        "files": 3,
+        "exit": 78,
+        "entry": [
+          "/opt/keycloak/smarton-customer-idp/entry.sh"
+        ]
+      },
+      "consent_issuer": {
+        "id": "sha256:babc626b03aca2fbe8ae93e9242786b693760f2455a9d4da40cda9976a08d44d",
+        "assets": "ee7803185f09d65045080b8d922d3eafc71fbce93d89e03d69b56457087afaf4",
+        "files": 3,
+        "exit": 78,
+        "entry": [
+          "/opt/keycloak/smarton-ga4-consent-idp/entry.sh"
+        ]
+      },
+      "identity_edge": {
+        "id": "sha256:15f14f987349c8f435a2d0b6ee6ad766e896235c96ef745c09a0340b2bd6d98a",
+        "assets": "5361ccd2ee3cba8b3b53c4b06e0da868aeab198289d0eba6342bd2899013ed43",
+        "files": 4,
+        "exit": 78,
+        "entry": [
+          "/usr/local/bin/smarton-two-realm-edge"
+        ]
+      },
+      "customer_https": {
+        "id": "sha256:6bf46e51c591267651add0fed460b8a8f5e2523e6e1dc2f21919089cdf98e162",
+        "assets": "1cb5cb611a09f127846b5b41a47b2fb194c79e4183344411bef036294210eed5",
+        "files": 3,
+        "exit": 78,
+        "entry": [
+          "/usr/local/bin/smarton-stack-https"
+        ]
+      },
+      "fixed_pg16": {
+        "id": "sha256:f67ed0fd71923a18e1e67a6a1a3592056b3b85616fdff9c8dc17ef2ea0ebc729",
+        "reference": "postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
+      }
+    },
+    "immutableReleaseImageReferences": null,
+    "imageIdNote": "Historical local image configuration IDs are evidence, not portable OCI manifest digests or deployment references. Independently verified release image repo@sha256 references and matching asset manifests required."
+  },
+  "historicalInstaller": {
+    "commit": "09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e",
+    "tree": "e5c37349c0cb251977e2feaf560e21ae508090b8",
+    "archiveSha256": "04bd78e260eb7405ebf1eee41477806ce2b12881275f713c25a58e15dab039d9",
+    "fileManifestSha256": "0aa730fe9ba5ab73f0bc49844b9f7fffc0a118510362fab34bd481fa78b1342c",
+    "files": 1665,
+    "profilePlanSha256": "e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58",
+    "phases": 115,
+    "journalRecords": 230,
+    "sourcePath": "deploy/smarton/customer_strategy_openai_a14_corrected_dormant_install_review.py",
+    "mount": "/review",
+    "network": "none",
+    "user": "70:70",
+    "defaultCommand": "__HOLD_NO_PHASE__",
+    "activation": false,
+    "reviewedArchiveOnly": true,
+    "actualTargetCluster": null,
+    "actualJournalCommitment": null,
+    "approvedAdditiveCatalogPlan": null
+  },
+  "template": "deploy/smarton/compose.customer-current115-hostinger-hold.yaml",
+  "topology": {
+    "slots": {
+      "customer-business-runtime": "business",
+      "stack-reader": "reader",
+      "stack-customer-https": "customer_https",
+      "stack-identity-edge": "identity_edge",
+      "stack-customer-identity-db": "fixed_pg16",
+      "stack-consent-identity-db": "fixed_pg16",
+      "stack-customer-issuer": "customer_issuer",
+      "stack-consent-issuer": "consent_issuer"
+    },
+    "images": {
+      "customer-business-runtime": "SMARTON_HOSTINGER_BUSINESS_IMAGE",
+      "stack-reader": "SMARTON_HOSTINGER_READER_IMAGE",
+      "stack-customer-https": "SMARTON_HOSTINGER_CUSTOMER_HTTPS_IMAGE",
+      "stack-identity-edge": "SMARTON_HOSTINGER_IDENTITY_EDGE_IMAGE",
+      "stack-customer-issuer": "SMARTON_HOSTINGER_CUSTOMER_ISSUER_IMAGE",
+      "stack-consent-issuer": "SMARTON_HOSTINGER_CONSENT_ISSUER_IMAGE"
+    },
+    "networkVariables": {
+      "current115-private": "SMARTON_HOSTINGER_BUSINESS_NETWORK",
+      "stack-identity-client": "SMARTON_HOSTINGER_IDENTITY_CLIENT_NETWORK",
+      "stack-reader-ingress": "SMARTON_HOSTINGER_READER_INGRESS_NETWORK",
+      "stack-customer-issuer": "SMARTON_HOSTINGER_CUSTOMER_ISSUER_NETWORK",
+      "stack-consent-issuer": "SMARTON_HOSTINGER_CONSENT_ISSUER_NETWORK",
+      "stack-customer-identity-db": "SMARTON_HOSTINGER_CUSTOMER_IDENTITY_DB_NETWORK",
+      "stack-consent-identity-db": "SMARTON_HOSTINGER_CONSENT_IDENTITY_DB_NETWORK"
+    },
+    "volumeVariables": {
+      "current115-installed": "SMARTON_HOSTINGER_BUSINESS_VOLUME",
+      "stack-customer-identity-data": "SMARTON_HOSTINGER_CUSTOMER_IDENTITY_VOLUME",
+      "stack-consent-identity-data": "SMARTON_HOSTINGER_CONSENT_IDENTITY_VOLUME"
+    },
+    "requiredInternalNetworks": [
+      "current115-private",
+      "stack-identity-client",
+      "stack-reader-ingress",
+      "stack-customer-issuer",
+      "stack-consent-issuer",
+      "stack-customer-identity-db",
+      "stack-consent-identity-db"
+    ],
+    "ownerVolumeOrServiceReuse": false,
+    "externalVolumesMustAlreadyExist": true,
+    "externalNetworksMustAlreadyExist": true,
+    "allDataMountsReadonlyWhileHold": true,
+    "noPublicPorts": true,
+    "privateAliases": {
+      "customer-business-runtime": {
+        "current115-private": {
+          "aliases": [
+            "smarton-customer-db.railway.internal"
+          ]
+        }
+      },
+      "stack-reader": {
+        "current115-private": {},
+        "stack-identity-client": {},
+        "stack-reader-ingress": {
+          "aliases": [
+            "customer-reader"
+          ]
+        }
+      },
+      "stack-customer-https": {
+        "stack-reader-ingress": {}
+      },
+      "stack-identity-edge": {
+        "stack-customer-issuer": {},
+        "stack-consent-issuer": {},
+        "stack-identity-client": {
+          "aliases": [
+            "identity.smarton.4you-tech.com"
+          ]
+        }
+      },
+      "stack-customer-identity-db": {
+        "stack-customer-identity-db": {
+          "aliases": [
+            "smarton-customer-idp-db.railway.internal"
+          ]
+        }
+      },
+      "stack-consent-identity-db": {
+        "stack-consent-identity-db": {
+          "aliases": [
+            "smarton-ga4-consent-idp-db.railway.internal"
+          ]
+        }
+      },
+      "stack-customer-issuer": {
+        "stack-customer-issuer": {
+          "aliases": [
+            "smarton-customer-idp"
+          ]
+        },
+        "stack-customer-identity-db": {}
+      },
+      "stack-consent-issuer": {
+        "stack-consent-issuer": {
+          "aliases": [
+            "smarton-ga4-consent-idp"
+          ]
+        },
+        "stack-consent-identity-db": {}
+      }
+    },
+    "nativeRealms": {
+      "customer": {
+        "realm": "smarton-customers",
+        "artifact": "approved-realms/customer-realm.json",
+        "artifactSha256": null
+      },
+      "consent": {
+        "realm": "smarton-ga4-consent",
+        "artifact": "approved-realms/consent-realm.json",
+        "artifactSha256": null
+      }
+    }
+  },
+  "protectedRoot": {
+    "input": "SMARTON_HOSTINGER_CURRENT115_ROOT",
+    "actualPath": null,
+    "absoluteOutsideRepository": true,
+    "rootOwned": true,
+    "readNoSecretValues": true,
+    "expectedPathReferences": [
+      "business-runtime",
+      "public-identity-ca.pem",
+      "reader/reader.env",
+      "customer-https",
+      "identity-edge",
+      "customer-identity-db",
+      "consent-identity-db",
+      "customer-issuer",
+      "consent-issuer",
+      "approved-realms/customer-realm.json",
+      "approved-realms/consent-realm.json"
+    ],
+    "readerEnvNotLoadedByTemplate": true,
+    "nativeScopeRequiresIndependentReview": true
+  },
+  "healthAndReadiness": {
+    "privateLiveness": "reader /health (HTTP 200 is not readiness)",
+    "candidateReadiness": "customer HTTPS /ready must be 200 only after current DB+identity genuine acceptance; 503 on dependency loss",
+    "identityDiscovery": "both exact approved realm discovery/JWKS via verified identity hostname",
+    "proof": "actual closed scratch restart208; native optimized200; no actual Hostinger",
+    "actualPrivateReadinessVerified": false,
+    "publicActivation": false
+  },
+  "closedGates": {
+    "releaseCandidate": "HOLD-no final same-candidate approval and immutable OCI refs",
+    "hostInventory": "HOLD-existing VPS owner authorization and read-only resource/owner inventory unverified",
+    "productionIdentity": "HOLD-real distinct issuer enrollment and protected production realm artifacts not approved",
+    "actualCustomer": "HOLD-independent actual customer MFA, tenant/subject and cross-tenant acceptance",
+    "metadataBroker": "HOLD-no normal independent current broker epoch/admission",
+    "keyGateway": "HOLD-protected actual separately scoped customer enrollment and provider validation",
+    "workerAndReview": "HOLD-no current115 accepted A01 and later full native chain, no active worker",
+    "ga4ConsentCollector": "HOLD-real read-only property/stream/consent and separate source/audit/append services",
+    "providerAndBudget": "HOLD-no actual authorized funded GPT and reconciled receipt under approved combined server+GPT cap",
+    "media": "HOLD-separate provider enrollment/rights/funding/cap",
+    "rollback": "HOLD-real host encrypted backup/verified restore and current financial freeze not established",
+    "publicTlsDns": "HOLD-no owner-approved public cutover or trusted target certificate"
+  },
+  "operatorInputs": {
+    "existingHostIdentifier": null,
+    "ownerExcludedResourceIds": null,
+    "threeCustomerVolumeIds": null,
+    "sevenPrivateNetworkIds": null,
+    "immutableReleaseImageRefs": null,
+    "realProtectedRoot": null,
+    "nativeRealmApprovalDigests": null,
+    "releaseCandidateSha": null,
+    "independentReviewerReceipt": null,
+    "ownerApprovalReceipt": null,
+    "actualBudgetReceipt": null,
+    "rollbackManifest": null,
+    "publicChangeApproval": null
+  },
+  "rollback": {
+    "controlledFixtureEvidence": {
+      "backupRestore": {
+        "run": 51865009031,
+        "job": 160348571224,
+        "checks": 215
+      },
+      "restart": {
+        "run": 51862645232,
+        "job": 160340971577,
+        "checks": 208
+      },
+      "optimizedIdentity": {
+        "run": 51870465337,
+        "job": 160366185002,
+        "checks": 200
+      }
+    },
+    "requiredBeforeUpgradeOrCutover": [
+      "exact current and proposed source/archive/image/cluster/profile/journal commitments plus three distinct store IDs and owner exclusions",
+      "stop/quarantine new writers and provider egress, preserve holds and UNKNOWN usage reconciliation",
+      "encrypted protected cold backups of business and both native issuer stores and exact independently protected signing material",
+      "verify hashes, file manifests, encrypted retention and recovery access; restore into three newly disjoint isolated stores/network while original offline",
+      "prove native signing/JWKS and exact customer request continuity, independent readiness and scope; approve compatibility and restore decision",
+      "keep existing owner resources untouched; no automatic down migration, no down -v, no reuse of unknown or incompatible stores"
+    ],
+    "actualHostManifest": null,
+    "automaticRollback": false
+  },
+  "sourcePins": {
+    "Dockerfile.railway-customer-mtls": "1007070e532dc8667d5940c3372169358f27add3",
+    "Dockerfile.railway-customer-mtls.dockerignore": "41e5f8d131e89663c27d02205322c2896c51c1da",
+    "deploy/smarton/requirements.customer.txt": "5fe701f16fa7b8e4bd1370eb861caeaa4779af4e",
+    "deploy/smarton/railway-customer-mtls-entry.py": "410d2269956a2ef7bb99c914af999ceb2fcda55f",
+    "deploy/smarton/compose.customer-prospective115-peer-review.yaml": "3c1e4dfbbe9434b045e67db16575ca65451ac846",
+    "deploy/smarton/compose.customer-prospective115-runtime-review.yaml": "c0bb40d3ff21247bf6a411eddf168d28a8116c35",
+    "deploy/smarton/compose.customer-current115-optimized-native-stack-review.yaml": "673773ab55fbedddc6eee64bfdaa88b0790a8127",
+    "deploy/smarton/customer-prospective115-runtime/Dockerfile": "b4677f5c9dbf5ef36298279a99fec07b4eecd0d2",
+    "deploy/smarton/customer-prospective115-runtime/entry.sh": "cff5e955d8704f2d4518f6997606108834dbcc67",
+    "deploy/smarton/customer-idp/Dockerfile": "aa991597965cab0b7eb52293de47d3b5603c5778",
+    "deploy/smarton/customer-idp/entry.sh": "35df72d229696dd8cbf69455b97da0545ad455b7",
+    "deploy/smarton/ga4-consent-idp/Dockerfile": "101ab6bbd0a87229b2135a515726724922529b8f",
+    "deploy/smarton/ga4-consent-idp/entry.sh": "4191d703320c0ae61b2d6ef86d8f9a51dc71ce30",
+    "deploy/smarton/customer-two-realm-edge-optimized/Dockerfile": "951a30fa4e88d7c1dcaded286519019210db9ae6",
+    "deploy/smarton/customer-two-realm-edge/entry.sh": "dc5b1bc4339c372bbfc9b0dd45dafe2eb635b795",
+    "deploy/smarton/customer-stack-https/Dockerfile": "609e0992bc615f0649a4e79a2cd3cd74e79d2460",
+    "deploy/smarton/customer-stack-https/entry.sh": "a3b68e05f65196544b9ed1143e93fca9075d3646",
+    "deploy/smarton/customer_strategy_openai_a14_corrected_dormant_install_review.py": "5ff02140932bcbb24686684ad2d4387d61236964",
+    "tests/deploy/customer_current115_merged_packaging_preflight_ci.py": "a9c16839844a05d52b20c3942678f92627c40ef6",
+    "tests/deploy/customer_current115_native_backup_restore_ci.py": "189c432f576f47a851368f39d9fef0f9be94bc43",
+    "tests/deploy/customer_current115_native_restart_ci.py": "14ab5bbd88c7c03e770e47ccb3eeaebb1caf3d03",
+    "internal/db/current115_metadata_owner_decision_v1.proposal.sql": "5878318ae35fb1dea28730b2c93187e3925c8b75",
+    "internal/runtime/current115_a01_metadata_review_intent.py": "a88ec944b34c8e27163fa68190e7f2098840dfba"
+  },
+  "templateGitBlob": "67ee602663703239d31e46dcb1154948c991bb6a"
+}
