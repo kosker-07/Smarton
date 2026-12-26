@@ -14,7 +14,7 @@ class Tests(unittest.TestCase):
             "t","s","j","worker","launch",("owner","operator","worker","launch"),
             200000000,180,175,170,165,50000,1,10000,"PRESEND",1,"HELD",False,0,0,0,0,0)
         self.v={f:getattr(self.ob,f) for f in m.SHA_FIELDS if f!="public_sha"}
-        self.v.update({f:getattr(self.ob,f) for f in ("tenant","subject","job","worker_actor","launch_reviewer","original_deadline_us","lease_until","owner_cap_micro","reservation_micro","request_cap_micro","generation")})
+        self.v.update({f:getattr(self.ob,f) for f in ("tenant","subject","job","worker_actor","launch_reviewer","original_deadline_us","lease_until","owner_cap_micro","reservation_amount_minor","request_cap_micro","generation")})
         self.v.update(purpose=m.PURPOSE,fixture_only=True,metadata_only=True,stage=m.STAGE,provider=m.PROVIDER,model=m.MODEL,broker_login=m.BROKER_ROLE,broker_actor="broker",independent_authorizer="authorizer",public_sha=sha256(self.public).hexdigest(),expires_at=160,epoch=1,**{k:False for k in m.FLAGS})
     def verify(self,v=None,ob=None,**kw):
         raw=m.canonical(self.v if v is None else v)

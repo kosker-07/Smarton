@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from tests.deploy.current115_product_test_live_owner_current_continuation import canonical,need,pairs,hexn
 
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_POST_PRESEND_BROKER_ENROLLMENT_METADATA_V1"
-DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_POST_PRESEND_BROKER_ENROLLMENT_SIGNATURE_V1\\0"
+DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_POST_PRESEND_BROKER_ENROLLMENT_SIGNATURE_V1\0"
 BROKER_ROLE="customer_strategy_transport_broker"
 PROVIDER="openai"
 MODEL="gpt-approved-test"
@@ -25,7 +25,7 @@ SHA_FIELDS=("binding_sha","scratch_sha","phase1_sha","final_decision_sha","prese
             "source_policy_sha","budget_witness_sha","provider_policy_sha","public_sha")
 FIELDS=frozenset(("purpose","fixture_only","metadata_only","tenant","subject","job","generation",
  "stage","provider","model","broker_login","broker_actor","worker_actor","launch_reviewer","independent_authorizer",
- "original_deadline_us","lease_until","expires_at","owner_cap_micro","reservation_micro","request_cap_micro","epoch",
+ "original_deadline_us","lease_until","expires_at","owner_cap_micro","reservation_amount_minor","request_cap_micro","epoch",
  *SHA_FIELDS,*FLAGS))
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -56,7 +56,7 @@ class CurrentPresendObservation:
     budget_until:int
     provider_policy_until:int
     owner_cap_micro:int
-    reservation_micro:int
+    reservation_amount_minor:int
     request_cap_micro:int
     current_state:str
     generation:int
@@ -114,10 +114,13 @@ def validate_enrollment_metadata(*,raw,signature,public,expected_decision_sha,ex
     # Fresh disposable proof only: no prior admission or retry epoch inferred.
     counters=(current.prior_enrollment_rows,current.prior_send_rows,current.prior_request_rows,current.prior_dispatch_rows,current.prior_usage_rows)
     need(all(type(x) is int and x==0 for x in counters) and type(v["epoch"]) is int and v["epoch"]==1)
-    for field in ("original_deadline_us","lease_until","owner_cap_micro","reservation_micro","request_cap_micro"):
+    for field in ("original_deadline_us","lease_until","owner_cap_micro","reservation_amount_minor","request_cap_micro"):
         want=getattr(current,field);need(type(want) is int and want>0 and type(v[field]) is int and v[field]==want)
     need(current.owner_cap_micro==50000 and current.request_cap_micro<=current.owner_cap_micro
-         and current.reservation_micro<=current.owner_cap_micro)
+         and current.reservation_amount_minor==1)
+    # Reservation is the exact synthetic minor-unit row; do not compare it
+    # to micro-cap units. Actual budget witness must verify settlement,
+    # currency/unit conversion, total cap and held amount independently.
     need(all(type(x) is int for x in (current.final_scope_until,current.budget_until,current.provider_policy_until,v["expires_at"])))
     need(now<v["expires_at"]<=min(now+120,current.lease_until,current.original_deadline_us//1000000,
                                 current.final_scope_until,current.budget_until,current.provider_policy_until))
