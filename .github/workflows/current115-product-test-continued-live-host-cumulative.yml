@@ -1,0 +1,48 @@
+name: Focused cumulative continued private host source interop
+on:
+  push:
+    branches: [ci/current115-product-test-continued-live-host-cumulative-20261226]
+    paths: ['.github/workflows/current115-product-test-continued-live-host-cumulative.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact independently reviewed source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "1a6c79d0c2f042509a72f35db9abe639f34ab416"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact source tests only
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_continued_supervisor_source tests.deploy.test_current115_product_test_continued_setup_observation tests.deploy.test_current115_product_test_continued_live_setup_diagnostic tests.deploy.test_current115_product_test_private_relay_startup_diagnostic.Cases.test_fixed_diagnostics_no_raw_or_reuse
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B - <<'PY'
+          import ast,inspect
+          from tests.deploy import current115_product_test_continued_supervisor as s
+          from tests.deploy import current115_product_test_continued_signer_setup as setup
+          from tests.deploy import current115_product_test_continued_phase_host as host
+          from tests.deploy import current115_product_test_private_phase_relay as relay
+          old=s.exact(s.CUSTOMER_SOURCE,s.CUSTOMER_BLOB)
+          _,new=s.compile_continued_sources()
+          def only_network(code):
+              found=[n for n in ast.walk(ast.parse(code)) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="cmd" and [a.value if isinstance(a,ast.Constant) else None for a in n.args[:5]]==["docker","network","create","--internal","--subnet"]]
+              assert len(found)==1
+              return found[0]
+          a,b=only_network(old),only_network(new)
+          assert isinstance(b.args[6],ast.Constant) and b.args[6].value=="--gateway"
+          assert ast.dump(b.args[7])==ast.dump(ast.parse("str(netn.network_address+1)",mode="eval").body)
+          assert [ast.dump(x) for x in a.args]==[ast.dump(x) for x in b.args[:6]+b.args[8:]]
+          f=[n for n in ast.walk(ast.parse(inspect.getsource(s))) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="independently_authorize_fresh_continuation"]
+          assert len(f)==1 and set(x.arg for x in f[0].keywords)==set(inspect.signature(setup.independently_authorize_fresh_continuation).parameters)
+          assert not any((s.REVIEWED_CONTINUED_SUPERVISOR_PINS,setup.REVIEWED_SETUP_PINS,host.REVIEWED_PHASE_HOST_PINS,relay.REVIEWED_PRIVATE_RELAY_PINS))
+          print("CUMULATIVE_EXACT_COMPILED_GATEWAY_ONLY_AND_INTEROP_CLOSED_PINS")
+          PY
