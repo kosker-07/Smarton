@@ -19,7 +19,9 @@ STAGES=((b"FINAL_OBSERVE_OLD_PUBLIC\n",b"FINAL_OLD_PUBLIC_CAPTURED\n"),
         (b"FINAL_OBSERVE_STARTED\n",b"FINAL_STARTED_CAPTURED\n"),
         (b"FINAL_OBSERVE_RETIRED\n",b"FINAL_RETIRED_CAPTURED\n"),
         (b"FINAL_OBSERVE_FRESH_HOST_STAGED\n",b"FINAL_FRESH_HOST_STAGED_CAPTURED\n"),
-        (b"FINAL_OBSERVE_HOST_PRELOGIN\n",b"FINAL_HOST_PRELOGIN_CAPTURED\n"))
+        (b"FINAL_OBSERVE_HOST_PRELOGIN\n",b"FINAL_HOST_PRELOGIN_CAPTURED\n"),
+        (b"FINAL_OBSERVE_SAME_LIVE\n",b"FINAL_SAME_LIVE_DECISION_PUBLISHED\n"),
+        (b"FINAL_RETIRE_CHILD\n",b"FINAL_CHILD_RETIRE_READY\n"))
 
 def fixed_stage_frame(index):
     need(type(index) is int and 0<=index<len(STAGES));return STAGES[index]
@@ -93,7 +95,7 @@ class FinalStageController:
     def __init__(self,child,command,response,until):
         gate();need(type(until) is int and time.time()<until)
         self._child=child;self._command=command;self._response=response;self._until=until
-        self._index=0;self._failed=False;self._identity=_control_origin(child,command,response)
+        self._index=0;self._failed=False;self._retired=False;self._identity=_control_origin(child,command,response)
     def advance(self):
         gate();need(self._failed is False and self._index<len(STAGES) and time.time()<self._until)
         when,ack=fixed_stage_frame(self._index);self._failed=True
@@ -101,11 +103,29 @@ class FinalStageController:
         need(os.write(self._command.fd,when)==len(when))
         left=int((self._until-time.time())*1000);need(left>0)
         poll=select.poll();poll.register(self._response.fd,select.POLLIN)
-        need(poll.poll(left)==[(self._response.fd,select.POLLIN)])
-        need(os.read(self._response.fd,len(ack)+1)==ack and not poll.poll(0) and _control_origin(self._child,self._command,self._response)==self._identity and time.time()<self._until)
+        events=poll.poll(left)
+        if self._index==len(STAGES)-1:
+            # The last independently validated metadata/custody ACK is not
+            # completion. Require exact EOF and reaped normal exit within the
+            # original intent upper bound; the child clips to phase deadline.
+            need(events in ([(self._response.fd,select.POLLIN)],[(self._response.fd,select.POLLIN|select.POLLHUP)]))
+            need(os.read(self._response.fd,len(ack)+1)==ack)
+            left=int((self._until-time.time())*1000);need(left>0)
+            events=poll.poll(left);need(events in ([(self._response.fd,select.POLLHUP)],[(self._response.fd,select.POLLIN|select.POLLHUP)]))
+            need(os.read(self._response.fd,1)==b"")
+            remaining=self._until-time.time();need(remaining>0)
+            need(self._child.wait(timeout=remaining)==0 and self._child.poll()==0 and time.time()<self._until)
+            proc=Path("/proc")/str(self._child.pid)
+            if proc.exists():need(profile.common._proc_stat((proc/"stat").read_bytes(),self._child.pid)[1]!=self._identity[0])
+            self._retired=True
+        else:
+            need(events==[(self._response.fd,select.POLLIN)])
+            need(os.read(self._response.fd,len(ack)+1)==ack and not poll.poll(0) and _control_origin(self._child,self._command,self._response)==self._identity and time.time()<self._until)
         self._index+=1;self._failed=False
     @property
-    def prelogin_complete(self):return self._index==len(STAGES) and self._failed is False
+    def prelogin_complete(self):return self._index>=5 and self._failed is False
+    @property
+    def complete(self):return self._index==len(STAGES) and self._failed is False and self._retired is True
 
 @dataclass(frozen=True,slots=True,repr=False)
 class FinalProcessPipes:
@@ -165,11 +185,11 @@ def resident_final_process(*,intent_fd,intent_pin_fd,work_fd):
         watchdog=threading.Timer(max(0,intent.expires_at-time.time()),_reap,args=(child,ticks));watchdog.daemon=True;watchdog.start()
         stages=FinalStageController(child,command_write,response_read,intent.expires_at)
         yield FinalProcessPipes(child,reviewer_read,reviewer_write,customer_read,customer_write,prelogin_read,ticks,stages)
-        # Five WHENs finish only prelogin, never final authorization or
-        # retirement. No normal completion yet: the separately reviewed
-        # final-sign/retire ACK protocol is not implemented in this source.
-        need(stages.prelogin_complete and time.time()<intent.expires_at)
-        need(False)
+        # Even seven fixed frames do not authorize execution. The independent
+        # signer/reaper and final child actual gates remain HOLD. A future
+        # successful metadata-only context requires exact final ACK, EOF and
+        # normal reaped child, never early exit or caller DTO.
+        need(stages.complete and child.poll()==0 and time.time()<intent.expires_at)
     finally:
         try:
             if watchdog is not None:watchdog.cancel();watchdog.join(timeout=4)

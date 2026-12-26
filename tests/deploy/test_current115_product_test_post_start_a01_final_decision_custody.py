@@ -7,7 +7,7 @@ from tests.deploy import current115_product_test_post_start_a01_final_decision_c
 
 class FinalDecisionCustodyTest(unittest.TestCase):
     def _intent(self,**change):
-        value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,reviewed_recipe_sha="1"*64,fresh_auth_host_public_sha="ab"*32,independent_authorizer_actor=m.OPERATOR,tenant="product-test-tenant",expires_at=900,fixture_only=True,metadata_only=True,generation=0,owner_cap_micro=50000,roles=sorted(m.decision.PHASE2_ROLES),**{k:False for k in m.FALSE_FLAGS})
+        value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,reviewed_recipe_sha="1"*64,fresh_auth_host_public_sha="ab"*32,fresh_source_policy_public_sha="cd"*32,independent_authorizer_actor=m.OPERATOR,tenant="product-test-tenant",expires_at=900,fixture_only=True,metadata_only=True,generation=0,owner_cap_micro=50000,roles=sorted(m.decision.PHASE2_ROLES),**{k:False for k in m.FALSE_FLAGS})
         value.update(change);return m.canonical(value)
     def _scope(self):
         raw=self._intent();intent=m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100)
@@ -18,9 +18,11 @@ class FinalDecisionCustodyTest(unittest.TestCase):
     def test_distinct_intent_explicit_metadata_only(self):
         raw=self._intent();self.assertFalse(m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100).execution_authorized)
         self.assertEqual(m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100).fresh_auth_host_public_sha,"ab"*32)
-        missing=m.json.loads(raw);del missing["fresh_auth_host_public_sha"];missing=m.canonical(missing)
-        with self.assertRaises(ValueError):m.validate_final_intent(missing,expected_sha=m.digest(missing),expected_recipe_sha="1"*64,now=100)
-        for change in (dict(fresh_auth_host_public_sha="bad"),dict(fresh_auth_host_public_sha="1"*64),dict(role_activation_authorized=True),dict(funding_authorized=True),dict(roles=[]),dict(expires_at=100),dict(generation=1)):
+        self.assertEqual(m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100).fresh_source_policy_public_sha,"cd"*32)
+        for field in ("fresh_auth_host_public_sha","fresh_source_policy_public_sha"):
+            missing=m.json.loads(raw);del missing[field];missing=m.canonical(missing)
+            with self.assertRaises(ValueError):m.validate_final_intent(missing,expected_sha=m.digest(missing),expected_recipe_sha="1"*64,now=100)
+        for change in (dict(fresh_source_policy_public_sha="bad"),dict(fresh_source_policy_public_sha="ab"*32),dict(fresh_source_policy_public_sha="1"*64),dict(fresh_auth_host_public_sha="bad"),dict(fresh_auth_host_public_sha="1"*64),dict(role_activation_authorized=True),dict(funding_authorized=True),dict(roles=[]),dict(expires_at=100),dict(generation=1)):
             v=self._intent(**change)
             with self.assertRaises(ValueError):m.validate_final_intent(v,expected_sha=m.digest(v),expected_recipe_sha="1"*64,now=100)
     def test_direct_decision_distinct_evidence_and_expiry(self):
