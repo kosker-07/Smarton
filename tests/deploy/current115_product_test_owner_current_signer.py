@@ -36,6 +36,7 @@ FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha","i
  "customer_container_id","customer_image_id","customer_material_sha","reviewer_container_id","reviewer_image_id","reviewer_state_dev","reviewer_state_ino",
  "relay_image_id","native_identity_token","native_ui_network_id","native_issuer_container_id","native_issuer_image_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha","session_commitment_sha","expires_at","owner_cap_micro","client_policy","start_roles","a01_roles",
  "owner_current_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
+HOST_FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","socket_mount","initial_hashes","role_baseline_sha","catalogue_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 BROWSER_FIELDS=frozenset(("purpose","binding_sha","reviewer_session_sha","browser_pid","browser_uid","browser_start_ticks","browser_source_sha","browser_plan_path","browser_plan_sha","event_sha","observed_at"))
 def need(ok):
     if ok is not True:raise ValueError("independent product-test owner/current signer HOLD")
@@ -246,6 +247,16 @@ def _reserved_peer(work,auth,binding,scratch,permission,phase):
         network_cidr=scratch["private_cidr"],peer_ip=ip,db_ip=scratch["db_ip"],client_ca_sha=a["client_policy"][k+"_client_ca_sha"],server_ca_sha=a["client_policy"]["server_ca_sha"],expires_at=permission.expires_at)
     need(all(projection[key]==v for key,v in expected.items()))
     return dict(name=name,container_id=peer["Id"],image_id=peer["Image"],ip=ip,projection_sha=sha)
+def _require_host_fields(verifier_fields):
+    need(type(verifier_fields) is frozenset and verifier_fields==HOST_FIELDS)
+    return True
+def _require_actual_host_contract():
+    # Do not sign a descriptor which the exact protected host cannot verify.
+    # A catalogue commitment is mandatory, not an optional field or fallback.
+    from tests.deploy.current115_product_test_continued_phase_host import FIELDS as verifier_fields
+    need(_require_host_fields(verifier_fields))
+    from tests.deploy.current115_product_test_continued_host import catalogue_fingerprint
+    need(callable(catalogue_fingerprint))
 def _actual_host_descriptor(work,auth,binding,scratch,permission,phase_material,runtime):
     """Actual read-only host plan material, never caller-supplied catalogue/role baseline."""
     from tests.deploy.current115_product_test_continued_host import catalogue_fingerprint
@@ -284,7 +295,7 @@ def sign_actual_reserved_host(*,work,decision_fd,decision_signature_fd,approval_
         signer_private_fd,expected_signer_public_sha,customer_public_fd,customer_session_fd,phase_fds):
     """Independent second process AFTER owner permission and exact stopped relay reservation.
     No phase start, configuration write, role access, provider or receipt."""
-    gate();work=Path(work)
+    gate();_require_actual_host_contract();work=Path(work)
     decision=_read_fd(decision_fd,16384);signature=_read_fd(decision_signature_fd,64);public=_read_fd(approval_public_fd,32)
     session=_read_fd(customer_session_fd,32);customer_public=_read_fd(customer_public_fd,32);need(len(session)==len(customer_public)==32)
     binding,scratch,identity=_reconstruct(work,decision,session)
@@ -301,6 +312,7 @@ def sign_actual_reserved_host(*,work,decision_fd,decision_signature_fd,approval_
     # Initially loaded customer CA is independently compared against
     # protected actual runtime config by pure projection + exact readback.
     raw=_actual_host_descriptor(work,auth,binding,scratch,permission,material,runtime)
+    need(set(json.loads(raw))==HOST_FIELDS and hexn(json.loads(raw)["catalogue_sha"],64))
     _write_once(work/"owner-current-host-sign-once",auth.sha.encode("ascii"))
     key=Ed25519PrivateKey.from_private_bytes(_read_fd(signer_private_fd,32));need(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)==signer)
     from tests.deploy.current115_product_test_continued_phase_host import DOMAIN as HOST_DOMAIN,verify_host_approval
