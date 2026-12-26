@@ -66,12 +66,23 @@ def otp(secret,counter):
     digest=hmac.new(secret.encode("ascii"),struct.pack(">Q",counter),sha1).digest();i=digest[-1]&15
     return f"{(int.from_bytes(digest[i:i+4],'big')&0x7fffffff)%1000000:06d}"
 
+def action_response_category(response):
+    # Only the exact existing status and fixed state header category. Never
+    # return raw headers/body/URL or use this diagnostic as authority.
+    try:
+        status=response.status
+        if type(status) is not int or not 100<=status<=599:status=None
+        value=response.headers.get("x-smarton-review-state")
+        state=value if value in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD") else ("missing" if value is None else "other")
+        return status,state
+    except Exception:return None,"unobserved"
+
 def preauth_ui_health(page,blocked):
     """One unauthenticated same-origin GET before the original login path."""
     response=page.goto(ORIGIN+"/",wait_until="domcontentloaded")
     need(response is not None and response.status==404 and page.url==ORIGIN+"/" and not blocked)
 
-def run_browser(plan,*,wait_current_scope,checkpoint,check,choice,diagnostic_stage=None):
+def run_browser(plan,*,wait_current_scope,checkpoint,check,choice,diagnostic_stage=None,diagnostic_response=None):
     """Actual UI clicks only; wait_current_scope must be trusted supervisor IPC.
     Initial native auth happens BEFORE fresh A01 claim. Caller verifies actual
     durable scope/decision in DB; this function cannot establish authority.
@@ -132,6 +143,7 @@ def run_browser(plan,*,wait_current_scope,checkpoint,check,choice,diagnostic_sta
             with page.expect_response(lambda response: response.request.method=="POST" and response.url==ORIGIN+ACTION_PATH) as action:
                 form.locator("button[name=choice][value='"+choice+"']").click(no_wait_after=True)
             response=action.value
+            if diagnostic_response is not None:diagnostic_response(*action_response_category(response))
             if choice=="DENY_METADATA_ONLY":
                 check("actual_explicit_denial_no_stepup",response.status==200 and response.headers.get("x-smarton-review-state")=="NO_APPROVAL_OR_HOLD" and not blocked)
                 return {"actualUiDenial":True,"actualBrokerEpoch":False,"actualTransport":False}

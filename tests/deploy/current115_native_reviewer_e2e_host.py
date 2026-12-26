@@ -237,7 +237,7 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
     categories=("guard_hold","playwright_timeout","timeout","import_error","os_error","value_error","playwright_error","other")
     from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
     network_categories=NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}
-    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","network_category":"unobserved","production":False}
+    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","network_category":"unobserved","action_http_status":None,"action_state":"unobserved","production":False}
     if state["event_present"]:
         try:state["event_verified"]=read_phase(path,uid,gid)==phase
         except Exception:pass
@@ -250,8 +250,8 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
                 if not line.startswith(b"{"):continue
                 try:d=json.loads(line)
                 except Exception:continue
-                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","network_category"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["network_category"] in network_categories:
-                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["network_category"]=d["network_category"]
+                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","network_category","action_http_status","action_state"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["network_category"] in network_categories and (d["action_http_status"] is None or type(d["action_http_status"]) is int and 100<=d["action_http_status"]<=599) and d["action_state"] in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD","missing","other","unobserved"):
+                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["network_category"]=d["network_category"];state["action_http_status"]=d["action_http_status"];state["action_state"]=d["action_state"]
         except Exception:pass
     print(json.dumps(state,sort_keys=True),flush=True)
 
@@ -271,6 +271,36 @@ def private_ui_health_diagnostic(app,ui_ip,ca_path):
         out["expected_root_404"]=q.returncode==0 and out["http_status"]==404
     except Exception:out["diagnostic_partial"]=True
     print(json.dumps(out,sort_keys=True),flush=True)
+
+def review_failure_durable_counts(panel):
+    """Actual local root peer, one bounded READ ONLY observation only.
+    No action retry, role/approval change, token/digest disclosure or decision.
+    """
+    names=("owner_decision","review_challenge","pending_state","action_receipt","review_decision","enrollment","broker_binding","dispatch","usage","approved_scope","revoked_scope","epoch_last_value","epoch_is_called")
+    sql_text="""SELECT (SELECT count(*) FROM current115_metadata_owner_v1.owner_decision),
+      (SELECT count(*) FROM current115_metadata_admission_v1.review_challenge),
+      (SELECT count(*) FROM current115_metadata_ui_v1.pending_state),
+      (SELECT count(*) FROM current115_metadata_ui_v1.action_receipt),
+      (SELECT count(*) FROM current115_metadata_admission_v1.review_decision),
+      (SELECT count(*) FROM current115_metadata_admission_v1.enrollment),
+      (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),
+      (SELECT count(*) FROM snapshot_v1.production_dispatch),
+      (SELECT count(*) FROM snapshot_v1.production_usage_receipt),
+      (SELECT count(*) FROM current115_metadata_review_scope_v1.approved_scope),
+      (SELECT count(*) FROM current115_metadata_review_scope_v1.revoked),
+      (SELECT last_value FROM current115_metadata_admission_v1.enrollment_epoch_seq),
+      (SELECT is_called FROM current115_metadata_admission_v1.enrollment_epoch_seq)"""
+    result=None
+    try:
+        with panel.admin_connect("smarton") as c:
+            c.execute("SET TRANSACTION READ ONLY")
+            c.execute("SET LOCAL statement_timeout = '1000ms'")
+            need(c.execute("SELECT current_database(),current_user,session_user,inet_client_addr() IS NULL").fetchone()==("smarton","smarton_admin","smarton_admin",True))
+            row=c.execute(sql_text).fetchone()
+            need(type(row) is tuple and len(row)==len(names) and all(type(v) is int and 0<=v<=1000000 for v in row[:-1]) and type(row[-1]) is bool)
+            result=dict(zip(names,row));c.rollback()
+    except Exception:pass
+    print(json.dumps({"reviewer_action_failure_durable_counts":True,"counts":result,"read_only":True,"diagnostic_retried_action":False,"production":False},sort_keys=True),flush=True)
 
 def cleanup_steps(actions):
     """Run every exact reserved cleanup even if earlier operations fail.
@@ -578,6 +608,7 @@ class ReviewerEnvironment:
                 c.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(REVIEW_ROLE)))
             p.passwords.pop(REVIEW_ROLE,None);need(p.admin("SELECT to_regrole(%s) IS NULL",(REVIEW_ROLE,))==[(True,)] and _old_catalog(p)==baseline)
             self.check("actual_new_reviewer_service_role_fully_retired",True)
+            print(json.dumps({"reviewer_e2e_service_role_retired":True,"old_catalog_unchanged":True,"production":False}),flush=True)
     def review(self,a,request):
         require_reviewed_e2e()
         from current115_metadata_review_scope_host import temporary_review_only_acl
@@ -610,7 +641,10 @@ class ReviewerEnvironment:
                         need(self.browser.returncode==0)
                         result=json.loads(out)
                         need(result["actual_native_reviewer_browser_ui_response"] is True and result["requiresIndependentDurableDbConfirmation"] is True and result["brokerEpoch"] is result["transport"] is False)
-                    run_actual_native_review(p,runtime=runtime,authority=a,native_request=self.key,request_sha=request.request_sha256,protected_scope=scope,bind_projection_path=path,browser_driver=driver,check=self.check)
+                    try:run_actual_native_review(p,runtime=runtime,authority=a,native_request=self.key,request_sha=request.request_sha256,protected_scope=scope,bind_projection_path=path,browser_driver=driver,check=self.check)
+                    except BaseException:
+                        review_failure_durable_counts(p)
+                        raise
         finally:
             self.retire_registered_scope()
     def retire_registered_scope(self):
@@ -626,6 +660,9 @@ class ReviewerEnvironment:
                 need(c.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
                 need(c.execute("SELECT current115_metadata_review_scope_v1.revoke_approved_scope(%s)",(self.expected_scope_sha,)).fetchone()==(True,));c.commit()
         need(p.admin("SELECT count(*) FROM current115_metadata_review_scope_v1.revoked")==[(1,)])
+        if not getattr(self,"scope_retirement_reported",False):
+            self.scope_retirement_reported=True
+            print(json.dumps({"reviewer_e2e_scope_retired":True,"production":False}),flush=True)
     def close(self):
         p=self.panel
         actions=[("registered_scope",self.retire_registered_scope)]
@@ -645,6 +682,7 @@ class ReviewerEnvironment:
             actions.append(("reviewer_custody",lambda:remove_reserved_dir(self.work)))
         cleanup_steps(actions)
         self.check("actual_reviewer_isolated_resources_retired",True)
+        print(json.dumps({"reviewer_e2e_owned_resources_retired":True,"production":False}),flush=True)
 
 @contextmanager
 def reviewer_environment(panel,key,request_sha,work,check):

@@ -12,10 +12,15 @@ class StripDiagnostics(ast.NodeTransformer):
     def visit_FunctionDef(self,node):
         if node.name=="stage":return None
         if node.name=="run_browser":
-            assert node.args.kwonlyargs[-1].arg=="diagnostic_stage"
-            node.args.kwonlyargs.pop();node.args.kw_defaults.pop()
+            assert [x.arg for x in node.args.kwonlyargs[-2:]]==["diagnostic_stage","diagnostic_response"]
+            del node.args.kwonlyargs[-2:];del node.args.kw_defaults[-2:]
         if node.name=="login":
             assert node.args.args[-1].arg=="prefix";node.args.args.pop()
+        return self.generic_visit(node)
+    def visit_If(self,node):
+        if ast.unparse(node.test)=="diagnostic_response is not None":
+            assert len(node.body)==1 and ast.unparse(node.body[0])=="diagnostic_response(*action_response_category(response))"
+            return None
         return self.generic_visit(node)
     def visit_Expr(self,node):
         if isinstance(node.value,ast.Call) and isinstance(node.value.func,ast.Name) and node.value.func.id=="stage":return None
@@ -49,9 +54,9 @@ class BrowserDiagnostic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"absent"
             for message,want in [
-                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"playwright_timeout","network_category":"ERR_TIMED_OUT"},("initial_otp_submit","playwright_timeout","ERR_TIMED_OUT")),
-                ({"reviewer_browser_child_diagnostic":True,"stage":"raw-secret-url","category":"raw-secret","network_category":"raw-secret"},("unobserved","unobserved","unobserved")),
-                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"guard_hold","network_category":"not_playwright","raw":"raw-secret"},("unobserved","unobserved","unobserved"))]:
+                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"playwright_timeout","network_category":"ERR_TIMED_OUT","action_http_status":None,"action_state":"unobserved"},("initial_otp_submit","playwright_timeout","ERR_TIMED_OUT")),
+                ({"reviewer_browser_child_diagnostic":True,"stage":"raw-secret-url","category":"raw-secret","network_category":"raw-secret","action_http_status":None,"action_state":"unobserved"},("unobserved","unobserved","unobserved")),
+                ({"reviewer_browser_child_diagnostic":True,"stage":"initial_otp_submit","category":"guard_hold","network_category":"not_playwright","action_http_status":None,"action_state":"unobserved","raw":"raw-secret"},("unobserved","unobserved","unobserved"))]:
                 proc=subprocess.Popen([sys.executable,"-c","import json,sys;print('raw-secret');print(sys.argv[1]);print('raw-secret-stderr',file=sys.stderr);raise SystemExit(78)",json.dumps(message)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 try:
                     proc.wait(timeout=5)
@@ -86,6 +91,45 @@ class BrowserDiagnostic(unittest.TestCase):
         self.assertNotIn("raw-secret",out.getvalue())
         args=call.call_args.args[0];self.assertIn("--cacert",args);self.assertIn("--noproxy",args);self.assertNotIn("--insecure",args)
         self.assertEqual(args[-1],"https://metadata-reviewer.smarton.invalid/")
+    def test_fixed_post_response_categories_and_exact_app_contract(self):
+        from types import SimpleNamespace
+        for status,value,want in [(303,"STEP_UP_REQUIRED",(303,"STEP_UP_REQUIRED")),(200,"NO_APPROVAL_OR_HOLD",(200,"NO_APPROVAL_OR_HOLD")),(403,"HOLD",(403,"HOLD")),(200,"raw-secret",(200,"other")),(200,None,(200,"missing")),("raw",None,(None,"missing"))]:
+            headers={"raw-secret":"raw-secret"}
+            if value is not None:headers["x-smarton-review-state"]=value
+            self.assertEqual(browser.action_response_category(SimpleNamespace(status=status,headers=headers)),want)
+        ui=(ROOT/"internal/runtime/current115_metadata_review_ui.py").read_text()
+        http=(ROOT/"internal/runtime/current115_metadata_reviewer_fixture_http.py").read_text()
+        self.assertIn('return UIResponse(200,"STEP_UP_REQUIRED"',ui)
+        self.assertIn('return UIResponse(200,"NO_APPROVAL_OR_HOLD"',ui)
+        self.assertIn('if rr.state!="STEP_UP_REQUIRED":return Reply(rr.status,rr.state,rr.html or "")',http)
+        self.assertIn('return Reply(303,"STEP_UP_REQUIRED",location=reviewer_authorization_url',http)
+        self.assertIn('("X-SMARTON-REVIEW-STATE",reply.state)',http)
+    def test_root_failure_counts_readonly_and_redacted(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        calls=[]
+        class Result:
+            def __init__(self,value):self.value=value
+            def fetchone(self):return self.value
+        class Conn:
+            def execute(self,q):
+                calls.append(q)
+                if q.startswith("SELECT current_database"):return Result(("smarton","smarton_admin","smarton_admin",True))
+                if q.startswith("SELECT (SELECT count(*)"):return Result((1,1,1,0,0,0,0,0,0,1,0,1,False))
+                return Result(None)
+            def rollback(self):calls.append("rollback")
+        @contextmanager
+        def connect(db):
+            self.assertEqual(db,"smarton");yield Conn()
+        panel=SimpleNamespace(admin_connect=connect)
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):host.review_failure_durable_counts(panel)
+        value=json.loads(out.getvalue())
+        self.assertTrue(value["read_only"]);self.assertFalse(value["diagnostic_retried_action"])
+        self.assertEqual(value["counts"]["pending_state"],1);self.assertEqual(value["counts"]["action_receipt"],0)
+        self.assertEqual(value["counts"]["review_decision"],0);self.assertFalse(value["counts"]["epoch_is_called"])
+        self.assertEqual(calls[0],"SET TRANSACTION READ ONLY");self.assertEqual(calls[-1],"rollback")
+        self.assertNotIn("record_owner_decision","\n".join(calls));self.assertNotIn("consume_action","\n".join(calls))
     def test_generated_preparation_only_stops_before_claim_and_scope(self):
         src=probe.helper_source();tree=ast.parse(src);compile(tree,"<browser-preparation-helper>","exec")
         bridge=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="bridge")
