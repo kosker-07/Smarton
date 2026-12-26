@@ -6,7 +6,7 @@ set -euo pipefail
 umask 077
 hold(){ printf '%s\n' 'SMARTon normal product test identity precursor activation HOLD' >&2; printf 'SMARTON_PRODUCT_TEST_ISSUER_ENTRY_HOLD_%s\n' "$1" >&2; exit 78; }
 [[ $# -eq 0 && $(id -u) == 1000 && $(id -g) == 0 ]] || hold ENTRY_IDENTITY
-reviewed_source_pin="" # independent exact successor required
+reviewed_source_pin="207417c6a9cfa60284986b09c99918b776299fb511f8da8640fdf6b8db40ba32" # independent exact successor required
 [[ "$reviewed_source_pin" =~ ^[a-f0-9]{64}$ ]] || hold UNREVIEWED_SOURCE
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == kosker-07/Smarton && "${SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY:-}" == yes && "${SMARTON_CURRENT115_PRODUCT_TEST_IDP_ENABLE:-0}" == 1 ]] || hold FIXTURE_GATE
 for var in SMARTON_PRODUCT_TEST_ROOT_APPROVAL_SHA256 SMARTON_PRODUCT_TEST_PROJECTION_SHA256; do
