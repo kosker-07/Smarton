@@ -1,0 +1,19 @@
+name: Bridge static code prestage (source only)
+on:
+  push:
+    branches: [ci/current115-product-test-bridge-code-prestage-20261226]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_bridge_code_prestage.Cases tests.unit.test_current115_product_test_owner_current_bridge.ProductOwnerCurrentBridgeSourceTests tests.deploy.test_current115_product_test_live_owner_current_continuation
