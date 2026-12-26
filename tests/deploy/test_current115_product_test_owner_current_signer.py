@@ -46,6 +46,7 @@ class Tests(unittest.TestCase):
           enrollment_authorized=True,transport_authorized=True,client_policy=self.client_policy|{"start_client_ip":self.scratch["customer_business_ip"]})
         for k,v in changes.items():
             with self.subTest(k=k),self.assertRaises(ValueError):self.verify(self.value|{k:v})
+        with self.assertRaises(ValueError):self.verify(self.value|{"business_entitlement_until":self.now+300})
         for args in ({"signature":b"x"*64},{"expected_public_sha":"e"*64},{"session_digest":b"z"*32}):
             with self.assertRaises(ValueError):self.verify(**args)
     def test_closed_both_signers_before_actual_fd_or_host(self):
