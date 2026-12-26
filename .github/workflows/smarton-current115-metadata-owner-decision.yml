@@ -1,0 +1,42 @@
+name: SMARTon current115 default-off metadata owner decision review
+on:
+  push:
+    branches: ['review/roky-current115-metadata-owner-decision']
+permissions: {}
+jobs:
+  actual-alternate:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "c6b7426868b1e2f8b23ce6ac0449045ee1659f21"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD^{tree})" = "dc6a1afed1e4121fd24af88bfff3e6290d2ea70f"
+      - name: Exact pinned dependencies and isolated images
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/openaipeer"
+          "$RUNNER_TEMP/openaipeer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-prospective-openai-peer-review:exact .
+      - name: Actual fresh 115 metadata-owner negatives only
+        run: |
+          set -euo pipefail
+          SMARTON_CURRENT115_METADATA_OWNER_DECISION_REVIEW_ONLY=yes "$RUNNER_TEMP/openaipeer/bin/python" -B tests/deploy/customer_strategy_openai_a14_corrected_dormant_install_peer_ci.py smarton-prospective-openai-peer-review:exact | tee "$RUNNER_TEMP/openaipeer.jsonl"
+          python3 - "$RUNNER_TEMP/openaipeer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['actualPG16'] and x['actualKernelPeer'] and x['freshVolume'] and x['phases']==115 and x['A14ResponseGrants']==0 and x['A14WorkerHold'] and x['A14WireGrants']==0
+          assert x['passed']>=100 and x['passed']==len(set(x['checks'])) and x['failed']==0 and x['readerRoles']==19
+          assert x['providerCalls']==0 and not x['production'] and not x['activationAuthorized']
+          rows=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{"activation":') and 'current115_metadata_owner_partial_validation_only' in l]
+          if not rows: rows=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{"current115_metadata_owner_partial_validation_only":')]
+          assert len(rows)==1 and rows[0]['owner_decision']==rows[0]['metadata_reviewer_decision']==rows[0]['broker_binding']==rows[0]['provider_calls']==0 and rows[0]['epoch'] is None and not rows[0]['activation'] and not rows[0]['production']
+          assert all(k in x['checks'] for k in ('metadata_owner_actual_schema_owner_only','metadata_owner_default_off_actual','metadata_owner_default_denial_rollback_no_guc_override','metadata_owner_original_catalog_final_unchanged','metadata_owner_zero_owner_decision_revoke_broker_dispatch_usage'))
+          PY
