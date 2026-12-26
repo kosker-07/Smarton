@@ -109,7 +109,7 @@ def capture_launch_context(panel,key,envelope,a,request,attempt):
     t,s,j=a.key.tenant,a.key.subject,a.key.job_id
     assert (t,s)==(panel.tenant,panel.subject) and a.key.lease_generation==1
     with panel.admin_connect("smarton") as c:
-        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         assert c.execute("SELECT current_database(),current_user,session_user,inet_client_addr() IS NULL").fetchone()==("smarton","smarton_admin","smarton_admin",True)
         assert c.execute("SELECT system_identifier::text FROM pg_control_system()").fetchone()==(descriptor.system_identifier,)
         assert c.execute("SELECT scope,system_identifier,plan_sha256 FROM smarton_openai_a14_corrected_dormant_prospective_boundary.marker").fetchall()==[(descriptor.scope,descriptor.system_identifier,descriptor.plan_sha)]
@@ -119,13 +119,18 @@ def capture_launch_context(panel,key,envelope,a,request,attempt):
           q.generation,q.lease_owner,floor(extract(epoch FROM q.lease_until))::bigint,floor(extract(epoch FROM l.expires_at))::bigint,
           at.state,at.attempt_id,at.request_sha256
           FROM snapshot_v1.customer_strategy_manifest m JOIN snapshot_v1.customer_strategy_run u USING(tenant_id,subject,request_key)
+          JOIN snapshot_v1.customer_strategy_request r USING(tenant_id,subject,request_key)
           JOIN snapshot_v1.manifest_launch_approval l ON (l.tenant_id,l.subject,l.request_key)=(m.tenant_id,m.subject,m.request_key)
           JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(l.tenant_id,l.subject,l.job_id)
           JOIN snapshot_v1.role_attempt at ON (at.tenant_id,at.subject,at.job_id,at.lease_generation)=(q.tenant_id,q.subject,q.request_key,q.generation)
+          JOIN snapshot_v1.production_provider_approval p ON (p.tenant_id,p.subject,p.job_id,p.lease_generation)=(at.tenant_id,at.subject,at.job_id,at.lease_generation)
           WHERE (m.tenant_id,m.subject,m.request_key,l.job_id,l.stage)=(%s,%s,%s,%s,'A01')
+          AND encode(sha256(convert_to(r.request_key,'UTF8')),'hex')=%s
+          AND (p.request_sha256,p.payload_sha256,p.configuration_sha256)=(l.request_sha,l.payload_sha,l.configuration_sha)
           AND m.operator_actor=u.operator AND m.expires_at>clock_timestamp() AND q.state='RUNNING' AND q.lease_until>clock_timestamp() AND l.expires_at>clock_timestamp()
           AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_manifest_revoked z WHERE (z.tenant_id,z.subject,z.request_key)=(m.tenant_id,m.subject,m.request_key))
-          AND NOT EXISTS(SELECT FROM snapshot_v1.manifest_launch_revoked z WHERE (z.tenant_id,z.subject,z.job_id)=(l.tenant_id,l.subject,l.job_id))""",(t,s,key,j)).fetchall()
+          AND NOT EXISTS(SELECT FROM snapshot_v1.manifest_launch_revoked z WHERE (z.tenant_id,z.subject,z.job_id)=(l.tenant_id,l.subject,l.job_id))
+          FOR SHARE OF m,u,r,l,q,at,p""",(t,s,key,j,descriptor.native_request_sha)).fetchall()
         assert len(row)==1
         e,manifest,owner,operator,launch,reviewer,req,payload,config,gen,worker,lease,until,state,aid,ars=row[0]
         assert e==envelope and (gen,worker,lease,until,state,aid,ars)==(1,a.key.worker_actor,a.lease_until,a.lease_until,"PRESEND",attempt.attempt_id,request.request_sha256)
