@@ -159,6 +159,21 @@ def empty_state(sql):
 def observed_empty_scratch(root,project,db,sql,profile):
     identity=scratch_identity(root,project,db,sql,profile)
     need(empty_state(sql) and sql("smarton_admin","SELECT NOT "+S+".proof_enabled() AND to_regclass('"+S+".visibility_approval') IS NULL")=="t")
+    # Verify actual dormant generated functions again on this isolated
+    # target, not merely a past CI receipt. Original canonical pin remains.
+    from tests.deploy.current115_product_test_current_proof_compiler import compile_current_proof
+    from tests.deploy.current115_product_test_profile_compiler import compile_product_test_sources,ADMISSION,STEPUP
+    from tests.deploy.current115_product_test_dormant_compatibility_probe import actual_body_sha,expected_body_sha
+    archive=Path(os.environ["SMARTON_PROSPECTIVE_INSTALLER_SOURCE"])
+    proof=compile_current_proof(archive);variants=compile_product_test_sources()
+    for name in ("proof_enabled","proof_scope","proof_scope_current","proof_sources_current","proof_openai_config","proof_runtime_current","current_proof"):
+        need(actual_body_sha(sql,"smarton_admin",S,name)==expected_body_sha(proof,S+"."+name))
+    for key,schema,name in ((ADMISSION,"current115_metadata_admission_v1","parse_intent"),
+        (ADMISSION,"current115_metadata_admission_v1","approve_verified_review"),
+        (ADMISSION,"current115_metadata_admission_v1","reviewer_service"),
+        (STEPUP,"current115_product_stepup_v1","action_current")):
+        need(actual_body_sha(sql,"smarton_admin",schema,name)==expected_body_sha(variants[key],schema+"."+name))
+    need(sql("smarton_admin","SELECT snapshot_v1.manifest_a01_runtime_pins()")=="t")
     catalog=snapshot(sql,"smarton_admin");need(hexn(catalog,64))
     need(old_without_test_policies(sql,"smarton_admin")==catalog)
     return EmptyScratchWitness(*identity,catalog,digest(canonical(REVIEWED_EMPTY_HOST_PINS)),POLICY_MAP_SHA,
