@@ -147,6 +147,7 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     need((t,s,j,k.worker_actor,k.lease_generation)==(record["tenant"],actors["customer_subject"],phase1.a01_job,actors["worker_actor"],1))
     _plan_matches_phase(binding.digest,phase1,decision,plan)
     _source_matches_authority(source,a,request)
+    need(a.role=="A01" and a.route=="gpt-primary" and a.provider=="openai" and source.job_sha==_digest(a.role_job))
     need(prepared.launch_reviewer_actor==actors["launch_reviewer_actor"])
     w=envelope["A01"];need(type(p) is dict and type(w) is dict and w["execution_plan_sha"] and w["cap_micro"]==10000)
     payload=p["provider"]["payload_sha256"];need(p["provider"]["request_sha256"]==request.request_sha256)
@@ -154,6 +155,10 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     _no_send(panel)
     need(source.ready() is True)
     request=_load_exact_request(a,source,request)
+    from hashlib import sha256
+    from internal.skills.openai_transport import _payload
+    actual_payload=_payload(request)
+    need(type(actual_payload) is bytes and sha256(actual_payload).hexdigest()==payload)
     # Manifest requires independently reviewed exact all-five descriptors from
     # existing prospective read-only preflight; constructing them is not done here.
     _remaining(plan,a)
