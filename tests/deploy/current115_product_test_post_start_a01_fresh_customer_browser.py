@@ -8,17 +8,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,parse_qs
 import base64,json,os,select,stat,sys,time
 from internal.auth.session import _digest
+from internal.auth.oidc_challenge import _digest as challenge_digest
 from internal.runtime.current115_product_test_native_identity import SyntheticUser,canonical,digest,private_net,private_ip,need,CUSTOMER_AUDIENCE,CUSTOMER_CALLBACK
 from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_ORIGIN
 from tests.deploy.current115_product_test_native_browser import exact_authorize,otp
-from tests.deploy.current115_product_test_post_start_a01_fresh_customer_app import gate,CURRENT,SESSION
+from tests.deploy.current115_product_test_post_start_a01_fresh_customer_app import gate,CURRENT,SESSION,BIND
 from tests.deploy.current115_product_test_post_start_a01_fresh_customer_exchange import AUTH,opaque
 
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_POST_START_FRESH_CUSTOMER_BROWSER_V1"
-FIELDS=frozenset(("purpose","scope_sha","issuer_ip","customer_ip","ui_cidr","issuer_pin","customer_pin","customer","expires_at"))
+FIELDS=frozenset(("purpose","scope_sha","issuer_policy_sha","issuer_ip","customer_ip","ui_cidr","issuer_pin","customer_pin","customer","expires_at"))
 EVENT=b"PRODUCT_TEST_POST_START_FRESH_CUSTOMER_READY "
 RETIRED=b"PRODUCT_TEST_POST_START_FRESH_CUSTOMER_RETIRED\n"
 
@@ -28,6 +29,7 @@ def _hex(v):
 @dataclass(frozen=True,slots=True,repr=False)
 class FreshCustomerBrowserPlan:
     scope_sha:str
+    issuer_policy_sha:str
     issuer_ip:str
     customer_ip:str
     ui_cidr:str
@@ -37,7 +39,7 @@ class FreshCustomerBrowserPlan:
     expires_at:int
     def __post_init__(self):
         n=private_net(self.ui_cidr);need(private_ip(self.issuer_ip,n)!=private_ip(self.customer_ip,n))
-        need(_hex(self.scope_sha) and type(self.customer) is SyntheticUser and self.customer.username.startswith("product-test-customer-") and type(self.expires_at) is int)
+        need(_hex(self.scope_sha) and _hex(self.issuer_policy_sha) and self.scope_sha!=self.issuer_policy_sha and type(self.customer) is SyntheticUser and self.customer.username.startswith("product-test-customer-") and type(self.expires_at) is int)
         for pin in (self.issuer_pin,self.customer_pin):
             need(type(pin) is str and len(base64.b64decode(pin,validate=True))==32 and base64.b64encode(base64.b64decode(pin)).decode("ascii")==pin)
         need(self.issuer_pin!=self.customer_pin)
@@ -52,7 +54,7 @@ def parse_plan(raw,*,expected_sha,now):
     v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs)
     need(type(v) is dict and set(v)==FIELDS and raw==canonical(v) and v["purpose"]==PURPOSE)
     user=v["customer"];need(type(user) is dict and set(user)=={"external_sub","username","password","otp"})
-    p=FreshCustomerBrowserPlan(v["scope_sha"],v["issuer_ip"],v["customer_ip"],v["ui_cidr"],v["issuer_pin"],v["customer_pin"],SyntheticUser(**user),v["expires_at"])
+    p=FreshCustomerBrowserPlan(v["scope_sha"],v["issuer_policy_sha"],v["issuer_ip"],v["customer_ip"],v["ui_cidr"],v["issuer_pin"],v["customer_pin"],SyntheticUser(**user),v["expires_at"])
     need(type(now) is int and now<p.expires_at<=now+120)
     return p
 
@@ -75,9 +77,31 @@ def session_digest_sha(cookie):
     """Match the independent callback's double-hash commitment, never raw cookie."""
     need(opaque(cookie));d=_digest(cookie);need(type(d) is bytes and len(d)==32);return sha256(d).hexdigest()
 
-def ready_event(scope_sha,session_sha):
-    need(_hex(scope_sha) and _hex(session_sha))
-    return EVENT+scope_sha.encode("ascii")+b" "+session_sha.encode("ascii")+b"\n"
+@dataclass(frozen=True,slots=True,repr=False)
+class FreshBrowserWitness:
+    scope_sha:str
+    issuer_policy_sha:str
+    session_digest_sha:str
+    nonce_sha:str
+    challenge_digests:tuple
+    def __post_init__(self):
+        need(type(self.challenge_digests) is tuple and len(self.challenge_digests)==5)
+        xs=(self.scope_sha,self.issuer_policy_sha,self.session_digest_sha,self.nonce_sha,*self.challenge_digests)
+        need(all(_hex(x) for x in xs) and len(set(xs))==len(xs))
+        need(self.challenge_digests[4]==challenge_digest("provider","product-test-customer-"+self.issuer_policy_sha[:32]).hex())
+
+def authorization_commitments(url,browser_binding,policy_sha):
+    """Independently compute hash-only challenge evidence from the native browser."""
+    exact_authorize(url,audience=CUSTOMER_AUDIENCE,callback=CUSTOMER_CALLBACK)
+    need(opaque(browser_binding) and _hex(policy_sha))
+    u=parse_qs(urlsplit(url).query,strict_parsing=True,keep_blank_values=True,max_num_fields=12)
+    state,nonce,pkce=(u[k][0] for k in ("state","nonce","code_challenge"))
+    decoded=base64.urlsafe_b64decode(pkce+"=");need(len(decoded)==32 and base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii")==pkce)
+    return sha256(nonce.encode("ascii")).hexdigest(),(challenge_digest("state",state).hex(),challenge_digest("nonce",nonce).hex(),decoded.hex(),challenge_digest("browser",browser_binding).hex(),challenge_digest("provider","product-test-customer-"+policy_sha[:32]).hex())
+
+def ready_event(witness):
+    need(type(witness) is FreshBrowserWitness)
+    return EVENT+(" ".join((witness.scope_sha,witness.issuer_policy_sha,witness.session_digest_sha,witness.nonce_sha,*witness.challenge_digests))+"\n").encode("ascii")
 
 def _timeout(until):
     remaining=until-time.time();need(remaining>0);return min(10000,max(1,int(remaining*1000)))
@@ -101,6 +125,9 @@ def fresh_customer_browser(plan,check):
                 page=ctx.new_page();page.set_default_timeout(_timeout(plan.expires_at))
                 page.goto(CUSTOMER_ORIGIN+"/login",wait_until="domcontentloaded",timeout=_timeout(plan.expires_at))
                 page.wait_for_url(AUTH+"?**",timeout=_timeout(plan.expires_at));exact_authorize(page.url,audience=CUSTOMER_AUDIENCE,callback=CUSTOMER_CALLBACK)
+                bind_rows=[x for x in ctx.cookies(CUSTOMER_ORIGIN) if x["name"]==BIND]
+                need(len(bind_rows)==1 and bind_rows[0]["httpOnly"] is True and bind_rows[0]["secure"] is True and bind_rows[0]["path"]=="/" and bind_rows[0]["domain"]==hosts[1] and bind_rows[0]["sameSite"]=="Lax")
+                nonce_sha,challenge_digests=authorization_commitments(page.url,bind_rows[0]["value"],plan.issuer_policy_sha);del bind_rows
                 page.locator("input[name=username]").wait_for(timeout=_timeout(plan.expires_at))
                 page.locator("input[name=username]").fill(plan.customer.username,timeout=_timeout(plan.expires_at))
                 page.locator("input[name=password]").fill(plan.customer.password,timeout=_timeout(plan.expires_at))
@@ -117,7 +144,7 @@ def fresh_customer_browser(plan,check):
                 need(len(rows)==1 and rows[0]["httpOnly"] is True and rows[0]["secure"] is True and rows[0]["path"]=="/" and rows[0]["domain"]==hosts[1] and rows[0]["sameSite"]=="Lax")
                 s=session_digest_sha(rows[0]["value"]);del rows
                 check("actual_fresh_customer_native_mfa_only",time.time()<plan.expires_at and not blocked)
-                yield s
+                yield FreshBrowserWitness(plan.scope_sha,plan.issuer_policy_sha,s,nonce_sha,challenge_digests)
                 need(not blocked)
             finally:ctx.close()
         finally:browser.close()
@@ -125,8 +152,8 @@ def fresh_customer_browser(plan,check):
 def event(plan):
     gate()
     def check(name,ok):need(name=="actual_fresh_customer_native_mfa_only" and ok is True)
-    with fresh_customer_browser(plan,check) as sha:
-        sys.stdout.buffer.write(ready_event(plan.scope_sha,sha));sys.stdout.buffer.flush()
+    with fresh_customer_browser(plan,check) as witness:
+        sys.stdout.buffer.write(ready_event(witness));sys.stdout.buffer.flush()
         left=plan.expires_at-time.time();need(left>0 and bool(select.select([sys.stdin.buffer],[],[],left)[0]))
         need(sys.stdin.buffer.readline(32)==b"RETIRE_ONLY\n" and time.time()<plan.expires_at)
     sys.stdout.buffer.write(RETIRED);sys.stdout.buffer.flush()

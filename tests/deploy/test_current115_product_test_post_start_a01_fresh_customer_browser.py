@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from hashlib import sha256
 import base64,unittest
+from urllib.parse import urlencode
 from unittest.mock import patch
 from tests.deploy import current115_product_test_post_start_a01_fresh_customer_browser as m
 
@@ -9,7 +10,7 @@ class Case(unittest.TestCase):
     def fixture(self):
         from uuid import UUID
         user=m.SyntheticUser(str(UUID(int=87654321)), "product-test-customer-"+"a"*12, "p"*43+"-Az1!", "b"*40)
-        return dict(purpose=m.PURPOSE,scope_sha="d"*64,issuer_ip="10.11.12.4",customer_ip="10.11.12.5",ui_cidr="10.11.12.0/24",issuer_pin=base64.b64encode(b"a"*32).decode(),customer_pin=base64.b64encode(b"b"*32).decode(),customer=asdict(user),expires_at=110)
+        return dict(purpose=m.PURPOSE,scope_sha="d"*64,issuer_policy_sha="e"*64,issuer_ip="10.11.12.4",customer_ip="10.11.12.5",ui_cidr="10.11.12.0/24",issuer_pin=base64.b64encode(b"a"*32).decode(),customer_pin=base64.b64encode(b"b"*32).decode(),customer=asdict(user),expires_at=110)
     def parse(self,v,now=100):
         raw=m.canonical(v);return m.parse_plan(raw,expected_sha=m.digest(raw),now=now)
     def test_exact_plan_and_disjoint_peers(self):
@@ -19,9 +20,16 @@ class Case(unittest.TestCase):
     def test_exact_hash_only_event(self):
         token="a"*43;sha=m.session_digest_sha(token)
         self.assertEqual(sha,sha256(sha256(token.encode()).digest()).hexdigest())
-        self.assertEqual(m.ready_event("b"*64,sha),m.EVENT+("b"*64+" "+sha+"\n").encode())
-        self.assertNotIn(token.encode(),m.ready_event("b"*64,sha))
-        with self.assertRaises((ValueError,RuntimeError)):m.ready_event("bad",sha)
+        p=self.parse(self.fixture())
+        enc=lambda b:base64.urlsafe_b64encode(b*32).rstrip(b"=").decode()
+        state,nonce,pkce,binding=(enc(x) for x in (b"s",b"n",b"p",b"b"))
+        url=m.AUTH+"?"+urlencode(dict(client_id=m.CUSTOMER_AUDIENCE,response_type="code",scope="openid",redirect_uri=m.CUSTOMER_CALLBACK,state=state,nonce=nonce,code_challenge=pkce,code_challenge_method="S256",acr_values="2",prompt="login",max_age="0"))
+        nonce_sha,challenge=m.authorization_commitments(url,binding,p.issuer_policy_sha)
+        self.assertEqual(nonce_sha,sha256(nonce.encode()).hexdigest());self.assertEqual(challenge[2],(b"p"*32).hex())
+        w=m.FreshBrowserWitness(p.scope_sha,p.issuer_policy_sha,sha,nonce_sha,challenge);event=m.ready_event(w)
+        self.assertEqual(event,m.EVENT+(" ".join((p.scope_sha,p.issuer_policy_sha,sha,nonce_sha,*challenge))+"\n").encode())
+        for raw in (token,state,nonce,pkce,binding):self.assertNotIn(raw.encode(),event)
+        with self.assertRaises((ValueError,RuntimeError)):m.ready_event(None)
     def test_dormant_gate_before_io(self):
         with patch.object(m.os,"open") as op,patch.object(m,"fresh_customer_browser") as browser:
             with self.assertRaises(Exception):m.read_plan("/tmp/fresh-customer-plan.json","a"*64)
