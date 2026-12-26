@@ -1,0 +1,46 @@
+name: Focused cumulative owner-current host diagnostic source
+on:
+  push:
+    branches: [ci/current115-product-test-owner-current-diagnostic-cumulative-20261226]
+    paths: ['.github/workflows/current115-product-test-owner-current-diagnostic-cumulative.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact cumulative source checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "3c9a4eecdd3efc3fcf843119357baf0e7d0674da"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact local source tests only
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_owner_host_diagnostic tests.deploy.test_current115_product_test_owner_current_diagnostic tests.deploy.test_current115_product_test_continued_setup_observation tests.deploy.test_current115_product_test_continued_supervisor_source
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B - <<'PY'
+          import ast,inspect
+          from tests.deploy import current115_product_test_continued_host as host
+          from tests.deploy import current115_product_test_owner_current_diagnostic as diag
+          from tests.deploy import current115_product_test_live_owner_current_continuation as cont
+          from tests.deploy import current115_product_test_owner_current_bridge as bridge
+          from tests.deploy import current115_product_test_owner_current_panel as panel
+          from tests.deploy import current115_product_test_continued_supervisor as sup
+          assert not any((host.REVIEWED_CONTINUED_HOST_PINS,cont.REVIEWED_CONTINUATION_PINS,bridge.REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS,bridge.REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS,panel.REVIEWED_PANEL_PINS,sup.REVIEWED_CONTINUED_SUPERVISOR_PINS))
+          assert set(inspect.signature(host.ProductTestContinuedHost.customer_session_witness).parameters)=={"self","key","digest"}
+          assert set(inspect.signature(host.ProductTestContinuedHost.verified_reviewer_identity).parameters)=={"self","binding"}
+          assert set(inspect.signature(host.ProductTestContinuedHost.peer_admin_identity).parameters)=={"self","role"}
+          assert set(inspect.signature(host.ProductTestContinuedHost.publish_phase).parameters)=={"self","phase"}
+          src=inspect.getsource(sup.continue_fresh)
+          assert src.index('stage="owner_current";reset_owner_host_diagnostic()')<src.index("capsule=continue_new_product_test_queued")
+          assert "owner_current_diagnostic=consume_exact_owner_current_diagnostic(),owner_host_diagnostic=consume_exact_owner_host_diagnostic()" in src
+          assert sup.consume_exact_owner_current_diagnostic() is None and sup.consume_exact_owner_host_diagnostic() is None
+          print("CUMULATIVE_OWNER_CURRENT_HOST_DIAGNOSTIC_CLOSED_INTEROP")
+          PY
