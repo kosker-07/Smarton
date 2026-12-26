@@ -61,7 +61,7 @@ TARGETS={"ReviewerBinding","SyntheticRealmMaterial","compile_synthetic_realm","s
 def call_preflight(source):
     modules=[importlib.import_module(x) for x in MODULES]
     sources=[(m,inspect.getsource(m)) for m in modules]
-    imported={};matched=[];dynamic=[];sql_count=0
+    imported={};matched=[];dynamic=[];sql_count=0;sqlite_count=0
     for m,raw in sources:
         tree=ast.parse(raw);local={}
         for node in ast.walk(tree):
@@ -96,6 +96,13 @@ def call_preflight(source):
             if not re.match(r"\s*(SELECT|WITH|INSERT|UPDATE|DELETE|SET|GRANT|REVOKE|CREATE|ALTER|DROP)\b",query,re.I):continue
             sql_count+=1
             parameters=len(node.args)>offset+1 or any(x.arg in ("args","params") for x in node.keywords)
+            if m.__name__=="internal.runtime.current115_metadata_reviewer_fixture_http" and node.func.attr=="execute":
+                # This module's c is its protected local SQLite auth store,
+                # not a psycopg connection. Check its qmark dialect separately.
+                sqlite_count+=1
+                if parameters and len(node.args)>1 and isinstance(node.args[1],(ast.Tuple,ast.List)):
+                    assert query.count("?")==len(node.args[1].elts),(m.__name__,node.lineno,"SQLite argument cardinality")
+                continue
             if parameters:
                 # Psycopg placeholder syntax only, and known literal tuple
                 # size checked. Dynamic compositions remain explicitly out of scope.
@@ -108,7 +115,7 @@ def call_preflight(source):
                 assert "%" not in query,(m.__name__,node.lineno,"legacy invoke empty tuple literal percent")
     assert len(matched)>=25 and sql_count>=30
     assert 'c.execute(q) if args==() else c.execute(q,args)' in source
-    print(json.dumps({"reviewer_glue_imports":len(modules),"bound_static_calls":len(matched),"literal_sql_calls_checked":sql_count,"dynamic_call_shapes_not_executed":dynamic,"activation":False}),flush=True)
+    print(json.dumps({"reviewer_glue_imports":len(modules),"bound_static_calls":len(matched),"literal_sql_calls_checked":sql_count,"sqlite_dialect_calls_checked":sqlite_count,"dynamic_call_shapes_not_executed":dynamic,"activation":False}),flush=True)
 def catalog_probe(root,project,db,sql,dc,creds,profile,check):
     require_probe()
     source=generated_claim();Panel=actual_panel(source)
