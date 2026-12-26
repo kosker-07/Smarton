@@ -1,5 +1,6 @@
 """Pure independent authorization signature and signer closure only."""
 import inspect,os,time,unittest
+from pathlib import Path
 from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
@@ -53,6 +54,15 @@ class Tests(unittest.TestCase):
             args={k:None for k in ("work","decision_fd","decision_signature_fd","approval_public_fd","expected_decision_sha","expected_approval_public_sha","signer_private_fd","expected_signer_public_sha","customer_public_fd","customer_session_fd")}
             with self.assertRaises(ValueError):s.sign_actual_owner_current(**args)
             with self.assertRaises(ValueError):s.sign_actual_reserved_host(**args,phase_fds={})
+    def test_real_procfs_uid_gid_rows_and_wrong_credentials(self):
+        actual=Path("/proc/self/status").read_text()
+        self.assertTrue(s._status_credentials(actual,os.getuid(),os.getgid()))
+        for uid,gid in ((os.getuid()+1,os.getgid()),(os.getuid(),os.getgid()+1)):
+            with self.assertRaises(ValueError):s._status_credentials(actual,uid,gid)
+        synthetic="Uid:\t42171\t42171\t42171\t42171\nGid:\t42171\t42171\t42171\t42171\n"
+        self.assertTrue(s._status_credentials(synthetic,42171,42171))
+        for bad in (synthetic.replace("Gid:",r"Gid:\\s+"),synthetic+"Gid: 42171 42171 42171 42171\n",synthetic.replace("Gid:\t42171","Gid:\t42172",1)):
+            with self.assertRaises(ValueError):s._status_credentials(bad,42171,42171)
     def test_actual_source_requires_fresh_context_and_reserved_stopped_host(self):
         actual=inspect.getsource(s._actual_queued);host=inspect.getsource(s._actual_host_descriptor);peer=inspect.getsource(s._reserved_peer)
         for witness in ("read_request(runtime,binding,1)","POLICY","valid_until>clock_timestamp()","parse_witness","Context(b[","observe_initial_identity","_browser_witness","verify_operator_packet"):
