@@ -153,15 +153,21 @@ def _inventory(fd,path,uid,gid,mode,names):
     return d,files
 
 def _actual_initial_config(*,s,binding,scratch,runtime,facts):
-    # Initial projection retains the original customer CA/CRL after the old
-    # private peer/material is retired. Reobserve it, never trust signed SPKI.
     from tests.deploy.current115_product_test_phase1_retired_revalidation import _revalidate
-    from tests.deploy.current115_product_test_continued_phase_host import _read_config_frames
-    from tests.deploy.current115_product_test_continued_runtime_profile import CUSTOMER_CN
-    from tests.deploy.current115_product_test_native_scratch import inspect_resource
     gate();need(os.geteuid()==0 and type(facts) is RetiredPhaseOneFacts and facts.execution_authorized is False)
     phase1=_revalidate(s,binding,scratch,runtime,facts)
     need(phase1==facts.phase1.phase1 and phase1.execution_authorized is False)
+    return _read_initial_public_config(work=s.work,scratch=scratch,runtime=runtime,facts=facts)
+
+def _read_initial_public_config(*,work,scratch,runtime,facts,final_work_fd=None):
+    # Caller has independently reobserved exact retired original PG.
+    if final_work_fd is None:gate()
+    else:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(3,work_fd=final_work_fd,work_path=work)
+    from tests.deploy.current115_product_test_continued_phase_host import _read_config_frames
+    from tests.deploy.current115_product_test_continued_runtime_profile import CUSTOMER_CN
+    from tests.deploy.current115_product_test_native_scratch import inspect_resource
     target=scratch["target_container_id"]
     initial=_read_config_frames(target,"peer")
     ident=initial.pop("pg_ident.conf")
@@ -170,7 +176,7 @@ def _actual_initial_config(*,s,binding,scratch,runtime,facts):
     # Immutable original runtime seed mount survives old private pki deletion.
     item=inspect_resource("container",runtime);need(item is not None and item["Id"]==target and item["Image"]==scratch["target_image_id"] and item["State"]["Running"] is True)
     mounts=[x for x in item["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"]
-    p=s.work/"runtime"
+    p=work/"runtime"
     need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["Source"]==str(p) and mounts[0]["RW"] is False)
     fd=_protected_dir(p,0,0,0o700)
     try:
@@ -216,12 +222,18 @@ def _typed_pre_history(pre,history,binding):
     token=history.native_locator[0];need(type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None)
     need(pre.native_root==Path("/tmp")/("smarton-product-native-"+token))
 
-def observe_old_native_tls_before_retirement(*,pre,history,binding,old_identity):
+def observe_old_native_tls_before_retirement(*,pre,history,binding,old_identity,_final=False):
     """Future independent pre-retirement native public-only capture.
     Old native approval and actual native work inode, never business inode.
     No private key read, credential, role, renewal or old authorization.
     """
-    gate()
+    if _final is True:
+        from tests.deploy.current115_product_test_phase2_child_runtime_locator import PreRetirementObservation
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        need(type(pre) is PreRetirementObservation and pre.execution_authorized is False)
+        require_final_history_origin(1,work_fd=pre.work.fd)
+    else:
+        need(_final is False);gate()
     from tests.deploy.current115_product_test_native_scratch import check_cert
     from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_ORIGIN,REVIEW_ORIGIN
     from urllib.parse import urlsplit
@@ -254,15 +266,16 @@ def observe_old_native_tls_before_retirement(*,pre,history,binding,old_identity)
         need(all(rawsha==approval[k] for k,rawsha,_ in fingerprints) and len({x[2] for x in fingerprints})==len(order))
         need(_directory_identity(root_fd,root,0,0,0o700)==root_before)
         observed=int(time.time());need(now<=observed<history.old_public_expiry)
+        if _final is True:require_final_history_origin(1,work_fd=pre.work.fd)
         return OldNativeTlsCapture(binding.digest,pre.phase1.commitment,old_identity.digest,pre.native_inode,history.capture_time,observed,fingerprints)
     finally:os.close(root_fd)
 
-def _bound_history(s,binding,facts,history,pre,old_tls,now):
+def _bound_history(work,binding,facts,history,pre,old_tls,now):
     from tests.deploy.current115_product_test_phase2_public_history import PublicHistory,NativePublicHistory
     from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,exact_retired_metadata
     need(type(history) is PublicHistory and history.execution_authorized is False and type(history.native_public) is NativePublicHistory and history.native_public.execution_authorized is False)
     _typed_pre_history(pre,history,binding)
-    need(pre.phase1==facts.phase1.phase1 and pre.work.path==s.work)
+    need(pre.phase1==facts.phase1.phase1 and pre.work.path==work)
     need(type(old_tls) is OldNativeTlsCapture and old_tls.execution_authorized is False and (old_tls.binding_sha,old_tls.phase1_commitment,old_tls.old_identity_sha,old_tls.native_inode,old_tls.history_capture_time)==(binding.digest,facts.phase1.phase1.commitment,history.native_public.approval_sha,pre.native_inode,history.capture_time))
     need(type(old_tls.observed_at) is int and history.capture_time<=old_tls.observed_at<history.old_public_expiry)
     need(type(old_tls.fingerprints) is tuple and len(old_tls.fingerprints)==5 and all(type(x) is tuple and len(x)==3 and hex64(x[1]) and hex64(x[2]) for x in old_tls.fingerprints))
@@ -272,7 +285,7 @@ def _bound_history(s,binding,facts,history,pre,old_tls,now):
     need((history.native_public.approval_sha,history.native_public.dual_policy_sha,history.native_public.public_spki)==(b["identity_approval_sha"],b["native_key_policy_sha"],facts.old_key_fingerprints))
     need(history.native_locator==facts.old_identity_binding[:4] and old.actor_decision_sha==facts.old_identity_binding[4] and old.owner_permission_sha==facts.phase1.phase1_permit_sha)
     need(exact_retired_metadata(old,facts,binding=binding,now=now)==facts.phase1.phase1)
-    st=s.work.lstat();need(history.work_inode==(st.st_dev,st.st_ino))
+    st=work.lstat();need(history.work_inode==(st.st_dev,st.st_ino))
     need(type(history.capture_time) is type(history.old_public_expiry) is int and history.capture_time<=now<history.old_public_expiry<=history.original_binding_expiry==b["expires_at"])
     return history.capture_time,history.old_public_expiry
 
@@ -298,18 +311,26 @@ def _observe_staged_app(fd,path,*,manifest,record,signed,facts,old_tls):
     return before
 
 def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,history,pre,old_tls,identity,native_policy_sha,approval_fd,signature_fd,public_fd,expected_sha,expected_public_sha):
-    """Direct original PG and protected four-role staged fixture observation.
-    No HBA writes, role grants, password rotation, peer creation or auth action.
-    Independent signature roots and exact combined caller are still HOLD.
-    """
+    """Existing separate supervisor material observer; gate unchanged."""
     gate()
     from internal.runtime.current115_metadata_review_scope import _read_fd
+    def signed_bytes():return (_read_fd(approval_fd,16384),_read_fd(signature_fd,64),_read_fd(public_fd,32))
+    def read_initial():return _actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    return _observe_material_core(work=s.work,binding=binding,scratch=scratch,runtime=runtime,facts=facts,history=history,pre=pre,old_tls=old_tls,identity=identity,native_policy_sha=native_policy_sha,expected_sha=expected_sha,expected_public_sha=expected_public_sha,signed_bytes=signed_bytes,read_initial=read_initial)
+
+def _observe_material_core(*,work,binding,scratch,runtime,facts,history,pre,old_tls,identity,native_policy_sha,expected_sha,expected_public_sha,signed_bytes,read_initial,final_work_fd=None):
+    # Private fixed callers only; actual public entries establish independent
+    # supervisor or exact resident final-stage3 provenance before any I/O.
+    if final_work_fd is None:gate()
+    else:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(3,work_fd=final_work_fd,work_path=work)
     from tests.deploy.current115_product_test_business_scratch import read_only
-    initial,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    initial,old_spki,server_ca=read_initial()
     names=",".join("'"+r+"'" for r in sorted(AUTH_ROLES))
     role_query="SELECT count(*) FROM pg_authid WHERE rolname IN ("+names+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid)"
     need(read_only(runtime,role_query)=="4")
-    ca_path=s.work/"fresh-customer-auth-ca";ca_names={"client-ca.pem","client-crl.pem"}
+    ca_path=work/"fresh-customer-auth-ca";ca_names={"client-ca.pem","client-crl.pem"}
     ca_dir=_protected_dir(ca_path,0,0,0o700)
     try:
         ca_before=_inventory(ca_dir,ca_path,0,0,0o700,ca_names)
@@ -317,23 +338,22 @@ def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,history,p
         crl=_stable_material_file(ca_dir,"client-crl.pem",65536,0,0,0o400)
         need(_inventory(ca_dir,ca_path,0,0,0o700,ca_names)==ca_before)
     finally:os.close(ca_dir)
-    roles_path=s.work/"fresh-customer-auth";role_names={"role-material.json","db-ca.pem"}|{r+suffix for r in AUTH_ROLES for suffix in (".crt",".key",".password")}
+    roles_path=work/"fresh-customer-auth";role_names={"role-material.json","db-ca.pem"}|{r+suffix for r in AUTH_ROLES for suffix in (".crt",".key",".password")}
     roles_dir=_protected_dir(roles_path,0,65534,0o750)
     app_dir=None
     try:
-        app_path=s.work/"fresh-customer-app";app_dir=_protected_dir(app_path,0,65534,0o750)
+        app_path=work/"fresh-customer-app";app_dir=_protected_dir(app_path,0,65534,0o750)
         app_raw=_stable_material_file(app_dir,"app-material.json",16384,0,65534,0o440)
         roles_before=_inventory(roles_dir,roles_path,0,65534,0o750,role_names)
         material=_stable_material_file(roles_dir,"role-material.json",16384,0,65534,0o440)
         need(_stable_material_file(roles_dir,"db-ca.pem",65536,0,65534,0o440)==server_ca)
         now=int(time.time())
-        def signed_bytes():return (_read_fd(approval_fd,16384),_read_fd(signature_fd,64),_read_fd(public_fd,32))
         signed=signed_bytes()
         def check_signed(at):return verify_signed_projection(raw=signed[0],signature=signed[1],public=signed[2],
             expected_sha=expected_sha,expected_public_sha=expected_public_sha,binding=binding,scratch=scratch,phase1=facts.phase1.phase1,
             facts=facts,identity=identity,native_policy_sha=native_policy_sha,material_raw=material,app_material_raw=app_raw,server_ca=server_ca,client_ca=ca,client_crl=crl,now=at)
         projection=check_signed(now)
-        capture,old_until=_bound_history(s,binding,facts,history,pre,old_tls,now)
+        capture,old_until=_bound_history(work,binding,facts,history,pre,old_tls,now)
         need(projection.expires_at<=old_until)
         # Parser owned by exact companion package, imported only after HOLD gate.
         from tests.deploy.current115_product_test_post_start_a01_fresh_customer_listener import parse_app_material
@@ -356,9 +376,9 @@ def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,history,p
         # Reobserve actual original PG topology, baseline and signed scope
         # after all material reads. Staged peer image is metadata only; an
         # actual independently inspected peer is not present in this observer.
-        need(_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)==(initial,old_spki,server_ca))
+        need(read_initial()==(initial,old_spki,server_ca))
         need(read_only(runtime,role_query)=="4" and signed_bytes()==signed)
-        need(check_signed(int(time.time()))==projection and _bound_history(s,binding,facts,history,pre,old_tls,int(time.time()))==(capture,old_until))
+        need(check_signed(int(time.time()))==projection and _bound_history(work,binding,facts,history,pre,old_tls,int(time.time()))==(capture,old_until))
         ca_dir=_protected_dir(ca_path,0,0,0o700)
         try:need(_inventory(ca_dir,ca_path,0,0,0o700,ca_names)==ca_before)
         finally:os.close(ca_dir)
@@ -369,6 +389,79 @@ def observe_fresh_auth_only_material(*,s,binding,scratch,runtime,facts,history,p
     finally:
         if app_dir is not None:os.close(app_dir)
         os.close(roles_dir)
+
+def _final_retired_facts(*,origin,retired,binding,scratch,history,pre):
+    """Build compatibility comparison facts from this child's actual reads,
+    never a caller Supervisor or separately supplied retired metadata."""
+    from tests.deploy import current115_product_test_phase2_child_runtime_locator as child
+    from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+    work_fd=origin.fds[2];need(require_final_history_origin(3,work_fd=work_fd)==origin)
+    need(type(retired) is child.ChildRetirementObservation and retired.execution_authorized is False and retired.pre==pre and retired.history==history)
+    need(retired.phase1.execution_authorized is False and retired.phase1==pre.phase1 and retired.binding_sha==binding.digest and retired.scratch_sha==sha_scratch(scratch))
+    # Reobserve exact stage2 old resource absence, baseline, old socket,
+    # actual phase1, original source/archive while fresh material is staged
+    # but no fresh business peer or HBA/role change exists yet.
+    need(child._observe_retired(work_fd,pre,_final=True)==retired)
+    work=child._resolve_work(work_fd);need(work==pre.work and work.path==origin.work.path)
+    b,sc,h,a=child._verified_scope(work,history);need(b==binding.record() and sc==scratch)
+    need((h["binding_sha"],h["scratch_sha"],h["owner_permission_sha"])==(retired.binding_sha,retired.scratch_sha,history.public.owner_permission_sha))
+    socket=h["socket_mount"]
+    paths=tuple(work.path/n for n in ("customer","customer-state","customer-roles","reviewer","reviewer-state","ui-pki","pki","reviewer-browser-witness.json","operator-private.key","phase.lock","continued-phase-pki"))+(pre.native_root,pre.browser.plan.parent,Path("/tmp")/(work.path.name+"-browser"))
+    need(all(not os.path.lexists(p) for p in paths))
+    resources=tuple(sorted({(k,n) for k,n,_ in pre.native_resources}|{("container",n) for n,_ in pre.old_business_containers}))
+    ids=tuple(sorted({v for k,n,v in pre.native_resources if k=="container"}|{v for n,v in pre.old_business_containers}))
+    phase=PhaseOneRetiredObservation(retired.phase1,history.public.owner_permission_sha,retired.retirement_sha)
+    facts=RetiredPhaseOneFacts(phase,tuple(sorted(h["initial_hashes"].items())),socket["initial_ident_sha"],h["role_baseline_sha"],h["catalogue_sha"],(socket["device"],socket["inode"],socket["parent_device"],socket["parent_inode"]),pre.old_lock_inode,resources,ids,paths,history.native_public.public_spki,history.native_locator+(history.public.actor_decision_sha,))
+    need(require_final_history_origin(3,work_fd=work_fd)==origin)
+    return facts,work.path.name+"-runtime"
+
+def observe_final_staged_auth_only_material(work_fd):
+    """Exact resident final stage3 only. No supplied scope or public key pin.
+    Signed host material is comparison evidence; actual expanded native
+    issuer/reviewer and new peer are independently observed at stage4.
+    """
+    from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+    origin=require_final_history_origin(3,work_fd=work_fd)
+    from tests.deploy.current115_product_test_post_start_a01_final_history import retained_baseline
+    from tests.deploy.current115_product_test_post_start_a01_final_decision_custody import FinalIntent
+    context=retained_baseline(work_fd);need(type(context) is tuple and len(context)==10)
+    actual,retired,binding,scratch,old_identity,history,pre,old_live,old_tls,intent=context
+    need(actual==origin and type(intent) is FinalIntent and intent.execution_authorized is False and hex64(intent.fresh_auth_host_public_sha))
+    expected_public_sha=intent.fresh_auth_host_public_sha
+    facts,runtime=_final_retired_facts(origin=origin,retired=retired,binding=binding,scratch=scratch,history=history,pre=pre)
+    work=origin.work.path;app_path=work/"fresh-customer-app"
+    def signed_bytes():
+        fd=_protected_dir(app_path,0,65534,0o750)
+        try:
+            before=_inventory(fd,app_path,0,65534,0o750,APP_INVENTORY)
+            result=tuple(_stable_material_file(fd,n,l,0,65534,0o440) for n,l in (("auth-scope.json",16384),("auth-scope.sig",64),("auth-scope-public.key",32)))
+            need(_inventory(fd,app_path,0,65534,0o750,APP_INVENTORY)==before)
+            return result
+        finally:os.close(fd)
+    signed=signed_bytes();expected_sha=digest(signed[0]);need(digest(signed[2])==expected_public_sha)
+    # Only signed scope metadata is read here. Fresh native identity is not
+    # inferred as live; the next independent stage verifies actual issuer.
+    fd=_protected_dir(app_path,0,65534,0o750)
+    try:
+        before=_inventory(fd,app_path,0,65534,0o750,APP_INVENTORY)
+        manifest=_stable_material_file(fd,"app-material.json",16384,0,65534,0o440)
+        identity_raw=_stable_material_file(fd,"fresh-identity.json",16384,0,65534,0o440)
+        need(_inventory(fd,app_path,0,65534,0o750,APP_INVENTORY)==before)
+    finally:os.close(fd)
+    from tests.deploy.current115_product_test_post_start_a01_fresh_customer_listener import verify_app_scope
+    from internal.runtime.current115_product_test_native_identity import parse_approval
+    scope,record=verify_app_scope(*signed,expected_scope_sha=expected_sha,expected_public_sha=expected_public_sha,manifest_raw=manifest,now=int(time.time()))
+    need(scope['expires_at']<=intent.expires_at)
+    need(record["files"]["fresh-identity.json"]==scope["fresh_identity_sha"]==digest(identity_raw))
+    identity=parse_approval(identity_raw,expected_sha=scope["fresh_identity_sha"],now=int(time.time()))
+    def read_initial():
+        current,name=_final_retired_facts(origin=origin,retired=retired,binding=binding,scratch=scratch,history=history,pre=pre)
+        need(current==facts and name==runtime)
+        return _read_initial_public_config(work=work,scratch=scratch,runtime=runtime,facts=facts,final_work_fd=work_fd)
+    projection=_observe_material_core(work=work,binding=binding,scratch=scratch,runtime=runtime,facts=facts,history=history,pre=pre,old_tls=old_tls,identity=identity,native_policy_sha=scope["native_policy_sha"],expected_sha=expected_sha,expected_public_sha=expected_public_sha,signed_bytes=signed_bytes,read_initial=read_initial,final_work_fd=work_fd)
+    need(type(projection) is AuthOnlyProjection and projection.execution_authorized is False and signed_bytes()==signed)
+    need(retained_baseline(work_fd)==context and require_final_history_origin(3,work_fd=work_fd)==origin)
+    return projection,expected_sha,expected_public_sha
 
 def observe_fresh_auth_restoration(*,s,binding,scratch,runtime,facts,projection):
     """Recheck actual baseline after separately reviewed cleanup, no writes."""

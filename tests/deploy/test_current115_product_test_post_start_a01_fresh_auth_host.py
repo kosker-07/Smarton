@@ -83,6 +83,11 @@ class Cases(unittest.TestCase):
         hist=PublicHistory(OldPublicCustodyObservation(binding.digest,sh,"1"*64,"2"*64,"3"*64,"4"*64,"5"*64,()),now-1,v["expires_at"],(1,2),("123456abcdef","1"*64,"2"*64,"sha256:"+"3"*64),NativePublicHistory(old.digest,v["native_key_policy_sha"],"6"*64,fp,(3,4)),old_public_expiry=now+90)
         pre=PreRetirementObservation(OwnedWork(9,Path("/tmp/business"),(1,2)),hist,phase,Path("/tmp/smarton-product-native-123456abcdef"),(3,4),(),(),None,(),True)
         self.assertIsNone(m._typed_pre_history(pre,hist,binding))
+        from tests.deploy import current115_product_test_post_start_a01_final_history as final_history
+        with patch.object(final_history,"require_final_history_origin",side_effect=ValueError("final stage1 HOLD")) as gate_call,patch.object(m,"_protected_dir") as no_read:
+            with self.assertRaises(ValueError):m.observe_old_native_tls_before_retirement(pre=pre,history=hist,binding=binding,old_identity=old,_final=True)
+            gate_call.assert_called_once_with(1,work_fd=pre.work.fd);no_read.assert_not_called()
+
         for bad in (replace(pre,native_inode=(1,2)),replace(pre,native_root=Path("/tmp/wrong")),replace(pre,execution_authorized=True)):
             with self.assertRaises(ValueError):m._typed_pre_history(bad,hist,binding)
         capture=m.OldNativeTlsCapture(binding.digest,phase.commitment,old.digest,(3,4),now-1,now,tls)
@@ -97,6 +102,26 @@ class Cases(unittest.TestCase):
             with patch.object(m,"_inventory",return_value=("same",)),patch.object(m,"_stable_material_file",side_effect=lambda fd,name,*args:data[name]):
                 return m._observe_staged_app(9,Path("/tmp/synthetic"),manifest=manifest,record=record,signed=signed,facts=exact_facts,old_tls=capture)
         self.assertEqual(compare_app(fixed),("same",))
+        # Stage3 exact signed scope through the externally pinned intent key;
+        # independently owned material core mocked, actual signature/manifest
+        # and current fresh identity parser run on synthetic bytes only.
+        from types import SimpleNamespace
+        from tests.deploy.current115_product_test_post_start_a01_final_decision_custody import FinalIntent
+        stage_files=fixed|{"fresh-identity.json":fresh.raw}
+        stage_manifest=m.canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_FRESH_CUSTOMER_APP_MATERIAL_V1",binding_sha=binding.digest,phase1_commitment=phase.commitment,old_identity_approval_sha=old.digest,old_native_policy_sha=v["native_key_policy_sha"],old_public_until=now+90,historical_capture_time=now-1,fresh_identity_approval_sha=fresh.digest,fresh_native_policy_sha=policy,expires_at=until,files={k:m.digest(x) for k,x in stage_files.items()}))
+        scoped=data|{"app_material_sha":m.digest(stage_manifest)}
+        stage_scope=m.canonical(scoped);stage_signature=key.sign(m.DOMAIN+stage_scope)
+        stage_data={"auth-scope.json":stage_scope,"auth-scope.sig":stage_signature,"auth-scope-public.key":public,"app-material.json":stage_manifest,"fresh-identity.json":fresh.raw}
+        with patch.object(m,"_server_ca",return_value="5"*64),patch.object(m,"root_client_ca",return_value="6"*64):
+            stage_projection=verify(scoped,app_material_raw=stage_manifest)
+        stage_origin=SimpleNamespace(work=SimpleNamespace(path=Path("/synthetic")))
+        stage_intent=FinalIntent("a"*64,"b"*64,now+90,m.digest(public))
+        stage_context=(stage_origin,None,binding,scratch,old,hist,pre,None,capture,stage_intent)
+        with patch.object(final_history,"require_final_history_origin",return_value=stage_origin),patch.object(final_history,"retained_baseline",return_value=stage_context,create=True),patch.object(m,"_final_retired_facts",return_value=(exact_facts,"fixture")),patch.object(m,"_protected_dir",return_value=77),patch.object(m,"_inventory",return_value=("same",)),patch.object(m,"_stable_material_file",side_effect=lambda fd,name,*args:stage_data[name]),patch.object(m.os,"close"),patch.object(m,"_observe_material_core",return_value=stage_projection) as observed:
+            self.assertEqual(m.observe_final_staged_auth_only_material(9),(stage_projection,m.digest(stage_scope),m.digest(public)))
+            self.assertEqual(observed.call_args.kwargs["expected_public_sha"],stage_intent.fresh_auth_host_public_sha)
+            self.assertEqual(observed.call_args.kwargs["final_work_fd"],9)
+
         with self.assertRaises(ValueError):compare_app(fixed,historical_capture_time=now-2)
         for name in ("old-key-fingerprints.json","old-tls-fingerprints.json","phase1.json"):
             with self.assertRaises(ValueError):compare_app(fixed|{name:m.canonical({"wrong":True})})
@@ -177,4 +202,24 @@ class Cases(unittest.TestCase):
                 self.assertTrue(m.restore_fresh_auth_only_host(s=None,binding=binding,scratch=args["scratch"],runtime="fixture",facts=fact,installed=installed,work_fd=9,lock_fd=10))
             self.assertEqual(config.call_count,2)
             self.assertEqual(config.call_args.kwargs["after"],parts)
+    def test_final_stage3_gate_precedes_any_staged_reads(self):
+        from unittest.mock import patch
+        from tests.deploy import current115_product_test_post_start_a01_final_history as history
+        with patch.object(history,"require_final_history_origin",side_effect=ValueError("exact final stage HOLD")),patch.object(m,"_protected_dir") as read:
+            with self.assertRaises(ValueError):m.observe_final_staged_auth_only_material(9)
+            read.assert_not_called()
+    def test_final_stage3_rejects_mounted_key_without_independent_intent_pin(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from pathlib import Path
+        import time
+        from tests.deploy import current115_product_test_post_start_a01_final_history as history
+        from tests.deploy.current115_product_test_post_start_a01_final_decision_custody import FinalIntent
+        # Companion final intent required field, not mounted self-sign trust.
+        intent=FinalIntent("a"*64,"b"*64,int(time.time())+60,"c"*64)
+        origin=SimpleNamespace(work=SimpleNamespace(path=Path("/synthetic")))
+        context=(origin,None,None,None,None,None,None,None,None,intent)
+        with patch.object(history,"require_final_history_origin",return_value=origin),patch.object(history,"retained_baseline",return_value=context,create=True),patch.object(m,"_final_retired_facts",return_value=(None,"fixture")),patch.object(m,"_protected_dir",return_value=77),patch.object(m,"_inventory",return_value=("same",)),patch.object(m,"_stable_material_file",side_effect=lambda fd,name,*args:{"auth-scope.json":b"scope","auth-scope.sig":b"s"*64,"auth-scope-public.key":b"k"*32}[name]),patch.object(m.os,"close"),patch.object(m,"_observe_material_core") as observe:
+            with self.assertRaises(ValueError):m.observe_final_staged_auth_only_material(9)
+            observe.assert_not_called()
 if __name__=="__main__":unittest.main()

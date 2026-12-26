@@ -132,9 +132,12 @@ def cleanup(prepared):
     need(set(s.reserved)<=expected and len(s.reserved)==len(set(s.reserved)))
     _retire_resource(s)
 
-def _verify_db_issuer_config(v,root,token,issuer,approval,projection):
+def _verify_db_issuer_config(v,root,token,issuer,approval,projection,*,_final=False):
     """Independent pinned image + actual effective config; read-only."""
-    gate()
+    if _final is True:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(1)
+    else:need(_final is False);gate()
     db=owned("container",v["db_name"],token)
     need(db["Id"]==v["db_id"] and db["Config"]["Image"]==PG)
     # Fixed read-only digest reference, not a caller-selected command or tag.

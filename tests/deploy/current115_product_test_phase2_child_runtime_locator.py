@@ -410,12 +410,15 @@ class PreRetirementObservation:
     old_lock_was_held:bool
     execution_authorized:bool=False
 
-def _observe_start_before_retirement(work_fd,history):
+def _observe_start_before_retirement(work_fd,history,*,_final=False):
     """Fixed trusted child internal use only, after actual START and round."""
     from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin,_set_child_hold_checkpoint
-    _set_child_hold_checkpoint(83)
-    gate()
-    require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
+    if _final is True:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(1,work_fd=work_fd)
+    else:
+        need(_final is False);_set_child_hold_checkpoint(83);gate()
+        require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
     work=_resolve_work(work_fd);b,sc,h,a=_verified_scope(work,history)
     _set_child_hold_checkpoint(84)
     runtime=_runtime(work,sc,h,retired=False);_socket(work,h)
@@ -451,10 +454,14 @@ class ChildRetirementObservation:
     @property
     def history(self):return self.pre.history
 
-def _observe_retired(work_fd,pre):
-    gate()
-    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
-    require_fresh_evidence_child_origin(stages=(2,3),work_fd=work_fd)
+def _observe_retired(work_fd,pre,*,_final=False):
+    if _final is True:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin((2,3),work_fd=work_fd)
+    else:
+        need(_final is False);gate()
+        from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+        require_fresh_evidence_child_origin(stages=(2,3),work_fd=work_fd)
     need(type(pre) is PreRetirementObservation and pre.execution_authorized is False)
     work=_resolve_work(work_fd);need(work==pre.work)
     b,sc,h,a=_verified_scope(work,pre.history);runtime=_runtime(work,sc,h,retired=True)

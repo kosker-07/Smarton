@@ -81,7 +81,7 @@ def _public_live_keys(policy,root,approval,approved,history,ca,leaf):
     native._tls_leaf(a["issuer_ui_ip"],host,ca,leaf)
     return spki
 
-def observe_old_native_live(work_fd,history):
+def observe_old_native_live(work_fd,history,*,_final=False):
     """Fixed independent child read-only public live observation before retirement.
 
     The caller must retain its own independently verified PublicHistory and
@@ -89,9 +89,13 @@ def observe_old_native_live(work_fd,history):
     identifiers from that history and actual root-protected sources, never
     supplied hashes or generic dicts. No old credential equality is inferred.
     """
-    gate();need(os.geteuid()==0)
     from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin,_set_child_hold_checkpoint
-    require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
+    if _final is True:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(1,work_fd=work_fd)
+    else:
+        need(_final is False);gate();require_fresh_evidence_child_origin(stages=(1,),work_fd=work_fd)
+    need(os.geteuid()==0)
     from tests.deploy.current115_product_test_phase2_public_history import PublicHistory,NativePublicHistory
     from tests.deploy import current115_product_test_phase2_child_runtime_locator as release
     need(type(history) is PublicHistory and history.execution_authorized is False and type(history.native_public) is NativePublicHistory
@@ -135,7 +139,7 @@ def observe_old_native_live(work_fd,history):
         item=owned("container",prefix+"-issuer",token);no_ports(item)
         need((item["Id"],item["Image"],item["State"]["Running"])==(issuer_id,issuer_image,True))
         from tests.deploy.current115_product_test_phase2_fresh_issuer_native_adapter import _verify_db_issuer_config
-        return _verify_db_issuer_config(policy,root,token,item,approval,projection)
+        return _verify_db_issuer_config(policy,root,token,item,approval,projection,_final=_final)
     _set_child_hold_checkpoint(44)
     public_mounted();_set_child_hold_checkpoint(45)
     first_config=config();_set_child_hold_checkpoint(46)

@@ -126,10 +126,13 @@ def _dual_native_policy(identity,binding,fingerprints):
     dual={"purpose":"SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1","approval_sha":identity.digest,"issuer":ISSUER,"audiences":[CUSTOMER_AUDIENCE,AUDIENCE],"subjects":[a["customer_external_sub"],a["reviewer_external_sub"]],"public":dict(fingerprints)}
     sha=digest(canonical(dual));need(sha==b["native_key_policy_sha"]);return sha
 
-def _old_native_public_history(actor,binding,identity,now):
+def _old_native_public_history(actor,binding,identity,now,*,_final=False):
     # Fixed path from independently signature-verified old actor, not a
     # passed locator/metadata. Public historical evidence only; no live claim.
-    gate()
+    if _final is True:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(0)
+    else:need(_final is False);gate()
     token=actor["native_identity_token"];need(hexn(token,12))
     work=Path("/tmp")/("smarton-product-native-"+token)
     need(work.resolve()==work)
@@ -158,9 +161,16 @@ class PublicHistory:
     old_public_expiry:int=0
 
 def _capture(work):
-    gate()
-    from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
-    require_fresh_evidence_child_origin(stages=(0,),work_path=work)
+    return _capture_for(work,_final=False)
+
+def _capture_for(work,*,_final):
+    if _final is True:
+        from tests.deploy.current115_product_test_post_start_a01_final_history import require_final_history_origin
+        require_final_history_origin(0,work_path=work)
+    else:
+        need(_final is False);gate()
+        from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import require_fresh_evidence_child_origin
+        require_fresh_evidence_child_origin(stages=(0,),work_path=work)
     need(type(work) is type(Path()) and work.is_absolute() and work.resolve()==work and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}",work.name) is not None)
     ws=work.lstat();need(stat.S_ISDIR(ws.st_mode) and (ws.st_uid,ws.st_gid,stat.S_IMODE(ws.st_mode))==(0,0,0o700))
     custody=_issued_inventory();instruction,kp=issuer.read_prepared_key_policy(allow_issued=True)
@@ -187,7 +197,7 @@ def _capture(work):
     h=verify_host_approval(raw=host,expected_sha=host_sha,signature=protected_read(work/"continued-host-approval.sig",64),public=publics["signer"],expected_public_sha=kp["signer_public_sha"],binding=binding,scratch=scratch,expected_permission_sha=owner_sha,expected_authorizer=a["independent_authorizer_actor"],client_policy=a["client_policy"],now=now).record()
     need(h["peers"]["customer"]["container_id"]==a["customer_container_id"] and h["peers"]["customer"]["image_id"]==a["customer_image_id"])
     need(h["scratch_token"]==work.name.rsplit("-",1)[1])
-    native_public=_old_native_public_history(a,binding,identity,now)
+    native_public=_old_native_public_history(a,binding,identity,now,_final=_final)
     need(_issued_inventory()==custody and issuer.read_prepared_key_policy(allow_issued=True)==(instruction,kp))
     # Earliest actual signed public expiry is a nonauthorizing bound only.
     # Owner bytes equal the signed actor-derived record and contain the

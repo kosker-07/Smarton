@@ -235,12 +235,9 @@ class _FinalRetainedContext:
     execution_authorized:bool=False
 
 def _retained_live_context(origin):
-    # Independent final process must itself capture original pre-retirement
-    # history and independently observe the signed host material BEFORE the
-    # projected auth-only transition. No caller, serialized receipt, or old
-    # preliminary signer can provide this. Exact historic and expanded fresh
-    # native material acquisition is not yet wired to the fixed entry.
-    gate();need(False)
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_final_history import retained_live_context
+    return retained_live_context(origin)
 
 def _observe_installed_auth_only(origin,retired,current,projection,transport):
     """Actual fixed installed configuration and typed topology comparison."""
@@ -347,3 +344,11 @@ def observe_final_reviewer_session(work_fd,intent_fd,intent_pin_fd):
     need(observe_initial_identity(p,policy,v["session_sha"],file_identity=inode,now=int(time.time()))==identity and profile.observe_final_intent(work_fd,intent_fd,intent_pin_fd)==(origin,intent))
     commitment=digest(canonical(dict(purpose="SMARTON_POST_START_A01_FINAL_REVIEWER_WITNESS_V1",binding_sha=retired.binding_sha,phase1_commitment=retired.phase1.commitment,retirement_sha=retired.retirement_sha,approval_sha=transport.issuer.approval.digest,scope_sha=transport.scope_sha,policy_sha=identity.policy_sha,session_sha=identity.session_sha,nonce_sha=identity.nonce_sha,browser=browser,event_sha=event_sha,expires_at=identity.expires_at)))
     return FinalReviewerWitness(retired.phase1.commitment,transport.issuer.approval.digest,transport.scope_sha,commitment,digest(public),digest(key.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)),identity.expires_at)
+
+if __name__=="__main__":
+    try:
+        gate()
+        fds=profile.exact_args((Path("/proc")/"self"/"cmdline").read_bytes(),"child")
+        from tests.deploy.current115_product_test_post_start_a01_final_history import run_final_history
+        run_final_history(fds[2],fds[0],fds[1])
+    except Exception:raise SystemExit(78) from None
