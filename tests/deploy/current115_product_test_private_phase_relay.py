@@ -12,7 +12,9 @@ from ipaddress import IPv4Address,IPv4Network
 from pathlib import Path
 import json,os,re,select,socket,stat,threading,time
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_PRIVATE_RELAY_PINS=()
+REVIEWED_PRIVATE_RELAY_PINS=(
+    ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
+)
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_PRIVATE_PHASE_TLS_RELAY_V1"
 PORT=5432
 MAX_ACTIVE=8
