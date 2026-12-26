@@ -144,6 +144,13 @@ def consume_exact_setup_diagnostic():
         from tests.deploy.current115_product_test_continued_diagnostic import validate_setup_diagnostic
         value=consume_setup_diagnostic();return value if validate_setup_diagnostic(value) is True else None
     except Exception:return None
+def consume_exact_setup_live_host_observation():
+    # The shared setup captures this before any relay stop/retirement. No raw
+    # stream, exception text or later stopped-peer inference is accepted.
+    try:
+        from tests.deploy.current115_product_test_continued_signer_setup import consume_setup_live_host_observation,validate_setup_live_host_observation
+        value=consume_setup_live_host_observation();return value if validate_setup_live_host_observation(value) is True else None
+    except Exception:return None
 def continued_check_adapter(installer_check):
     """Preserve exact historical check(n,actual,expected=True) equality.
     Root installer records only a passed boolean, never a raw result.
@@ -197,7 +204,7 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
     except Exception as exc:
         from tests.deploy.current115_product_test_business_scratch import failure_category
         category,err=failure_category(exc);result={"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False}
-        if stage=="independent_owner_host_signatures":result.update(setup_diagnostic=consume_exact_setup_diagnostic(),setup_observation=setup_failure_observation(s))
+        if stage=="independent_owner_host_signatures":result.update(setup_diagnostic=consume_exact_setup_diagnostic(),setup_live_host_before_cleanup=consume_exact_setup_live_host_observation(),setup_observation=setup_failure_observation(s))
         print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
         try:
