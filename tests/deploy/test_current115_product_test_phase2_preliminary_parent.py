@@ -15,6 +15,24 @@ class Cases(unittest.TestCase):
         self.assertIn("require_evidence_mode(False)",src)
         self.assertIn("need(False)",src)
         with self.assertRaises(ValueError):parent.require_parent_mode(True)
+    def test_exact_static_parent_profile_and_manifest_are_not_authority(self):
+        env=dict(parent._REQUIRED_HOST_ENV)
+        pins=tuple((p,"a"*40) for p in sorted(parent.REQUIRED_PRELIMINARY_PARENT_SOURCES))
+        self.assertIs(parent.validate_parent_profile_inputs(env,0,0,pins),True)
+        for name in env:
+            bad=dict(env);del bad[name]
+            with self.subTest(name=name),self.assertRaises(ValueError):parent.validate_parent_profile_inputs(bad,0,0,pins)
+        for bad in (env|{parent._FORBIDDEN_EVIDENCE_ENV:""},env|{"GITHUB_REPOSITORY":"wrong/repo"}):
+            with self.assertRaises(ValueError):parent.validate_parent_profile_inputs(bad,0,0,pins)
+        for ids in ((65534,0),(0,65534),(False,0)):
+            with self.assertRaises(ValueError):parent.validate_parent_profile_inputs(env,*ids,pins)
+        for wrong in ((),pins[:-1],pins[:-1]+(pins[0],),pins[:-1]+(("tests/deploy/current115_product_test_phase2_preliminary_parent.py","a"*40),),pins[:-1]+((pins[-1][0],"not a hash"),)):
+            with self.assertRaises(ValueError):parent.validate_parent_profile_inputs(env,0,0,wrong)
+        # Even valid metadata alone can neither authorize nor open actual gate.
+        src=inspect.getsource(parent.gate)
+        self.assertIn("need(False)",src)
+        self.assertIn("require_evidence_mode(False)",src)
+
     def test_exact_compiler_parent_cleanup_and_marker(self):
         _,old=supervisor.compile_continued_sources()
         _,strict37=supervisor.compile_continued_sources(evidence_only=True)
