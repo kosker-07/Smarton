@@ -1,0 +1,119 @@
+"""Dormant root-owned lifecycle for the fixed synthetic customer browser.
+
+The final observer, not this launcher, reads the one-shot stdout event and
+independently verifies callback/PG. No real credentials or external hosts.
+Actual combined host profile and custody still require independent review.
+"""
+from contextlib import contextmanager
+from dataclasses import asdict,dataclass
+from pathlib import Path
+import os,pwd,re,signal,stat,subprocess,sys,threading,time
+from internal.runtime.current115_product_test_native_identity import canonical,digest,NativePrecursorApproval,SyntheticUser
+from tests.deploy.current115_product_test_post_start_a01 import PhaseOne,need,hexn
+from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
+from tests.deploy import current115_product_test_post_start_a01_fresh_customer_browser as browser
+from tests.deploy import current115_product_test_post_start_a01_final_customer_observer as witness
+from tests.deploy import current115_product_test_post_start_a01_final_observer_profile as profile
+from tests.deploy import current115_product_test_post_start_a01_fresh_auth_host as auth_host
+
+def gate():
+    profile.gate()
+
+def _identity(s):
+    return (s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+
+def plan_bytes(*,binding,phase1,identity,projection,scope_sha,customer,issuer_pin,customer_pin,now):
+    """Pure fixed plan serialization, not independent operational authority."""
+    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and type(identity) is NativePrecursorApproval and type(projection) is auth_host.AuthOnlyProjection)
+    need(phase1.binding_sha==binding.digest and phase1.execution_authorized is projection.execution_authorized is False)
+    i=identity.record();b=binding.record();need((projection.binding_sha,projection.phase1_commitment,projection.fresh_identity_sha)==(binding.digest,phase1.commitment,identity.digest))
+    need(type(customer) is SyntheticUser and customer.external_sub==i["customer_external_sub"] and (i["tenant"],i["actors"])==(b["tenant"],b["actors"]) and identity.digest!=b["identity_approval_sha"] and projection.native_policy_sha!=b["native_key_policy_sha"])
+    need(type(now) is int and now<projection.expires_at<=min(now+120,i["expires_at"],phase1.deadline_us//1000000))
+    v=dict(purpose=browser.PURPOSE,scope_sha=scope_sha,issuer_policy_sha=projection.native_policy_sha,issuer_ip=i["issuer_ui_ip"],customer_ip=i["app_ui_ip"],ui_cidr=i["ui_cidr"],issuer_pin=issuer_pin,customer_pin=customer_pin,customer=asdict(customer),expires_at=projection.expires_at)
+    raw=canonical(v);browser.parse_plan(raw,expected_sha=digest(raw),now=now);return raw
+
+def locator_bytes(*,binding_sha,phase1_commitment,native_token,scope_sha,policy_sha,plan_sha,pid,startticks,uid,gid,plan_dev,plan_ino,dir_dev,dir_ino):
+    need(all(hexn(x,64) for x in (binding_sha,phase1_commitment,scope_sha,policy_sha,plan_sha)))
+    need(type(native_token) is str and re.fullmatch(r"[a-f0-9]{12}",native_token) is not None)
+    need(all(type(x) is int and x>0 for x in (pid,startticks,uid,gid,plan_dev,plan_ino,dir_dev,dir_ino)) and uid!=65534 and gid!=65534)
+    v=dict(purpose=witness.PURPOSE,binding_sha=binding_sha,phase1_commitment=phase1_commitment,native_token=native_token,scope_sha=scope_sha,policy_sha=policy_sha,browser_pid=pid,browser_startticks=startticks,browser_uid=uid,browser_gid=gid,plan_sha=plan_sha,plan_dev=plan_dev,plan_ino=plan_ino,browser_dir_dev=dir_dev,browser_dir_ino=dir_ino)
+    need(set(v)==witness.FIELDS);return canonical(v)
+
+def _write_exclusive(dirfd,name,raw,*,gid,mode):
+    gate();need(name in ("fresh-customer-plan.json",witness.LOCATOR) and type(raw) is bytes and 0<len(raw)<=8192)
+    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,mode,dir_fd=dirfd)
+    try:
+        os.fchown(fd,0,gid);os.fchmod(fd,mode);need(os.write(fd,raw)==len(raw));os.fsync(fd)
+        a=os.fstat(fd);need((a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink,a.st_size)==(0,gid,mode,1,len(raw)) and _identity(a)==_identity(os.stat(name,dir_fd=dirfd,follow_symlinks=False)))
+    finally:os.close(fd)
+    os.fsync(dirfd);return a
+
+def _start_ticks(proc):
+    gate();need(type(proc) is subprocess.Popen and proc.poll() is None)
+    value=profile.common._proc_stat((Path("/proc")/str(proc.pid)/"stat").read_bytes(),proc.pid)
+    need(value[0]==os.getpid() and type(value[1]) is int and value[1]>0 and os.getpgid(proc.pid)==proc.pid)
+    return value[1]
+
+def _fixed_env(uid,gid):
+    gate()
+    from tests.deploy.current115_product_test_phase2_native_identity_only_run import _reviewed_browsers_path
+    pw=pwd.getpwuid(uid);need(pw.pw_uid==uid and pw.pw_gid==gid and uid not in (0,65534) and gid not in (0,65534))
+    browsers=_reviewed_browsers_path(os.environ["RUNNER_TEMP"],os.environ["PLAYWRIGHT_BROWSERS_PATH"],pw.pw_dir,uid)
+    root=profile.ROOT
+    return {"PATH":"/usr/local/bin:/usr/bin:/bin","HOME":pw.pw_dir,"PYTHONPATH":str(root)+":"+str(root/"tests/deploy")+":"+str(root/"tests/postgres"),"PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1","PLAYWRIGHT_BROWSERS_PATH":str(browsers),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes"}
+
+@dataclass(frozen=True,slots=True,repr=False)
+class CustomerBrowserProcess:
+    pid:int
+    startticks:int
+    event_read_fd:int
+    expires_at:int
+    locator_sha:str
+    execution_authorized:bool=False
+
+def _terminate_owned(proc,startticks):
+    gate()
+    if proc.poll() is None:
+        need(_start_ticks(proc)==startticks)
+        os.killpg(proc.pid,signal.SIGKILL)
+        proc.wait(timeout=3)
+
+@contextmanager
+def launch_customer_only(*,work_fd,native_token,binding,phase1,identity,projection,scope_sha,customer,issuer_pin,customer_pin,uid,gid):
+    """Future exact same-live root parent. No browser/event read by launcher."""
+    gate();need(os.geteuid()==os.getegid()==0)
+    work=profile.common._scope_fd(work_fd);need(type(native_token) is str and re.fullmatch(r"[a-f0-9]{12}",native_token) is not None)
+    raw=plan_bytes(binding=binding,phase1=phase1,identity=identity,projection=projection,scope_sha=scope_sha,customer=customer,issuer_pin=issuer_pin,customer_pin=customer_pin,now=int(time.time()))
+    pin=digest(raw);directory=Path("/tmp")/("smarton-product-native-"+native_token+"-customer-browser")
+    need(not os.path.lexists(directory));os.mkdir(directory,0o750);os.chown(directory,0,gid)
+    df=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC);before=os.fstat(df)
+    proc=None;ticks=None;rd=None;wr=None;timer=None;locator=None
+    try:
+        need((before.st_uid,before.st_gid,stat.S_IMODE(before.st_mode))==(0,gid,0o750) and _identity(before)==_identity(directory.lstat()) and not os.listdir(df))
+        ps=_write_exclusive(df,"fresh-customer-plan.json",raw,gid=gid,mode=0o440);del raw
+        ds=os.fstat(df);need((ds.st_dev,ds.st_ino)==(before.st_dev,before.st_ino) and _identity(ds)==_identity(directory.lstat()))
+        rd,wr=os.pipe2(os.O_CLOEXEC);os.set_blocking(rd,False)
+        plan=directory/"fresh-customer-plan.json";script=profile.ROOT/"tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser.py"
+        env=_fixed_env(uid,gid);need(time.time()<projection.expires_at)
+        try:proc=subprocess.Popen((sys.executable,"-B",str(script),str(plan),pin),stdin=subprocess.PIPE,stdout=wr,stderr=subprocess.DEVNULL,env=env,close_fds=True,pass_fds=(),user=uid,group=gid,extra_groups=(),start_new_session=True)
+        finally:os.close(wr);wr=None
+        ticks=_start_ticks(proc)
+        # Parent enforces absolute scope deadline rather than relying only on
+        # per-I/O browser/Python timeouts. The final observer owns the stdout read.
+        timer=threading.Timer(max(0,projection.expires_at-time.time()),_terminate_owned,args=(proc,ticks));timer.daemon=True;timer.start()
+        locator=locator_bytes(binding_sha=binding.digest,phase1_commitment=phase1.commitment,native_token=native_token,scope_sha=scope_sha,policy_sha=projection.native_policy_sha,plan_sha=pin,pid=proc.pid,startticks=ticks,uid=uid,gid=gid,plan_dev=ps.st_dev,plan_ino=ps.st_ino,dir_dev=ds.st_dev,dir_ino=ds.st_ino)
+        need(profile.common._scope_fd(work_fd)==work and _identity(plan.lstat())==_identity(ps) and _identity(directory.lstat())==_identity(ds))
+        ls=_write_exclusive(work_fd,witness.LOCATOR,locator,gid=0,mode=0o400)
+        need(profile.common._scope_fd(work_fd)==work and _start_ticks(proc)==ticks and time.time()<projection.expires_at)
+        yield CustomerBrowserProcess(proc.pid,ticks,rd,projection.expires_at,digest(locator))
+        need(time.time()<projection.expires_at and proc.poll() is None)
+        proc.stdin.write(b"RETIRE_ONLY\n");proc.stdin.flush()
+        proc.wait(timeout=max(.01,min(3,projection.expires_at-time.time())));need(proc.returncode==0)
+    finally:
+        if timer is not None:timer.cancel()
+        if proc is not None and ticks is not None and proc.poll() is None:_terminate_owned(proc,ticks)
+        if rd is not None:os.close(rd)
+        if wr is not None:os.close(wr)
+        # Protected plan and locator cleanup belongs to the reviewed owning
+        # fixture cleanup; do not remove unexpected/replaced filesystem state.
+        os.close(df)
