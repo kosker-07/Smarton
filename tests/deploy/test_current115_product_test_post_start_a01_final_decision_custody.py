@@ -7,7 +7,7 @@ from tests.deploy import current115_product_test_post_start_a01_final_decision_c
 
 class FinalDecisionCustodyTest(unittest.TestCase):
     def _intent(self,**change):
-        value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,reviewed_recipe_sha="1"*64,independent_authorizer_actor=m.OPERATOR,tenant="product-test-tenant",expires_at=900,fixture_only=True,metadata_only=True,generation=0,owner_cap_micro=50000,roles=sorted(m.decision.PHASE2_ROLES),**{k:False for k in m.FALSE_FLAGS})
+        value=dict(purpose=m.INTENT_PURPOSE,action=m.INTENT_ACTION,reviewed_recipe_sha="1"*64,fresh_auth_host_public_sha="ab"*32,independent_authorizer_actor=m.OPERATOR,tenant="product-test-tenant",expires_at=900,fixture_only=True,metadata_only=True,generation=0,owner_cap_micro=50000,roles=sorted(m.decision.PHASE2_ROLES),**{k:False for k in m.FALSE_FLAGS})
         value.update(change);return m.canonical(value)
     def _scope(self):
         raw=self._intent();intent=m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100)
@@ -17,7 +17,10 @@ class FinalDecisionCustodyTest(unittest.TestCase):
         return m.FinalObservedScope(intent,phase,"b"*64,actors,old,"9"*64,"a1"*32,"b1"*32,"c1"*32,205,"d1"*32,195,"e1"*32,200,m.primitives.DirectoryIdentity(m.Path("/mock"),1,2))
     def test_distinct_intent_explicit_metadata_only(self):
         raw=self._intent();self.assertFalse(m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100).execution_authorized)
-        for change in (dict(role_activation_authorized=True),dict(funding_authorized=True),dict(roles=[]),dict(expires_at=100),dict(generation=1)):
+        self.assertEqual(m.validate_final_intent(raw,expected_sha=m.digest(raw),expected_recipe_sha="1"*64,now=100).fresh_auth_host_public_sha,"ab"*32)
+        missing=m.json.loads(raw);del missing["fresh_auth_host_public_sha"];missing=m.canonical(missing)
+        with self.assertRaises(ValueError):m.validate_final_intent(missing,expected_sha=m.digest(missing),expected_recipe_sha="1"*64,now=100)
+        for change in (dict(fresh_auth_host_public_sha="bad"),dict(fresh_auth_host_public_sha="1"*64),dict(role_activation_authorized=True),dict(funding_authorized=True),dict(roles=[]),dict(expires_at=100),dict(generation=1)):
             v=self._intent(**change)
             with self.assertRaises(ValueError):m.validate_final_intent(v,expected_sha=m.digest(v),expected_recipe_sha="1"*64,now=100)
     def test_direct_decision_distinct_evidence_and_expiry(self):
