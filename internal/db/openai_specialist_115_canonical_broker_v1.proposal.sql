@@ -155,7 +155,7 @@ DECLARE x snapshot_v1.specialist_transport_binding%ROWTYPE;p snapshot_v1.product
  a snapshot_v1.role_attempt_grant%ROWTYPE;v snapshot_v1.customer_api_vault%ROWTYPE;d bigint;c numeric;
 BEGIN
  -- Exact disposable product database + synthetic model/key version only.
- IF current_database()<>'smarton_strategy_fixture' THEN RETURN;END IF;
+ IF current_database()<>'smarton' THEN RETURN;END IF;
  SELECT * INTO x FROM snapshot_v1.specialist_broker_current(t,s,j,w,g,challenge,'NEW');
  IF NOT FOUND THEN RETURN;END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s||':'||j,721204));

@@ -2,6 +2,8 @@
 import json,os
 ROLES=("customer_strategy_specialist_owner","customer_strategy_specialist_planner","specialist_response_reviewer","specialist_draft_promoter","customer_strategy_specialist_broker")
 PROPOSALS=("customer_strategy_specialist_dag_v1.proposal.sql","openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql","openai_specialist_output_promotion_v1.proposal.sql","openai_specialist_115_canonical_broker_v1.proposal.sql","specialist_copy_child_guard_v1.proposal.sql","specialist_copy_a03_lineage_v1.proposal.sql")
+FULL_ROLES=("media_gateway_runtime","media_budget_reserver","media_canonical_operator","media_asset_custodian","customer_strategy_full_round_reader")
+FULL_PROPOSALS=("specialist_parent_source_fd_current_v1.proposal.sql","higgsfield_media_gateway.proposal.sql","customer_strategy_media_dag_v1.proposal.sql","customer_strategy_media_execution_v1.proposal.sql","customer_strategy_media_copy_handoff_v1.proposal.sql","full_round_coordination_v1.proposal.sql")
 GUARDS=("manifest_transport_catalog","manifest_launch_prerequisites","broker_metadata_prerequisites","managed_a14_response_prereqs","broker_wire_prereqs")
 def inspect(sql,admin,check,apply_sql):
     assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SMARTON_SPECIALIST_115_ADDITIVE_ONLY")=="yes"
@@ -9,18 +11,33 @@ def inspect(sql,admin,check,apply_sql):
     before=json.loads(sql(admin,query));guards="SELECT json_build_array("+",".join("snapshot_v1."+name+"()" for name in GUARDS)+")"
     prior=sql(admin,guards)
     check("specialist_additive_original_catalog",len(before)>100 and json.loads(prior)[:4]==[True]*4)
-    for role in ROLES:
+    full=os.environ.get('SMARTON_FULL_ROUND_115_DORMANT_ONLY')=='yes'
+    roles=ROLES+FULL_ROLES if full else ROLES
+    proposals=PROPOSALS+FULL_PROPOSALS if full else PROPOSALS
+    for role in roles:
         sql(admin,"CREATE ROLE "+role+" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD NULL; REVOKE CONNECT ON DATABASE smarton FROM "+role)
-    for path in PROPOSALS:
-        apply_sql("internal/db/"+path)
+    for path in proposals:
+        if path=='higgsfield_media_gateway.proposal.sql':apply_sql('internal/db/'+path,as_owner=True)
+        else:apply_sql('internal/db/'+path)
         after=json.loads(sql(admin,query))
         check("specialist_additive_preserves_prior_"+path,all(after.get(k)==v for k,v in before.items()))
         check("specialist_additive_prior_guards_"+path,sql(admin,guards)==prior)
-    role_list=",".join("'"+r+"'" for r in ROLES)
-    check("specialist_five_new_roles_no_connect",sql(admin,"SELECT count(*) FROM pg_authid WHERE rolname IN ("+role_list+") AND rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT')")==str(len(ROLES)))
+    role_list=",".join("'"+r+"'" for r in roles)
+    check("specialist_all_new_roles_no_connect",sql(admin,"SELECT count(*) FROM pg_authid WHERE rolname IN ("+role_list+") AND rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT')")==str(len(roles)))
     check("specialist_reader_passwords_still_19",sql(admin,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
     check("specialist_old_worker_still_no_connect",sql(admin,"SELECT rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT') FROM pg_authid WHERE rolname='role_attempt_runtime'")=="t")
     check("specialist_empty_all_new_tables",sql(admin,"SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_specialist_job)+(SELECT count(*) FROM snapshot_v1.specialist_source_binding)+(SELECT count(*) FROM snapshot_v1.specialist_transport_binding)+(SELECT count(*) FROM snapshot_v1.specialist_reviewed_output)")=="0")
     check("specialist_zero_grant_approval_attempt_dispatch_usage",sql(admin,"SELECT (SELECT count(*) FROM snapshot_v1.role_attempt_grant)+(SELECT count(*) FROM snapshot_v1.production_provider_approval)+(SELECT count(*) FROM snapshot_v1.role_attempt)+(SELECT count(*) FROM snapshot_v1.production_dispatch)+(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0")
     check("specialist_broker_dormant_legacy_bridge_absent",sql(admin,"SELECT to_regclass('snapshot_v1.specialist_broker_binding') IS NOT NULL AND (SELECT count(*) FROM snapshot_v1.specialist_broker_binding)=0 AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='d3540784d99654df06997a7025dfb7045973b217f2a93c9622bc1b549ff6a0ff' FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.attempt_current_row(text,text,text,text,bigint)')")=="t")
-    print("SPECIALIST_115_ADDITIVE_RESULT prior_body_acl_unchanged=true roles_dormant=5 bridge=false broker=true external=0 production=false",flush=True)
+    if full:
+        check("specialist_115_broker_exact_corrected_database_and_fixture_limits",sql(admin,"SELECT strpos(prosrc,$q$IF current_database()<>'smarton' THEN RETURN;END IF;$q$)>0 AND strpos(prosrc,$q$smarton_strategy_fixture$q$)=0 AND strpos(prosrc,$q$a.model<>'gpt-approved-test'$q$)>0 AND strpos(prosrc,$q$'fixture-v1'$q$)>0 FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.specialist_broker_consume_and_cipher(text,text,text,text,bigint,bytea)')")=="t")
+        check("specialist_115_parent_fd_exact_pin_and_scope",sql(admin,"SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex')='9095efd350e099128b7c265e7e37bcc9c8dea60589b9e3ec0058a0780dd4cb74' AND prosecdef AND pg_get_userbyid(proowner)='snapshot_owner' AND has_function_privilege('specialist_response_reviewer',oid,'EXECUTE') AND NOT has_function_privilege('role_attempt_runtime',oid,'EXECUTE') AND NOT has_function_privilege('specialist_draft_promoter',oid,'EXECUTE') FROM pg_proc WHERE oid=to_regprocedure('snapshot_v1.specialist_parent_source_fd_current(text,text,text,text,bigint,text)')")=="t")
+        check("specialist_115_response_reviewer_exact_two_rpcs",sql(admin,"SELECT count(*)=2 AND count(*) FILTER(WHERE p.oid=ANY(ARRAY[to_regprocedure('snapshot_v1.record_specialist_response_review(text,text,text,text,bigint,text,text,text,text,text,text,text,text,text,bigint,bigint,bigint,text)'),to_regprocedure('snapshot_v1.specialist_parent_source_fd_current(text,text,text,text,bigint,text)')]))=2 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') AND has_function_privilege('specialist_response_reviewer',p.oid,'EXECUTE')")=="t")
+        check("specialist_115_media_and_round_all_empty",sql(admin,"SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_media_job)+(SELECT count(*) FROM snapshot_v1.customer_strategy_media_policy)+(SELECT count(*) FROM media_v1.account)+(SELECT count(*) FROM media_v1.credential)+(SELECT count(*) FROM media_v1.launch)+(SELECT count(*) FROM media_v1.operation)+(SELECT count(*) FROM media_v1.hold)+(SELECT count(*) FROM media_v1.canonical_asset)+(SELECT count(*) FROM snapshot_v1.full_round_binding)+(SELECT count(*) FROM snapshot_v1.full_round_journal)")=="0")
+        check("specialist_115_full_round_reader_exact_single_rpc",sql(admin,"SELECT count(*)=1 AND count(*) FILTER(WHERE p.oid=to_regprocedure('snapshot_v1.full_round_tick()') AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner')=1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','media_v1') AND has_function_privilege('customer_strategy_full_round_reader',p.oid,'EXECUTE')")=="t")
+        check("specialist_115_reader_no_raw_table_acl",sql(admin,"SELECT count(*)=0 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1','media_v1') AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege('customer_strategy_full_round_reader',c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege('customer_strategy_full_round_reader',c.oid,'DELETE,TRUNCATE,TRIGGER'))")=="t")
+        check("specialist_115_media_owner_exact",sql(admin,"SELECT pg_get_userbyid(nspowner)='snapshot_owner' FROM pg_namespace WHERE nspname='media_v1'")=="t")
+        check("specialist_115_all_new_roles_no_memberships",sql(admin,"SELECT NOT EXISTS(SELECT FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member OR r.oid=m.roleid WHERE r.rolname IN ("+role_list+"))")=="t")
+        check("specialist_115_dormant_worker_and_media_no_connections",sql(admin,"SELECT count(*)=6 FROM pg_authid WHERE rolname IN ('role_attempt_runtime','media_gateway_runtime','media_budget_reserver','media_canonical_operator','media_asset_custodian','customer_strategy_full_round_reader') AND rolpassword IS NULL AND NOT has_database_privilege(oid,'smarton','CONNECT')")=="t")
+        print("FULL_ROUND_115_DORMANT_RESULT media=true parent_fd=true projection=true all_roles_no_connect=true prior_body_acl_unchanged=true external=0 production=false actual_parent=false",flush=True)
+    print("SPECIALIST_115_ADDITIVE_RESULT prior_body_acl_unchanged=true roles_dormant="+str(len(roles))+" bridge=false broker=true external=0 production=false",flush=True)
