@@ -1,0 +1,29 @@
+name: Prospective native115 exact full-envelope and custody handoff unit review
+on:
+  push:
+    branches: ['review/roky-native115-four-stage-handoff']
+permissions: {}
+jobs:
+  unit:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "76cabfbed62ee14ad31dffac8126944d73303643"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Offline exact prospective envelope and scope negatives
+        run: |
+          sudo unshare -n -- env PYTHONPATH="$PWD" "$RUNNER_TEMP/review/bin/python" -B -m unittest discover -s tests/skills -p test_current115_native_four_stage_handoff.py -v
+          echo 'NATIVE115_PROSPECTIVE_HANDOFF_UNIT_ONLY external=0 credentials=0 production=false actual_parent=false'
