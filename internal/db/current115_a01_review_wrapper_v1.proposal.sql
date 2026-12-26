@@ -64,7 +64,7 @@ CREATE TABLE current115_a01_review_v1.binding(
  configuration_sha text NOT NULL CHECK(configuration_sha~'^[a-f0-9]{64}$'),launch_sha text NOT NULL CHECK(launch_sha~'^[a-f0-9]{64}$'),
  profile_scope text NOT NULL CHECK(profile_scope='SMARTON_FRESH_OPENAI_A14_CORRECTED_DORMANT_STRATEGY_GA4_SCHEMA_REVIEW_V1'),
  cluster_identifier text NOT NULL CHECK(cluster_identifier~'^[0-9]{19,20}$'),
- profile_plan_sha text NOT NULL CHECK(profile_plan_sha~'^[a-f0-9]{64}$'),journal_sha text NOT NULL CHECK(journal_sha~'^[a-f0-9]{64}$'),
+ profile_plan_sha text NOT NULL CHECK(profile_plan_sha='e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58'),journal_sha text NOT NULL CHECK(journal_sha~'^[a-f0-9]{64}$'),
  native_request_sha text NOT NULL CHECK(native_request_sha~'^[a-f0-9]{64}$'),manifest_sha text NOT NULL CHECK(manifest_sha~'^[a-f0-9]{64}$'),
  operator_actor snapshot_v1.label NOT NULL,operator_approval_sha text NOT NULL CHECK(operator_approval_sha~'^[a-f0-9]{64}$'),
  operator_approval_until timestamptz NOT NULL CHECK(isfinite(operator_approval_until)),

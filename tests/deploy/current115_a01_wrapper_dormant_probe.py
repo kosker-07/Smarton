@@ -1,5 +1,6 @@
 """Fresh corrected115 A01 owner-only compatibility wrapper negative probe."""
-import os,json
+import os,json,re,hashlib
+from pathlib import Path
 def inspect(sql,admin,check,apply_sql,profile):
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_A01_WRAPPER_DORMANT_ONLY")=="yes"
     query="""SELECT coalesce(json_object_agg(sig,v),'{}')::text FROM
@@ -7,6 +8,16 @@ def inspect(sql,admin,check,apply_sql,profile):
       FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='snapshot_v1') x"""
     before=json.loads(sql(admin,query))
     check("a01_wrapper_exact_stopped_profile",sql(admin,"SELECT current_database()='smarton' AND current_setting('listen_addresses')='' AND snapshot_v1.manifest_launch_prerequisites() AND snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.broker_wire_prereqs() AND snapshot_v1.managed_a01_response_prereqs()")=="t")
+    proposal=(Path(__file__).resolve().parents[2]/"internal/db/current115_a01_review_wrapper_v1.proposal.sql").read_text()
+    pairs=re.findall(r"\('(snapshot_v1\.[^']+)'\s*,\s*'([a-f0-9]{64})'(?:,('[sv]'))?\)",proposal.split("SET LOCAL ROLE snapshot_owner",1)[0])
+    exact_body=proposal.split("$expected$",2)[1]
+    specs={s:(d,v.strip("'") if v else "v",not bool(v)) for s,d,v in pairs}
+    specs["snapshot_v1.manifest_launch_plan(text,text,text,text)"]=(hashlib.sha256(exact_body.encode()).hexdigest(),"v",False)
+    measured={}
+    for sig,(digest,vol,sec) in specs.items():
+        row=json.loads(sql(admin,"SELECT json_build_array(encode(sha256(convert_to(prosrc,'UTF8')),'hex'),prosecdef,provolatile::text,pg_get_userbyid(proowner),proconfig,has_function_privilege(proowner,oid,'EXECUTE'),has_function_privilege('role_attempt_runtime',oid,'EXECUTE'),has_function_privilege('production_usage_reviewer',oid,'EXECUTE'),NOT EXISTS(SELECT FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE a.grantee<>proowner)) FROM pg_proc WHERE oid=to_regprocedure('"+sig+"')"))
+        measured[sig]=dict(expected=[digest,sec,vol],actual=row)
+    print("A01_WRAPPER_EXACT_PUBLIC_METADATA "+json.dumps(measured,separators=(",",":")),flush=True)
     apply_sql("internal/db/current115_a01_review_wrapper_v1.proposal.sql")
     check("a01_wrapper_no_historical_function_or_acl_change",json.loads(sql(admin,query))==before)
     check("a01_wrapper_original_guards_unchanged",sql(admin,"SELECT snapshot_v1.manifest_launch_prerequisites() AND snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.broker_wire_prereqs() AND snapshot_v1.managed_a01_response_prereqs()")=="t")
