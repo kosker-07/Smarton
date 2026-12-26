@@ -20,7 +20,6 @@ from tests.deploy.current115_product_test_owner_current_signer import (
 from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_AUTHORIZER_PINS=()
-REVIEWED_EXTERNAL_POLICY_PUBLIC_SHA=None
 POLICY_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_EXPLICIT_AUTHORIZE_POLICY_V1"
 POLICY_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_EXPLICIT_AUTHORIZE_POLICY_SIGNATURE_V1\0"
 APPROVE="APPROVE_ONE_FRESH_SYNTHETIC_OWNER_CURRENT"
@@ -29,7 +28,7 @@ FIELDS=frozenset(("purpose","action","binding_sha","native_request_sha","scratch
  "fixture_only","owner_current_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def gate():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
-      and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_AUTHORIZER_PINS) and hexn(REVIEWED_EXTERNAL_POLICY_PUBLIC_SHA,64))
+      and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_AUTHORIZER_PINS))
     for path,want in REVIEWED_AUTHORIZER_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 def verify_external_policy(*,raw,expected_sha,signature,public,expected_public_sha,candidate,binding,now):
@@ -55,7 +54,10 @@ def authorize_actual(*,work,candidate_fd,expected_candidate_sha,policy_fd,policy
     candidate=_validate_actor_decision_scope(raw=raw,expected_sha=expected_candidate_sha,expected_public_sha=expected_authorizer_public_sha,
         expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=int(time.time()))
     policy_raw=_read_fd(policy_fd,16384);policy_sig=_read_fd(policy_signature_fd,64);policy_pub=_read_fd(policy_public_fd,32)
-    approved=verify_external_policy(raw=policy_raw,expected_sha=expected_policy_sha,signature=policy_sig,public=policy_pub,expected_public_sha=REVIEWED_EXTERNAL_POLICY_PUBLIC_SHA,
+    from tests.deploy.current115_product_test_continued_permit_issuer import read_prepared_key_policy
+    instruction,kp=read_prepared_key_policy(allow_issued=True)
+    need(expected_authorizer_public_sha==kp["authorizer_public_sha"] and expected_signer_public_sha==kp["signer_public_sha"] and digest(policy_pub)==kp["policy_public_sha"])
+    approved=verify_external_policy(raw=policy_raw,expected_sha=expected_policy_sha,signature=policy_sig,public=policy_pub,expected_public_sha=kp["policy_public_sha"],
         candidate=candidate,binding=binding,now=int(time.time()))
     runtime=work.name+"-runtime"
     with locked_original_request(runtime,binding,scratch) as still_locked:
