@@ -23,6 +23,7 @@ def harness_failure_record(raw,fixture):
     try:
         v=json.loads(raw.decode("ascii"))
         if type(v) is not dict or set(v)!={"fixture_failure","line"} or type(v["fixture_failure"]) is not str or v["fixture_failure"] not in HARNESS_FAILURE_TYPES or type(v["line"]) is not int or not 1<=v["line"]<=len(fixture.splitlines()):return None
+        if raw!=(json.dumps({"fixture_failure":v["fixture_failure"],"line":v["line"]})+"\n").encode("ascii"):return None
         # Only fixed generated harness functions, not a raw source line.
         phase="other"
         for node in ast.parse(fixture).body:
@@ -40,7 +41,7 @@ class Cases(unittest.TestCase):
         process,fixture=op.compile_peer_operator(start_peer_ip="10.234.23.5",db_ip="10.234.23.2",private_cidr="10.234.23.0/28",issuer_dn="/CN=fixture-peer-diagnostic-ca")
         compile(process,"<private-process>","exec");compile(fixture,"<private-fixture>","exec")
         line=next(n.lineno for n in ast.parse(fixture).body if isinstance(n,ast.FunctionDef) and n.name=="launch")
-        self.assertEqual(harness_failure_record(json.dumps({"fixture_failure":"AssertionError","line":line}).encode(),fixture),{"fixture_failure":"AssertionError","line":line,"phase":"launch"})
+        self.assertEqual(harness_failure_record((json.dumps({"fixture_failure":"AssertionError","line":line})+"\n").encode(),fixture),{"fixture_failure":"AssertionError","line":line,"phase":"launch"})
         for raw in (b"private",b'{"fixture_failure":"RawSecret","line":1}',b'{"fixture_failure":"AssertionError","line":999999}',b'{"fixture_failure":"AssertionError","line":1,"raw":"private"}'):
             self.assertIsNone(harness_failure_record(raw,fixture))
         self.assertIn("customer strategy operator: '+outcome+'|'+_stage+'|'+_expiry()",process)
