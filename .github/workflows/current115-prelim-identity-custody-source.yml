@@ -1,0 +1,27 @@
+name: Current115 preliminary identity custody source only
+on:
+  push:
+    branches: [review/roky-current115-prelim-identity-custody-source-20261226]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned Python
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Isolated pure inventory and intent comparison tests
+        run: |
+          test "$(git rev-parse HEAD^)" = 66834d5a25679eeecdf0b0b432a49c8f78fe0fa3
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_identity_custody.Cases
+          echo 'preliminary_identity_custody_source_only=true dummy_signatures=true actual_fd=false actual_custody=false actual_antireplay=false actual_keys=false actual_signing=false actual_issuance=false actual_write=false actual_delete=false actual_issuer=false actual_identity=false actual_pg=false actual_authorization=false role_activation=false provider=false production=false'
