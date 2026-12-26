@@ -198,7 +198,7 @@ _SEED_LOG=" AND ".join("current_setting('"+k+"')='"+v+"'" for k,v in (
     ("shared_preload_libraries",""),("session_preload_libraries",""),("local_preload_libraries","")))
 _SEED_NAMES=",".join("'"+r+"'" for r in ROLES)
 _SEED_NO_CLIENTS="NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())"
-_SEED_PREDICATE=_SEED_LOCAL+" AND "+_SEED_LOG+" AND "+_SEED_NO_CLIENTS+" AND (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)=19 AND (SELECT count(*) FROM pg_authid WHERE rolname IN ("+_SEED_NAMES+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR rolinherit))=4 AND (SELECT count(*) FROM snapshot_v1.journal)=230 AND (SELECT count(*) FROM snapshot_v1.role_attempt_grant)=0 AND (SELECT count(*) FROM snapshot_v1.production_dispatch)=0 AND (SELECT count(*) FROM snapshot_v1.production_usage_receipt)=0"
+_SEED_PREDICATE=_SEED_LOCAL+" AND "+_SEED_LOG+" AND "+_SEED_NO_CLIENTS+" AND (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)=19 AND (SELECT count(*) FROM pg_authid WHERE rolname IN ("+_SEED_NAMES+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR rolinherit) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid))=4 AND (SELECT count(*) FROM smarton_openai_a14_corrected_dormant_prospective_boundary.journal)=230 AND (SELECT count(*) FROM snapshot_v1.role_attempt_grant)=0 AND (SELECT count(*) FROM snapshot_v1.production_dispatch)=0 AND (SELECT count(*) FROM snapshot_v1.production_usage_receipt)=0"
 
 def _seed_owned_source(*,s,root,project,db):
     from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports
@@ -258,15 +258,26 @@ def _seed_apply(*,s,root,project,db,setup):
 
 def _seed_marker(work,db,custody):
     gate()
-    p=work/"fresh-auth-preseed-once"
-    # Hash-only once marker, exclusive root file before any source mutation.
+    from tests.deploy.current115_product_test_post_start_a01_fresh_auth_host import _protected_dir,_directory_identity
+    need(type(custody) is SyntheticPreseedCustody and custody.execution_authorized is False)
+    name="fresh-auth-preseed-once"
     raw=canonical(dict(purpose="SMARTON_FRESH_AUTH_PRESEED_ONCE_V1",source_id=db,scratch_token=custody.scratch_token,verifier_hashes=[list(x) for x in custody.verifier_hashes],execution_authorized=False))
-    fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+    d=_protected_dir(work,0,0,0o700)
     try:
-        a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
-        need(os.write(fd,raw)==len(raw));os.fsync(fd)
-        b=os.fstat(fd);named=p.lstat();need((a.st_dev,a.st_ino)==(b.st_dev,b.st_ino)==(named.st_dev,named.st_ino) and b.st_size==named.st_size==len(raw))
-    finally:os.close(fd)
+        before=_directory_identity(d,work,0,0,0o700)
+        # Creation legitimately changes directory timestamps/size. Require
+        # same exact directory inode, owner, mode, and named protected path.
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=d)
+        try:
+            a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
+            need(os.write(fd,raw)==len(raw));os.fsync(fd)
+            b=os.fstat(fd);named=os.stat(name,dir_fd=d,follow_symlinks=False)
+            need((a.st_dev,a.st_ino)==(b.st_dev,b.st_ino)==(named.st_dev,named.st_ino) and b.st_size==named.st_size==len(raw) and (named.st_uid,named.st_gid,stat.S_IMODE(named.st_mode),named.st_nlink)==(0,0,0o400,1))
+        finally:os.close(fd)
+        # Durable one-shot marker before any source mutation.
+        os.fsync(d)
+        need(_directory_identity(d,work,0,0,0o700)[:5]==before[:5])
+    finally:os.close(d)
     return True
 
 def seed_original_synthetic_auth_roles(*,s,root,project,db,creds):
