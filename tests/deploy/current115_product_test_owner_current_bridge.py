@@ -10,6 +10,7 @@ reviewed source pins required before any operation.
 from dataclasses import dataclass,asdict,replace
 from hashlib import sha1,sha256
 from pathlib import Path
+from types import CodeType
 import ast,json,os,secrets,sys,time
 from psycopg.types.json import Jsonb
 from internal.contracts.service import Context
@@ -168,6 +169,35 @@ def compile_owner_current_sources():
         need(forbidden not in source and forbidden not in start)
     return {"start":operator+"\n"+start,"profiles":profile,"prospective":prospective,"handoff":handoff,"claim_launch":source}
 
+# Static source preparation only. The code is immutable and belongs to the same
+# root supervisor process; it contains no binding, identity, permission, time,
+# DB/session or role material. No code object is supplied by a caller.
+_BRIDGE_CODE_NAMES=("start","profiles","prospective","handoff","claim_launch")
+_BRIDGE_CODE_LABELS=("<reviewed-product-test-start>","<reviewed-product-test-profile-import>","<reviewed-product-test-prospective>","<reviewed-product-test-manifest-preflight>","<reviewed-product-test-A01-current>")
+@dataclass(frozen=True,slots=True,repr=False,init=False)
+class _PreparedOwnerCurrentCode:
+    _code:tuple
+    def __init__(self):
+        sources=compile_owner_current_sources()
+        need(set(sources)==set(_BRIDGE_CODE_NAMES))
+        object.__setattr__(self,"_code",tuple(compile(sources[name],label,"exec") for name,label in zip(_BRIDGE_CODE_NAMES,_BRIDGE_CODE_LABELS)))
+    def code(self,name):
+        need(name in _BRIDGE_CODE_NAMES)
+        return self._code[_BRIDGE_CODE_NAMES.index(name)]
+
+def prepare_owner_current_code():
+    """Compile pinned source only, before either permission/identity clock."""
+    product_owner_current_guard()
+    return _PreparedOwnerCurrentCode()
+
+def verify_prepared_owner_current_code(prepared):
+    """Recheck original live source guard and all original historical pins."""
+    product_owner_current_guard()
+    for path in PINS:exact(path)
+    need(type(prepared) is _PreparedOwnerCurrentCode and type(prepared._code) is tuple and len(prepared._code)==len(_BRIDGE_CODE_NAMES))
+    need(all(type(code) is CodeType and code.co_filename==label for code,label in zip(prepared._code,_BRIDGE_CODE_LABELS)))
+    return prepared
+
 @dataclass(frozen=True,slots=True,repr=False)
 class ProductTestOwnerCurrentPermission:
     """Future independently signed protected owner/current approval result."""
@@ -199,7 +229,7 @@ def capture_product_test_current(panel,key,envelope,a,request,attempt,repo,state
     need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0)])
     return ProductTestCurrentCapsule(a,request,attempt,repo,state["plan"],dict(envelope),dict(state["profiles"]))
 
-def run_product_test_owner_current(panel,binding,permission,check):
+def run_product_test_owner_current(panel,binding,permission,check,*,prepared_code):
     """Future exact reviewed fresh canonical bridge, never called in this source.
 
     Adapter must independently verify actual protected customer request and
@@ -237,19 +267,19 @@ def run_product_test_owner_current(panel,binding,permission,check):
     need(context==Context(panel.tenant,panel.subject,True,True))
     panel.product_test_binding=binding
     mark_owner("owner_bridge_compile")
-    sources=compile_owner_current_sources()
+    prepared=verify_prepared_owner_current_code(prepared_code)
     common=dict(globals(),product_owner_current_guard=product_owner_current_guard)
-    exec(compile(sources["start"],"<reviewed-product-test-start>","exec"),common)
+    exec(prepared.code("start"),common)
     mark_owner("owner_bridge_start")
     common["run_start"](panel,key,check)
     mark_owner("owner_bridge_profiles_compile")
-    hs=dict(common);exec(compile(sources["handoff"],"<reviewed-product-test-manifest-preflight>","exec"),hs)
+    hs=dict(common);exec(prepared.code("handoff"),hs)
     common["product_prepare_manifest"]=hs["prepare_manifest"]
-    exec(compile(sources["profiles"],"<reviewed-product-test-profile-import>","exec"),common)
-    exec(compile(sources["prospective"],"<reviewed-product-test-prospective>","exec"),common)
+    exec(prepared.code("profiles"),common)
+    exec(prepared.code("prospective"),common)
     mark_owner("owner_bridge_claim_compile")
     ns=dict(common,__name__="product_test_owner_current",__file__=str(ROOT/POS))
-    exec(compile(sources["claim_launch"],"<reviewed-product-test-A01-current>","exec"),ns)
+    exec(prepared.code("claim_launch"),ns)
     ns["connect"]=lambda _panel,role:panel.tls(role)
     ns["ROLES"]=A01_ROLES;ns["secrets_material"]=secrets.token_bytes(32)
     ns["open_roles"]=lambda _panel,_cmd:panel.activate_product_test_A01_roles(A01_ROLES)
