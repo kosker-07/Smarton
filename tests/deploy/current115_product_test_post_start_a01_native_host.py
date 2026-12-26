@@ -148,16 +148,18 @@ def reserve_reviewer(*,native,expected_identity_public_sha,expected_identity_ins
 def _owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,*,running):
     """Actual exact owned image/container and mount/network observation only."""
     gate();s=native["prepared"].resource;app=s.prefix+"-reviewer";item=owned("container",app,s.token);no_ports(item)
-    config=item["Config"];host=item["HostConfig"];need(type(running) is bool and item["State"]["Running"] is running
-        and item["Image"]==native["prepared"].reviewer_image_id and config["User"]=="65534:65534"
-        and config["Cmd"]==[identity_public_sha,identity_instruction_sha] and host["NetworkMode"]==native["ui_network"]
-        and host["ReadonlyRootfs"] is True and host["CapDrop"]==["ALL"] and not host.get("CapAdd")
-        and host["SecurityOpt"]==["no-new-privileges:true"])
-    mounts=item["Mounts"];need(type(mounts) is list and len(mounts)==2 and all(m["Type"]=="bind" for m in mounts)
-        and {(m["Destination"],m["Source"],m["RW"]) for m in mounts}=={(str(MATERIAL),str(dir),False),(str(STATE.parent),str(state),True)})
-    if running:
-        nets=item["NetworkSettings"]["Networks"];need(set(nets)=={native["ui_network"]} and nets[native["ui_network"]]["IPAddress"]==native["reviewer_ip"])
-        exact_network(native["ui_network"],native["ui_network_id"],s.token,native["ui_cidr"],{s.prefix+"-issuer":native["issuer_ip"],app:native["reviewer_ip"]})
+    from tests.deploy.current115_product_test_post_start_a01_native_effective_config import validate_effective_config,validate_endpoint,reviewer_environment
+    image=owned("image",native["prepared"].reviewer_image,s.token)
+    mounts=(("bind",str(dir),str(MATERIAL),False),("bind",str(state),str(STATE.parent),True))
+    validate_effective_config(item,image,kind="reviewer",image_id=native["prepared"].reviewer_image_id,image_ref=native["prepared"].reviewer_image,
+        network=native["ui_network"],environment=reviewer_environment(),mounts=mounts,reviewer_pins=(identity_public_sha,identity_instruction_sha))
+    nets=item["NetworkSettings"]["Networks"];need(set(nets)=={native["ui_network"]})
+    validate_endpoint(item,name=native["ui_network"],network_id=native["ui_network_id"],ip=native["reviewer_ip"],running=running)
+    # Actual owned network identity and membership independently re-observed;
+    # stopped IPAM projection is never claimed as an active attachment.
+    expected={s.prefix+"-issuer":native["issuer_ip"]}
+    if running:expected[app]=native["reviewer_ip"]
+    exact_network(native["ui_network"],native["ui_network_id"],s.token,native["ui_cidr"],expected)
     return item
 
 def _reviewer_transport(native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id):
