@@ -1,0 +1,45 @@
+name: Current115 cumulative inner outer redacted diagnostic compatibility
+on:
+  push:
+    branches: [review/roky-product-current-redacted-diagnostics-joined]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Focused cumulative inner/outer schema source
+        run: |
+          test "$(git rev-parse HEAD^)" = 85ca873d68a75d17151e2b228ce96d712589f60a
+          test "$(git hash-object tests/deploy/current115_product_test_continued_session_witness.py)" = c9efa197b670f12fe81e84d587d5dfc81b57fafd
+          test "$(git hash-object tests/deploy/current115_product_test_continued_supervisor.py)" = 3732f80d75f53d4887b93acb1227918ea3ba0c85
+          test "$(git hash-object tests/deploy/current115_product_test_continued_diagnostic.py)" = 057e51858da1c9728fa596d8ab14ec7e18670aab
+          test "$(git hash-object tests/deploy/current115_product_test_owner_current_signer.py)" = 536834b5af440c75d1382a837e36bc0dcc291d8f
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B - <<'PY'
+          from pathlib import Path
+          from tests.deploy import current115_product_test_continued_diagnostic as d
+          from tests.deploy import current115_product_test_continued_session_witness as w
+          from tests.deploy import current115_product_test_continued_signer_setup as setup
+          import inspect
+          assert setup.consume_setup_diagnostic is d.consume_setup_diagnostic
+          assert {"customer_witness_"+x for x in w.WITNESS_STAGES}.issubset(d.STAGES)
+          assert "customer_witness_context_can_submit_false" in d.STAGES
+          assert 'parse_witness_diagnostic(raw.stderr)' in Path("tests/deploy/current115_product_test_owner_current_signer.py").read_text()
+          outer=Path("tests/deploy/current115_product_test_continued_supervisor.py").read_text()
+          assert "consume_setup_diagnostic()" in outer and "validate_setup_diagnostic" in outer
+          assert setup.REVIEWED_SETUP_PINS==()
+          print("exact_inner_outer_witness_schema_and_closed_pins=true")
+          PY
+          echo 'diagnostics_only=true actual_request=false actual_identity=false actual_sign=false grant=false claim=false receipt=false epoch=false provider=false production=false'
