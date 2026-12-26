@@ -41,4 +41,47 @@ class Cases(unittest.TestCase):
         with self.assertRaises(ValueError):self.plan(decision=replace(self.d,decision_sha="d"*64))
     def test_old_commitment_not_new_decision(self):
         with self.assertRaises(ValueError):self.plan(decision=PhaseTwoReviewedMetadata("a"*64),expected_decision_sha="a"*64)
+
+    def test_review_tail_is_inert_fixed_canonical_only(self):
+        import ast
+        tail=c.review_canonical_tail_source()
+        self.assertEqual(len(tail),5)
+        expected=("profiles_before_manifest","prospective_setup","before_manifest","after_manifest","claim_actual")
+        for excerpt,name in zip(tail,expected):
+            self.assertIs(type(excerpt),str)
+            body=ast.parse(excerpt).body
+            self.assertEqual(len(body),1)
+            self.assertIsInstance(body[0],ast.FunctionDef)
+            self.assertEqual(body[0].name,name)
+            statements=body[0].body
+            if ast.get_docstring(body[0]) is not None:statements=statements[1:]
+            self.assertEqual(ast.unparse(statements[0]),"need(False)")
+        text="\n".join(tail)
+        for forbidden in ("run_start(", "resubmit", "INSERT INTO", "ALTER ROLE", "GRANT CONNECT",
+                          "open_roles(", "snapshot_seed", "snapshot_owner", "vault.handle(",
+                          "consume_production_dispatch(", "resolve_customer_key_cipher(",
+                          "signed_a01_mtls_broker_actual_case", "production_usage_reviewer"):
+            self.assertNotIn(forbidden,text)
+        for required in ("repo.approve_import(", "repo.import_profile(", "prepare_manifest(",
+                         "a01_approve_public(", "a01_import_public(", "prepare_manifest_a01(",
+                         ".reserve(", "derive_manifest_a01(", "claimant.claim()", "repo.claim(",
+                         "approve_manifest_launch(", 'AuditEvent("PRESEND"', "capture_product_test_current("):
+            self.assertIn(required,text)
+        self.assertEqual(tail[-1].count("claimant.claim()"),1)
+        for probe in ("claim_wrong_tenant", "claim_derive_replay", "launch_replay_refused",
+                      "positive_prepare_replay", "positive_wrong_job_prepare", "launch_wrong_plan"):
+            self.assertNotIn(probe,text)
+    def test_review_tail_expiry_from_final_scope_not_new_window(self):
+        p,_,b,_,claim=c.review_canonical_tail_source()
+        self.assertIn("until=expires_at",p)
+        self.assertIn("need(expires_at<=deadline)",b)
+        self.assertIn("lease=min(now+55,expires_at-4)",b)
+        self.assertIn("deadline,lease,min(now+59,expires_at),min(now+59,expires_at)",b)
+        self.assertIn("1000000,1000000,expires_at)",b)
+        self.assertIn("expires_at,True)))",b)
+        self.assertIn("a.lease_until))",claim)
+        for forbidden in ("+1800", "+3600", "interval '30 minutes'", "interval '1 hour'"):
+            self.assertNotIn(forbidden,p+b+c.OWNER_MANIFEST_SQL)
+        self.assertEqual(c.OWNER_MANIFEST_SQL,"SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,to_timestamp(%s),50000,%s)")
+
 if __name__=="__main__":unittest.main(verbosity=2)
