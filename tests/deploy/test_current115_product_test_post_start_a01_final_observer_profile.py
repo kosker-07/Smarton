@@ -16,6 +16,9 @@ class Cases(unittest.TestCase):
         self.assertEqual(len(m.recipe_commitment(pins)),64)
         for bad in (pins[:-1],pins[:-1]+(pins[0],),tuple(reversed(pins))):
             with self.assertRaises(ValueError):m.recipe_commitment(bad)
+    def test_new_resident_and_direct_material_sources_pinned(self):
+        for path in ("tests/deploy/current115_product_test_post_start_a01_final_outer.py","tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser_host.py","tests/deploy/current115_product_test_post_start_a01_fresh_auth_role_transition.py","tests/deploy/current115_product_test_phase1_handoff.py","tests/deploy/current115_product_test_continued_runtime_profile.py","tests/deploy/current115_product_test_phase2_native_identity_only_run.py","tests/deploy/current115_product_test_post_start_a01_source_import.py","internal/runtime/a01_source_plan.py","internal/runtime/a01_public_evidence.py"):
+            self.assertIn(path,m.RECIPE_SOURCES)
     def test_real_kernel_null_and_known_git_sha(self):
         raw=bytes([0]).join(m.expected_argv("child",(3,4,5,6,7,8)))+bytes([0])
         self.assertEqual(m.exact_args(raw,"child"),(3,4,5,6,7,8))
