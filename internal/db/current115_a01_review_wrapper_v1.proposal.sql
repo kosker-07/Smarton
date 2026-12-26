@@ -11,7 +11,7 @@ BEGIN
  ('snapshot_v1.broker_consumed_current(text,text,text,text,bigint,bigint,bytea,text,text,text)','99a92206d8f1e7703959b4a4a05d78312c4b6496346030d527788c527fcf05fb'),
  ('snapshot_v1.broker_arm_dispatch(text,text,text,text,bigint,bigint,bytea,text,text,text)','8b699006fe2ed743a3bec91af4aec570a334b00bff9587b956dae349d2935a8d'),
  ('snapshot_v1.broker_admit_wire(text,text,text,text,bigint,bigint,bytea,text,text,text)','ec0d0ece9bcf70ba59c4cb5e0420d49c648116231f0ac33a311679a02fe0d449'),
- ('snapshot_v1.broker_committed_wire_current(text,text,text,text,bigint,bigint,bytea,text,text,text)','688f1196379c29e77e2f100e7a97d57b5b4eddd008b7b7b9322f1aad9e3'),
+ ('snapshot_v1.broker_committed_wire_current(text,text,text,text,bigint,bigint,bytea,text,text,text)','688f1196379c29e77e2f6ef2f100e7a97d57b5b4eddd008b7b7b9322f1aad9e3'),
  ('snapshot_v1.broker_finish_wire_unknown(text,text,text,text,bigint,bigint,bytea,text,text,text)','92374d82c0e77c15137aa1abd382aa35ccfa3c09a60d9ee4190ab79771b61f75'),
  ('snapshot_v1.broker_observe_openai_a01_response(text,text,text,text,bigint,bigint,bytea,text,text,text,text,text,text,text,bigint,bigint,bigint)','13c4817e83ea68a87c7b99cb7f801a68987230bfbdad9680409be96284fcd89c'),
  ('snapshot_v1.confirm_managed_a01_response(text,text,text,text,text,text,text,text,text,text,bigint,bigint,bigint)','88efba1b54e5b0be6d5787c0f6fee6e790bf86dcf4acd2abb4907a7a565bea1f')
@@ -52,7 +52,7 @@ BEGIN
  RETURN jsonb_build_object('request_key',p.request_key,'plan_sha',p.execution_plan_sha,'source_sha',w->>'source_version_sha','request_sha',v->>'request_sha256','payload_sha',v->>'payload_sha256','configuration_sha',w->>'config_sha','credential_ref',w->>'credential_ref','credential_generation',(w->>'credential_generation')::bigint,'provider',w->>'provider','model',g.model,'cap_micro',g.reserved_microusd,'owner_actor',m.owner_actor,'operator_actor',m.operator_actor,'worker_actor',g.worker_actor,'lease_until',g.lease_until,'generation',g.lease_generation);
 END;$expected$
  AND NOT p.prosecdef AND p.provolatile='v' AND pg_get_userbyid(p.proowner)='snapshot_owner'
- AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(p.proowner,p.oid,'EXECUTE')
+ AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp' AND has_function_privilege(p.proowner,p.oid,'EXECUTE') AND NOT has_function_privilege('role_attempt_runtime',p.oid,'EXECUTE') AND NOT has_function_privilege('production_usage_reviewer',p.oid,'EXECUTE')
  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner))
  THEN RAISE EXCEPTION 'exact corrected115 A01 private callback profile unavailable';END IF;
 END $pre$;

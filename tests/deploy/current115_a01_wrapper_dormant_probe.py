@@ -13,6 +13,7 @@ def inspect(sql,admin,check,apply_sql,profile):
     exact_body=proposal.split("$expected$",2)[1]
     specs={s:(d,v.strip("'") if v else "v",not bool(v)) for s,d,v in pairs}
     specs["snapshot_v1.manifest_launch_plan(text,text,text,text)"]=(hashlib.sha256(exact_body.encode()).hexdigest(),"v",False)
+    assert len(specs)==15
     measured={}
     for sig,(digest,vol,sec) in specs.items():
         row=json.loads(sql(admin,"SELECT json_build_array(encode(sha256(convert_to(prosrc,'UTF8')),'hex'),prosecdef,provolatile::text,pg_get_userbyid(proowner),proconfig,has_function_privilege(proowner,oid,'EXECUTE'),has_function_privilege('role_attempt_runtime',oid,'EXECUTE'),has_function_privilege('production_usage_reviewer',oid,'EXECUTE'),NOT EXISTS(SELECT FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE a.grantee<>proowner)) FROM pg_proc WHERE oid=to_regprocedure('"+sig+"')"))
