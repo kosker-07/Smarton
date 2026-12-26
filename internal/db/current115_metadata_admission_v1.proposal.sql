@@ -284,6 +284,9 @@ BEGIN
   IF current115_metadata_admission_v1.owner_current(v,c.intent_sha) IS DISTINCT FROM true
   OR (v->>'tenant_id',v->>'subject',v->>'request_key',v->>'job_id',v->>'worker_actor',v->>'request_sha',v->>'proposed_metadata_reviewer_actor',c.identity_policy_sha)
      IS DISTINCT FROM (t,s,k,j,w,req,d.reviewer_actor::text,d.identity_policy_sha)
+  OR nullif(current_setting('smarton.openai_a01_reviewer',true),'') IS NULL
+  OR v->>'proposed_metadata_reviewer_actor'=current_setting('smarton.openai_a01_reviewer',true)
+  OR v->>'proposed_broker_actor'=current_setting('smarton.openai_a01_reviewer',true)
   OR EXISTS(SELECT FROM current115_metadata_admission_v1.enrollment e WHERE (e.tenant_id,e.subject,e.request_key)=(t,s,k)) THEN RAISE EXCEPTION 'metadata scope unavailable';END IF;
   -- Canonical source/current guard above has already set exact original scope.
   p:=snapshot_v1.manifest_launch_plan(t,s,j,'A01');
@@ -321,7 +324,10 @@ BEGIN
   OR (SELECT encode(sha256(convert_to(string_agg(ordinal::text||'|'||event||'|'||phase||'|'||actor||'|'||source_sha256||'|'||catalog_sha256,E'\n' ORDER BY ordinal,event),'UTF8')),'hex') FROM smarton_openai_a14_corrected_dormant_prospective_boundary.journal) IS DISTINCT FROM v->>'profile_journal_sha'
   THEN RAISE EXCEPTION 'metadata review profile unavailable';END IF;
   PERFORM set_config('smarton.broker_job',j,true);
-  IF EXISTS(SELECT FROM snapshot_v1.manifest_broker_binding x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j)) THEN RAISE EXCEPTION 'legacy broker scope must stay separate';END IF;
+  IF EXISTS(SELECT FROM snapshot_v1.manifest_broker_binding x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j))
+  OR EXISTS(SELECT FROM snapshot_v1.production_dispatch x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j))
+  OR EXISTS(SELECT FROM snapshot_v1.production_usage_receipt x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j))
+  THEN RAISE EXCEPTION 'legacy broker/send scope must stay separate';END IF;
   -- Database allocates epoch only for new metadata record; no caller epoch.
   INSERT INTO current115_metadata_admission_v1.enrollment(tenant_id,subject,request_key,job_id,generation,worker_actor,reviewer_actor,broker_actor,intent_sha,manifest_sha,launch_sha,identity_sha,expires_at)
   VALUES(t,s,k,j,g,w,d.reviewer_actor,v->>'proposed_broker_actor',c.intent_sha,v->>'manifest_sha',v->>'launch_sha',d.identity_sha,least(d.expires_at,c.expires_at,to_timestamp((v->>'requested_review_until')::bigint)))
