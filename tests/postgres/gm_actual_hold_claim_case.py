@@ -110,7 +110,7 @@ def run(admin,db,authority,scope_h,prior_checks,payload_binding=None,ca=None):
             from specialist_actual_gm_a06_claim_case import run as specialist_A06_claim
             specialist_A06_claim(specialist_ctx)
             if os.getenv('SMARTON_FULL_ROUND_ACTUAL_MIXED_ONLY')=='yes':
-                from full_round_actual_mixed_case import observe,BASE
-                media=os.getenv('SMARTON_MEDIA_ACTUAL_PARENT_ONLY')=='yes'
-                observe(specialist_ctx,expected_roles=BASE|({'A04','A05'} if media else set()),media=media)
+                from full_round_actual_mixed_case import observe,ALL
+                assert os.getenv('SMARTON_MEDIA_ACTUAL_PARENT_ONLY')=='yes' and os.getenv('SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY')=='yes' and os.getenv('SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY')=='yes'
+                observe(specialist_ctx,expected_roles=ALL,media=True)
     print(json.dumps(dict(gm_openai_positive_hold_pg16=True,passed=len(checks),checks=checks,prior_materialization_checks=len(prior_checks),synthetic_hold_rows=1,canonical_claim_rows=1,external_provider_calls=0,gm_dispatch_rows=1,wire_started_rows=1,usage_receipt_rows=1,terminal_attempt_rows=1,canonical_accepted_rows=1,customer_projection_rows=1,role_grant_rows=1,provider_approval_rows=1,attempt_rows=1,execution_authorized=False,provider_authorized=False)),flush=True)

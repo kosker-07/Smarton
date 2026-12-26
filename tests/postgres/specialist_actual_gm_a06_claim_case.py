@@ -28,13 +28,82 @@ class MixedFixtureSpecialistRepo(RoleAttemptRepository):
         if stmt not in _MAP:raise AssertionError("mixed isolated RPC only")
         return super()._run(_MAP[stmt],args)
 
+def _verify_source_fd_reviewer_scope(ctx):
+    """Actual disposable exact two-RPC profile only; adversarial no-data probes."""
+    from internal.runtime.specialist_output_promotion import SpecialistResponseReviewer,_SOURCE_FD_RPC,_SOURCE_FD_PIN,_SOURCE_FD_PROFILE
+    a,db=ctx["admin"],ctx["db"];pins=ctx["wire_pins"]["pins"]
+    assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes"
+    assert os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes" and pg.DB=="smarton_w07_service"
+    def reviewer(profile,login="specialist_response_reviewer"):
+        return SpecialistResponseReviewer(lambda:db(login),expected_database=pg.DB,body_sha256=pins["specialist_response_reviewer"],
+            reviewer_actor="fixture-test-proof",enabled=True,source_fd_profile=profile)
+    assert not reviewer(None).ready() # old one-RPC contract stays exact
+    assert not reviewer("wrong-profile").ready()
+    assert not reviewer(_SOURCE_FD_PROFILE,"specialist_draft_promoter").ready()
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    # An unrelated third RPC has no data access and can never be allowlisted.
+    with a() as con:
+        con.execute("""SET LOCAL ROLE snapshot_owner;
+          CREATE FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc() RETURNS boolean LANGUAGE sql AS 'SELECT false';
+          REVOKE ALL ON FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc() FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc() TO specialist_response_reviewer""",prepare=False)
+    try:assert not reviewer(_SOURCE_FD_PROFILE).ready()
+    finally:
+        with a() as con:con.execute("DROP FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc()")
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    # Exact metadata-only RPC must not be shared with a different principal.
+    with a() as con:con.execute("GRANT EXECUTE ON FUNCTION "+_SOURCE_FD_RPC+" TO specialist_draft_promoter")
+    try:assert not reviewer(_SOURCE_FD_PROFILE).ready()
+    finally:
+        with a() as con:con.execute("REVOKE EXECUTE ON FUNCTION "+_SOURCE_FD_RPC+" FROM specialist_draft_promoter")
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    # Modified fail-closed predicate body must be rejected even with same
+    # function identity, attributes and grant. Restore the exact reviewed body.
+    proposal=(ROOT/"internal/db/specialist_parent_source_fd_current_v1.proposal.sql").read_text()
+    start=proposal.index("CREATE FUNCTION snapshot_v1.specialist_parent_source_fd_current(")
+    end=proposal.index("REVOKE ALL ON FUNCTION",start)
+    original=proposal[start:end].replace("CREATE FUNCTION","CREATE OR REPLACE FUNCTION",1)
+    with a() as con:
+        con.execute("SET LOCAL ROLE snapshot_owner")
+        con.execute("""CREATE OR REPLACE FUNCTION snapshot_v1.specialist_parent_source_fd_current(t text,s text,j text,w text,g bigint,st text)
+         RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$BEGIN RETURN false;END;$f$""")
+    try:assert not reviewer(_SOURCE_FD_PROFILE).ready()
+    finally:
+        with a() as con:
+            con.execute("SET LOCAL ROLE snapshot_owner")
+            con.execute(original,prepare=False)
+    with a() as con:
+        assert con.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(_SOURCE_FD_RPC,)).fetchone()==(_SOURCE_FD_PIN,)
+        assert con.execute("SELECT to_regprocedure('snapshot_v1.specialist_fd_fixture_wrong_rpc()') IS NULL").fetchone()==(True,)
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    pins["source_fd_profile"]=_SOURCE_FD_PROFILE
+    print(json.dumps(dict(actual_source_fd_exact_two_rpc_profile=True,old_default_denied=True,wrong_extra_rpc_denied=True,wrong_role_denied=True,wrong_extra_acl_denied=True,wrong_body_denied=True,restored=True,production=False)),flush=True)
+
 def run(ctx,role="A06",prepared=False,source_builder=None):
     independent=role in ("A07","A08","A09","A10","A12")
     dependent=role in ("A03","A11")
     assert (role=="A06" and source_builder is None or independent and prepared is True and source_builder is None and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes" or dependent and prepared is True and callable(source_builder) and os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes")
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes" and os.getenv("SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY")=="yes"
     assert (pg.HOST,int(pg.PORT),pg.ADMIN_USER,pg.DB)==("127.0.0.1",55432,"smarton_ci","smarton_w07_service")
-    a,db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
+    a,raw_db,t,s=ctx["admin"],ctx["db"],ctx["tenant"],ctx["subject"]
+    # For only the dependent fixture route, optimize the database connection
+    # session, not the role, execution lease, provider grant or authority.
+    def db(login):
+        con=raw_db(login)
+        if dependent and login=="role_attempt_runtime":
+            try:
+                con.execute("SET jit=off")
+                assert con.execute("SHOW jit").fetchone()==("off",)
+                con.commit()
+                assert con.info.transaction_status.name=="IDLE"
+            except BaseException:
+                con.close();raise
+        return con
+    def diag(label):
+        if os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes":
+            from gm_actual_specialist_parent_custody_case import diagnostic
+            diagnostic(a,db,label)
+    if not prepared and role=="A06":diag("after_original_GM_specialist_map")
     parent=ctx["parent"];j=ctx["jobs"][role];worker="fixture-actual-specialist-"+role; reviewer="fixture-actual-specialist-A15"
     assert j=="sp1-"+parent+"-"+role
     checks=[]
@@ -46,6 +115,7 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
     def pins(c):
         return dict(c.execute("""SELECT p.oid::regprocedure::text,json_build_array(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl)::text FROM pg_proc p WHERE p.pronamespace='snapshot_v1'::regnamespace""").fetchall())
     with a() as c:
+        prior_attempt_role=c.execute("SELECT rolconfig FROM pg_roles WHERE rolname='role_attempt_runtime'").fetchone()
         if not prepared:
             prior=pins(c)
             for path in ("openai_specialist_115_canonical_current_v1.proposal.sql","openai_specialist_115_current_rpc_v1.proposal.sql"):
@@ -59,11 +129,16 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
         assert vault is not None
         ref,credential_generation=vault
         owner=c.execute("""SELECT encode(sha256(convert_to(jsonb_build_array('smarton-specialist-owner-decision-v1',tenant_id::text,subject::text,request_key::text,owner_actor::text,gm_sha256,gm_review_id,(extract(epoch FROM approved_at)*1000000)::bigint,(extract(epoch FROM expires_at)*1000000)::bigint)::text,'UTF8')),'hex') FROM snapshot_v1.customer_strategy_specialist_policy WHERE (tenant_id,subject,request_key)=(%s,%s,%s)""",(t,s,parent)).fetchone()[0]
+    if not prepared and role=="A06":diag("after_new_current_rpc")
     wire_enabled=os.getenv("SMARTON_SPECIALIST_GM_A06_WIRE_ONLY")=="yes"
     if wire_enabled:
         from specialist_actual_gm_a06_wire_case import prepare as wire_prepare, invoke as wire_invoke
-        if not prepared:ctx['wire_pins']=wire_prepare(ctx)
+        if not prepared:
+            ctx['wire_pins']=wire_prepare(ctx)
+            diag("after_new_wire_copy_install")
         wire_pins=ctx['wire_pins']
+        if dependent:
+            wire_pins={**wire_pins,"f":{**wire_pins["f"],"connect":db}}
     manifest,content=reviewed_bytes();loader=ReviewedSkillLoader(manifest,expected_sha256=REVIEWED_MANIFEST,content=content,audit=lambda _:True)
     entry=next(x for x in json.loads(manifest)["skills"] if x["roles"]==[role]);contract=loader.load(role,entry["skill"],entry["version"],entry["digest"])
     policy=fixture_policy(contract);inputs=[];rows=[];contents={}
@@ -141,6 +216,14 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
             c.execute("""INSERT INTO snapshot_v1.production_provider_approval(tenant_id,subject,job_id,lease_generation,authority_sha256,model,request_sha256,payload_sha256,configuration_sha256,credential_ref,approved_input_tokens,input_rate_microusd_per_million,output_rate_microusd_per_million,owner_cap_microusd,expires_at) VALUES(%s,%s,%s,1,%s,%s,%s,%s,%s,%s,30000,1000000,1000000,40000,to_timestamp(%s))""",(t,s,j,_digest(au),MODEL,plan.request.request_sha256,plan.payload_sha256,config,ref,expires))
         repo=MixedFixtureSpecialistRepo(fac("role_attempt_runtime"),k,lambda _:job,expected_database=pg.DB,production_mode=True)
         old=RoleAttemptRepository(fac("role_attempt_runtime"),k,lambda _:job,expected_database=pg.DB,production_mode=True)
+        if dependent:
+            # Compare the same actual read-only canonical authority under the
+            # historical default and optimized session. Never replay claim/wire.
+            default_repo=MixedFixtureSpecialistRepo(lambda:raw_db("role_attempt_runtime"),k,lambda _:job,expected_database=pg.DB,production_mode=True)
+            start=time.monotonic();baseline=default_repo.current(k);old_elapsed=time.monotonic()-start
+            start=time.monotonic();optimized=repo.current(k);new_elapsed=time.monotonic()-start
+            check("actual_A06_exact_session_jit_same_current",(baseline,optimized),(au,au))
+            print(json.dumps(dict(actual_dependent_role_session_jit=role,default_seconds=round(old_elapsed,3),jit_off_seconds=round(new_elapsed,3),identical_authority=True,queue_lease_seconds=60,grant_window_seconds=50)),flush=True)
         check("actual_isolated_A06_current",repo.current(k),au)
         check("actual_legacy_current_denied",old._run(_SQL_CURRENT,_key_tuple(k)),[])
         check("actual_legacy_claim_denied",old._run(_SQL_CLAIM,(*_key_tuple(k),_digest(au),plan.request.request_sha256,secrets.token_hex(16))),[(False,)])
@@ -166,10 +249,52 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
         with a() as c:
             if "jit" in previous:c.execute(sql.SQL("ALTER ROLE queue_runtime SET jit TO {}").format(sql.Literal(previous["jit"])))
             else:c.execute("ALTER ROLE queue_runtime RESET jit")
+            if dependent:
+                assert c.execute("SELECT rolconfig FROM pg_roles WHERE rolname='role_attempt_runtime'").fetchone()==prior_attempt_role
     if not prepared and role=="A06" and os.getenv("SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY")=="yes":
+        # Consume genuinely current accepted GM provenance promptly: its original
+        # independently attested source window is never extended for this fixture.
+        dependent_enabled=os.getenv("SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY")=="yes"
+        if dependent_enabled:
+            diag("after_actual_A06_child")
+            assert wire_enabled and os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes"
+            with a() as con:
+                prior=pins(con)
+                con.execute((ROOT/"internal/db/specialist_parent_source_fd_current_v1.proposal.sql").read_text(),prepare=False);con.commit()
+                after=pins(con)
+                assert all(after.get(k)==v for k,v in prior.items())
+            _verify_source_fd_reviewer_scope(ctx)
+            from specialist_actual_gm_dependent_sources_case import build
+            if os.getenv("SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY")=="yes":
+                assert os.getenv("SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY")!="yes"
+                # Natural expiration of the original short fixture bundle only.
+                # No clock change, no row write, no renewal, trigger or guard bypass.
+                with a() as con:
+                    remain=con.execute("SELECT extract(epoch FROM expires_at-clock_timestamp()) FROM snapshot_v1.gm_evidence_bundle WHERE (tenant_id,subject,job_id)=(%s,%s,%s)",(t,s,parent)).fetchone()[0]
+                assert remain<=60
+                if remain>0:time.sleep(float(remain)+0.1)
+                try:run(ctx,role="A03",prepared=True,source_builder=build)
+                except ValueError as exc:assert str(exc)=="GM not accepted current"
+                else:raise AssertionError("expired original GM bundle authorized source bytes")
+                with a() as con:
+                    target=ctx["jobs"]["A03"]
+                    assert con.execute("""SELECT (SELECT count(*) FROM snapshot_v1.role_attempt WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_dispatch WHERE job_id=%s),(SELECT count(*) FROM snapshot_v1.production_usage_receipt WHERE job_id=%s)""",(target,target,target)).fetchone()==(0,0,0)
+                    assert con.execute("SELECT state FROM snapshot_v1.queue_job WHERE (tenant_id,subject,request_key)=(%s,%s,%s)",(t,s,parent)).fetchone()==("ACCEPTED",)
+                print(json.dumps(dict(actual_guarded_GM_expired_bundle_negative=True,protected_source_denied=True,role_attempt=0,specialist_dispatch=0,specialist_usage=0,external_provider_calls=0,production=False)),flush=True)
+                return
+            for next_role in ("A03","A11"):
+                run(ctx,role=next_role,prepared=True,source_builder=build)
+            if os.getenv("SMARTON_MEDIA_ACTUAL_PARENT_ONLY")=="yes":
+                assert os.getenv("SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY")=="yes"
+                from customer_strategy_media_execution_case import run_on_accepted_parent
+                media=run_on_accepted_parent(a,db,ctx["gm_authority"])
+                assert media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0
         for next_role in ("A07","A08","A09","A10","A12"):
             run(ctx,role=next_role,prepared=True)
-        with a() as c:
-            accepted=c.execute("""SELECT x.role,q.state FROM snapshot_v1.customer_strategy_specialist_job x JOIN snapshot_v1.queue_job q ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key) WHERE (x.tenant_id,x.subject,x.request_key)=(%s,%s,%s) ORDER BY x.role""",(t,s,parent)).fetchall()
-            assert accepted==[(r,"ACCEPTED" if r not in ("A03","A11") else "PLANNED") for r in ("A03","A06","A07","A08","A09","A10","A11","A12")]
-        print(json.dumps(dict(actual_guarded_GM_six_specialists=True,accepted=6,remaining_dependency_bound=2,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+        with a() as con:
+            accepted=con.execute("""SELECT x.role,q.state FROM snapshot_v1.customer_strategy_specialist_job x JOIN snapshot_v1.queue_job q ON (x.tenant_id,x.subject,x.job_key)=(q.tenant_id,q.subject,q.request_key) WHERE (x.tenant_id,x.subject,x.request_key)=(%s,%s,%s) ORDER BY x.role""",(t,s,parent)).fetchall()
+            assert accepted==[(r,"ACCEPTED" if dependent_enabled or r not in ("A03","A11") else "PLANNED") for r in ("A03","A06","A07","A08","A09","A10","A11","A12")]
+        if dependent_enabled:
+            print(json.dumps(dict(actual_guarded_GM_eight_specialists=True,accepted=8,remaining_dependency_bound=0,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
+        else:
+            print(json.dumps(dict(actual_guarded_GM_six_specialists=True,accepted=6,remaining_dependency_bound=2,external_provider_calls=0,production=False,profile="mixed_pg16_not_fresh115")),flush=True)
