@@ -82,6 +82,59 @@ def private_subnets(panel):
         if not any(n.overlaps(x) for x in used+chosen):chosen.append(n)
         if len(chosen)==2:return chosen
     raise Hold("fresh private reviewer subnets unavailable")
+def issuer_https_probe(path,issuer_ui_ip,ca_path):
+    """Private exact local issuer HTTPS; return only bounded status metadata."""
+    need(path in ("/.well-known/openid-configuration","/protocol/openid-connect/certs"))
+    q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","5","--cacert",str(ca_path),"--resolve","identity.metadata-reviewer.smarton.invalid:443:"+issuer_ui_ip,"--write-out","\n%{http_code}",ISSUER+path],capture_output=True,timeout=6)
+    out,sep,status=q.stdout.rpartition(b"\n")
+    code=int(status) if sep and re.fullmatch(rb"[0-9]{3}",status) else 0
+    if q.returncode:
+        category={6:"dns",7:"connect",28:"timeout",35:"tls_handshake",51:"tls_certificate",52:"empty_reply",60:"tls_certificate",77:"tls_ca_file"}.get(q.returncode,"curl_other")
+        return None,{"category":category,"curl_exit":q.returncode,"http_status":code}
+    if code!=200:return None,{"category":"http_status","curl_exit":0,"http_status":code}
+    try:doc=json.loads(out)
+    except (ValueError,UnicodeError):return None,{"category":"invalid_json","curl_exit":0,"http_status":code}
+    if not isinstance(doc,dict):return None,{"category":"json_shape","curl_exit":0,"http_status":code}
+    return doc,{"category":"json","curl_exit":0,"http_status":code}
+
+def issuer_log_categories(raw):
+    """Never return a raw log line, argument, hostname, realm or credential."""
+    low=raw.lower()
+    signatures={
+      "entry_hold":(b"smarton native metadata reviewer fixture activation hold",),
+      "db_authentication":(b"password authentication failed",b"authentication failed for user"),
+      "db_hba":(b"no pg_hba.conf entry",),
+      "db_connect":(b"connection refused",b"failed to obtain jdbc connection",b"unable to obtain jdbc connection"),
+      "db_dns":(b"unknownhostexception",b"name or service not known"),
+      "db_tls":(b"pkix path building failed",b"sslhandshakeexception",b"certificate verify failed",b"certificate_unknown"),
+      "realm_import":(b"failed to import realm",b"error importing realm",b"unable to import realm",b"failed to import"),
+      "migration":(b"liquibase.exception",b"migrationfailedexception",b"migration failed"),
+      "server_start_failure":(b"failed to start server",b"failed to start in production mode",b"failed to start quarkus"),
+      "server_started":(b"keycloak",b"started in"),
+    }
+    return sorted(k for k,values in signatures.items() if (all(x in low for x in values) if k=="server_started" else any(x in low for x in values)))
+
+def issuer_readiness_diagnostic(issuer,db,db_name,local_admin,last_probe,attempts):
+    # Read-only local diagnostics; raw private logs/HTTP never printed/saved.
+    result={"reviewer_issuer_local_readiness":True,"probe":last_probe,"attempts":attempts,"issuer_state":"unavailable","issuer_exit":None,"db_ready":False,"db_tls_sessions":None,"db_plain_sessions":None,"issuer_log_categories":[],"db_log_categories":[]}
+    try:
+        x=inspect_resource("container",issuer)
+        if x is not None:
+            state=x.get("State",{});value=state.get("Status")
+            if value in ("created","running","paused","restarting","removing","exited","dead"):result["issuer_state"]=value
+            if type(state.get("ExitCode")) is int:result["issuer_exit"]=state["ExitCode"]
+            result["issuer_oom"]=state.get("OOMKilled") is True
+        query="SELECT count(*) FILTER (WHERE s.ssl),count(*) FILTER (WHERE NOT s.ssl) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE a.usename='smarton_metadata_reviewer_idp' AND a.client_addr IS NOT NULL"
+        q=subprocess.run(["docker","exec","-u","postgres",db,"psql","-XAtw","-d",db_name,"-U",local_admin,"-c",query],capture_output=True,timeout=8)
+        data=q.stdout.strip().split(b"|")
+        if q.returncode==0 and len(data)==2 and all(x.isdigit() for x in data):
+            result["db_ready"]=True;result["db_tls_sessions"]=int(data[0]);result["db_plain_sessions"]=int(data[1])
+        for name,key in ((issuer,"issuer_log_categories"),(db,"db_log_categories")):
+            q=subprocess.run(["docker","logs","--tail","120",name],capture_output=True,timeout=10)
+            if q.returncode==0:result[key]=issuer_log_categories(q.stdout+q.stderr)
+    except Exception:result["diagnostic_partial"]=True
+    print(json.dumps(result,sort_keys=True),flush=True)
+
 def read_phase(path,uid,gid):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
     try:
@@ -259,17 +312,22 @@ class ReviewerEnvironment:
             "-e","SMARTON_CURRENT115_REVIEWER_NATIVE_APPROVAL_SHA256="+p.native_approval_sha,"-e","SMARTON_CURRENT115_REVIEWER_NATIVE_REQUEST_SHA256="+self.request_sha,
             "--mount",mount(mountdir,"/run/smarton-metadata-reviewer-active"),"--mount",mount(active_realm,"/opt/keycloak/data/import/smarton-metadata-reviewers-fixture-realm.json"),self.active_tag],"issuer")
         p.cmd("docker","network","connect","--ip",issuer_ui_ip,"--alias","identity.metadata-reviewer.smarton.invalid",self.uinet,issuer)
+        last_probe={"category":"not_observed","curl_exit":None,"http_status":None};attempts=0
         def read_issuer(path):
-            q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","5","--cacert",str(ic[0]),"--resolve","identity.metadata-reviewer.smarton.invalid:443:"+issuer_ui_ip,ISSUER+path],capture_output=True,timeout=6)
-            if q.returncode!=0:return None
-            try:return json.loads(q.stdout)
-            except Exception:return None
+            nonlocal last_probe,attempts
+            doc,last_probe=issuer_https_probe(path,issuer_ui_ip,ic[0]);attempts+=1
+            return doc
         discovery=None
         def issuer_ready():
-            nonlocal discovery
+            nonlocal discovery,last_probe
             discovery=read_issuer("/.well-known/openid-configuration")
+            if type(discovery) is dict and discovery.get("issuer")!=ISSUER:last_probe={**last_probe,"category":"issuer_mismatch"}
             return type(discovery) is dict and discovery.get("issuer")==ISSUER
-        wait(issuer_ready,until=time.time()+90)
+        try:wait(issuer_ready,until=time.time()+90)
+        except Hold:
+            issuer_readiness_diagnostic(issuer,db,plan["db_name"],plan["local_admin"],last_probe,attempts)
+            raise
+        issuer_readiness_diagnostic(issuer,db,plan["db_name"],plan["local_admin"],last_probe,attempts)
         need((discovery["authorization_endpoint"],discovery["token_endpoint"],discovery["jwks_uri"])==(ISSUER+"/protocol/openid-connect/auth",ISSUER+"/protocol/openid-connect/token",ISSUER+"/protocol/openid-connect/certs"))
         jwks=read_issuer("/protocol/openid-connect/certs");need(type(jwks) is dict and type(jwks.get("keys")) is list)
         keys={}
