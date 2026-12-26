@@ -8,11 +8,11 @@ class Cases(unittest.TestCase):
         panel=Mock()
         for f,kw in ((m.import_fixture_profiles,dict(panel=panel,plan=None,session_digest=None)),
           (m.run_canonical_presend,dict(panel=panel,binding=None,phase1=None,decision=None,plan=None,prepared=None)),
-          (m._rpc,dict(panel=panel,role=None,statement=None,args=None))):
+          (m._rpc,dict(panel=panel,operation=None,args=None))):
             with self.assertRaises(Exception):f(**kw)
         self.assertFalse(panel.mock_calls)
     def test_direct_fixed_calls_and_no_provider(self):
-        src=inspect.getsource(m.run_canonical_presend)
+        src=inspect.getsource(m.run_canonical_presend)+inspect.getsource(m._rpc)
         for x in ("approve_customer_strategy_manifest","prepare_manifest_a01","derive_manifest_a01","A01AtomicHold","claimant.claim()","approve_manifest_launch",'AuditEvent("PRESEND"'):
             if x=="approve_customer_strategy_manifest":
                 self.assertIn("OWNER_MANIFEST_SQL",src)

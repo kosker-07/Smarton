@@ -64,9 +64,17 @@ class PreparedCanonicalA01:
     launch_reviewer_actor:str
     execution_authorized:bool=False
 
-def _rpc(panel,role,statement,args):
-    # Not an extensible execution route; only fixed below call sites, dormant.
+def _rpc(panel,operation,args):
+    # Exact finite operation labels; callers cannot supply a role or SQL.
     _gate()
+    fixed={
+      "owner_manifest":("customer_strategy_limit_admin",OWNER_MANIFEST_SQL,4),
+      "prepare":("customer_strategy_manifest_gate","SELECT snapshot_v1.prepare_manifest_a01(%s,%s,%s,%s,%s,%s)",6),
+      "derive":("customer_strategy_manifest_gate","SELECT snapshot_v1.derive_manifest_a01(%s,%s,%s,%s,%s,%s)",6),
+      "launch":("customer_strategy_launch_reviewer","SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,to_timestamp(%s))",4),
+    }
+    need(type(operation) is str and operation in fixed and type(args) is tuple and len(args)==fixed[operation][2])
+    role,statement,_=fixed[operation]
     with panel.tls(role) as c:
         result=c.execute(statement,args).fetchone()[0];c.commit()
     need(result is True)
@@ -92,11 +100,10 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     from internal.runtime.a01_claim import A01Claim
     from internal.runtime.worker import WorkerScope
     from internal.skills.role_attempts import RoleAttemptRepository,_digest
-    from internal.skills.role_execution import Authority,AttemptBinding,AuditEvent
-    from tests.deploy.current115_product_test_owner_current_bridge import LIMIT,ProductTestCurrentCapsule
-    need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and type(decision) is PhaseTwoReviewedMetadata and type(prepared) is PreparedCanonicalA01 and prepared.execution_authorized is False)
+    from internal.skills.role_execution import Authority,AttemptBinding,AuditEvent,TransportRequest
+        need(type(binding) is ProductTestCanonicalBinding and type(phase1) is PhaseOne and type(decision) is PhaseTwoReviewedMetadata and type(prepared) is PreparedCanonicalA01 and prepared.execution_authorized is False)
     a=prepared.authority;source=prepared.source_plan;request=prepared.request;p=prepared.execution;envelope=prepared.envelope
-    need(type(a) is Authority and type(source) is A01SourcePlan)
+    need(type(a) is Authority and type(source) is A01SourcePlan and type(request) is TransportRequest)
     _remaining(plan,a)
     record=binding.record();actors=record["actors"];k=a.key;t,s,j=k.tenant,k.subject,k.job_id;root=record["request_key"]
     need((t,s,j,k.worker_actor,k.lease_generation)==(record["tenant"],actors["customer_subject"],phase1.a01_job,actors["worker_actor"],1))
@@ -111,16 +118,15 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     # Manifest requires independently reviewed exact all-five descriptors from
     # existing prospective read-only preflight; constructing them is not done here.
     _remaining(plan,a)
-    _rpc(panel,LIMIT,OWNER_MANIFEST_SQL,(s,root,plan.requested_until_us//1000000,Jsonb(envelope)))
+    _rpc(panel,"owner_manifest",(s,root,plan.requested_until_us//1000000,Jsonb(envelope)))
     _remaining(plan,a)
-    gate_role="customer_strategy_manifest_gate"
-    _rpc(panel,gate_role,"SELECT snapshot_v1.prepare_manifest_a01(%s,%s,%s,%s,%s,%s)",(t,s,root,j,Jsonb(w),Jsonb(p)))
+    _rpc(panel,"prepare",(t,s,root,j,Jsonb(w),Jsonb(p)))
     need(panel.admin("SELECT execution_plan_sha,execution_plan FROM snapshot_v1.customer_strategy_manifest_a01_prepared WHERE (tenant_id,subject,request_key,job_id)=(%s,%s,%s,%s)",(t,s,root,j))==[(w["execution_plan_sha"],p)])
     _remaining(plan,a)
     hold=A01AtomicHold(lambda:panel.tls("a01_hold_writer"),expected_database="smarton").reserve(source,enabled=True)
     need(hold.reason=="reserved")
     _remaining(plan,a)
-    _rpc(panel,gate_role,"SELECT snapshot_v1.derive_manifest_a01(%s,%s,%s,%s,%s,%s)",(t,s,root,j,Jsonb(w),Jsonb(p)))
+    _rpc(panel,"derive",(t,s,root,j,Jsonb(w),Jsonb(p)))
     need(panel.admin("""SELECT g.authority_sha256,g.role_job_sha256,g.lease_until,p.request_sha256,p.payload_sha256,p.configuration_sha256,p.credential_ref
          FROM snapshot_v1.role_attempt_grant g JOIN snapshot_v1.production_provider_approval p USING(tenant_id,subject,job_id,lease_generation)
          WHERE (g.tenant_id,g.subject,g.job_id)=(%s,%s,%s)""",(t,s,j))==[(_digest(a),_digest(a.role_job),a.lease_until,request.request_sha256,payload,w["config_sha"],w["credential_ref"])])
@@ -136,7 +142,7 @@ def run_canonical_presend(*,panel,binding,phase1,decision,plan,prepared):
     attempt=repo.claim(AttemptBinding(a,request.request_sha256));need(attempt is not None)
     _remaining(plan,a)
     # Independent pre-existing launch binding is mandatory; no INSERT here.
-    _rpc(panel,"customer_strategy_launch_reviewer","SELECT snapshot_v1.approve_manifest_launch(%s,%s,%s,to_timestamp(%s))",(w["execution_plan_sha"],request.request_sha256,payload,a.lease_until))
+    _rpc(panel,"launch",(w["execution_plan_sha"],request.request_sha256,payload,a.lease_until))
     need(panel.admin("""SELECT request_key,stage,reviewer_actor,plan_sha,request_sha,payload_sha,configuration_sha,credential_ref,credential_generation,floor(extract(epoch FROM expires_at))::bigint
          FROM snapshot_v1.manifest_launch_approval WHERE (tenant_id,subject,job_id)=(%s,%s,%s)""",(t,s,j))==[(root,"A01",prepared.launch_reviewer_actor,w["execution_plan_sha"],request.request_sha256,payload,w["config_sha"],w["credential_generation"],a.lease_until)])
     _remaining(plan,a)
