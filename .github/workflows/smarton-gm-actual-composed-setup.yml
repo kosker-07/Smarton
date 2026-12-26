@@ -1,0 +1,140 @@
+name: SMARTon actual mixed accepted-copy media planning adapter compatibility
+on:
+  push:
+    branches: ['review/roky-media-planner-adapter-ci-v2']
+permissions: {}
+jobs:
+  metadata-pg16:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [positive]
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "cfcd5cde0803b59e23c3a0b8ed17b227f3d0feef"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned isolated fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pgreview"
+          "$RUNNER_TEMP/pgreview/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Exact mixed synthetic sentinel unit gate
+        run: |
+          sudo unshare -n -- env PYTHONPATH="$PWD" "$RUNNER_TEMP/pgreview/bin/python" -B -m unittest discover -s tests/skills -p test_specialist_guarded_mixed_synthetic_key.py -v
+      - name: Actual PG16 separate broker, worker and response reviewer
+        env:
+          PGPASSWORD: shared_role_union_disposable_test_only
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGDATABASE: postgres
+          PGUSER: smarton_ci
+          CUSTOMER_RUN: 'yes'
+          GM_CASE: first
+          MANIFEST_A01_ONLY: 'yes'
+          MANAGED_OPENAI_COINSTALL_3: 'yes'
+          MANIFEST_A01_RUNTIME_ONLY: 'yes'
+          SMARTON_OPENAI_A01_DISPOSABLE_ONLY: 'yes'
+          SMARTON_OPENAI_BROKER_CANONICAL_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A01_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A01_DUAL_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A02_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_LATE_CLAIM_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A14_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A14_RESPONSE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_GM_ACTUAL_UPSTREAM_CUSTODY_DISPOSABLE_ONLY: 'yes'
+          SMARTON_GM_ACTUAL_SETUP_ONLY: 'yes'
+          SMARTON_GM_OPENAI_MATERIALIZE_ONLY: 'yes'
+          SMARTON_GM_OPENAI_DURABLE_COMMIT_ONLY: 'yes'
+          SMARTON_GM_OPENAI_PAYLOAD_CUSTODY_ONLY: 'yes'
+          SMARTON_GM_OPENAI_POSITIVE_HOLD_ONLY: 'yes'
+          SMARTON_GM_OPENAI_PHASE_CURRENT_ONLY: 'yes'
+          SMARTON_GM_OPENAI_CLAIM_ONLY: 'yes'
+          SMARTON_A14_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_V5_A02_ROUTE_DISPOSABLE_ONLY: 'yes'
+          A13_STAGE_WIRE_CASE: positive
+          MANAGED_A01_RESPONSE_CASE: positive
+          SMARTON_MANAGED_A02_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_LATE_CURRENT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A02_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_OPENAI_FOUR_LATE_RPC_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_LATE_V5_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MANAGED_A13_STAGE_LAUNCH_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_STAGE_BROKER_DISPOSABLE_ONLY: 'yes'
+          SMARTON_A13_STAGE_WIRE_DISPOSABLE_ONLY: 'yes'
+          SMARTON_055_DISPOSABLE_ONLY: 'yes'
+          SMARTON_045_DISPOSABLE_ONLY: 'yes'
+          A02_WORKER_FIXTURE: success
+          A14_WORKER_FIXTURE: success
+          FULL_CHAIN_GM_DISPATCH: '1'
+          SMARTON_SPECIALIST_GM_HANDOFF_ONLY: 'yes'
+          SMARTON_SPECIALIST_GM_A06_CLAIM_ONLY: 'yes'
+          SMARTON_SPECIALIST_GM_A06_WIRE_ONLY: 'yes'
+          SMARTON_SPECIALIST_GM_INDEPENDENT_ROLES_ONLY: 'yes'
+          SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY: 'yes'
+          SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY: 'yes'
+          SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY: ${{ matrix.case == 'positive' && 'yes' || 'no' }}
+          SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY: ${{ matrix.case == 'expired' && 'yes' || 'no' }}
+          SMARTON_SPECIALIST_OUTPUT_DISPOSABLE_ONLY: 'yes'
+          SMARTON_MEDIA_ACTUAL_PARENT_ONLY: 'yes'
+          SMARTON_MEDIA_PLANNER_ADAPTER_ONLY: 'yes'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -keyout "$RUNNER_TEMP/pgreview.key" -out "$RUNNER_TEMP/pgreview.pem" -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1
+          export ROLE052_TEST_CA="$RUNNER_TEMP/pgreview.pem"
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg; }
+          docker build -q -f deploy/smarton/Dockerfile.postgres -t openai-meta-pg16 deploy/smarton
+          docker run -d --name openai-meta-pg16 -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smarton_ci -e POSTGRES_PASSWORD=shared_role_union_disposable_test_only -e POSTGRES_DB=postgres openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          docker cp "$RUNNER_TEMP/pgreview.key" openai-meta-pg16:/tmp/pgreview.key
+          docker cp "$RUNNER_TEMP/pgreview.pem" openai-meta-pg16:/tmp/pgreview.pem
+          docker exec -u root openai-meta-pg16 sh -ec 'chown postgres:postgres /tmp/pgreview.key /tmp/pgreview.pem; chmod 600 /tmp/pgreview.key; chmod 644 /tmp/pgreview.pem'
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/pgreview.pem'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/pgreview.key'"
+          docker exec -u postgres openai-meta-pg16 psql -U smarton_ci -d postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart openai-meta-pg16 >/dev/null
+          for i in $(seq 1 30); do docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec openai-meta-pg16 pg_isready -h 127.0.0.1 -U smarton_ci
+          printf '%s\n' '127.0.0.1 api.openai.com api.deepseek.com api.higgsfield.ai' | sudo tee -a /etc/hosts >/dev/null
+          PYTHONPATH=. "$RUNNER_TEMP/pgreview/bin/python" -B -m unittest discover -s tests/unit -p test_customer_strategy_media_planner.py -v
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/gm_actual_four_source_case.py
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/media_planner_adapter_fixture_hook.py
+          export SMARTON_A14_CLAIM_STATIC="$(sudo -n env GITHUB_ACTIONS=true SMARTON_GM_ACTUAL_SETUP_ONLY=yes "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/managed_openai_four_late_v9_a14_claim_worker_rpc_process_case.py --stage-static)"
+          [[ "$SMARTON_A14_CLAIM_STATIC" == /tmp/smarton-a14-claim-static-* ]]
+          export SMARTON_A14_BROKER_STATIC="$(sudo -n env GITHUB_ACTIONS=true SMARTON_A14_STAGE_BROKER_DISPOSABLE_ONLY=yes "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_a14_stage_positive_process_case.py --stage-static)"
+          export SMARTON_A14_REVIEWER_STATIC="$(sudo -n env GITHUB_ACTIONS=true SMARTON_A14_COMPOSED_REVIEWER_PROCESS_DISPOSABLE_ONLY=yes "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/openai_a14_composed_receipt_reviewer_process_case.py --stage-static)"
+          [[ "$SMARTON_A14_BROKER_STATIC" == /tmp/smarton-a14-broker-static-* && "$SMARTON_A14_REVIEWER_STATIC" == /tmp/smarton-a14-reviewer-static-* ]]
+          export SMARTON_GM_STATIC="$(sudo -n env GITHUB_ACTIONS=true SMARTON_GM_ACTUAL_SETUP_ONLY=yes "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/gm_openai_materialize_supervisor.py --stage-static)"
+          [[ "$SMARTON_GM_STATIC" == /tmp/smarton-gm-static-* ]]
+          trap 'sudo rm -rf -- "$SMARTON_A14_CLAIM_STATIC" "$SMARTON_A14_BROKER_STATIC" "$SMARTON_A14_REVIEWER_STATIC" "$SMARTON_GM_STATIC"' EXIT
+          "$RUNNER_TEMP/pgreview/bin/python" -B tests/postgres/customer_strategy_manifest_a01_openai_case.py | tee "$RUNNER_TEMP/openai-meta.jsonl"
+          python - "$RUNNER_TEMP/openai-meta.jsonl" <<'PY'
+          import json,sys
+          lines=open(sys.argv[1]).read().splitlines()
+          media=[json.loads(l) for l in lines if l.startswith('{"MEDIA_EXECUTION_RESULT":')]
+          assert len(media)==1,media
+          m=media[0]
+          assert m['MEDIA_EXECUTION_RESULT']=='PLANNER_ONLY' and m['actual_parent_same_catalog'] and m['external']==m['paid']==m['media_claimed']==m['media_dispatch']==m['media_usage']==0 and not m['actual_customer'] and not m['production'],m
+          assert len(set(m['checks']))==len(m['checks'])==m['unique']==13,m
+          assert {'media_adapter_default_off','media_adapter_missing_media_optin','media_adapter_wrong_subject','media_adapter_unknown_request','media_adapter_stale_A06_read_grant','media_adapter_negatives_no_mapping','canonical_media_plan','media_adapter_replay_no_duplicate','media_adapter_exact_two_predecessors_original_window','media_adapter_original_GM_copy_rows_unchanged','media_adapter_no_account_key_launch_operation_asset','media_adapter_no_claim_attempt_dispatch_usage','owner_media_opt_in'}==set(m['checks']),m
+          wire=[json.loads(l) for l in lines if l.startswith('{"actual_guarded_GM_to_A06_wire_copy"')]
+          assert len(wire)==1 and wire[0]['actual_A06_plan_accepted'] and wire[0]['actual_A06_copy_child_accepted'] and wire[0]['external_provider_calls']==0 and not wire[0]['production'],wire
+
+          PY
