@@ -21,6 +21,12 @@ def guard():
     for p,want in REVIEWED_IPC_PINS:
         raw=(ROOT/p).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 DIAGNOSTIC_STAGE="child_guard"
+ACTION_HTTP_STATUS=None
+ACTION_STATE="unobserved"
+def action_response(status,state):
+    global ACTION_HTTP_STATUS,ACTION_STATE
+    if (status is None or type(status) is int and 100<=status<=599) and state in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD","missing","other","unobserved"):
+        ACTION_HTTP_STATUS=status;ACTION_STATE=state
 def stage(name):
     global DIAGNOSTIC_STAGE
     need(name in DIAGNOSTIC_STAGES);DIAGNOSTIC_STAGE=name
@@ -89,11 +95,11 @@ def main():
             return CurrentScopeReady(obj["intent_sha"],lease)
         need(set(obj)=={"phase","accepted"});progress.append(phase)
     def check(name,ok):need(ok is True and name not in checks);checks.append(name)
-    result=run_browser(plan,wait_current_scope=lambda:checkpoint("READY_FOR_NATIVE_CLAIM"),checkpoint=checkpoint,check=check,choice="APPROVE_METADATA_ONLY",diagnostic_stage=stage)
+    result=run_browser(plan,wait_current_scope=lambda:checkpoint("READY_FOR_NATIVE_CLAIM"),checkpoint=checkpoint,check=check,choice="APPROVE_METADATA_ONLY",diagnostic_stage=stage,diagnostic_response=action_response)
     need(progress==list(PHASES) and result["actualUiReviewResponse"] is True and result["actualReplayRefused"] is True and result["requiresIndependentDurableDbConfirmation"] is True and result["actualBrokerEpoch"] is result["actualTransport"] is False)
     print(json.dumps({"actual_native_reviewer_browser_ui_response":True,"checked_phases":progress,"checks":checks,"passed":len(checks),"failed":0,"requiresIndependentDurableDbConfirmation":True,"brokerEpoch":False,"transport":False,"production":False},sort_keys=True),flush=True)
 if __name__=="__main__":
     try:main()
     except Exception as exc:
-        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc),"network_category":failure_network_category(exc)},sort_keys=True),flush=True)
+        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc),"network_category":failure_network_category(exc),"action_http_status":ACTION_HTTP_STATUS,"action_state":ACTION_STATE},sort_keys=True),flush=True)
         print("REVIEWER_BROWSER_IPC_HOLD",flush=True);raise SystemExit(78)

@@ -125,7 +125,8 @@ def prospective_setup''')
             assert all(not inspect(cmd,i)["State"]["Running"] for i in ids) and archive_digest(custody)==digest
         actions.append(("native_original_source_unchanged",verify_original))
         actions.append(("native_custody",lambda:remove_reserved_dir(work)))
-        cleanup_steps(actions)""")
+        cleanup_steps(actions)
+        print(json.dumps({"reviewer_e2e_clone_cleanup_verified":True,"source_unchanged":True,"production":False}),flush=True)""")
 '''
     extra+=cleanup_extra
     assert source.count(anchor)==1
