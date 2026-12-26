@@ -1,0 +1,27 @@
+name: Current115 independent native public history map source only
+on:
+  push:
+    branches: [review/roky-current115-public-history-native-map-source-20261226]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned Python
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Isolated mocked historical public record checks
+        run: |
+          test "$(git rev-parse HEAD^)" = 65c282035539b4d5eda7ec0d5e79adc25b200512
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_phase2_public_history.PublicHistoryTest
+          echo 'native_public_history_map_source_only=true actual_old_native_map=false actual_old_tls_jwks=false mocked=true actual_fd=false actual_custody=false actual_runtime=false actual_key=false actual_signature=false actual_host=false actual_issuer=false actual_authority=false actual_ipc=false historical_commitment_not_fresh_authentication=true actual_issuance=false provider=false production=false'
