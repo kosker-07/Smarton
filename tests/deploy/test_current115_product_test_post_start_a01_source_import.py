@@ -30,6 +30,24 @@ class Cases(unittest.TestCase):
         self.assertFalse(db.mock_calls)
     def test_closed_before_panel_or_rpc(self):
         trap=Mock()
-        with self.assertRaises(Exception):m.import_approved(panel=trap,binding=trap,phase1=trap,decision=trap,plan=trap,source=trap,documents=trap)
+        with self.assertRaises(Exception):m.import_approved(panel=trap,binding=trap,phase1=trap,decision=trap,plan=trap,source=trap,documents=trap,signed_raw=trap)
         with self.assertRaises(Exception):m._fixed_call(trap,"approve",())
         self.assertFalse(trap.mock_calls)
+
+    def test_mutated_job_or_digest_rejected(self):
+        docs,s,db=self.setup_case()
+        old=s.job_sha;s.job_sha="f"*64
+        with self.assertRaises(Exception):m._arguments(s,docs,110,100)
+        s.job_sha=old;s.job=replace(s.job,inputs=(s.job.inputs[0],s.job.inputs[0]))
+        with self.assertRaises(Exception):m._arguments(s,docs,110,100)
+        self.assertFalse(db.mock_calls)
+    def test_exact_signed_source_policy_commitment(self):
+        from types import SimpleNamespace
+        docs,s,db=self.setup_case();rows=m._arguments(s,docs,110,100)
+        raw=m.encode({"source_policy_sha":m._policy_sha("b","p",rows)})
+        decision=SimpleNamespace(decision_sha=m.h(raw))
+        m._match_signed_policy(raw,decision,"b","p",rows)
+        for bad in ((rows[0],),(rows[1],rows[0])):
+            with self.assertRaises(Exception):m._match_signed_policy(raw,decision,"b","p",bad)
+        with self.assertRaises(Exception):m._match_signed_policy(raw,decision,"other","p",rows)
+        self.assertFalse(db.mock_calls)
