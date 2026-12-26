@@ -50,6 +50,19 @@ e23ff68eb37f366e4496aa8b3c0df5f9bae669af.
 Exact actual catalog comparators remain the independently reviewed installed
 fingerprints; source blobs alone do not authorize a deployment.
 
+Critical session boundary: existing `manifest_a01_runtime_current` requires
+the original runtime session_user and exact worker/tenant scope; existing
+`manifest_launch_plan` is constrained to launch reviewer/runtime sessions.
+Their exact current guard routines are not a callable authorization API for a
+new metadata reviewer or owner. Neither role impersonation nor expanding
+historical function grants or setting arbitrary GUCs is a permissible way
+to reuse them. The existing PRESEND/observed row proves the earlier canonical
+review/current transition but does not prove later current authority. A future
+metadata capability must independently revalidate the same current semantics
+under its own explicitly reviewed legitimate transaction boundary, or remain
+HOLD. The locked read-only root witness is evidence for review, not the
+application admission decision.
+
 ## Concrete non-activating next seam
 
 The pure `current115_a01_metadata_review_intent` module is a deterministic,
