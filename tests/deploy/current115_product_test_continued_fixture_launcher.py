@@ -100,8 +100,8 @@ def revalidation_gate():
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
 # Fixed current strict40 source leaves. This is a dormant manifest contract,
-# not a pin activation. Dedicated reviewer package successor must be added
-# and independently reviewed before any actual graph.
+# not a pin activation. The four dedicated reviewer runtime package files
+# enter through the exact provenance recipe; the profile is pinned externally.
 PRELIMINARY_REQUIRED_LAUNCHER_SOURCES=frozenset((
     PRELIMINARY_LAUNCHER,PRELIMINARY_ENTRY,PRELIMINARY_HANDOFF,PRELIMINARY_PROVENANCE,PRELIMINARY_CUSTODY,ISSUER,SUPERVISOR,SETUP,
     "tests/deploy/current115_product_test_phase2_preliminary_parent.py",
@@ -124,8 +124,9 @@ PRELIMINARY_REQUIRED_LAUNCHER_SOURCES=frozenset((
     "tests/deploy/customer_prospective115_host_compose_ci.py"))
 
 def preliminary_launcher_pin_paths():
-    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import RECIPE_SOURCES
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import RECIPE_SOURCES,STRICT40_CONTAINER_PACKAGE_SOURCES
     paths=PRELIMINARY_REQUIRED_LAUNCHER_SOURCES|RECIPE_SOURCES
+    need(STRICT40_CONTAINER_PACKAGE_SOURCES<=RECIPE_SOURCES)
     need("tests/deploy/current115_product_test_continued_fixture_launcher.py" not in paths)
     return paths
 

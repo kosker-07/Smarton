@@ -27,6 +27,13 @@ ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PRELIMINARY_PROVENANCE_PINS=()
 # Exact dependency set for a future independently reviewed fixed fixture.
 # Outer distinct launcher pins this module (no self/reciprocal pin here).
+# Host recipe pins the container profile blob externally. The installed
+# profile's own non-self pin list remains separate; never embed self hash.
+STRICT40_CONTAINER_PACKAGE_SOURCES=frozenset((
+    "deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile",
+    "tests/deploy/current115_product_test_phase2_strict40_container_profile.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py"))
 RECIPE_SOURCES=frozenset((
     "internal/runtime/current115_metadata_review_scope.py",
     "internal/runtime/current115_product_test_canonical_binding.py",
@@ -41,7 +48,7 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01_native_observer.py",
     "tests/deploy/current115_product_test_phase2_strict40_native_observation.py",
     "tests/deploy/current115_product_test_post_start_a01_native_host.py",
-    "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py"))
+    "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py"))|STRICT40_CONTAINER_PACKAGE_SOURCES
 PREPARE_MARKER_NAME="phase2-identity-only-prepare-attempt-once"
 
 @dataclass(frozen=True,slots=True,repr=False)
