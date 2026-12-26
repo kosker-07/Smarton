@@ -1,0 +1,25 @@
+name: SMARTon dormant post START A01 fresh customer DB witness source tests
+on:
+  push:
+    branches: [review/roky-a01-fresh-customer-db-witness-source-2200]
+    paths: [.github/workflows/roky-a01-fresh-customer-db-witness-source-2200.yml]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact ten dormant app and DB witness source tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 33603f1414f12271058cc5d588e78720d72f6581
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/fresh-evidence-test-venv"
+          "$RUNNER_TEMP/fresh-evidence-test-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/fresh-evidence-test-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_app tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_db_witness
