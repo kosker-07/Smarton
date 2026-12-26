@@ -89,3 +89,5 @@ test scope, retire exact service ACL/role, remove only temporary test
 policies and verify historical RLS/catalog equality, destroy scratch even
 on failure. No provider/epoch/enrollment/transport or prior reviewer
 fixture receipt. This document does not create policies.
+
+Terminal archive correction: the original 030 source was replaced by 035 and then role_deepseek_v1. The terminal source body matches the already-existing immutable OpenAI runtime pin 62c2d3931f2a971bc0c9d0e932a78d0a6035dc70c990cba817172dc2a56169ee; the generated test clone retains the terminal dynamic held-model provider check via role_job_provider, never a hardcoded provider. Actual installed hash must equal that existing pin. No historical pin/body is changed.

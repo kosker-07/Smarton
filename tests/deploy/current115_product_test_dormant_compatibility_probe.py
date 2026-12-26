@@ -44,7 +44,12 @@ def examine(root,project,db,sql,dc,creds,profile,check):
     originals=((keys[0],"manifest_a01_runtime_current","$f$"),(keys[1],"manifest_a01_openai_config","$f$"),(keys[2],"a01_sources_current","$fn$"))
     for path,name,tag in originals:
         source=extract(exact(archive,path,ARCHIVE_FILES[path]),name,tag)
-        check("product_test_compat_archived_original_"+name,actual_body_sha(sql,admin,"snapshot_v1",name)==expected_body_sha(source,"snapshot_v1."+name))
+        actual_digest=actual_body_sha(sql,admin,"snapshot_v1",name)
+        expected_digest=expected_body_sha(source,"snapshot_v1."+name)
+        print(json.dumps({"canonical_helper":name,"actual_body_sha256":actual_digest,"archived_expected_body_sha256":expected_digest},sort_keys=True),flush=True)
+        if name=="a01_sources_current":
+            check("product_test_compat_terminal_source_existing_runtime_pin",expected_digest=="62c2d3931f2a971bc0c9d0e932a78d0a6035dc70c990cba817172dc2a56169ee")
+        check("product_test_compat_archived_original_"+name,actual_digest==expected_digest)
     variants=compile_product_test_sources()
     for source in variants.values():sql(admin,source)
     proof=compile_current_proof(archive)
