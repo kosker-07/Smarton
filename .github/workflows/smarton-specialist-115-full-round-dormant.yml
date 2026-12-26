@@ -1,0 +1,45 @@
+name: SMARTon isolated post-terminal normal media N0 sealed schema
+on:
+  push:
+    branches: ['review/roky-normal-media-n0-coinstall-ci']
+permissions: {}
+jobs:
+  actual-alternate:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "697299720c5bb0cc7fe7fec0c363f8ca1b407286"
+          git checkout -q --detach HEAD^
+          test "$(git rev-parse HEAD)" = "697299720c5bb0cc7fe7fec0c363f8ca1b407286"
+      - name: Exact pinned dependencies and isolated images
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/openaipeer"
+          "$RUNNER_TEMP/openaipeer/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-prospective-openai-peer-review:exact .
+      - name: Actual fresh 115, exact dormant media, then isolated owner recovery and N0
+        run: |
+          set -euo pipefail
+          SMARTON_NORMAL_MEDIA_N0_ONLY=yes "$RUNNER_TEMP/openaipeer/bin/python" -B tests/deploy/normal_media_n0_coinstall_fixture.py
+          SMARTON_NORMAL_MEDIA_N0_ONLY=yes SMARTON_SPECIALIST_115_ADDITIVE_ONLY=yes SMARTON_FULL_ROUND_115_DORMANT_ONLY=yes "$RUNNER_TEMP/openaipeer/bin/python" -B tests/deploy/customer_strategy_openai_a14_corrected_dormant_install_peer_ci.py smarton-prospective-openai-peer-review:exact | tee "$RUNNER_TEMP/openaipeer.jsonl"
+          python3 - "$RUNNER_TEMP/openaipeer.jsonl" <<'PY'
+          import json,sys
+          x=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
+          assert x['actualPG16'] and x['actualKernelPeer'] and x['freshVolume'] and x['phases']==115 and x['A14ResponseGrants']==0 and x['A14WorkerHold'] and x['A14WireGrants']==0
+          assert x['passed']>=100 and x['passed']==len(set(x['checks'])) and x['failed']==0 and x['readerRoles']==19
+          assert x['providerCalls']==0 and not x['production'] and not x['activationAuthorized']
+          assert all(k in x['checks'] for k in ('specialist_broker_dormant_legacy_bridge_absent','specialist_115_broker_exact_corrected_database_and_fixture_limits','specialist_115_parent_fd_exact_pin_and_scope','specialist_115_response_reviewer_exact_two_rpcs','specialist_115_media_and_round_all_empty','specialist_115_full_round_reader_exact_single_rpc','specialist_115_reader_no_raw_table_acl','specialist_115_media_owner_exact','specialist_115_all_new_roles_no_memberships','specialist_115_dormant_worker_and_media_no_connections'))
+          assert len([k for k in x['checks'] if k.startswith('normal_media_n0_')])==50,x
+          assert len([k for k in x['checks'] if k.startswith('n0_coinstall_')])==10,x
+          raw=open(sys.argv[1]).read()
+          assert 'NORMAL_MEDIA_N0_RESULT tables=7 current_authority=false execution=false new_roles=0 provider=0 production=false' in raw
+          assert 'NORMAL_MEDIA_N0_COINSTALL_SCOPE previous_media_recovery_gap=6 full_recovery_ready=false historical_115_reclassified=false' in raw
+          PY
