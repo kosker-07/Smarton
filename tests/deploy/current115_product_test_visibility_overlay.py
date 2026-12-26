@@ -130,10 +130,10 @@ CREATE OR REPLACE FUNCTION {S}.proof_enabled() RETURNS boolean LANGUAGE sql VOLA
  AND EXISTS(SELECT FROM pg_roles r WHERE r.rolname=session_user AND r.rolcanlogin
   AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication)
   AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
- AND has_function_privilege(session_user,'{S}.observe_current()','EXECUTE')
+ AND has_function_privilege(session_user,to_regprocedure('{S}.observe_current()'),'EXECUTE')
  AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
    WHERE (n.nspname IN ('snapshot_v1','profile_v1','current115_metadata_owner_v1','current115_metadata_admission_v1','current115_metadata_ui_v1','current115_product_stepup_v1','{S}') OR n.nspname LIKE 'gm_%')
-   AND p.oid<>'{S}.observe_current()'::regprocedure AND has_function_privilege(session_user,p.oid,'EXECUTE'))
+   AND p.oid<>to_regprocedure('{S}.observe_current()') AND has_function_privilege(session_user,p.oid,'EXECUTE'))
  AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE (n.nspname IN ('snapshot_v1','profile_v1','current115_metadata_owner_v1','current115_metadata_admission_v1','current115_metadata_ui_v1','current115_product_stepup_v1','{S}') OR n.nspname LIKE 'gm_%')
    AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))
