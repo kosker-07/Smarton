@@ -9,18 +9,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 from hashlib import sha256
-import base64,json,os,re,socket,ssl,stat,time
+import base64,json,os,re,socket,ssl,stat,time,subprocess
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_der_public_key
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,SyntheticUser,parse_approval,need,canonical,digest,ISSUER
 from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
-from tests.deploy.current115_product_test_native_scratch import owned,no_ports,exact_network,protected_read
+from tests.deploy.current115_product_test_native_scratch import owned,no_ports,exact_network,protected_read,PG
 from tests.deploy.current115_product_test_native_scratch_operator import read_policy,db_observation,issuer_doc
 from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app import (
     INSTRUCTION_FIELDS,INSTRUCTION_PURPOSE,INSTRUCTION_ACTION,INSTRUCTION_DOMAIN,MOUNTS,reviewer_slot,
     native_key_policy,tls_material,verify_child_metadata)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from tests.deploy.current115_product_test_post_start_a01_native_effective_config import (
+    validate_effective_config,validate_endpoint,db_environment,issuer_environment)
 
 REVIEWED_PHASE2_NATIVE_OBSERVER_PINS=()
 BASE_MATERIAL=MOUNTS-frozenset(("scope.json","scope.sig","identity-instruction.json","identity-instruction.sig","identity-public.key"))
@@ -96,6 +98,12 @@ class NativeIssuerObservation:
     reviewer_ui_ca_sha:str
     reviewer_ui_cert_sha:str
     expires_at:int
+    db_id:str
+    db_network_id:str
+    db_cidr:str
+    db_ip:str
+    issuer_db_ip:str
+    identity_volume:str
     execution_authorized:bool=False
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -124,6 +132,32 @@ class LiveReviewerTransportObservation:
     material_inode:tuple
     state_inode:tuple
     execution_authorized:bool=False
+
+def _verify_db_issuer_config(v,root,s,prepared,issuer,approval,projection):
+    """Independent pinned image + actual effective config; read-only."""
+    gate()
+    db=owned("container",v["db_name"],s.token)
+    need(db["Id"]==v["db_id"] and db["Config"]["Image"]==PG)
+    # Fixed read-only digest reference, not a caller-selected command or tag.
+    q=subprocess.run(["docker","image","inspect",PG],capture_output=True,timeout=8);need(q.returncode==0 and len(q.stdout)<=262144)
+    rows=json.loads(q.stdout);need(type(rows) is list and len(rows)==1);pg=rows[0]
+    need(pg["Id"]==db["Image"] and any(x in (PG,"docker.io/library/"+PG) for x in pg["RepoDigests"]))
+    volume=owned("volume",v["volume"],s.token);need(volume["Name"]==v["volume_id"]==v["volume"] and volume["Driver"]=="local")
+    dbdir=root/"identity-db";dbmounts=(("volume",v["volume"],"/var/lib/postgresql/data",True),
+        ("bind",str(dbdir),"/run/product-test-idp-db",False),("bind",str(dbdir/"init.sql"),"/docker-entrypoint-initdb.d/00-product-test.sql",False))
+    from internal.runtime.current115_product_test_native_identity import IDENTITY_DB_ADMIN
+    validate_effective_config(db,pg,kind="db",image_id=pg["Id"],image_ref=PG,network=v["db_network"],environment=db_environment(IDENTITY_DB_ADMIN),mounts=dbmounts)
+    need(set(db["NetworkSettings"]["Networks"])=={v["db_network"]})
+    validate_endpoint(db,name=v["db_network"],network_id=v["db_network_id"],ip=v["db_ip"],running=True)
+    image=owned("image",prepared.issuer_image,s.token);need(image["Id"]==prepared.issuer_image_id)
+    imounts=(("bind",str(root/"issuer"),"/run/smarton-product-test-idp",False),
+        ("bind",str(root/"active-realm.json"),"/opt/keycloak/data/import/smarton-product-review-test-realm.json",False))
+    validate_effective_config(issuer,image,kind="issuer",image_id=prepared.issuer_image_id,image_ref=prepared.issuer_image,network=v["db_network"],
+        environment=issuer_environment(approval.digest,digest(projection)),mounts=imounts)
+    need(set(issuer["NetworkSettings"]["Networks"])=={v["db_network"],v["ui_network"]})
+    validate_endpoint(issuer,name=v["db_network"],network_id=v["db_network_id"],ip=v["issuer_db_ip"],running=True)
+    validate_endpoint(issuer,name=v["ui_network"],network_id=v["ui_network_id"],ip=v["issuer_ui_ip"],running=True)
+    return db["Id"],volume["Name"]
 
 def _observe_issuer(native,*,live_reviewer):
     gate();need(os.geteuid()==0 and type(live_reviewer) is bool)
@@ -164,13 +198,15 @@ def _observe_issuer(native,*,live_reviewer):
     now=int(time.time());need(tls_material(ca,cert,key,urlsplit(ISSUER).hostname,now,a["expires_at"])==native["issuer_pin"] and
         tls_material(rca,rcert,rkey,urlsplit(REVIEW_ORIGIN).hostname,now,a["expires_at"])==native["reviewer_pin"])
     from internal.runtime.current115_product_test_native_identity import issuer_projection
+    projection=issuer_projection(approval,realm)
     issuer_dir=work/"issuer";d=issuer_dir.lstat();need(issuer_dir.resolve()==issuer_dir and stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,0,0o750))
     need(set(x.name for x in issuer_dir.iterdir())=={"identity-db-ca.pem","identity-db-password","issuer-ca.pem","issuer-tls-cert.pem","issuer-tls-key.pem","projection.txt"})
     need(_read_fixed_group_file(issuer_dir/"issuer-ca.pem",0,65536)==ca and _read_fixed_group_file(issuer_dir/"issuer-tls-cert.pem",0,65536)==cert and
-        _read_fixed_group_file(issuer_dir/"issuer-tls-key.pem",0,65536)==key and _read_fixed_group_file(issuer_dir/"projection.txt",0,16384)==issuer_projection(approval,realm) and
+        _read_fixed_group_file(issuer_dir/"issuer-tls-key.pem",0,65536)==key and _read_fixed_group_file(issuer_dir/"projection.txt",0,16384)==projection and
         _read_fixed_group_file(issuer_dir/"identity-db-ca.pem",0,65536)==protected_read(work/"pki/db/ca.pem") and
         _read_fixed_group_file(issuer_dir/"identity-db-password",0,120)==_read_fixed_group_file(work/"identity-db/identity-role-password",70,120))
     del key,rkey
+    db_id,volume=_verify_db_issuer_config(v,root,s,prepared,item,approval,projection)
     before=protected_read(keys_path,16384)
     _tls_leaf(a["issuer_ui_ip"],urlsplit(ISSUER).hostname,ca,cert)
     document=issuer_doc(v,root,"/.well-known/openid-configuration")
@@ -181,11 +217,12 @@ def _observe_issuer(native,*,live_reviewer):
     exact_network(v["db_network"],v["db_network_id"],s.token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
     exact_network(v["ui_network"],v["ui_network_id"],s.token,v["ui_cidr"],expected)
     again=owned("container",issuer_name,s.token);no_ports(again)
+    need(_verify_db_issuer_config(v,root,s,prepared,again,approval,projection)==(db_id,volume))
     need(protected_read(keys_path,16384)==before and protected_read(approval_path,16384)==raw and
         read_policy(policy_path,pin)==(v,root) and (again["Id"],again["Image"],again["State"]["Running"],again["Mounts"])==(item["Id"],item["Image"],True,item["Mounts"])
         and db_observation(v)==a["identity_db_cluster"] and int(time.time())<a["expires_at"])
     return NativeIssuerObservation(approval,pin,native["key_sha"],pub,spki,item["Id"],item["Image"],v["ui_network_id"],
-        a["ui_cidr"],a["issuer_ui_ip"],native["reviewer_ip"],digest(rca),digest(rcert),a["expires_at"])
+        a["ui_cidr"],a["issuer_ui_ip"],native["reviewer_ip"],digest(rca),digest(rcert),a["expires_at"],db_id,v["db_network_id"],v["db_cidr"],v["db_ip"],v["issuer_db_ip"],volume)
 
 def observe_preliminary_issuer(native):
     """Issuer-only actual topology; independent retired runtime observer separate."""
