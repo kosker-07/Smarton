@@ -1,6 +1,7 @@
 """Dormant fixed identity-only wrapper source checks; no real host/browser."""
 import ast,inspect,unittest,os,tempfile
 from unittest.mock import patch,Mock
+from dataclasses import dataclass
 from types import SimpleNamespace as NS
 from pathlib import Path
 from tests.deploy import current115_product_test_phase2_native_identity_only_run as run
@@ -22,7 +23,7 @@ class Cases(unittest.TestCase):
             "provenance.observe_before_instruction(", "_independent_instruction(", "public_material=_public_stage(",
             "reviewer_startup.reserve_stopped_reviewer(", "observe_dual_stopped_reviewer(", "_independent_scope(", "sealed=_public_stage(",
             "_start_exact_reserved(", "observe_dual_live_transport(", "_launch_browser(", "_observed_mfa(",
-            "_retire_browser(", "host.cleanup(", "_independent_custody_retire(", "observe_after_identity_cleanup(")
+            "_retire_browser(", "native_resources.retire_prepared_images(", "_independent_custody_retire(", "observe_after_identity_cleanup(")
         indexes=[src.index(x) for x in steps];self.assertEqual(indexes,sorted(indexes))
         self.assertLess(src.index("public_material=_public_stage("),src.index('check("actual_phase2_preliminary_identity_instruction_signature"'))
         self.assertNotIn("customer_strategy_start",src);self.assertNotIn("approve_manifest",src);self.assertNotIn("final_A01",src)
@@ -84,6 +85,30 @@ class Cases(unittest.TestCase):
         self.assertLess(live.index("verify_preliminary_signer_absent"),live.index('cmd("docker","start"'))
         self.assertLess(live.index("_scope_metadata("),live.index('cmd("docker","start"'))
         self.assertNotIn("_retire_resource(",live);self.assertNotIn("host.cleanup(",live)
+    def test_browser_registration_barriers_prevent_unregistered_launch(self):
+        @dataclass
+        class DummyReviewer:
+            label:str="synthetic"
+        resource=NS(prefix="synthetic",browser_dir=Path("/tmp/synthetic-browser"),browser=None,browser_created=False)
+        native=dict(prepared=NS(resource=resource),issuer_ip="issuer",reviewer_ip="reviewer",ui_cidr="ui",
+            issuer_pin="issuer-pin",reviewer_pin="reviewer-pin",reviewer=DummyReviewer())
+        account=NS(pw_uid=1001,pw_gid=1001,pw_dir="/home/synthetic")
+        for failure in ("directory","attempt"):
+            with self.subTest(failure=failure):
+                with patch.object(run,"gate"),patch.dict(run.os.environ,{"SUDO_USER":"synthetic","RUNNER_TEMP":"/tmp","PLAYWRIGHT_BROWSERS_PATH":"/tmp"},clear=False),\
+                    patch.object(run.pwd,"getpwnam",return_value=account),patch.object(run,"_reviewed_browsers_path",return_value=Path("/tmp")),\
+                    patch.object(run.os.path,"lexists",return_value=False),patch.object(run,"mkdir"),patch.object(run,"write") as write,\
+                    patch.object(run.native_resources,"register_browser_directory",side_effect=ValueError("directory HOLD") if failure=="directory" else None) as directory,\
+                    patch.object(run.native_resources,"mark_browser_launch_attempt",side_effect=ValueError("attempt HOLD")) as attempt,\
+                    patch.object(run.subprocess,"Popen") as launch,patch.object(run.native_resources,"register_browser_process") as process:
+                    with self.assertRaises(ValueError):run._launch_browser(native,{"expires_at":1200},controller=None,work="fixed-work")
+                    directory.assert_called_once();launch.assert_not_called();process.assert_not_called()
+                    if failure=="directory":write.assert_not_called();attempt.assert_not_called()
+                    else:write.assert_called_once();attempt.assert_called_once()
+        code=inspect.getsource(run._launch_browser)
+        ordered=("mkdir(d,","register_browser_directory(","write(plan,","mark_browser_launch_attempt(","subprocess.Popen(","_browser_origin(","register_browser_process(")
+        seq=[code.index(x) for x in ordered];self.assertEqual(seq,sorted(seq))
+        witness=inspect.getsource(run._browser_witness);self.assertIn("==launch_origin",witness)
     def test_reviewed_browser_path_only_no_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             home=Path(root)/"runner";tmp=home/"work"/"_temp";browsers=tmp/"stack-browsers"
@@ -111,7 +136,7 @@ class Cases(unittest.TestCase):
         self.assertNotIn("publication",inspect.signature(run._public_stage).parameters)
         route=inspect.getsource(run.run_identity_only)
         self.assertLess(route.index("retire_preliminary_child(controller)"),route.index("verify_preliminary_child_absent(s.work)"))
-        self.assertLess(route.index("verify_preliminary_child_absent(s.work)"),route.index("host.cleanup("))
+        self.assertLess(route.index("verify_preliminary_child_absent(s.work)"),route.index("native_resources.retire_prepared_images("))
         self.assertIn("ops.PRIVATE not in",pub);self.assertNotIn('_read_at(owned,fd,ops.PRIVATE',pub)
         start=inspect.getsource(run.reviewer_startup.start_exact_reserved);self.assertLess(start.index("_scope_metadata"),start.index('cmd("docker","start"'))
         launch=inspect.getsource(run._launch_browser);self.assertNotIn("**os.environ",launch);self.assertIn('"--clear-groups"',launch);self.assertIn("BROWSER_CHILD",launch)

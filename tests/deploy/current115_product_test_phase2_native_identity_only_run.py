@@ -20,6 +20,7 @@ from tests.deploy.current115_product_test_phase2_strict40_native_observation imp
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
 from tests.deploy import current115_product_test_phase2_strict40_native_startup as startup
 from tests.deploy import current115_product_test_phase2_strict40_reviewer_startup as reviewer_startup
+from tests.deploy import current115_product_test_phase2_strict40_native_resources as native_resources
 from tests.deploy import current115_product_test_post_start_a01_native_observer as observer
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
 from tests.deploy import current115_product_test_post_start_a01_identity_custody as custody
@@ -131,12 +132,13 @@ def _reviewed_browsers_path(runner_temp,browsers_path,account_home,uid):
         a=path.lstat();need(stat.S_ISDIR(a.st_mode) and a.st_uid==uid and not stat.S_IMODE(a.st_mode)&0o022)
     return browsers
 
-def _launch_browser(native,scope):
+def _launch_browser(native,scope,*,controller,work):
     """Exact unchanged native initial-only browser child, fresh plan."""
     gate();n=native["prepared"].resource
     pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,65534) and pw.pw_gid!=0)
     browsers=_reviewed_browsers_path(os.environ["RUNNER_TEMP"],os.environ["PLAYWRIGHT_BROWSERS_PATH"],pw.pw_dir,pw.pw_uid)
     d=n.browser_dir;need(d==Path("/tmp")/(n.prefix+"-browser") and not os.path.lexists(d));mkdir(d,0o750,0,pw.pw_gid)
+    native_resources.register_browser_directory(native["prepared"],work=work,controller=controller)
     raw=canonical(dict(purpose=BROWSER_PURPOSE,issuer_ip=native["issuer_ip"],reviewer_ip=native["reviewer_ip"],ui_cidr=native["ui_cidr"],
         issuer_pin=native["issuer_pin"],reviewer_pin=native["reviewer_pin"],reviewer=asdict(native["reviewer"]),expires_at=scope["expires_at"]))
     plan=d/"reviewer-plan.json";write(plan,raw,gid=pw.pw_gid,mode=0o440);pin=digest(raw)
@@ -144,13 +146,29 @@ def _launch_browser(native,scope):
     env={"PATH":os.environ["PATH"],"HOME":pw.pw_dir,"PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),
         "PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1","PLAYWRIGHT_BROWSERS_PATH":str(browsers),"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton",
         "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1"}
+    native_resources.mark_browser_launch_attempt(native["prepared"],work=work)
     proc=subprocess.Popen(["setpriv","--reuid",str(pw.pw_uid),"--regid",str(pw.pw_gid),"--clear-groups",sys.executable,"-B",str(ROOT/BROWSER_CHILD),str(plan),pin],
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env=env)
     n.browser=proc;n.browser_created=True
-    return proc,pw.pw_uid,pw.pw_gid,plan,pin
+    ticks=_browser_start_ticks(proc)
+    expected=[x.encode("utf-8") for x in (sys.executable,"-B",str(ROOT/BROWSER_CHILD),str(plan),pin)]+[b""]
+    def ready():
+        need(proc.poll() is None and _browser_start_ticks(proc)==ticks)
+        return (Path("/proc")/str(proc.pid)/"cmdline").read_bytes().split(b"\0")==expected
+    wait(ready,min(time.time()+3,scope["expires_at"]))
+    origin=_browser_origin(native,proc,pw.pw_uid,pw.pw_gid,plan,pin)
+    need(origin[0]==ticks)
+    native_resources.register_browser_process(native["prepared"],work=work,process=proc)
+    return proc,pw.pw_uid,pw.pw_gid,plan,pin,origin
 
-def _browser_witness(native,browser,uid,gid,plan,pin,session_sha,scope_sha):
-    gate();need(browser.poll() is None and re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
+def _browser_start_ticks(browser):
+    gate();need(type(browser) is subprocess.Popen and browser.poll() is None)
+    fields=(Path("/proc")/str(browser.pid)/"stat").read_text().rsplit(")",1)[1].split()
+    ticks=int(fields[19]);need(ticks>0 and int(fields[1])==os.getpid() and int(fields[2])==int(fields[3])==browser.pid and browser.poll() is None);return ticks
+
+def _browser_origin(native,browser,uid,gid,plan,pin):
+    gate();need(type(browser) is subprocess.Popen and browser.poll() is None)
+    ticks=_browser_start_ticks(browser)
     n=native["prepared"].resource;need(plan==n.browser_dir/"reviewer-plan.json" and plan.resolve()==plan)
     d=plan.parent.lstat();a=plan.lstat();need(stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,gid,0o750)
         and stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,gid,0o440,1) and 0<a.st_size<=4096)
@@ -160,18 +178,24 @@ def _browser_witness(native,browser,uid,gid,plan,pin,session_sha,scope_sha):
         ident=lambda x:(x.st_dev,x.st_ino,x.st_size,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_mtime_ns,x.st_ctime_ns)
         need(ident(a)==ident(b)==ident(c) and len(raw)==a.st_size and digest(raw)==pin)
     finally:os.close(fd)
-    proc=Path("/proc")/str(browser.pid);fields=(proc/"stat").read_text().rsplit(")",1)[1].split()
-    ticks=int(fields[19]);status=(proc/"status").read_text().splitlines()
+    proc=Path("/proc")/str(browser.pid);status=(proc/"status").read_text().splitlines()
     for label,want in (("Uid:",uid),("Gid:",gid)):
         rows=[x for x in status if x.startswith(label)];need(len(rows)==1 and all(int(x)==want for x in rows[0].split()[1:]))
     argv=(proc/"cmdline").read_bytes().split(b"\0");need(argv==[x.encode("utf-8") for x in (sys.executable,"-B",str(ROOT/BROWSER_CHILD),str(plan),pin)]+[b""])
+    need(browser.poll() is None and _browser_start_ticks(browser)==ticks and ident(plan.lstat())==ident(a))
+    after=plan.parent.lstat();need((after.st_dev,after.st_ino,after.st_uid,after.st_gid,after.st_mode)==(d.st_dev,d.st_ino,d.st_uid,d.st_gid,d.st_mode))
+    return ticks,d.st_dev,d.st_ino,a.st_dev,a.st_ino
+
+def _browser_witness(native,browser,uid,gid,plan,pin,session_sha,scope_sha,launch_origin):
+    gate();need(re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
+    ticks,dir_dev,dir_ino,plan_dev,plan_ino=_browser_origin(native,browser,uid,gid,plan,pin)
+    need((ticks,dir_dev,dir_ino,plan_dev,plan_ino)==launch_origin)
     event=EVENT+session_sha.encode("ascii")+b"\n"
-    need(browser.poll() is None)
     return digest(canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_PHASE2_NATIVE_IDENTITY_ONLY_BROWSER_WITNESS_V1",
         scope_sha=scope_sha,browser_pid=browser.pid,browser_uid=uid,browser_gid=gid,browser_start_ticks=ticks,
-        browser_source_sha=digest((ROOT/BROWSER_CHILD).read_bytes()),plan_dev=a.st_dev,plan_ino=a.st_ino,plan_sha=pin,event_sha=digest(event))))
+        browser_source_sha=digest((ROOT/BROWSER_CHILD).read_bytes()),plan_dev=plan_dev,plan_ino=plan_ino,plan_sha=pin,event_sha=digest(event))))
 
-def _observed_mfa(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state,publication,expected_app_id,browser,uid,gid,plan,pin,session_sha):
+def _observed_mfa(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state,publication,expected_app_id,browser,uid,gid,plan,pin,session_sha,launch_origin):
     gate()
     first=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
         identity_public_sha=publication.identity_public_sha,identity_instruction_sha=publication.identity_instruction_sha,expected_app_id=expected_app_id)
@@ -181,7 +205,7 @@ def _observed_mfa(*,controller,s,binding,scratch,runtime,context,prepared,native
     keys=child._keys(material["keys.json"]);del material
     # Same exact native class/verifier, new scope; no expired phase1 policy.
     policy=ReviewerPolicy(m.scope_sha,v["fresh_reviewer_policy_sha"],v["tenant"],v["reviewer_actor"],v["external_sub"],v["expires_at"],MappingProxyType(keys))
-    witness=_browser_witness(native,browser,uid,gid,plan,pin,session_sha,m.scope_sha)
+    witness=_browser_witness(native,browser,uid,gid,plan,pin,session_sha,m.scope_sha,launch_origin)
     path=state/"initial.sqlite";a=path.lstat();inode=(a.st_dev,a.st_ino)
     identity=observe_initial_identity(path,policy,session_sha,file_identity=inode,now=int(time.time()))
     need(type(identity) is InitialIdentityObservation and (identity.binding_sha,identity.policy_sha,identity.session_sha)==(m.scope_sha,v["fresh_reviewer_policy_sha"],session_sha)
@@ -190,7 +214,7 @@ def _observed_mfa(*,controller,s,binding,scratch,runtime,context,prepared,native
     after=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
         identity_public_sha=publication.identity_public_sha,identity_instruction_sha=publication.identity_instruction_sha,expected_app_id=expected_app_id)
     need(after==first and observe_initial_identity(path,policy,session_sha,file_identity=inode,now=int(time.time()))==identity
-        and _browser_witness(native,browser,uid,gid,plan,pin,session_sha,m.scope_sha)==witness)
+        and _browser_witness(native,browser,uid,gid,plan,pin,session_sha,m.scope_sha,launch_origin)==witness)
     return IdentityOnlyEvidence(context.phase1.phase1.commitment,context.phase1.phase1.deadline_us,publication.identity_instruction_sha,
         publication.identity_public_sha,m.scope_sha,identity.policy_sha,v["reviewer_actor"],identity.session_sha,identity.nonce_sha,witness,identity.expires_at),after
 
@@ -252,12 +276,12 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
             identity_public_sha=scope.identity_public_sha,identity_instruction_sha=scope.identity_instruction_sha,expected_app_id=item["Id"])
         need(type(last.native) is observer.LiveReviewerTransportObservation and last.native.execution_authorized is False and last.native.scope_sha==scope.identity_scope_sha)
         _,v,_=_scope_metadata(native,dir,state,scope,item["Id"])
-        browser,uid,gid,plan,pin=_launch_browser(native,v)
+        browser,uid,gid,plan,pin,launch_origin=_launch_browser(native,v,controller=controller,work=s.work)
         remaining=v["expires_at"]-time.time();need(remaining>0 and bool(select.select([browser.stdout],[],[],remaining)[0]))
         event=browser.stdout.readline(256);need(event.startswith(EVENT) and len(event)==len(EVENT)+65 and event.endswith(b"\n"))
         session_sha=event[len(EVENT):-1].decode("ascii");need(re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
         evidence,after=_observed_mfa(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
-            publication=scope,expected_app_id=item["Id"],browser=browser,uid=uid,gid=gid,plan=plan,pin=pin,session_sha=session_sha)
+            publication=scope,expected_app_id=item["Id"],browser=browser,uid=uid,gid=gid,plan=plan,pin=pin,session_sha=session_sha,launch_origin=launch_origin)
         need(type(evidence) is IdentityOnlyEvidence and evidence.execution_authorized is False and after==last)
         need(_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=True)==(scope,sealed))
         check("actual_phase2_identity_only_dual_topology_and_native_mfa_nonce_session",True)
@@ -269,9 +293,7 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
             _retire_browser(browser if browser is not None else prepared.resource.browser)
         finally:
             try:
-                d=prepared.resource.browser_dir
-                host.cleanup(prepared,browser=None,browser_dir=d if os.path.lexists(d) else None)
-                prepared.resource.browser=None;prepared.resource.browser_created=False
+                need(native_resources.retire_prepared_images(prepared,work=s.work) is True)
             finally:
                 try:
                     if custody_attempted:_independent_custody_retire(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
