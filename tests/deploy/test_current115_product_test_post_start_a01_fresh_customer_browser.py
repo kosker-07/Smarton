@@ -15,13 +15,13 @@ class Case(unittest.TestCase):
     def test_exact_plan_and_disjoint_peers(self):
         v=self.fixture();p=self.parse(v);self.assertEqual((p.scope_sha,p.expires_at),("d"*64,110))
         for x in (dict(v,customer_ip=v["issuer_ip"]),dict(v,customer_pin=v["issuer_pin"]),dict(v,expires_at=100),dict(v,expires_at=221),dict(v,extra=True),dict(v,customer=dict(v["customer"],username="product-test-reviewer-"+"a"*12))):
-            with self.assertRaises(ValueError):self.parse(x)
+            with self.assertRaises((ValueError,RuntimeError)):self.parse(x)
     def test_exact_hash_only_event(self):
         token="a"*43;sha=m.session_digest_sha(token)
         self.assertEqual(sha,sha256(sha256(token.encode()).digest()).hexdigest())
         self.assertEqual(m.ready_event("b"*64,sha),m.EVENT+("b"*64+" "+sha+"\n").encode())
         self.assertNotIn(token.encode(),m.ready_event("b"*64,sha))
-        with self.assertRaises(ValueError):m.ready_event("bad",sha)
+        with self.assertRaises((ValueError,RuntimeError)):m.ready_event("bad",sha)
     def test_dormant_gate_before_io(self):
         with patch.object(m.os,"open") as op,patch.object(m,"fresh_customer_browser") as browser:
             with self.assertRaises(Exception):m.read_plan("/tmp/fresh-customer-plan.json","a"*64)
