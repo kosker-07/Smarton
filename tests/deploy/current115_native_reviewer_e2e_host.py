@@ -112,7 +112,11 @@ def issuer_log_categories(raw):
       "server_start_failure":(b"failed to start server",b"failed to start in production mode",b"failed to start quarkus"),
       "server_started":(b"keycloak",b"started in"),
     }
-    return sorted(k for k,values in signatures.items() if (all(x in low for x in values) if k=="server_started" else any(x in low for x in values)))
+    categories=[k for k,values in signatures.items() if (all(x in low for x in values) if k=="server_started" else any(x in low for x in values))]
+    entry_codes=["ENTRY_IDENTITY","FIXTURE_GATE","APPROVAL_ENV_FORMAT","ROOT_DIRECTORY_METADATA","READONLY_MOUNTS","MOUNT_INVENTORY","AMBIENT_ENV","MOUNT_FILE_METADATA","MOUNT_FILE_SIZE","REALM_METADATA","REALM_SIZE","PROJECTION_DIGEST","PROJECTION_SHAPE","PROJECTION_BINDING","ARTIFACT_DIGEST_FORMAT","ARTIFACT_DIGEST_MATCH","EXPIRY_FORMAT","EXPIRY_RANGE","DB_PASSWORD_FORMAT","DB_PASSWORD_BYTES"]
+    for code in entry_codes:
+        if ("SMARTON_REVIEWER_ISSUER_ENTRY_HOLD_"+code).encode("ascii") in raw.splitlines():categories.append("entry_hold_"+code.lower())
+    return sorted(categories)
 
 def issuer_readiness_diagnostic(issuer,db,db_name,local_admin,last_probe,attempts):
     # Read-only local diagnostics; raw private logs/HTTP never printed/saved.
