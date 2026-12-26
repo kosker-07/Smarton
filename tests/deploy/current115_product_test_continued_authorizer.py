@@ -38,7 +38,7 @@ def verify_external_policy(*,raw,expected_sha,signature,public,expected_public_s
     v=parse(raw,expected_sha,FIELDS);a=candidate.record();b=binding.record()
     need(v["purpose"]==POLICY_PURPOSE and v["action"]==APPROVE and v["fixture_only"] is True and v["owner_current_only"] is True)
     need(all(v[k] is False for k in ("provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized")))
-    same=("binding_sha","scratch_sha","identity_policy_sha","actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro")
+    same=("binding_sha","scratch_sha","identity_policy_sha","actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","business_entitlement_sha","business_entitlement_until","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro")
     need(all(v[k]==a[k] for k in same) and v["native_request_sha"]==b["native_request_sha"])
     need(type(v["expires_at"]) is int and type(now) is int and now<a["expires_at"]<=v["expires_at"]<=b["expires_at"])
     need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64 and digest(public)==expected_public_sha)
