@@ -104,7 +104,7 @@ class Panel:
         with self.tls(role) as c:
             res=c.execute(statement,args).fetchone()[0];c.commit();return res
     def role_state(self,role):
-        return self.admin("SELECT rolcanlogin,rolpassword IS NULL,has_database_privilege(oid,'smarton','CONNECT'),rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolconfig FROM pg_authid WHERE rolname=%s",(role,))[0]
+        return self.admin("SELECT a.rolcanlogin,a.rolpassword IS NULL,has_database_privilege(a.oid,'smarton','CONNECT'),a.rolsuper,a.rolcreaterole,a.rolcreatedb,a.rolreplication,a.rolbypassrls,r.rolconfig FROM pg_authid a JOIN pg_roles r ON r.oid=a.oid WHERE a.rolname=%s",(role,))[0]
     def activate(self,roles):
         assert set(roles).issubset(START|A01)
         for role in sorted(roles):
