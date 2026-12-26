@@ -95,9 +95,12 @@ class _PrivateConnection:
         _need(self._enabled and callable(self._connect) and type(self._database) is str and _hex(self._pin))
         extra=self._source_fd_profile is not None
         if extra:
-            _need(type(self._source_fd_profile) is str and self._source_fd_profile==_SOURCE_FD_PROFILE and self._database=="smarton_w07_service"
+            _need(type(self._source_fd_profile) is str)
+            mixed=(self._source_fd_profile,self._database)==(_SOURCE_FD_PROFILE,"smarton_w07_service") and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes"
+            fresh115=(self._source_fd_profile,self._database)==("corrected-115-review","smarton") and os.getenv("SMARTON_SPECIALIST_115_ACTUAL_DISPOSABLE_ONLY")=="yes"
+            _need((mixed or fresh115)
                   and self._role==_REVIEW_ROLE and self._sig==_REVIEW
-                  and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes"
+                  and os.getenv("GITHUB_ACTIONS")=="true"
                   and os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes")
         with closing(self._connect()) as db:
             _need(db.autocommit is False and db.info.transaction_status.name=="IDLE")
