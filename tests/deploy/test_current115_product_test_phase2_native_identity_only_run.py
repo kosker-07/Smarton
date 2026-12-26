@@ -20,7 +20,7 @@ class Cases(unittest.TestCase):
     def test_exact_fixed_order_and_no_authority_or_process_fallback(self):
         src=inspect.getsource(run.run_identity_only)
         steps=("verify_retired_identity_only_current(", "startup.fresh_native_after_preliminary_retirement(", "publish_native_public_locator(",
-            "provenance.observe_before_instruction(", "_independent_instruction(", "public_material=_public_stage(",
+            "_independent_instruction(", "public_material=_public_stage(",
             "reviewer_startup.reserve_stopped_reviewer(", "observe_dual_stopped_reviewer(", "_independent_scope(", "sealed=_public_stage(",
             "_start_exact_reserved(", "observe_dual_live_transport(", "_launch_browser(", "_observed_mfa(",
             "_retire_browser(", "native_resources.retire_prepared_images(", "_independent_custody_retire(", "observe_after_identity_cleanup(")
@@ -109,6 +109,22 @@ class Cases(unittest.TestCase):
         ordered=("mkdir(d,","register_browser_directory(","write(plan,","mark_browser_launch_attempt(","subprocess.Popen(","_browser_origin(","register_browser_process(")
         seq=[code.index(x) for x in ordered];self.assertEqual(seq,sorted(seq))
         witness=inspect.getsource(run._browser_witness);self.assertIn("==launch_origin",witness)
+    def test_instruction_uses_controller_actual_typed_comparison_only(self):
+        from tests.deploy import current115_product_test_phase2_preliminary_observer as controller_module
+        actual=run.provenance.BeforeInstructionObservation(None,None,None,None,b"","",False)
+        kwargs=dict(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None)
+        with patch.object(run,"gate"),patch.object(controller_module,"advance_preliminary_instruction",return_value=actual):
+            self.assertIs(run._independent_instruction(**kwargs),actual)
+        for other in (None,{"execution_authorized":False},run.provenance.BeforeInstructionObservation(None,None,None,None,b"","",True)):
+            with patch.object(run,"gate"),patch.object(controller_module,"advance_preliminary_instruction",return_value=other):
+                with self.assertRaises(Exception):run._independent_instruction(**kwargs)
+        route=inspect.getsource(run.run_identity_only)
+        self.assertNotIn("provenance.observe_before_instruction(",route)
+        self.assertLess(route.index("before=_independent_instruction("),route.index("before.issuer==first.native"))
+        self.assertLess(route.index("before.issuer==first.native"),route.index("instruction,public_material=_public_stage("))
+        with patch.object(run.time,"time",return_value=1000),patch("builtins.print") as out:
+            run._diagnostic_fresh_approval_remaining({"until":1180,"private":"not-output"})
+            out.assert_called_once_with("STRICT40_NATIVE_FRESH_APPROVAL_REMAINING seconds=120",flush=True)
     def test_measured_mount_order_and_single_locator_publication(self):
         from tests.deploy import current115_product_test_phase2_strict40_native_observation as profile
         first=[{"Destination":"/a","RW":False,"extra":{"mode":"ro"}},{"Destination":"/b","RW":True}]
@@ -123,7 +139,8 @@ class Cases(unittest.TestCase):
         self.assertLess(pub.index("protected_read(s.work/LOCATOR_NAME,8192)==raw"),pub.index("return first"))
         route=inspect.getsource(run.run_identity_only)
         self.assertNotIn("observe_dual_issuer_only(",route)
-        self.assertLess(route.index("first=publish_native_public_locator("),route.index("provenance.observe_before_instruction("))
+        self.assertLess(route.index("first=publish_native_public_locator("),route.index("before=_independent_instruction("))
+        self.assertNotIn("provenance.observe_before_instruction(",route)
         self.assertIn("before.issuer==first.native",route)
     def test_reviewed_browser_path_only_no_fallback(self):
         with tempfile.TemporaryDirectory() as root:

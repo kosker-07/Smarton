@@ -352,9 +352,11 @@ def observe_preliminary_independent_issuer(work_fd,retired):
     _origin((3,4),work_fd)
     from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_independent_issuer
     from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
-    need(verify_preliminary_child_current_again(work_fd,retired)==retired)
+    # This exact native leaf performs the actual full retired/current read
+    # before AND after its independent issuer/locator observation. Do not
+    # repeat those adjacent reads in this outer origin/type projection.
     actual=observe_independent_issuer(work_fd,retired)
-    need(type(actual) is NativeIssuerObservation and actual.execution_authorized is False and verify_preliminary_child_current_again(work_fd,retired)==retired)
+    need(type(actual) is NativeIssuerObservation and actual.execution_authorized is False)
     _origin((3,4),work_fd);return actual
 
 def observe_preliminary_stopped_reviewer(work_fd,retired):

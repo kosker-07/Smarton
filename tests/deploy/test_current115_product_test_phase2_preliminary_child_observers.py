@@ -25,10 +25,24 @@ class PreliminaryChildObserverTest(unittest.TestCase):
         with patch.object(m,"_origin"),patch.object(m,"_observe_retired",return_value=changed):
             with self.assertRaises(ValueError):m.verify_preliminary_child_current_again(3,prior)
     def test_native_read_not_attempted_after_current_failure(self):
-        with patch.object(m,"_origin"),patch.object(m,"verify_preliminary_child_current_again",side_effect=ValueError("mock current mismatch")),patch.object(native,"observe_independent_issuer") as issuer,patch.object(native,"observe_independent_stopped_reviewer") as stopped:
-            with self.assertRaises(ValueError):m.observe_preliminary_independent_issuer(3,None)
+        # Issuer inner actual scope must still refuse before locator/issuer;
+        # stopped reader retains its separate outer check unchanged.
+        with patch.object(m,"_origin"),patch.object(native,"_child_gate"),patch.object(m,"verify_preliminary_child_current_again",side_effect=ValueError("mock current mismatch")),patch.object(native,"_read_locator") as locator,patch.object(native,"_actual_issuer") as issuer,patch.object(native,"observe_independent_stopped_reviewer") as stopped:
+            prior=m.ChildRetirementObservation(None,None,"a"*64,"b"*64,"c"*64)
+            with self.assertRaises(ValueError):m.observe_preliminary_independent_issuer(3,prior)
             with self.assertRaises(ValueError):m.observe_preliminary_stopped_reviewer(3,None)
-            issuer.assert_not_called();stopped.assert_not_called()
+            locator.assert_not_called();issuer.assert_not_called();stopped.assert_not_called()
+
+    def test_issuer_outer_reuses_two_actual_inner_current_checks(self):
+        from dataclasses import replace
+        from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
+        actual=NativeIssuerObservation(*([None]*20))
+        prior=object();locator=object()
+        with patch.object(m,"_origin") as origin,patch.object(m,"verify_preliminary_child_current_again") as outer,patch.object(native,"_child_gate"),patch.object(native,"_child_current",return_value=prior) as inner,patch.object(native,"_read_locator",return_value=locator) as loc,patch.object(native,"_actual_issuer",return_value=actual):
+            self.assertIs(m.observe_preliminary_independent_issuer(3,prior),actual)
+            self.assertEqual(origin.call_count,2);self.assertEqual(inner.call_count,2);self.assertEqual(loc.call_count,2);outer.assert_not_called()
+        with patch.object(m,"_origin"),patch.object(native,"observe_independent_issuer",return_value=replace(actual,execution_authorized=True)):
+            with self.assertRaises(ValueError):m.observe_preliminary_independent_issuer(3,prior)
 
     def test_measured_inherited_signed_business_union(self):
         # Metadata-only copy of strict37 measured predicate; no Docker read.
