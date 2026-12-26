@@ -6,8 +6,8 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from internal.runtime.current115_product_test_canonical_binding import parse_binding,reviewer_policy_inputs,ProductTestCanonicalBinding
-from internal.runtime.current115_product_test_native_identity import canonical,digest
-from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_AUDIENCE,AUDIENCE
+from internal.runtime.current115_product_test_native_identity import canonical,digest,CUSTOMER_AUDIENCE
+from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,product_test_reviewer_policy_commitment
 from tests.deploy import current115_product_test_phase1_retired_revalidation as m
 from test_current115_product_test_canonical_customer_source import fixture

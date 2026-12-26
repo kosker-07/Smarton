@@ -41,8 +41,8 @@ def require_revalidation_mode(enabled):
 def capture_old_key_fingerprints(native,keys,binding):
     """Before old identity retirement. Public fingerprints only, not keys."""
     gate()
-    from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval
-    from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_AUDIENCE,AUDIENCE
+    from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,CUSTOMER_AUDIENCE
+    from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE
     from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
     import base64,json
     identity=native["approval"];need(type(identity) is NativePrecursorApproval and type(binding) is ProductTestCanonicalBinding)
