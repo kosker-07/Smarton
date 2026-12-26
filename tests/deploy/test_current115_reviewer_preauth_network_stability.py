@@ -26,7 +26,7 @@ class Stability(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["category"],"topology_unstable")
         calls.clear()
         with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(host.Hold):
-            host.preauth_network_stability(operator_until=int(time.time())+30,health=lambda:False,snapshot=changing)
+            host.preauth_network_stability(operator_until=int(time.time())+30,preparation_until=time.time()+25,health=lambda:False,snapshot=changing)
         self.assertEqual(calls,[]);self.assertEqual(json.loads(out.getvalue())["category"],"health_refused")
         with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(host.Hold):
             host.preauth_network_stability(operator_until=int(time.time())-1,preparation_until=time.time()+2.0,health=lambda:True,snapshot=changing)
@@ -77,8 +77,8 @@ srv.socket=ctx.wrap_socket(srv.socket,server_side=True);srv.serve_forever()
                     q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(ca),"--resolve","metadata-reviewer.smarton.invalid:443:"+ip,"-o","/dev/null","-w","%{http_code}","https://metadata-reviewer.smarton.invalid/"],capture_output=True,timeout=4)
                     return q.returncode==0 and q.stdout==b"404"
                 host.wait(health,until=time.time()+20)
-                host.preauth_network_stability(operator_until=int(time.time())+30,health=health)
-                with self.assertRaises(host.Hold):host.preauth_network_stability(operator_until=int(time.time())+30,health=lambda:health(idp[0]))
+                host.preauth_network_stability(operator_until=int(time.time())+30,preparation_until=time.time()+25,health=health)
+                with self.assertRaises(host.Hold):host.preauth_network_stability(operator_until=int(time.time())+30,preparation_until=time.time()+25,health=lambda:health(idp[0]))
                 from playwright.sync_api import sync_playwright
                 blocked=[]
                 def allowed(route):
