@@ -21,8 +21,10 @@ def sha(raw):return hashlib.sha256(raw).hexdigest()
 def write(p,raw,mode=0o440):
     p.write_bytes(raw);os.chown(p,0,0);p.chmod(mode)
 def parser_source(current):
-    a=current.index("# Linux mountinfo fields:");b=current.index('readonly_mount "$root" && readonly_mount "$realm"',a)
-    return current[a:b].rstrip("\n")
+    a=current.index("# Linux mountinfo fields:")
+    end='readonly_mount(){ readonly_mount_records "$1" < /proc/self/mountinfo; }'
+    b=current.index(end,a)+len(end)
+    return current[a:b]
 def require_probe():
     assert os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
     assert os.getenv("SMARTON_ISSUER_ENTRY_OFFLINE_DIAGNOSTIC_ONLY")=="yes" and host.REVIEWED_E2E_PINS==()
@@ -148,9 +150,10 @@ printf 'AWK_PRESENT=%s ROOT_RO=%s REALM_RO=%s\n' "$a" "$r" "$f"
         ]
         source=parser_source((ROOT/ENTRY).read_text())
         script="set -euo pipefail\n"+source+"\nif readonly_mount_records \"$1\"; then exit 0; else exit 78; fi\n"
+        failures=[]
         for label,raw,expected in rows:
-            with self.subTest(label=label):
-                r=subprocess.run(["docker","run","--rm","-i","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user","1000:0","--entrypoint","/bin/bash",tag,"-c",script,"offline-parser",p],input=raw,capture_output=True,timeout=30)
-                self.assertEqual(r.returncode,0 if expected else 78,(label,r.returncode))
+            r=subprocess.run(["docker","run","--rm","-i","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user","1000:0","--entrypoint","/bin/bash",tag,"-c",script,"offline-parser",p],input=raw,capture_output=True,timeout=30)
+            if r.returncode!=(0 if expected else 78):failures.append((label,r.returncode))
+        self.assertEqual(failures,[])
         print("ACTUAL_ISSUER_IMAGE_BASH_MOUNT_PARSER_20_STRICT_RECORD_CASES",flush=True)
 if __name__=="__main__":unittest.main(verbosity=2)
