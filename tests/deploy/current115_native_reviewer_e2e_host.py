@@ -111,22 +111,27 @@ def terminate_browser_group(process):
     # The supervisor started exactly this process in a NEW session/group.
     # Refuse an unrelated/reused leader; never use global process names.
     pid=process.pid
-    if process.poll() is None:
-        try:
-            need(os.getpgid(pid)==pid and os.getsid(pid)==pid)
-            os.killpg(pid,signal.SIGTERM)
+    try:
+        if process.poll() is None:
+            try:
+                need(os.getpgid(pid)==pid and os.getsid(pid)==pid)
+                os.killpg(pid,signal.SIGTERM)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                need(os.getpgid(pid)==pid and os.getsid(pid)==pid)
+                os.killpg(pid,signal.SIGKILL);process.wait(timeout=5)
+        # The wrapper can exit first. If its original group still has children,
+        # retire that group only while no replacement leader exists at this PID.
+        try:os.killpg(pid,0)
+        except ProcessLookupError:return
+        need(not (Path("/proc")/str(pid)).exists())
+        try:os.killpg(pid,signal.SIGKILL)
         except ProcessLookupError:pass
-        try:process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            need(os.getpgid(pid)==pid and os.getsid(pid)==pid)
-            os.killpg(pid,signal.SIGKILL);process.wait(timeout=5)
-    # The wrapper can exit first. If its original group still has children,
-    # retire that group only while no replacement leader exists at this PID.
-    try:os.killpg(pid,0)
-    except ProcessLookupError:return
-    need(not (Path("/proc")/str(pid)).exists())
-    try:os.killpg(pid,signal.SIGKILL)
-    except ProcessLookupError:pass
+    finally:
+        # Preserve no browser stdout/stderr/pipe FD on partial setup/failure.
+        for pipe in (process.stdin,process.stdout,process.stderr):
+            if pipe is not None and not pipe.closed:pipe.close()
 def remove_reserved_dir(path):
     if path is None or not os.path.lexists(path):return
     st=Path(path).lstat();need(stat.S_ISDIR(st.st_mode) and not Path(path).is_symlink() and st.st_uid==0)

@@ -114,6 +114,7 @@ class IntegratedSourceTest(unittest.TestCase):
             child=int(p.stdout.readline())
             terminate_browser_group(p)
             self.assertIsNotNone(p.poll())
+            self.assertTrue(p.stdout.closed and p.stderr.closed)
             deadline=time.time()+3
             proc=Path("/proc")/str(child)/"stat"
             while time.time()<deadline:
