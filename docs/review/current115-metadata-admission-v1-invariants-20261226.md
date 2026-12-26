@@ -36,12 +36,12 @@ Do not replace it with an unconditional true for activation.
    server-owned local subject binding verification. Metadata audience is
    distinct. The proposed metadata reviewer must be exactly the independently
    mapped identity, distinct from customer, owner, operator, worker, launch
-   reviewer and broker. The durable DB challenge is consumed atomically by
+   reviewer and broker. The trusted reviewer UI must display the exact stored nonsecret intent and persist an explicit APPROVE_METADATA_ONLY action bound to that scope/nonce/policy and bounded expiry. Authentication or login alone never approves; the action receipt has its own exact commitment and trusted actor/UI provenance. The durable DB challenge is consumed atomically by
    unique challenge/request decision; the trusted service commits only after
    verified success, rolls back on failure. The SQL role/session is a separate
    explicitly scoped trusted principal, not a caller-held identity digest.
    There is no actual metadata reviewer role, issuer audience, independent
-   production binding, service deployment or durable trusted callback proof
+   production binding, service deployment, explicit trusted UI action/state proof or durable trusted callback proof
    yet. The source adapter's synthetic recorder is not that proof.
 4. The original actual `role_attempt_runtime` session independently
    revalidates the exact existing owner-only current A01 guard, transport
@@ -76,8 +76,7 @@ canonical metadata; a test fixture cannot invent them. Hash UTF-8 PostgreSQL
   logged or needed.
 * Identity proof commitment uses the exact domain-separated delimited
   tenant, independent verified reviewer actor, intent digest, nonce digest,
-  approved identity-policy digest. The trusted service's actual verified
-  signature and caller role are indispensable; this digest alone is not
+  approved identity-policy digest, and explicit action commitment. The latter is the domain-separated approved choice, tenant/actor/intent/nonce/policy and original bounded action expiry. The trusted service's actual explicit UI action, verified signature and caller role are indispensable; this digest alone is not
   authentication.
 
 ## Independent review and remaining proof

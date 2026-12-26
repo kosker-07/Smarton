@@ -50,9 +50,10 @@ CREATE TABLE current115_metadata_admission_v1.review_decision(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,
  intent_sha text NOT NULL UNIQUE CHECK(intent_sha~'^[a-f0-9]{64}$'),nonce_sha text NOT NULL UNIQUE CHECK(nonce_sha~'^[a-f0-9]{64}$'),
  reviewer_actor snapshot_v1.label NOT NULL,identity_policy_sha text NOT NULL CHECK(identity_policy_sha~'^[a-f0-9]{64}$'),
+ action_sha text NOT NULL UNIQUE CHECK(action_sha~'^[a-f0-9]{64}$'),action_until bigint NOT NULL CHECK(action_until>0),
  identity_sha text NOT NULL UNIQUE CHECK(identity_sha~'^[a-f0-9]{64}$'),
  expires_at timestamptz NOT NULL CHECK(isfinite(expires_at)),reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY(tenant_id,subject,request_key),CHECK(expires_at>reviewed_at),
+ PRIMARY KEY(tenant_id,subject,request_key),CHECK(expires_at>reviewed_at AND expires_at<=to_timestamp(action_until)),
  FOREIGN KEY(tenant_id,subject,request_key) REFERENCES current115_metadata_admission_v1.review_challenge(tenant_id,subject,request_key)
 );
 CREATE TABLE current115_metadata_admission_v1.enrollment(
@@ -60,7 +61,7 @@ CREATE TABLE current115_metadata_admission_v1.enrollment(
  tenant_id snapshot_v1.label NOT NULL,subject snapshot_v1.label NOT NULL,request_key snapshot_v1.label NOT NULL,job_id snapshot_v1.label NOT NULL,
  generation bigint NOT NULL CHECK(generation=1),worker_actor snapshot_v1.label NOT NULL,reviewer_actor snapshot_v1.label NOT NULL,broker_actor snapshot_v1.label NOT NULL,
  intent_sha text NOT NULL UNIQUE CHECK(intent_sha~'^[a-f0-9]{64}$'),manifest_sha text NOT NULL CHECK(manifest_sha~'^[a-f0-9]{64}$'),
- launch_sha text NOT NULL CHECK(launch_sha~'^[a-f0-9]{64}$'),identity_sha text NOT NULL CHECK(identity_sha~'^[a-f0-9]{64}$'),
+ launch_sha text NOT NULL CHECK(launch_sha~'^[a-f0-9]{64}$'),action_sha text NOT NULL CHECK(action_sha~'^[a-f0-9]{64}$'),identity_sha text NOT NULL CHECK(identity_sha~'^[a-f0-9]{64}$'),
  expires_at timestamptz NOT NULL CHECK(isfinite(expires_at)),enrolled_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  metadata_only boolean NOT NULL DEFAULT true CHECK(metadata_only),execution_authorized boolean NOT NULL DEFAULT false CHECK(NOT execution_authorized),
  legacy_binding_authorized boolean NOT NULL DEFAULT false CHECK(NOT legacy_binding_authorized),
@@ -202,11 +203,11 @@ CREATE FUNCTION current115_metadata_admission_v1.reviewer_service() RETURNS bool
   AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication)
   AND NOT EXISTS(SELECT FROM pg_auth_members a WHERE a.member=r.oid OR a.roleid=r.oid))
  AND has_function_privilege(session_user,'current115_metadata_admission_v1.read_review_challenge(text)','EXECUTE')
- AND has_function_privilege(session_user,'current115_metadata_admission_v1.approve_verified_review(text,text,text,text,text,text,timestamptz)','EXECUTE')
+ AND has_function_privilege(session_user,'current115_metadata_admission_v1.approve_verified_review(text,text,text,text,text,text,bigint,text,timestamptz)','EXECUTE')
  AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE (n.nspname IN ('snapshot_v1','profile_v1','current115_metadata_owner_v1','current115_metadata_admission_v1') OR n.nspname LIKE 'gm_%')
   AND has_function_privilege(session_user,p.oid,'EXECUTE')
-  AND p.oid NOT IN(to_regprocedure('current115_metadata_admission_v1.read_review_challenge(text)'),to_regprocedure('current115_metadata_admission_v1.approve_verified_review(text,text,text,text,text,text,timestamptz)')))
+  AND p.oid NOT IN(to_regprocedure('current115_metadata_admission_v1.read_review_challenge(text)'),to_regprocedure('current115_metadata_admission_v1.approve_verified_review(text,text,text,text,text,text,bigint,text,timestamptz)')))
  AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE (n.nspname IN ('snapshot_v1','profile_v1','current115_metadata_owner_v1','current115_metadata_admission_v1') OR n.nspname LIKE 'gm_%')
   AND c.relkind IN ('r','p','v','m','f') AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))
@@ -227,32 +228,34 @@ BEGIN
   OR EXISTS(SELECT FROM current115_metadata_admission_v1.review_decision d WHERE (d.tenant_id,d.subject,d.request_key)=(c.tenant_id,c.subject,c.request_key)) THEN RAISE EXCEPTION 'metadata challenge unavailable';END IF;
   result:=jsonb_build_object('tenant',c.tenant_id,'customer_subject',c.subject,'reviewer_actor',v->>'proposed_metadata_reviewer_actor',
     'owner_actor',v->>'owner_actor','operator_actor',v->>'operator_actor','worker_actor',v->>'worker_actor','launch_reviewer_actor',v->>'launch_reviewer_actor',
-    'broker_actor',v->>'proposed_broker_actor','intent_sha',c.intent_sha,'nonce_sha',c.nonce_sha,'identity_policy_sha',c.identity_policy_sha,'expires_at',floor(extract(epoch FROM c.expires_at))::bigint);
+    'broker_actor',v->>'proposed_broker_actor','intent_sha',c.intent_sha,'nonce_sha',c.nonce_sha,'identity_policy_sha',c.identity_policy_sha,'intent',c.intent,'expires_at',floor(extract(epoch FROM c.expires_at))::bigint);
   PERFORM current115_metadata_admission_v1.restore_scope(prior);RETURN result;
  EXCEPTION WHEN OTHERS THEN RETURN NULL;END;
 END;$f$;
-CREATE FUNCTION current115_metadata_admission_v1.approve_verified_review(nonce_sha text,intent_sha text,verified_tenant text,verified_actor text,policy_sha text,identity_sha text,expires timestamptz)
+CREATE FUNCTION current115_metadata_admission_v1.approve_verified_review(nonce_sha text,intent_sha text,verified_tenant text,verified_actor text,policy_sha text,action_sha text,action_until bigint,identity_sha text,expires timestamptz)
  RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE c current115_metadata_admission_v1.review_challenge%ROWTYPE;prior jsonb;v jsonb;
 BEGIN
  IF current115_metadata_admission_v1.enabled() IS DISTINCT FROM true OR current115_metadata_admission_v1.reviewer_service() IS DISTINCT FROM true
- OR (nonce_sha~'^[a-f0-9]{64}$' AND intent_sha~'^[a-f0-9]{64}$' AND policy_sha~'^[a-f0-9]{64}$' AND identity_sha~'^[a-f0-9]{64}$') IS DISTINCT FROM true
+ OR (nonce_sha~'^[a-f0-9]{64}$' AND intent_sha~'^[a-f0-9]{64}$' AND policy_sha~'^[a-f0-9]{64}$' AND action_sha~'^[a-f0-9]{64}$' AND identity_sha~'^[a-f0-9]{64}$') IS DISTINCT FROM true
+ OR action_until IS NULL OR action_until<=extract(epoch FROM clock_timestamp())
  OR expires IS NULL OR NOT isfinite(expires) THEN RETURN false;END IF;
  prior:=current115_metadata_admission_v1.capture_scope();
  BEGIN
   PERFORM set_config('smarton.metadata_admit_nonce',nonce_sha,true);
   SELECT * INTO c FROM current115_metadata_admission_v1.review_challenge x WHERE x.nonce_sha=approve_verified_review.nonce_sha;
-  IF NOT FOUND OR c.expires_at<=clock_timestamp() OR expires<=clock_timestamp() OR expires>c.expires_at THEN RAISE EXCEPTION 'metadata challenge unavailable';END IF;
+  IF NOT FOUND OR c.expires_at<=clock_timestamp() OR expires<=clock_timestamp() OR expires>c.expires_at OR expires>to_timestamp(action_until) OR to_timestamp(action_until)>c.expires_at THEN RAISE EXCEPTION 'metadata challenge unavailable';END IF;
   v:=c.intent;PERFORM current115_metadata_admission_v1.scope_set(c.tenant_id,c.subject,c.request_key);
   IF (c.intent_sha,c.tenant_id,v->>'proposed_metadata_reviewer_actor',c.identity_policy_sha) IS DISTINCT FROM (intent_sha,verified_tenant,verified_actor,policy_sha)
-  OR identity_sha IS DISTINCT FROM encode(sha256(convert_to('smarton-metadata-review-identity-v1|'||verified_tenant||'|'||verified_actor||'|'||intent_sha||'|'||nonce_sha||'|'||policy_sha,'UTF8')),'hex')
+  OR action_sha IS DISTINCT FROM encode(sha256(convert_to('smarton-a01-metadata-review-action-v1|APPROVE_METADATA_ONLY|'||verified_tenant||'|'||verified_actor||'|'||intent_sha||'|'||nonce_sha||'|'||policy_sha||'|'||action_until::text,'UTF8')),'hex')
+  OR identity_sha IS DISTINCT FROM encode(sha256(convert_to('smarton-metadata-review-identity-v1|'||verified_tenant||'|'||verified_actor||'|'||intent_sha||'|'||nonce_sha||'|'||policy_sha||'|'||action_sha,'UTF8')),'hex')
   OR NOT pg_try_advisory_xact_lock_shared(hashtextextended('customer_strategy_limit:'||c.tenant_id,0))
   OR NOT pg_try_advisory_xact_lock(hashtextextended('smarton_metadata:'||c.tenant_id||':'||c.request_key,0))
   OR current115_metadata_admission_v1.owner_current(v,intent_sha) IS DISTINCT FROM true THEN RAISE EXCEPTION 'metadata identity decision unavailable';END IF;
   -- Unique nonce + request atomically consumes the independent identity
   -- challenge. The trusted signer service commits only on verified success.
-  INSERT INTO current115_metadata_admission_v1.review_decision(tenant_id,subject,request_key,intent_sha,nonce_sha,reviewer_actor,identity_policy_sha,identity_sha,expires_at)
-  VALUES(c.tenant_id,c.subject,c.request_key,intent_sha,nonce_sha,verified_actor,policy_sha,identity_sha,expires) ON CONFLICT DO NOTHING;
+  INSERT INTO current115_metadata_admission_v1.review_decision(tenant_id,subject,request_key,intent_sha,nonce_sha,reviewer_actor,identity_policy_sha,action_sha,action_until,identity_sha,expires_at)
+  VALUES(c.tenant_id,c.subject,c.request_key,intent_sha,nonce_sha,verified_actor,policy_sha,action_sha,action_until,identity_sha,expires) ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN RAISE EXCEPTION 'metadata identity decision already exists';END IF;
   PERFORM current115_metadata_admission_v1.restore_scope(prior);RETURN true;
  EXCEPTION WHEN OTHERS THEN RETURN false;END;
@@ -329,8 +332,8 @@ BEGIN
   OR EXISTS(SELECT FROM snapshot_v1.production_usage_receipt x WHERE (x.tenant_id,x.subject,x.job_id)=(t,s,j))
   THEN RAISE EXCEPTION 'legacy broker/send scope must stay separate';END IF;
   -- Database allocates epoch only for new metadata record; no caller epoch.
-  INSERT INTO current115_metadata_admission_v1.enrollment(tenant_id,subject,request_key,job_id,generation,worker_actor,reviewer_actor,broker_actor,intent_sha,manifest_sha,launch_sha,identity_sha,expires_at)
-  VALUES(t,s,k,j,g,w,d.reviewer_actor,v->>'proposed_broker_actor',c.intent_sha,v->>'manifest_sha',v->>'launch_sha',d.identity_sha,least(d.expires_at,c.expires_at,to_timestamp((v->>'requested_review_until')::bigint)))
+  INSERT INTO current115_metadata_admission_v1.enrollment(tenant_id,subject,request_key,job_id,generation,worker_actor,reviewer_actor,broker_actor,intent_sha,manifest_sha,launch_sha,action_sha,identity_sha,expires_at)
+  VALUES(t,s,k,j,g,w,d.reviewer_actor,v->>'proposed_broker_actor',c.intent_sha,v->>'manifest_sha',v->>'launch_sha',d.action_sha,d.identity_sha,least(d.expires_at,c.expires_at,to_timestamp((v->>'requested_review_until')::bigint)))
   RETURNING epoch INTO allocated;
   PERFORM current115_metadata_admission_v1.restore_scope(prior);RETURN allocated;
  EXCEPTION WHEN OTHERS THEN RETURN NULL;END;

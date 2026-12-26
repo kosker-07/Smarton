@@ -5,7 +5,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from internal.auth.oidc_identity import SubjectBinding
 from internal.runtime.current115_metadata_reviewer_identity import (
-    AUDIENCE,ReviewChallenge,policy_commitment,verify_and_record,
+    AUDIENCE,APPROVE,ReviewChallenge,ReviewAction,action_commitment,policy_commitment,verify_and_record,
 )
 def h(v):return sha256(v.encode("ascii")).hexdigest()
 class ReviewerTests(unittest.TestCase):
@@ -22,6 +22,8 @@ class ReviewerTests(unittest.TestCase):
         policy=policy_commitment(issuer=self.issuer,keys=self.keys,bindings=self.bindings,mfa_acr=self.acr)
         self.scope=ReviewChallenge("tenant-a","customer-a","reviewer-b","owner-a","operator-a","worker-a","launch-reviewer","broker-a",
             h("intent"),h(self.nonce),policy,self.now+40)
+        action_sha=action_commitment(tenant=self.scope.tenant,actor=self.scope.reviewer_actor,intent_sha=self.scope.intent_sha,nonce_sha=self.scope.nonce_sha,policy_sha=policy,expires_at=self.now+35)
+        self.action=ReviewAction(self.scope.tenant,self.scope.reviewer_actor,self.scope.intent_sha,self.scope.nonce_sha,policy,APPROVE,self.now+35,action_sha)
         self.records=[]
     def token(self,**changes):
         claims=dict(iss=self.issuer,sub="independent-reviewer",aud=AUDIENCE,exp=self.now+30,
@@ -32,7 +34,7 @@ class ReviewerTests(unittest.TestCase):
         if self.records:return False
         self.records.append(evidence);return True
     def verify(self,token=None,**kw):
-        opts=dict(challenge=self.scope,token=self.token() if token is None else token,
+        opts=dict(challenge=self.scope,action=self.action,token=self.token() if token is None else token,
             expected_nonce=self.nonce,issuer=self.issuer,keys=self.keys,bindings=self.bindings,
             mfa_acr=self.acr,record=self.record,clock=lambda:self.now)
         opts.update(kw);return verify_and_record(**opts)
@@ -40,13 +42,21 @@ class ReviewerTests(unittest.TestCase):
         self.assertTrue(self.verify());self.assertEqual(len(self.records),1)
         ev=self.records[0]
         self.assertEqual((ev.tenant,ev.actor,ev.intent_sha,ev.nonce_sha),("tenant-a","reviewer-b",self.scope.intent_sha,self.scope.nonce_sha))
-        self.assertEqual(ev.identity_sha,h("|".join(("smarton-metadata-review-identity-v1",ev.tenant,ev.actor,ev.intent_sha,ev.nonce_sha,ev.policy_sha))))
+        self.assertEqual(ev.identity_sha,h("|".join(("smarton-metadata-review-identity-v1",ev.tenant,ev.actor,ev.intent_sha,ev.nonce_sha,ev.policy_sha,ev.action_sha))))
         self.assertFalse(self.verify());self.assertEqual(len(self.records),1)
     def test_bad_signature_audience_nonce_other_actor_mfa(self):
         good=self.token();parts=good.split(".");parts[2]=("A" if parts[2][0]!="A" else "B")+parts[2][1:];tampered=".".join(parts)
         for token in (self.token(aud="smarton-customer"),self.token(nonce="x"*48),self.token(sub="different-actor"),
                       self.token(amr=["pwd"]),self.token(iss="https://different.example.test"),self.token(exp=self.now-1),tampered):
             with self.subTest():self.assertFalse(self.verify(token))
+        self.assertEqual(self.records,[])
+    def test_authentication_without_explicit_exact_action_denies(self):
+        self.assertFalse(self.verify(action=None))
+        from dataclasses import replace
+        for action in (replace(self.action,choice="DENY"),replace(self.action,intent_sha=h("other intent")),
+                       replace(self.action,actor="other-actor"),replace(self.action,expires_at=self.now+60),
+                       replace(self.action,action_sha=h("wrong action"))):
+            self.assertFalse(self.verify(action=action))
         self.assertEqual(self.records,[])
     def test_untrusted_policy_expiry_and_recorder_denial(self):
         self.assertFalse(self.verify(bindings={"independent-reviewer":SubjectBinding("other-tenant","reviewer-b")}))

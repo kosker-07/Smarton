@@ -40,6 +40,7 @@ def inspect(sql,admin,check,apply_sql,profile,cmd,db):
     check("metadata_admission_db_allocated_epoch_shape",sql(admin,"SELECT attidentity='a' FROM pg_attribute WHERE attrelid='"+SCHEMA+".enrollment'::regclass AND attname='epoch'")=="t")
     sequence=sql(admin,"SELECT pg_get_serial_sequence('"+SCHEMA+".enrollment','epoch')")
     check("metadata_admission_sequence_not_called_initial",sql(admin,"SELECT last_value||'|'||is_called FROM "+sequence)=="1|false")
+    check("metadata_admission_explicit_action_durable_shape",sql(admin,"SELECT count(*)=2 AND bool_and(attnotnull) FROM pg_attribute WHERE attrelid='"+SCHEMA+".review_decision'::regclass AND attname IN ('action_sha','action_until') AND NOT attisdropped")=="t")
     check("metadata_admission_no_new_role_function_grants",sql(admin,"SELECT NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.pronamespace='"+SCHEMA+"'::regnamespace AND a.grantee<>p.proowner)")=="t")
     raw=synthetic_intent()
     def parse(v):return sql(admin,"SELECT "+SCHEMA+".parse_intent($fixture$"+v+"$fixture$,'"+sha(v)+"') IS NOT NULL")
@@ -51,9 +52,9 @@ def inspect(sql,admin,check,apply_sql,profile,cmd,db):
     check("metadata_admission_intent_reject_duplicate",parse(raw.replace('"generation":1','"generation":1,"generation":1'))=="f")
     check("metadata_admission_no_actual_owner_decision",sql(admin,"SELECT "+SCHEMA+".owner_current("+SCHEMA+".parse_intent($fixture$"+raw+"$fixture$,'"+sha(raw)+"'),'"+sha(raw)+"')")=="f")
     v=doc["intent"];s,k,j,t,w=(v[x] for x in ("subject","request_key","job_id","tenant_id","worker_actor"))
-    nonce="c"*64;policy="d"*64;identity="e"*64
+    nonce="c"*64;policy="d"*64;identity="e"*64;action="f"*64
     opened="SELECT "+SCHEMA+".open_review('"+s+"','"+k+"',$fixture$"+raw+"$fixture$,'"+sha(raw)+"','"+nonce+"','"+policy+"',clock_timestamp()+interval '10 seconds')"
-    reviewed="SELECT "+SCHEMA+".approve_verified_review('"+nonce+"','"+sha(raw)+"','"+t+"','"+v["proposed_metadata_reviewer_actor"]+"','"+policy+"','"+identity+"',clock_timestamp()+interval '10 seconds')"
+    reviewed="SELECT "+SCHEMA+".approve_verified_review('"+nonce+"','"+sha(raw)+"','"+t+"','"+v["proposed_metadata_reviewer_actor"]+"','"+policy+"','"+action+"',floor(extract(epoch FROM clock_timestamp()))::bigint+10,'"+identity+"',clock_timestamp()+interval '10 seconds')"
     enrolled="SELECT "+SCHEMA+".enroll('"+t+"','"+s+"','"+k+"','"+j+"','"+w+"',1,'"+v["request_sha"]+"') IS NULL"
     check("metadata_admission_operator_default_denied",sql(admin,opened)=="f")
     check("metadata_admission_reviewer_default_denied",sql(admin,reviewed)=="f")
