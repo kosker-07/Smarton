@@ -28,6 +28,57 @@ class MixedFixtureSpecialistRepo(RoleAttemptRepository):
         if stmt not in _MAP:raise AssertionError("mixed isolated RPC only")
         return super()._run(_MAP[stmt],args)
 
+def _verify_source_fd_reviewer_scope(ctx):
+    """Actual disposable exact two-RPC profile only; adversarial no-data probes."""
+    from internal.runtime.specialist_output_promotion import SpecialistResponseReviewer,_SOURCE_FD_RPC,_SOURCE_FD_PIN,_SOURCE_FD_PROFILE
+    a,db=ctx["admin"],ctx["db"];pins=ctx["wire_pins"]["pins"]
+    assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_GM_ACTUAL_SETUP_ONLY")=="yes"
+    assert os.getenv("SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY")=="yes" and pg.DB=="smarton_w07_service"
+    def reviewer(profile,login="specialist_response_reviewer"):
+        return SpecialistResponseReviewer(lambda:db(login),expected_database=pg.DB,body_sha256=pins["specialist_response_reviewer"],
+            reviewer_actor="fixture-test-proof",enabled=True,source_fd_profile=profile)
+    assert not reviewer(None).ready() # old one-RPC contract stays exact
+    assert not reviewer("wrong-profile").ready()
+    assert not reviewer(_SOURCE_FD_PROFILE,"specialist_draft_promoter").ready()
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    # An unrelated third RPC has no data access and can never be allowlisted.
+    with a() as con:
+        con.execute("""SET LOCAL ROLE snapshot_owner;
+          CREATE FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc() RETURNS boolean LANGUAGE sql AS 'SELECT false';
+          REVOKE ALL ON FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc() FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc() TO specialist_response_reviewer""",prepare=False)
+    try:assert not reviewer(_SOURCE_FD_PROFILE).ready()
+    finally:
+        with a() as con:con.execute("DROP FUNCTION snapshot_v1.specialist_fd_fixture_wrong_rpc()")
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    # Exact metadata-only RPC must not be shared with a different principal.
+    with a() as con:con.execute("GRANT EXECUTE ON FUNCTION "+_SOURCE_FD_RPC+" TO specialist_draft_promoter")
+    try:assert not reviewer(_SOURCE_FD_PROFILE).ready()
+    finally:
+        with a() as con:con.execute("REVOKE EXECUTE ON FUNCTION "+_SOURCE_FD_RPC+" FROM specialist_draft_promoter")
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    # Modified fail-closed predicate body must be rejected even with same
+    # function identity, attributes and grant. Restore the exact reviewed body.
+    proposal=(ROOT/"internal/db/specialist_parent_source_fd_current_v1.proposal.sql").read_text()
+    start=proposal.index("CREATE FUNCTION snapshot_v1.specialist_parent_source_fd_current(")
+    end=proposal.index("REVOKE ALL ON FUNCTION",start)
+    original=proposal[start:end].replace("CREATE FUNCTION","CREATE OR REPLACE FUNCTION",1)
+    with a() as con:
+        con.execute("SET LOCAL ROLE snapshot_owner")
+        con.execute("""CREATE OR REPLACE FUNCTION snapshot_v1.specialist_parent_source_fd_current(t text,s text,j text,w text,g bigint,st text)
+         RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$BEGIN RETURN false;END;$f$""")
+    try:assert not reviewer(_SOURCE_FD_PROFILE).ready()
+    finally:
+        with a() as con:
+            con.execute("SET LOCAL ROLE snapshot_owner")
+            con.execute(original,prepare=False)
+    with a() as con:
+        assert con.execute("SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=to_regprocedure(%s)",(_SOURCE_FD_RPC,)).fetchone()==(_SOURCE_FD_PIN,)
+        assert con.execute("SELECT to_regprocedure('snapshot_v1.specialist_fd_fixture_wrong_rpc()') IS NULL").fetchone()==(True,)
+    assert reviewer(_SOURCE_FD_PROFILE).ready()
+    pins["source_fd_profile"]=_SOURCE_FD_PROFILE
+    print(json.dumps(dict(actual_source_fd_exact_two_rpc_profile=True,old_default_denied=True,wrong_extra_rpc_denied=True,wrong_role_denied=True,wrong_extra_acl_denied=True,wrong_body_denied=True,restored=True,production=False)),flush=True)
+
 def run(ctx,role="A06",prepared=False,source_builder=None):
     independent=role in ("A07","A08","A09","A10","A12")
     dependent=role in ("A03","A11")
@@ -186,6 +237,7 @@ def run(ctx,role="A06",prepared=False,source_builder=None):
                 con.execute((ROOT/"internal/db/specialist_parent_source_fd_current_v1.proposal.sql").read_text(),prepare=False);con.commit()
                 after=pins(con)
                 assert all(after.get(k)==v for k,v in prior.items())
+            _verify_source_fd_reviewer_scope(ctx)
             from specialist_actual_gm_dependent_sources_case import build
             if os.getenv("SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY")=="yes":
                 assert os.getenv("SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY")!="yes"

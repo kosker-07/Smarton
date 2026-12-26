@@ -71,7 +71,7 @@ def run_observed_output_fixture(f,pins,*,authority,manifest,content,evidence,raw
           (k.tenant,k.subject,k.job_id,k.lease_generation,ev.request_sha256,ev.payload_sha256,ev.response_sha256,n,
            k.tenant,k.subject,k.job_id,ev.request_sha256,ev.payload_sha256,ev.response_sha256,ev.reply_sha256,observed.usage.input_tokens,observed.usage.output_tokens,observed.usage.cost_microusd)).fetchone()==(True,True))
     reviewer=SpecialistResponseReviewer(factory("specialist_response_reviewer"),expected_database=dag.DB,
-       body_sha256=pins["specialist_response_reviewer"],reviewer_actor="fixture-test-proof",enabled=True)
+       body_sha256=pins["specialist_response_reviewer"],reviewer_actor="fixture-test-proof",enabled=True,source_fd_profile=pins.get("source_fd_profile"))
     args=dict(authority=authority,manifest=manifest,content=content,evidence=evidence,audit=lambda _:True,raw=raw,observed=observed)
     check(r+"_forged_normalized_sha_review_denied",reviewer.review(**{**args,"observed":replace(observed,normalized_sha256="0"*64)}) is None)
     proof=reviewer.review(**args)

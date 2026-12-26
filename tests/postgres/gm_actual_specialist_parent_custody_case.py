@@ -177,6 +177,13 @@ def approved_fds(admin,db,key,role):
     with db('specialist_response_reviewer') as c:
         if c.execute('SELECT session_user,current_database()').fetchone()!=('specialist_response_reviewer',pg.DB):raise ValueError('independent reviewer login')
         c.execute("SET LOCAL lock_timeout='3s';SET LOCAL statement_timeout='5s';SET LOCAL jit=off")
+        from internal.runtime.specialist_output_promotion import _SOURCE_FD_RPC,_SOURCE_FD_PIN
+        exact=c.execute("""SELECT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure(%s)
+          AND p.prosecdef AND pg_get_userbyid(p.proowner)='snapshot_owner' AND p.provolatile='v'
+          AND cardinality(p.proconfig)=1 AND replace(p.proconfig[1],' ','')='search_path=pg_catalog,pg_temp'
+          AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=%s AND has_function_privilege(current_user,p.oid,'EXECUTE')
+          AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee NOT IN (p.proowner,(SELECT oid FROM pg_roles WHERE rolname=current_user)) OR (a.grantee=(SELECT oid FROM pg_roles WHERE rolname=current_user) AND a.is_grantable)))""",(_SOURCE_FD_RPC,_SOURCE_FD_PIN)).fetchone()
+        if exact!=(True,):raise ValueError('specialist source FD predicate pin')
         if c.execute('SELECT snapshot_v1.specialist_parent_source_fd_current(%s,%s,%s,%s,%s,%s)',(t,s,j,w,key.lease_generation,role)).fetchall()!=[(True,)]:raise ValueError('specialist source not current')
         try:
             for d,p,i in selected:
