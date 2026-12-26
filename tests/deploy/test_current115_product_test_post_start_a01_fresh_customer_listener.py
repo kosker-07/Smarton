@@ -19,7 +19,7 @@ class Case(unittest.TestCase):
     def test_exact_signed_complementary_manifest(self):
         material,raw,scope,key,public=self.fixture()
         self.assertEqual(self.verify(raw,scope,key,public),(scope,material))
-        for changed in (dict(scope,requester_authorized=True),dict(scope,app_material_sha="3"*64),dict(scope,expires_at=201)):
+        for changed in (dict(scope,requester_authorized=True),dict(scope,app_material_sha="3"*64),dict(scope,material_sha=scope["app_material_sha"]),dict(scope,expires_at=201)):
             with self.assertRaises(ValueError):self.verify(raw,changed,key,public)
         changed=dict(material,files=dict(material["files"],unexpected="4"*64))
         with self.assertRaises(ValueError):m.verify_material_manifest(m.canonical(changed),expected_sha=m.digest(m.canonical(changed)))

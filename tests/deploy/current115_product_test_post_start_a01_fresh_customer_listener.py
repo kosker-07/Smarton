@@ -84,7 +84,7 @@ def verify_app_scope(raw,signature,public,*,expected_scope_sha,expected_public_s
     m=verify_material_manifest(manifest_raw,expected_sha=v["app_material_sha"])
     need((v["binding_sha"],v["phase1_commitment"],v["fresh_identity_sha"],v["native_policy_sha"],v["expires_at"])==(m["binding_sha"],m["phase1_commitment"],m["fresh_identity_approval_sha"],m["fresh_native_policy_sha"],m["expires_at"]))
     need(type(now) is int and type(v["original_deadline_us"]) is int and now<v["expires_at"]<=min(now+120,v["original_deadline_us"]//1000000,m["old_public_until"]))
-    need(hexn(v["material_sha"],64) and hexn(v["scratch_sha"],64))
+    need(hexn(v["material_sha"],64) and hexn(v["scratch_sha"],64) and v["material_sha"]!=v["app_material_sha"])
     return v,m
 
 def _identity(s):
@@ -115,25 +115,33 @@ def _read(fd,name,limit):
         need(len(raw)==a.st_size and _identity(a)==_identity(b)==_identity(z));return raw
     finally:os.close(f)
 
+def _inventory(fd,names):
+    need(set(os.listdir(fd))==names)
+    return {name:_identity(os.stat(name,dir_fd=fd,follow_symlinks=False)) for name in sorted(names)}
+
 def _read_material(*,scope_sha,public_sha):
     gate();need(os.geteuid()==os.getegid()==65534)
     _mount(MOUNT,True);fd,start=_directory(MOUNT,uid=0,gid=65534,mode=0o750)
     try:
-        names=FILES|SCOPE_FILES|{MANIFEST};need(set(os.listdir(fd))==names)
+        names=FILES|SCOPE_FILES|{MANIFEST};initial_inventory=_inventory(fd,names)
         scope_raw=_read(fd,"auth-scope.json",16384);sig=_read(fd,"auth-scope.sig",64);pub=_read(fd,"auth-scope-public.key",32);manifest=_read(fd,MANIFEST,16384)
         v,m=verify_app_scope(scope_raw,sig,pub,expected_scope_sha=scope_sha,expected_public_sha=public_sha,manifest_raw=manifest,now=int(time.time()))
         material={k:_read(fd,k,65536) for k in sorted(FILES)}
         need({k:digest(x) for k,x in material.items()}==m["files"])
         need(all(_read(fd,k,65536)==x for k,x in {"auth-scope.json":scope_raw,"auth-scope.sig":sig,"auth-scope-public.key":pub,MANIFEST:manifest}.items()))
-        need(set(os.listdir(fd))==names and _identity(start)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()))
+        need(_inventory(fd,names)==initial_inventory and _identity(start)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()))
         _mount(MOUNT,True)
         need(verify_app_scope(scope_raw,sig,pub,expected_scope_sha=scope_sha,expected_public_sha=public_sha,manifest_raw=manifest,now=int(time.time()))==(v,m))
         return v,m,material
     finally:os.close(fd)
 
-def _tls_context(material,identity):
+def _tls_context(material,identity,fresh_fingerprints):
+    gate()
     r=identity.record();ca_raw=material["customer-ui-ca.pem"];leaf_raw=material["customer-ui-cert.pem"];key_raw=material["customer-ui-key.pem"]
     need((digest(ca_raw),digest(leaf_raw))==(r["ui_ca_sha"],r["ui_cert_sha"]))
+    for name,filename in (("issuer_ca_sha","issuer-ca.pem"),("issuer_cert_sha","issuer-cert.pem"),("ui_ca_sha","customer-ui-ca.pem"),("ui_cert_sha","customer-ui-cert.pem")):
+        cert=x509.load_pem_x509_certificate(material[filename]);spki=digest(cert.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo))
+        need((name,digest(material[filename]),spki) in fresh_fingerprints)
     ca=x509.load_pem_x509_certificate(ca_raw);leaf=x509.load_pem_x509_certificate(leaf_raw);key=load_pem_private_key(key_raw,password=None);now=datetime.now(timezone.utc)
     need(isinstance(ca.public_key(),RSAPublicKey) and isinstance(leaf.public_key(),RSAPublicKey) and leaf.issuer==ca.subject and ca.not_valid_before_utc<=now<ca.not_valid_after_utc and leaf.not_valid_before_utc<=now<leaf.not_valid_after_utc)
     need(ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca and not leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
@@ -146,11 +154,12 @@ def _tls_context(material,identity):
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     _mount(MOUNT,True);fd,first=_directory(MOUNT,uid=0,gid=65534,mode=0o750)
     try:
+        names=set(os.listdir(fd));identity=_inventory(fd,names)
         expected=(leaf_raw,key_raw)
         need((_read(fd,"customer-ui-cert.pem",65536),_read(fd,"customer-ui-key.pem",65536))==expected)
         ctx.load_cert_chain(str(MOUNT/"customer-ui-cert.pem"),str(MOUNT/"customer-ui-key.pem"))
         need((_read(fd,"customer-ui-cert.pem",65536),_read(fd,"customer-ui-key.pem",65536))==expected)
-        need(_identity(first)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()));_mount(MOUNT,True)
+        need(_inventory(fd,names)==identity and _identity(first)==_identity(os.fstat(fd))==_identity(MOUNT.lstat()));_mount(MOUNT,True)
     finally:os.close(fd)
     return ctx
 
@@ -179,11 +188,11 @@ def load_protected_auth_only(*,scope_sha,public_sha):
     keys={}
     for k,val in encoded.items():
         der=base64.b64decode(val,validate=True);need(base64.b64encode(der).decode("ascii")==val);keys[k]=load_der_public_key(der)
-    ctx=_tls_context(data,fresh)
+    ctx=_tls_context(data,fresh,_list(data["fresh-tls-fingerprints.json"]))
     app=PostStartFreshCustomerApp(binding=binding,phase1=phase1,identity=fresh,old_identity=old,native_policy_sha=m["fresh_native_policy_sha"],keys=keys,
         issuer_ca=data["issuer-ca.pem"],issuer_cert=data["issuer-cert.pem"],customer_client_secret=data["customer-client-secret"].decode("ascii"),cookie_key=data["cookie-key"],expected_material_sha=v["material_sha"],
         old_key_fingerprints=_list(data["old-key-fingerprints.json"]),old_tls_fingerprints=_list(data["old-tls-fingerprints.json"]),fresh_tls_fingerprints=_list(data["fresh-tls-fingerprints.json"]),old_public_until=m["old_public_until"],expires_at=m["expires_at"])
-    return app,ctx,fresh.record()["app_ui_ip"]
+    return app,ctx,fresh.record()["app_ui_ip"],m["expires_at"]
 
 def publish_callback(app):
     """Fixed local one-shot hash metadata only; not an independent witness."""
@@ -206,7 +215,8 @@ def publish_callback(app):
 def serve_private(*,scope_sha,public_sha):
     gate()
     from http.server import BaseHTTPRequestHandler,HTTPServer
-    app,ctx,ip=load_protected_auth_only(scope_sha=scope_sha,public_sha=public_sha)
+    app,ctx,ip,until=load_protected_auth_only(scope_sha=scope_sha,public_sha=public_sha)
+    failed_callback=False
     class Handler(BaseHTTPRequestHandler):
         protocol_version="HTTP/1.1"
         def setup(self):self.request.settimeout(8);super().setup()
@@ -216,24 +226,29 @@ def serve_private(*,scope_sha,public_sha):
         def single(self,name):
             values=self.headers.get_all(name,[]);need(len(values)<=1);return values[0] if values else None
         def do_GET(self):
+            nonlocal failed_callback
+            claimed_callback=False
             try:
                 need(not self.single("Transfer-Encoding") and self.single("Content-Length") in (None,"0") and not any(k.lower().startswith("x-forwarded-") or k.lower() in ("forwarded","authorization") for k in self.headers))
                 reply=app.handle(host=self.single("Host"),scheme="https",method="GET",target=self.path,cookie_header=self.single("Cookie") or "",origin=self.single("Origin"),content_type=self.single("Content-Type"),body=b"")
                 need(type(reply) is Reply)
                 if reply.state=="FRESH_CUSTOMER_AUTHENTICATED":
-                    try:publish_callback(app)
-                    except Exception:app.retire();raise
+                    claimed_callback=True;publish_callback(app);need(int(time.time())<until)
+                if reply.location:need(reply.location==CURRENT or reply.location.startswith(AUTH+"?"))
                 raw=reply.body.encode("utf-8");self.send_response(reply.status)
                 for k,x in (("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("Referrer-Policy","same-origin"),("X-Content-Type-Options","nosniff"),("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'"),("X-SMARTON-PRODUCT-TEST-STATE",reply.state),("Connection","close")):self.send_header(k,x)
-                if reply.location:
-                    need(reply.location==CURRENT or reply.location.startswith(AUTH+"?"));self.send_header("Location",reply.location)
+                if reply.location:self.send_header("Location",reply.location)
                 for x in reply.cookies:self.send_header("Set-Cookie",x)
                 self.end_headers();self.wfile.write(raw)
-            except Exception:pass
-            self.close_connection=True
+            except Exception:
+                if claimed_callback:
+                    failed_callback=True;app.retire()
+            finally:self.close_connection=True
     server=None
     try:
-        server=HTTPServer((ip,443),Handler);server.socket=ctx.wrap_socket(server.socket,server_side=True);server.serve_forever(poll_interval=.1)
+        server=HTTPServer((ip,443),Handler);server.socket=ctx.wrap_socket(server.socket,server_side=True)
+        while not failed_callback and time.time()<until:
+            server.timeout=min(1,max(.01,until-time.time()));server.handle_request()
     finally:
         try:
             if server is not None:server.server_close()
