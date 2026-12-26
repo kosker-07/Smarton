@@ -27,6 +27,9 @@ services:
     profiles: [current115-native-stack-review]
     image: smarton-stack-customer-https:review
     restart: "no"
+    depends_on:
+      stack-reader:
+        condition: service_started
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -46,6 +49,11 @@ services:
     profiles: [current115-native-stack-review]
     image: smarton-two-realm-edge-optimized:review
     restart: "no"
+    depends_on:
+      stack-customer-issuer:
+        condition: service_started
+      stack-consent-issuer:
+        condition: service_started
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

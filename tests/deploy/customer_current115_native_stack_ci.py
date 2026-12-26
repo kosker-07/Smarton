@@ -153,7 +153,9 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         return r.stdout
     names=["stack-customer-identity-db","stack-consent-identity-db","stack-customer-issuer","stack-consent-issuer","stack-identity-edge","stack-reader","stack-customer-https"]
     def info(name):
-        i=dc("--profile","current115-native-stack-review","ps","-q",name,enable=True).decode().strip()
+        args=("ps","-a","-q",name) if optimized else ("ps","-q",name)
+        i=dc("--profile","current115-native-stack-review",*args,enable=True).decode().strip()
+        if optimized and not re.fullmatch(r"[a-f0-9]{12,64}",i):raise AssertionError("optimized_exact_service_container_missing")
         return json.loads(cmd("docker","inspect",i))[0]
     def ip_for(name,suffix):
         n=info(name)["NetworkSettings"]["Networks"]
@@ -164,7 +166,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         b,s=p.stdout.rsplit(b"\n",1);return int(s),b
     def state(name):
         i=info(name);p=subprocess.run(["docker","logs",i["Id"]],capture_output=True,timeout=15);data=p.stdout+p.stderr
-        return {"name":name,"running":i["State"]["Running"],"exit":i["State"]["ExitCode"],"hold":b"HOLD" in data,"error":b"ERROR" in data,"tls":b"SSL" in data,"db":b"JDBC" in data,"permission":b"Permission denied" in data}
+        return {"name":name,"running":i["State"]["Running"],"exit":i["State"]["ExitCode"],"hold":b"HOLD" in data,"error":b"ERROR" in data,"tls":b"SSL" in data,"db":b"JDBC" in data,"permission":b"Permission denied" in data,"nginx_emergency":b"[emerg]" in data,"upstream_dns":b"host not found in upstream" in data,"bind_failure":b"bind()" in data,"config_directive":b"directive" in data,"state_error":bool(i["State"].get("Error"))}
     try:
         cfg=json.loads(dc("--profile","*","config","--format","json"))
         check("stack_exact_eight_services_no_host_ports",set(cfg["services"])==set(names)|{"customer-business-runtime"} and all(not x.get("ports") for x in cfg["services"].values()))
@@ -172,7 +174,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         check("stack_no_worker_key_or_provider_service",not any("worker" in n or "key" in n or "broker" in n for n in cfg["services"]))
         check("stack_ingress_and_identity_default_gates_off",cfg["services"]["stack-customer-https"]["environment"]["SMARTON_CUSTOMER_STACK_HTTPS_REVIEW_ENABLE"]=="0" and cfg["services"]["stack-identity-edge"]["environment"]["SMARTON_TWO_REALM_EDGE_REVIEW_ENABLE"]=="0")
         if optimized:
-            check("optimized_compose_exact_fixed_issuer_images_no_command_override",all(cfg["services"]["stack-"+kind+"-issuer"]["image"]==SPECS[kind]["image"] and not cfg["services"]["stack-"+kind+"-issuer"].get("command") and not cfg["services"]["stack-"+kind+"-issuer"].get("entrypoint") for kind in ("customer","consent")))
+            check("optimized_compose_exact_fixed_issuer_images_no_command_override",all(cfg["services"]["stack-"+kind+"-issuer"]["image"]==SPECS[kind]["image"] and not cfg["services"]["stack-"+kind+"-issuer"].get("command") and not cfg["services"]["stack-"+kind+"-issuer"].get("entrypoint") for kind in ("customer","consent")) and set(cfg["services"]["stack-identity-edge"]["depends_on"])=={"stack-customer-issuer","stack-consent-issuer"} and set(cfg["services"]["stack-customer-https"]["depends_on"])=={"stack-reader"})
         dc("--profile","current115-native-stack-review","up","-d",*names[:5],enable=True)
         identity_ip=ip_for("stack-identity-edge","stack-identity-client")
         discovery="/realms/smarton-customers/.well-known/openid-configuration"
