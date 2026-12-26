@@ -1,0 +1,51 @@
+name: Current115 integrated authorizer setup compatibility
+on:
+  push:
+    branches: [review/roky-product-test-independent-authorizer-joined]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Focused cumulative supervisor and exact setup signature source
+        run: |
+          test "$(git rev-parse HEAD^)" = 87a8661d761e82b78109086685969a6d6ade03c5
+          test "$(git hash-object tests/deploy/current115_product_test_owner_current_signer.py)" = 18a4a7e3b68db8804c3400f0760535482031aed2
+          test "$(git hash-object tests/deploy/current115_product_test_owner_current_lock.py)" = 68a425a6a1a68f6ba40a325bd56890dca72320c4
+          test "$(git hash-object tests/deploy/current115_product_test_continued_authorizer.py)" = 0e3ed6c46cea09487cff5818f8480f1ef2bc62aa
+          test "$(git hash-object tests/deploy/current115_product_test_continued_permit_issuer.py)" = 6145ebf350b809978bc9db1ece1443bf6abc3b07
+          test "$(git hash-object tests/deploy/current115_product_test_continued_signer_setup.py)" = a10d5ee39f39f2d97a15b2cdad2297deff2a8931
+          test "$(git hash-object tests/deploy/test_current115_product_test_continued_authorizer_setup.py)" = 69de7dd76476453b970dd7e4b00914bfcde6bd1e
+          test "$(git hash-object tests/deploy/current115_product_test_continued_supervisor.py)" = fd77a6da8cfbf6efeb55db6fdf10bf666e2dcf1f
+          test "$(git hash-object deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json)" = 625089199faa525489f965122324b4d1ace72af3
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_continued_supervisor_source
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B - <<'PY'
+          import ast,inspect
+          from pathlib import Path
+          from tests.deploy import current115_product_test_continued_signer_setup as setup
+          from tests.deploy import current115_product_test_continued_permit_issuer as issuer
+          from tests.deploy import current115_product_test_continued_authorizer as authorizer
+          source=Path("tests/deploy/current115_product_test_continued_supervisor.py").read_text()
+          tree=ast.parse(source)
+          calls=[x for x in ast.walk(tree) if isinstance(x,ast.Call) and isinstance(x.func,ast.Name) and x.func.id=="independently_authorize_fresh_continuation"]
+          assert len(calls)==1
+          keys={x.arg for x in calls[0].keywords}
+          assert keys==set(inspect.signature(setup.independently_authorize_fresh_continuation).parameters)
+          assert {"relay_image","relay_image_id","expires_at"}.issubset(keys)
+          assert not setup.REVIEWED_SETUP_PINS and not issuer.REVIEWED_PERMIT_ISSUER_PINS and not authorizer.REVIEWED_AUTHORIZER_PINS
+          print("exact_joined_setup_signature_and_closed_pins=true")
+          PY
+          echo 'source_only=true actual_external_permit=false actual_authorizer=false actual_request=false actual_identity=false actual_sign=false grant=false claim=false receipt=false epoch=false provider=false production=false'
