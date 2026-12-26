@@ -6,8 +6,10 @@ The actual original runtime collector rechecks every context field later.
 """
 from hashlib import sha1,sha256
 import json,os,re,stat,time
+from contextlib import contextmanager
 from pathlib import Path
-from internal.runtime.current115_metadata_review_scope import native_from_fd,scope_from_fd
+from internal.runtime.current115_metadata_review_scope import native_from_fd
+from internal.runtime.current115_metadata_operator_scope_signature import policy_from_fd,signed_scope_from_fds
 
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_SCOPE_PINS=()
@@ -22,7 +24,7 @@ def require_reviewed_scope_adapter():
     for path,digest in REVIEWED_SCOPE_PINS:
         raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==digest)
 
-def locked_root_context(c,*,tenant,subject,request_key,job_id):
+def locked_root_context(c,*,tenant,subject,request_key,job_id,review_opened=False):
     """Actual root peer witness, not a substitute for worker current guard.
 
     Independent operator can approve only a fresh measured locked witness.
@@ -94,7 +96,7 @@ def locked_root_context(c,*,tenant,subject,request_key,job_id):
       (SELECT count(*) FROM current115_metadata_owner_v1.owner_decision),
       (SELECT count(*) FROM current115_metadata_admission_v1.review_challenge),
       (SELECT count(*) FROM current115_metadata_admission_v1.review_decision),
-      (SELECT count(*) FROM current115_metadata_admission_v1.enrollment)""").fetchone()==(0,0,0,0,0,0,0))
+      (SELECT count(*) FROM current115_metadata_admission_v1.enrollment)""").fetchone()==((0,0,0,1,1,0,0) if review_opened else (0,0,0,0,0,0,0)))
     need(v["held_amount_minor"]*10000==v["reserved_microusd"] and v["budget_state"]=="HELD" and v["actual_broker_epoch"] is None)
     return v
 
@@ -128,19 +130,205 @@ def inspect_scratch(panel,*,native_fd,native,source_container_id,source_archive_
     return dict(container_id=target["Id"],image_id=target["Image"],volume_name=target_volume,network_id=net["Id"],private_ip=ip,private_cidr=str(native.cidr),
         source_container_id=source["Id"],source_image_id=source["Image"],source_volume_name=source_volume,source_archive_sha=h.hexdigest(),source_stopped=True,approval_mount_sha=native.digest)
 
-def register_review_scope(panel,*,native_fd,expected_native_sha,scope_fd,expected_scope_sha,tenant,subject,request_key,job_id,
-                         expected_policy_sha,expected_nonce_sha,expected_root_actor,source_container_id,source_archive_path):
+def register_review_scope(panel,*,native_fd,expected_native_sha,scope_fd,expected_scope_sha,signature_fd,public_fd,expected_public_sha,
+                         operator_policy_fd,expected_operator_policy_sha,tenant,subject,request_key,job_id,source_container_id,source_archive_path):
     """Only after independent exact source and dynamic root approval."""
     require_reviewed_scope_adapter()
     native=native_from_fd(native_fd,expected_sha=expected_native_sha,expected_request_sha=sha256(request_key.encode("ascii")).hexdigest(),now=int(time.time()))
+    policy=policy_from_fd(operator_policy_fd,expected_sha=expected_operator_policy_sha,expected_public_sha=expected_public_sha,native=native,now=int(time.time()))
+    p=json.loads(policy.canonical_record)
+    need((tenant,subject,request_key,job_id)==(p["tenant_id"],p["subject"],p["request_key"],p["job_id"]))
     scratch=inspect_scratch(panel,native_fd=native_fd,native=native,source_container_id=source_container_id,source_archive_path=source_archive_path)
     with panel.admin_connect("smarton") as c:
         context=locked_root_context(c,tenant=tenant,subject=subject,request_key=request_key,job_id=job_id)
-        candidate=scope_from_fd(scope_fd,expected_sha=expected_scope_sha,native=native,observed_context=context,observed_scratch=scratch,
-            expected_policy_sha=expected_policy_sha,expected_nonce_sha=expected_nonce_sha,expected_root_actor=expected_root_actor,now=int(time.time()))
+        candidate=signed_scope_from_fds(scope_fd,signature_fd,public_fd,expected_public_sha=expected_public_sha,
+            expected_sha=expected_scope_sha,native=native,observed_context=context,observed_scratch=scratch,
+            expected_policy_sha=p["identity_policy_sha"],expected_nonce_sha=p["nonce_sha"],expected_root_actor=p["root_operator_actor"],now=int(time.time()))
+        doc=json.loads(candidate.canonical_record);v=json.loads(doc["intent_text"])["intent"]
+        need(doc["scratch_sha"]==p["scratch_sha"] and int(time.time())<doc["operator_approval_until"]<=p["operator_max_until"]
+            and doc["operator_approval_until"]-int(time.time())<=p["review_window_seconds"])
+        for field in ("tenant_id","subject","request_key","job_id","worker_actor","owner_actor","operator_actor","launch_reviewer_actor","configuration_reviewer_actor","proposed_metadata_reviewer_actor","proposed_broker_actor"):
+            need(v[field]==p[field])
         with panel.connect("snapshot_owner") as owner:
             need(owner.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
             need(owner.execute("SELECT current115_metadata_review_scope_v1.register_approved_scope(%s,%s)",
                 (candidate.canonical_record.decode("ascii"),candidate.digest)).fetchone()==(True,))
             owner.commit()
     return candidate
+
+def verify_registered_review_witness(panel,*,candidate,runtime,authority,expected_native_policy_sha,witness):
+    """Trusted actual scope verifier for the dedicated reviewer application.
+
+    No caller/HTTP witness shapes accepted as authority. The actual registered
+    scope, still-current original guarded runtime context, immutable owner
+    decision and operator challenge are independently checked here.
+    """
+    try:
+        require_reviewed_scope_adapter()
+        from internal.runtime.current115_metadata_review_scope import ReviewScopeCandidate
+        from internal.runtime.current115_metadata_application_repository import MetadataAllocationRepository,MetadataCurrentContext,review_intent_from_context
+        from internal.runtime.current115_metadata_reviewer_fixture_http import CurrentReviewWitness
+        from internal.skills.role_execution import Authority
+        need(type(candidate) is ReviewScopeCandidate and type(runtime) is MetadataAllocationRepository and type(authority) is Authority
+            and type(witness) is CurrentReviewWitness)
+        doc=json.loads(candidate.canonical_record);v=json.loads(doc["intent_text"])["intent"]
+        t,s,k,j=(v[x] for x in ("tenant_id","subject","request_key","job_id"))
+        need((witness.root_scope_sha,witness.intent_sha,witness.identity_policy_sha,witness.nonce_sha,witness.reviewer_actor)==
+            (candidate.digest,doc["intent_sha"],doc["identity_policy_sha"],doc["nonce_sha"],v["proposed_metadata_reviewer_actor"]))
+        need(expected_native_policy_sha==doc["identity_policy_sha"])
+        need((authority.key.tenant,authority.key.subject,authority.key.job_id,authority.key.worker_actor,authority.key.lease_generation)==
+            (t,s,j,v["worker_actor"],v["generation"]) and authority.lease_until==v["lease_until"] and time.time()<authority.lease_until)
+        with panel.admin_connect("smarton") as c:
+            context=locked_root_context(c,tenant=t,subject=s,request_key=k,job_id=j,review_opened=True)
+            from internal.runtime.current115_metadata_review_scope import PROPOSED
+            need(set(context)==set(v)-PROPOSED and all(type(context[x]) is type(v[x]) and context[x]==v[x] for x in context))
+            row=c.execute("""SELECT b.approval_sha,b.intent_sha,b.identity_policy_sha,b.nonce_sha,b.operator_approval_until,
+              o.intent_sha,o.owner_actor,o.operator_actor,ch.intent_sha,ch.nonce_sha,ch.identity_policy_sha,
+              floor(extract(epoch FROM ch.expires_at))::bigint
+              FROM current115_metadata_review_scope_v1.approved_scope b
+              JOIN current115_metadata_owner_v1.owner_decision o ON (o.tenant_id,o.subject,o.request_key,o.intent_sha)=(b.intent->>'tenant_id',b.intent->>'subject',b.intent->>'request_key',b.intent_sha)
+              JOIN current115_metadata_admission_v1.review_challenge ch ON (ch.tenant_id,ch.subject,ch.request_key,ch.intent_sha)=(o.tenant_id,o.subject,o.request_key,o.intent_sha)
+              WHERE b.approval_sha=%s AND b.operator_approval_until>extract(epoch FROM clock_timestamp())
+              AND o.expires_at>clock_timestamp() AND ch.expires_at>clock_timestamp()
+              AND NOT EXISTS(SELECT FROM current115_metadata_review_scope_v1.revoked)
+              AND NOT EXISTS(SELECT FROM current115_metadata_owner_v1.revoked z WHERE (z.tenant_id,z.subject,z.request_key)=(o.tenant_id,o.subject,o.request_key))
+              AND NOT EXISTS(SELECT FROM current115_metadata_admission_v1.revoked z WHERE (z.tenant_id,z.subject,z.request_key)=(ch.tenant_id,ch.subject,ch.request_key))
+              FOR SHARE OF b,o,ch""",(candidate.digest,)).fetchall()
+            need(row==[(candidate.digest,doc["intent_sha"],doc["identity_policy_sha"],doc["nonce_sha"],doc["operator_approval_until"],
+                doc["intent_sha"],v["owner_actor"],v["operator_actor"],doc["intent_sha"],doc["nonce_sha"],doc["identity_policy_sha"],witness.expires_at)])
+            current=runtime.collect_context(authority=authority,native_request=k,request_sha=v["request_sha"])
+            need(type(current) is MetadataCurrentContext)
+            intent=review_intent_from_context(current,proposed_reviewer=v["proposed_metadata_reviewer_actor"],proposed_broker=v["proposed_broker_actor"],
+                native_approval_sha=v["native_approval_sha"],native_approval_purpose=v["native_approval_purpose"],native_approval_until=v["native_approval_until"],
+                scratch_sha=v["scratch_identity_commitment_sha"],requested_until=v["requested_review_until"],now=int(time.time()))
+            need(intent.commitment_sha256==doc["intent_sha"] and intent.canonical_record.decode("ascii")==doc["intent_text"])
+        return True
+    except Exception:return False
+
+def registered_review_witness(panel,*,candidate,runtime,authority,expected_native_policy_sha):
+    """Root-only verified bind projection; child gets no root peer/IPC SQL."""
+    require_reviewed_scope_adapter()
+    from internal.runtime.current115_metadata_review_scope import ReviewScopeCandidate
+    from internal.runtime.current115_metadata_reviewer_fixture_http import CurrentReviewWitness
+    need(type(candidate) is ReviewScopeCandidate)
+    doc=json.loads(candidate.canonical_record);v=json.loads(doc["intent_text"])["intent"]
+    rows=panel.admin("""SELECT floor(extract(epoch FROM expires_at))::bigint FROM current115_metadata_admission_v1.review_challenge
+      WHERE (tenant_id,subject,request_key,intent_sha,nonce_sha,identity_policy_sha)=(%s,%s,%s,%s,%s,%s)""",
+      (v["tenant_id"],v["subject"],v["request_key"],doc["intent_sha"],doc["nonce_sha"],doc["identity_policy_sha"]))
+    need(len(rows)==1 and len(rows[0])==1)
+    witness=CurrentReviewWitness(candidate.digest,doc["intent_sha"],doc["identity_policy_sha"],doc["nonce_sha"],v["proposed_metadata_reviewer_actor"],rows[0][0])
+    need(verify_registered_review_witness(panel,candidate=candidate,runtime=runtime,authority=authority,expected_native_policy_sha=expected_native_policy_sha,witness=witness))
+    return witness
+
+def write_registered_witness(path,witness):
+    """One-shot protected root handoff, no raw server nonce or authority grant.
+
+    Child service independently reads exact approved challenge under its own
+    dedicated mTLS role on GET/POST/step-up; no generic root IPC.
+    """
+    require_reviewed_scope_adapter()
+    from internal.runtime.current115_metadata_reviewer_fixture_http import CurrentReviewWitness
+    need(type(witness) is CurrentReviewWitness)
+    path=Path(path);need(path.is_absolute() and path.name=="registered-review-bind.json" and not path.parent.is_symlink())
+    parent=path.parent.lstat();need(stat.S_ISDIR(parent.st_mode) and parent.st_uid==0 and stat.S_IMODE(parent.st_mode)==0o700)
+    body=(json.dumps(dict(purpose="SMARTON_CURRENT115_METADATA_REVIEWER_BIND_V1",root_scope_sha=witness.root_scope_sha,
+        intent_sha=witness.intent_sha,identity_policy_sha=witness.identity_policy_sha,nonce_sha=witness.nonce_sha,
+        reviewer_actor=witness.reviewer_actor,expires_at=witness.expires_at),sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n").encode("ascii")
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+    try:
+        need(os.write(fd,body)==len(body));os.fsync(fd)
+    finally:os.close(fd)
+    return sha256(body).hexdigest()
+
+# Exact NEW functions only. No enroll, no scope-schema or historical grant.
+REVIEW_ONLY_GRANTS={
+ "customer_strategy_limit_admin":("current115_metadata_owner_v1","current115_metadata_admission_v1",
+    ("current115_metadata_owner_v1.record_owner_decision(text,text,text,text,text,text,text,text,text,timestamptz)",
+     "current115_metadata_owner_v1.revoke_owner_decision(text,text)",
+     "current115_metadata_admission_v1.revoke_metadata(text,text)")),
+ "customer_strategy_starter":("current115_metadata_admission_v1",
+    ("current115_metadata_admission_v1.open_review(text,text,text,text,text,text,timestamptz)",)),
+ "role_attempt_runtime":("current115_metadata_admission_v1",
+    ("current115_metadata_admission_v1.collect_current_context(text,text,text,text,text,bigint,text)",)),
+ "customer_strategy_metadata_review_service":("current115_metadata_admission_v1","current115_metadata_ui_v1",
+    ("current115_metadata_admission_v1.read_review_challenge(text)",
+     "current115_metadata_admission_v1.approve_verified_review(text,text,text,text,text,text,bigint,text,timestamptz)",
+     "current115_metadata_ui_v1.open_state(text,text,text,text,text,bigint)",
+     "current115_metadata_ui_v1.lookup_state(text)",
+     "current115_metadata_ui_v1.consume_action(text,text,text,text,text,bigint)",
+     "current115_metadata_ui_v1.load_action(text,text,text)")),
+}
+NEW_SCHEMAS=("current115_metadata_owner_v1","current115_metadata_admission_v1","current115_metadata_ui_v1","current115_metadata_review_scope_v1")
+def _old_catalog(panel):
+    # Exact old function and role ACL inventory, no credential hashes.
+    return panel.admin("""SELECT encode(sha256(convert_to(jsonb_build_object(
+      'functions',(SELECT jsonb_agg(jsonb_build_array(p.oid,p.prosrc,p.proowner,p.proacl,p.proconfig,p.prosecdef,p.provolatile) ORDER BY p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') OR n.nspname LIKE 'gm_%'),
+      'tables',(SELECT jsonb_agg(jsonb_build_array(c.oid,c.relowner,c.relacl,c.relrowsecurity,c.relforcerowsecurity) ORDER BY c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') OR n.nspname LIKE 'gm_%'),
+      'policies',(SELECT jsonb_agg(jsonb_build_array(p.oid,p.polrelid,p.polcmd,p.polroles,p.polpermissive,p.polqual::text,p.polwithcheck::text) ORDER BY p.oid) FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('snapshot_v1','profile_v1') OR n.nspname LIKE 'gm_%'),
+      'roles',(SELECT jsonb_agg(jsonb_build_array(a.oid,a.rolname,a.rolcanlogin,a.rolpassword IS NULL,a.rolsuper,a.rolbypassrls,a.rolinherit,a.rolcreaterole,a.rolcreatedb,a.rolreplication,has_database_privilege(a.oid,'smarton','CONNECT'),r.rolconfig) ORDER BY a.oid) FROM pg_authid a JOIN pg_roles r ON r.oid=a.oid),
+      'members',(SELECT jsonb_agg(to_jsonb(m) ORDER BY m.roleid,m.member,m.grantor) FROM pg_auth_members m))::text,'UTF8')),'hex')""")[0][0]
+def _new_acl(panel,active):
+    for role,spec in REVIEW_ONLY_GRANTS.items():
+        schemas=spec[:-1];allowed=spec[-1]
+        actual=panel.admin("""SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname=ANY(%s) AND has_function_privilege(%s,p.oid,'EXECUTE') ORDER BY 1""",(list(NEW_SCHEMAS),role))
+        # Resolve regprocedure spelling through actual PG (timestamptz aliases).
+        expected=panel.admin("SELECT to_regprocedure(x)::text FROM unnest(%s::text[]) x ORDER BY 1",(list(allowed),)) if active else []
+        need(actual==expected)
+        actual_schemas=panel.admin("SELECT nspname FROM pg_namespace WHERE nspname=ANY(%s) AND has_schema_privilege(%s,oid,'USAGE') ORDER BY 1",(list(NEW_SCHEMAS),role))
+        need(actual_schemas==[(x,) for x in sorted(schemas)] if active else actual_schemas==[])
+        need(panel.admin("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname=ANY(%s) AND c.relkind IN ('r','p','v','m','f')
+          AND (has_any_column_privilege(%s,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(%s,c.oid,'DELETE,TRUNCATE,TRIGGER'))""",
+          (list(NEW_SCHEMAS),role,role))==[(0,)])
+    need(panel.admin("""SELECT NOT has_function_privilege('role_attempt_runtime','current115_metadata_admission_v1.enroll(text,text,text,text,text,bigint,text)','EXECUTE'),
+      NOT has_function_privilege('role_attempt_runtime','snapshot_v1.broker_consume_launch(text,text,text,text,bigint,bigint,bytea)','EXECUTE')""")==[(True,True)])
+    need(panel.admin("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE (n.nspname IN ('snapshot_v1','profile_v1') OR n.nspname LIKE 'gm_%')
+      AND has_function_privilege('customer_strategy_metadata_review_service',p.oid,'EXECUTE')""")==[(0,)])
+
+@contextmanager
+def temporary_review_only_acl(panel,*,candidate,check):
+    """Only after independent root/identity/source activation approval.
+    No scope schema grant, new enrollment, general table or old callback ACL.
+    Release fixture independently owns new synthetic role provisioning and
+    final service/realm/volume cleanup. This retires exact new grants.
+    """
+    require_reviewed_scope_adapter()
+    from internal.runtime.current115_metadata_review_scope import ReviewScopeCandidate
+    need(type(candidate) is ReviewScopeCandidate and candidate.enrollment_authorized is False and candidate.transport_authorized is False)
+    doc=json.loads(candidate.canonical_record)
+    need(panel.admin("""SELECT approval_sha,intent_sha,identity_policy_sha,nonce_sha
+      FROM current115_metadata_review_scope_v1.approved_scope
+      WHERE slot AND operator_approval_until>extract(epoch FROM clock_timestamp())
+      AND NOT EXISTS(SELECT FROM current115_metadata_review_scope_v1.revoked)""")==[(candidate.digest,doc["intent_sha"],doc["identity_policy_sha"],doc["nonce_sha"])])
+    need(panel.admin("""SELECT count(*) FROM pg_roles r WHERE r.rolname='customer_strategy_metadata_review_service' AND r.rolcanlogin
+      AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolinherit OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
+      AND NOT EXISTS(SELECT FROM pg_auth_members a WHERE a.member=r.oid OR a.roleid=r.oid)""")==[(1,)])
+    _new_acl(panel,False);before=_old_catalog(panel)
+    granted=False
+    try:
+        with panel.admin_connect("smarton") as c:
+            for role,spec in REVIEW_ONLY_GRANTS.items():
+                c.execute("GRANT USAGE ON SCHEMA "+",".join(spec[:-1])+" TO "+role)
+                c.execute("GRANT EXECUTE ON FUNCTION "+",".join(spec[-1])+" TO "+role)
+        granted=True
+        _new_acl(panel,True);need(_old_catalog(panel)==before)
+        check("metadata_actual_new_review_only_acl_exact_no_old_change",True)
+        yield
+    finally:
+        try:
+            # Close root-approved admission before retiring new process ACLs.
+            with panel.connect("snapshot_owner") as c:
+                need(c.execute("SELECT current_user,session_user,inet_client_addr() IS NULL").fetchone()==("snapshot_owner","snapshot_owner",True))
+                need(c.execute("SELECT current115_metadata_review_scope_v1.revoke_approved_scope(%s)",(candidate.digest,)).fetchone() in ((True,),(False,)))
+            need(panel.admin("SELECT count(*) FROM current115_metadata_review_scope_v1.revoked")==[(1,)])
+            check("metadata_actual_root_scope_retired",True)
+        finally:
+            if granted:
+                with panel.admin_connect("smarton") as c:
+                    for role,spec in REVIEW_ONLY_GRANTS.items():
+                        c.execute("REVOKE EXECUTE ON FUNCTION "+",".join(spec[-1])+" FROM "+role)
+                        c.execute("REVOKE USAGE ON SCHEMA "+",".join(spec[:-1])+" FROM "+role)
+                _new_acl(panel,False);need(_old_catalog(panel)==before)
+                check("metadata_actual_new_review_only_acl_retired",True)
