@@ -4,6 +4,7 @@ mode for row locks; no DML or authority changes are executed. Never log
 row/context values. All callers are independently gated test processes.
 """
 from contextlib import contextmanager
+from tests.deploy.current115_product_test_continued_diagnostic import mark
 from pathlib import Path
 import os,re,select,subprocess,time
 from tests.deploy.current115_product_test_business_scratch import literal,SCRATCH_FIELDS,sha_scratch,BUSINESS_LABEL,business_catalog
@@ -35,6 +36,7 @@ def _line(process,deadline):
     row=process.stdout.readline(256);need(row.endswith(b"\n") and len(row)<=128);return row
 @contextmanager
 def locked_original_request(runtime,binding,scratch):
+    mark("request_lock_open")
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes")
     need(type(runtime) is str and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}-runtime",runtime) is not None and type(binding) is ProductTestCanonicalBinding and type(scratch) is dict and set(scratch)==SCRATCH_FIELDS and sha_scratch(scratch)==binding.record()["scratch_identity_commitment_sha"])
     token=runtime.split("-")[-2];r=inspect_resource("container",runtime)
@@ -45,8 +47,10 @@ def locked_original_request(runtime,binding,scratch):
     try:
         p.stdin.write(lock_sql(binding).encode("ascii"));p.stdin.flush()
         end=time.monotonic()+8
+        mark("request_lock_ready")
         need(_line(p,end)==b"t\n" and _line(p,end)==b"1\n" and _line(p,end)==b"PRODUCT_TEST_OWNER_CURRENT_LOCKED\n" and p.poll() is None)
         def still_locked():
+            mark("request_lock_recheck")
             need(p.poll() is None);p.stdin.write(b"SELECT 1;\n\\echo PRODUCT_TEST_OWNER_CURRENT_LOCK_LIVE\n");p.stdin.flush()
             end=time.monotonic()+5
             need(_line(p,end)==b"1\n" and _line(p,end)==b"PRODUCT_TEST_OWNER_CURRENT_LOCK_LIVE\n" and p.poll() is None)
