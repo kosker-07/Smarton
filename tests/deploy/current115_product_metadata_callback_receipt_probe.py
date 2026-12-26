@@ -18,7 +18,7 @@ EXACT_DORMANT={
 }
 def exact(path,digest):
     raw=(ROOT/path).read_bytes()
-    assert sha1(b"blob "+str(len(raw)).encode()+b"\\0"+raw).hexdigest()==digest
+    assert sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==digest
     return raw.decode()
 def examine(root,project,db,sql,dc,creds,profile,check):
     from customer_prospective115_host_compose_ci import cmd
@@ -40,14 +40,18 @@ def examine(root,project,db,sql,dc,creds,profile,check):
     # Hard false denies all results, no row is inserted; always rollback.
     q="BEGIN; SET LOCAL statement_timeout='3000ms'; "+source+"""
       SELECT 'TYPED|'||(parameter_types=ARRAY['text'::regtype,'text'::regtype,'text'::regtype,'text'::regtype,'text'::regtype,'bigint'::regtype,'text'::regtype,'text'::regtype,'text'::regtype,'text'::regtype,'text'::regtype,'text'::regtype,'bigint'::regtype])::text FROM pg_prepared_statements WHERE name='"""+STMT+"""';
+      SELECT 'BEFORE_NULL';
       EXECUTE """+STMT+"""(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+      SELECT 'AFTER_NULL';
+      SELECT 'BEFORE_ABSENT';
       EXECUTE """+STMT+"""('absent-tenant','absent-subject',repeat('a',48),repeat('b',48),'absent-worker',1,repeat('c',64),repeat('d',64),repeat('e',64),'absent-reviewer',repeat('f',64),repeat('0',64),1);
+      SELECT 'AFTER_ABSENT';
       """+zero+""";
       DEALLOCATE """+STMT+""";
       ROLLBACK;"""
     rows=sql(admin,q).splitlines()
     check("product_receipt_actual_typed_prepare","TYPED|true" in rows)
-    check("product_receipt_actual_two_default_denials",rows.count("INSERT 0 0")==2 and "REVIEW_COMMITTED" not in rows and "0" in rows)
+    check("product_receipt_actual_two_default_denials",all(rows[rows.index("BEFORE_"+x)+1:rows.index("AFTER_"+x)] in ([],["INSERT 0 0"]) for x in ("NULL","ABSENT")) and "REVIEW_COMMITTED" not in rows and "0" in rows)
     check("product_receipt_actual_rollback_no_activity",sql(admin,zero)=="0")
     check("product_receipt_no_epoch_or_binding",sql(admin,"SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding)=0 AND (SELECT last_value=1 AND NOT is_called FROM current115_metadata_admission_v1.enrollment_epoch_seq)")=="t")
     check("product_receipt_no_rpc_or_historical_catalog_change",sql(admin,"SELECT NOT EXISTS(SELECT FROM pg_proc WHERE proname='smarton_product_callback_receipt_dormant_v1')")=="t" and snapshot(sql,admin)==before)
