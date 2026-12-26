@@ -50,6 +50,7 @@ def examine(root,project,db,sql,dc,creds,profile,check):
         if name=="a01_sources_current":
             check("product_test_compat_terminal_source_existing_runtime_pin",expected_digest=="62c2d3931f2a971bc0c9d0e932a78d0a6035dc70c990cba817172dc2a56169ee")
         check("product_test_compat_archived_original_"+name,actual_digest==expected_digest)
+    check("product_test_compat_dynamic_provider_existing_runtime_pin",actual_body_sha(sql,admin,"snapshot_v1","role_job_provider")=="90c611c2b0da1a85438081ee8e05324c32aae9cda1856cd907dd41476f255d0b" and sql(admin,"SELECT snapshot_v1.manifest_a01_runtime_pins()") == "t")
     variants=compile_product_test_sources()
     for source in variants.values():sql(admin,source)
     proof=compile_current_proof(archive)

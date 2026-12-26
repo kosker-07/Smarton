@@ -8,7 +8,7 @@ checks session_user=role_attempt_runtime and then calls two more independent
 role-bound helpers. `manifest_a01_openai_config` (12694b19...) checks actual
 reviewed config, reviewer membership, revocation, trigger/lock, token/cost
 bounds and active tenant key-reference/cap metadata. `a01_sources_current`
-(ebbf5ff1...) independently locks exactly both source receipts, validates
+(terminal role_deepseek_v1 source 7b32ef7e..., existing body pin 62c2d393...) independently locks exactly both source receipts, validates
 actual content digest, kind, consent/freshness and revocation. A root signed
 witness or pre/post runtime probe cannot replace this in the reviewer
 transaction. No SET ROLE/session authorization or GUC identity substitute.
