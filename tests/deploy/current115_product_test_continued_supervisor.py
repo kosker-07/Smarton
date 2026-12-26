@@ -85,6 +85,15 @@ def _start_reviewer_child(s,native,pin,until,browser_dir):
     raw=canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_INITIAL_BROWSER_V1",issuer_ip=native["issuer_ip"],reviewer_ip=native["reviewer_ui_ip"],ui_cidr=native["ui_cidr"],issuer_pin=native["issuer_pin"],reviewer_pin=pin,reviewer=asdict(native["reviewer"]),expires_at=until));write(plan,raw,gid=pw.pw_gid,mode=0o440)
     proc=subprocess.Popen(["setpriv","--reuid",str(pw.pw_uid),"--regid",str(pw.pw_gid),"--clear-groups",sys.executable,"-B",str(ROOT/REVIEWER_CHILD),str(plan),digest(raw)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres")})
     return proc,pw.pw_uid,plan,digest(raw)
+def continued_check_adapter(installer_check):
+    """Preserve exact historical check(n,actual,expected=True) equality.
+    Root installer records only a passed boolean, never a raw result.
+    """
+    need(callable(installer_check))
+    def check(name,actual,expected=True):
+        if actual!=expected:raise AssertionError(name)
+        installer_check(name,True)
+    return check
 def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
@@ -121,9 +130,10 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         need(type(live) is LiveContext and live.binding==binding and live.scratch==scratch and live.session_digest==session_digest)
         stage="continued_host"
         host=ProductTestContinuedHost(live);permission=host.verify_owner_current_permission(binding,scratch,session_digest)
-        panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,check);host.attach_panel(panel)
+        continued_check=continued_check_adapter(check)
+        panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
         stage="owner_current"
-        capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=check)
+        capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check)
         need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
     except Exception as exc:
         from tests.deploy.current115_product_test_business_scratch import failure_category

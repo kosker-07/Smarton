@@ -18,6 +18,13 @@ class Cases(unittest.TestCase):
         # canonical queued request is retained byte-for-byte.
         a=old[old.index('        s.stage="customer_app_start"'):old.index("        # Customer-only positive ends here.")]
         self.assertIn(a,c)
+    def test_exact_historical_check_equality_to_installer_boolean(self):
+        seen=[];check=s.continued_check_adapter(lambda n,v:seen.append((n,v)))
+        check("actual-true",True);check("exact-tuple",("RUNNING",1),("RUNNING",1));check("expected-false",False,False)
+        self.assertEqual(seen,[("actual-true",True),("exact-tuple",True),("expected-false",True)])
+        with self.assertRaises(AssertionError):check("false",False)
+        with self.assertRaises(AssertionError):check("mismatch",("RUNNING",0),("RUNNING",1))
+        self.assertEqual(len(seen),3)
     def test_closed_source_and_independent_signer_required(self):
         self.assertEqual(s.REVIEWED_CONTINUED_SUPERVISOR_PINS,())
         with self.assertRaises(Exception):s.gate()
