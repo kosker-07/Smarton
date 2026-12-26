@@ -102,19 +102,37 @@ def issue_explicit_fresh_policy(*,work,candidate_fd,expected_candidate_sha,custo
             need(still_locked());_write_once(CUSTODY/"policy.json",policy);_write_once(CUSTODY/"policy.sig",sig);return digest(policy)
         finally:
             p=CUSTODY/"policy-private.key";p.unlink();need(not p.exists())
+def retire_external_custody():
+    """Independent launcher finally: expiry-independent, exact known synthetic
+    root custody only. No reauthorization or renewal.
+    """
+    gate()
+    if not os.path.lexists(CUSTODY):return digest(b"synthetic external permit absent")
+    _directory();files=set(os.listdir(CUSTODY))
+    need(files<=(PREPARED_FILES|{"policy.json","policy.sig","policy-issue-once"}) and "instruction.json" in files)
+    instruction=_read("instruction.json",16384);v=parse(instruction,digest(instruction),INSTRUCTION_FIELDS)
+    need(v["purpose"]==INSTRUCTION_PURPOSE and v["action"]==ACTION and v["fixture_only"] is True and v["reviewed_recipe_manifest_sha"]==recipe_manifest_sha(REVIEWED_PERMIT_ISSUER_PINS))
+    # Validate every path before any unlink; no arbitrary or linked file.
+    for name in sorted(files):
+        p=CUSTODY/name;a=p.lstat()
+        need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
+    for name in sorted(files):(CUSTODY/name).unlink()
+    CUSTODY.rmdir();need(not os.path.lexists(CUSTODY));return digest(b"synthetic external permit retired")
 if __name__=="__main__":
     import argparse,sys
     try:
-        gate();p=argparse.ArgumentParser();p.add_argument("--operation",choices=("prepare","issue"),required=True)
+        gate();p=argparse.ArgumentParser();p.add_argument("--operation",choices=("prepare","issue","retire"),required=True)
         p.add_argument("--instruction-fd",type=int);p.add_argument("--expected-instruction-sha")
         p.add_argument("--work",type=Path);p.add_argument("--candidate-fd",type=int);p.add_argument("--expected-candidate-sha");p.add_argument("--customer-public-fd",type=int);p.add_argument("--customer-session-fd",type=int)
         v=vars(p.parse_args());op=v.pop("operation")
         if op=="prepare":
             need(all(v[k] is None for k in ("work","candidate_fd","expected_candidate_sha","customer_public_fd","customer_session_fd")))
             result=prepare_explicit_root_instruction(instruction_fd=v["instruction_fd"],expected_instruction_sha=v["expected_instruction_sha"])
-        else:
+        elif op=="issue":
             need(v["instruction_fd"] is None and v["expected_instruction_sha"] is None);v.pop("instruction_fd");v.pop("expected_instruction_sha")
             result=issue_explicit_fresh_policy(**v)
+        else:
+            need(all(x is None for x in v.values()));result=retire_external_custody()
         print(result,flush=True)
     except Exception:
         print("PRODUCT_TEST_EXTERNAL_PERMIT_ISSUER_HOLD",file=sys.stderr,flush=True);raise SystemExit(78)
