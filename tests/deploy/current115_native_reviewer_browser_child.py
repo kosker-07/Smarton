@@ -8,7 +8,7 @@ independent reviewed profile pins; no actual browser execution in source CI.
 from hashlib import sha1,sha256
 from pathlib import Path
 import json,os,re,stat,sys,time
-from current115_native_metadata_reviewer_browser import BrowserPlan,CurrentScopeReady,run_browser
+from current115_native_metadata_reviewer_browser import BrowserPlan,CurrentScopeReady,run_browser,DIAGNOSTIC_STAGES,Hold as BrowserHold
 
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_IPC_PINS=()
@@ -20,6 +20,21 @@ def guard():
     need(bool(REVIEWED_IPC_PINS))
     for p,want in REVIEWED_IPC_PINS:
         raw=(ROOT/p).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+DIAGNOSTIC_STAGE="child_guard"
+def stage(name):
+    global DIAGNOSTIC_STAGE
+    need(name in DIAGNOSTIC_STAGES);DIAGNOSTIC_STAGE=name
+
+def failure_category(exc):
+    if isinstance(exc,(Hold,BrowserHold)):return "guard_hold"
+    if type(exc).__name__=="TimeoutError" and type(exc).__module__.startswith("playwright"):return "playwright_timeout"
+    if isinstance(exc,TimeoutError):return "timeout"
+    if isinstance(exc,ImportError):return "import_error"
+    if isinstance(exc,OSError):return "os_error"
+    if isinstance(exc,ValueError):return "value_error"
+    if type(exc).__module__.startswith("playwright"):return "playwright_error"
+    return "other"
+
 PHASES=("INITIAL_AUTHENTICATED","READY_FOR_NATIVE_CLAIM","FORM_OPENED","ACTION_STORED","REVIEW_CALLBACK","CALLBACK_REPLAY_REFUSED","FORM_REPLAY_REFUSED")
 def canonical(v):return (json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n").encode("ascii")
 def read_file(path,*,uid,gid,mode,limit):
@@ -31,14 +46,14 @@ def read_file(path,*,uid,gid,mode,limit):
         need(len(raw)==a.st_size and ident(a)==ident(z));return raw
     finally:os.close(fd)
 def main():
-    guard()
-    base=Path(os.environ["SMARTON_REVIEWER_BROWSER_IPC_ROOT"]);need(base.is_absolute())
+    stage("child_guard");guard()
+    stage("plan_read");base=Path(os.environ["SMARTON_REVIEWER_BROWSER_IPC_ROOT"]);need(base.is_absolute())
     # Exact synthetic private plan, no DB/client secret or root FD.
     raw=read_file(base/"plan.json",uid=os.geteuid(),gid=os.getegid(),mode=0o400,limit=8192)
     need(sha256(raw).hexdigest()==os.environ["SMARTON_REVIEWER_BROWSER_PLAN_SHA256"])
     v=json.loads(raw);need(type(v) is dict and set(v)=={"purpose","issuer_ip","ui_ip","ui_cidr","issuer_pin","ui_pin","username","password","otp_secret","operator_until"} and v.pop("purpose")=="SMARTON_CURRENT115_NATIVE_REVIEWER_BROWSER_FIXTURE_V1")
-    plan=BrowserPlan(**v)
-    events=base/"events";acks=base/"acks"
+    stage("plan_validate");plan=BrowserPlan(**v)
+    stage("ipc_directories");events=base/"events";acks=base/"acks"
     a=events.lstat();d=acks.lstat()
     need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(os.geteuid(),os.getegid(),0o700))
     need(stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,os.getegid(),0o750))
@@ -64,10 +79,11 @@ def main():
             return CurrentScopeReady(obj["intent_sha"],lease)
         need(set(obj)=={"phase","accepted"});progress.append(phase)
     def check(name,ok):need(ok is True and name not in checks);checks.append(name)
-    result=run_browser(plan,wait_current_scope=lambda:checkpoint("READY_FOR_NATIVE_CLAIM"),checkpoint=checkpoint,check=check,choice="APPROVE_METADATA_ONLY")
+    result=run_browser(plan,wait_current_scope=lambda:checkpoint("READY_FOR_NATIVE_CLAIM"),checkpoint=checkpoint,check=check,choice="APPROVE_METADATA_ONLY",diagnostic_stage=stage)
     need(progress==list(PHASES) and result["actualUiReviewResponse"] is True and result["actualReplayRefused"] is True and result["requiresIndependentDurableDbConfirmation"] is True and result["actualBrokerEpoch"] is result["actualTransport"] is False)
     print(json.dumps({"actual_native_reviewer_browser_ui_response":True,"checked_phases":progress,"checks":checks,"passed":len(checks),"failed":0,"requiresIndependentDurableDbConfirmation":True,"brokerEpoch":False,"transport":False,"production":False},sort_keys=True),flush=True)
 if __name__=="__main__":
     try:main()
-    except Exception:
+    except Exception as exc:
+        print(json.dumps({"reviewer_browser_child_diagnostic":True,"stage":DIAGNOSTIC_STAGE,"category":failure_category(exc)},sort_keys=True),flush=True)
         print("REVIEWER_BROWSER_IPC_HOLD",flush=True);raise SystemExit(78)

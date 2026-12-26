@@ -1,0 +1,5 @@
+# Reviewer initial native browser phase diagnostic
+
+The actual full synthetic attempt reached issuer readiness and app preparation, but the initial reviewer browser event was not delivered. The child now records only allowlisted fixed execution-stage and failure category on exit, and root reports numeric exit, expected fixed phase, event presence and validation, bounded remaining seconds. Raw child streams, errors, forms, URLs and secrets are never emitted. No retry, timeout change, gate or lease extension. Source AST comparison removes only diagnostics and verifies original native action/step-up behavior unchanged.
+
+Separate initial-login preparation probe reuses exact fresh native parent, independent issuer operator, real isolated app and browser. It stops with actual initial login and fresh OTP preclaim event awaiting ack; does not ack READY_FOR_NATIVE_CLAIM, start claim, create business reviewer role or metadata scope/decision, enrollment, epoch or provider. Exact zero-authority readback and resource/clone cleanup on either success or failure. All activation pins empty pending independent review.
