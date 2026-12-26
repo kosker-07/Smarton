@@ -1,5 +1,9 @@
 # SMARTon — current checkpoint
 
+## Accepted synthetic pre-archive role setup source — 27 December 2026, 02:29 TRT
+
+- Exact `0654355581cd1845bc120d3709f5f89608d18085` independently reviewed, raw [52024891598/job160857505109](https://github.com/kosker-07/Smarton/actions/runs/52024891598/job/160857505109) 6/6. Fixed exact current115 archived journal relation, target roles no membership, durable one-shot root-owned dirfd marker before any proposed mutation, direct quiet fixed stdin for generated synthetic preseed only, hash-only readback and no preexisting raw verifier extraction. Exact two dormant source/test blobs grafted. Actual prearchive caller/quiet role transaction/final profile still HOLD; no real DB/credential/role/provider or live action. Stage1 TLS and stage3 s-free host observation next.
+
 ## Latest accepted resident parent and exact catalogue measurement — 27 December 2026, 02:28 TRT
 
 - Exact combined `2f31a2b917dfa6030ee45a3121ddc38d85211faa` tree `86c1941e98717a7fe3bc1ecfdcaeed1346258a54` 5 source/test-only paths, independent full-tree comparison 5/5, raw [52024853634/job160857380703](https://github.com/kosker-07/Smarton/actions/runs/52024853634/job/160857380703) 15/15. Root fixed resident parent exact precreated reviewer/customer/ACK/control pipes, five fixed WHEN/ACK sequence and absolute root watchdog via `1e9245a`, no early success, post-prelogin final signing/retire ACK remains deliberately HOLD. Root required independent fresh-host signer public SHA in protected final intent `b518a5f`, no mounted key self-pinning. Catalog test source `844e934` adopted only, no workflows.

@@ -54,7 +54,66 @@ class Cases(unittest.TestCase):
         for bad in (replace(custody,scratch_token="abcdef123456"),replace(custody,ciphertext=custody.ciphertext[:-1]+bytes([custody.ciphertext[-1]^1])),replace(custody,execution_authorized=True)):
             with self.assertRaises(ValueError):m.verify_preseeded_original(scratch_token="123456abcdef",custody=bad,key=key,actual_target_hashes=custody.verifier_hashes)
         with self.assertRaises(ValueError):m.verify_preseeded_original(scratch_token="123456abcdef",custody=custody,key=key,actual_target_hashes=tuple((r,"a"*64) for r in m.ROLES))
-        with self.assertRaises(ValueError):m.seed_original_synthetic_auth_roles(work_fd=None,lock_fd=None)
+        with self.assertRaises(ValueError):m.seed_original_synthetic_auth_roles(s=None,root=None,project=None,db=None,creds=None)
+    def test_fixed_seed_stdin_hash_only_and_no_archive_on_drift(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from pathlib import Path
+        import json
+        with patch.object(m.secrets,"token_urlsafe",side_effect=[chr(65+i)*64 for i in range(4)]),patch.object(m.secrets,"token_bytes",side_effect=[bytes([i+1])*16 for i in range(4)]+[b"k"*32,b"n"*12]):
+            setup,custody,key=m.prepare_synthetic_preseed_fixture(scratch_token="123456abcdef")
+        db="a"*64
+        with patch.object(m,"gate"),patch.object(m,"_seed_owned_source",return_value=True),patch.object(m.subprocess,"run",return_value=SimpleNamespace(returncode=0,stdout=b"SEED_OK\n")) as run:
+            self.assertTrue(m._seed_apply(s=None,root=None,project=None,db=db,setup=setup))
+            argv=run.call_args.args[0];script=run.call_args.kwargs["input"]
+            self.assertEqual(argv[-2:],["-f","-"]);self.assertNotIn("-c",argv)
+            self.assertEqual(script.count(b"ALTER ROLE "),4)
+            for role,password,verifier in setup.roles:
+                self.assertIn(("ALTER ROLE "+role+" PASSWORD '"+verifier+"';").encode("ascii"),script)
+                self.assertNotIn(password.encode("ascii"),script);self.assertNotIn(verifier," ".join(argv))
+            self.assertIn(b"log_min_error_statement",script);self.assertIn(b"BEGIN;",script);self.assertIn(b"COMMIT;",script)
+            self.assertIn(b"smarton_openai_a14_corrected_dormant_prospective_boundary.journal",script);self.assertIn(b"m.member=pg_authid.oid OR m.roleid=pg_authid.oid",script)
+        target=[list(x) for x in custody.verifier_hashes]
+        payload={"quiet":True,"count":19,"target":target,"others":"1"*64,"flags":"2"*64,"catalogue":"3"*64}
+        with patch.object(m,"gate"),patch.object(m,"_seed_owned_source",return_value=True),patch.object(m.subprocess,"run",return_value=SimpleNamespace(returncode=0,stdout=json.dumps(payload).encode("ascii"))) as run:
+            observed=m._seed_readback(s=None,root=None,project=None,db=db)
+            self.assertEqual(observed,(custody.verifier_hashes,"1"*64,"2"*64,"3"*64))
+            q=run.call_args.kwargs["input"]
+            self.assertIn(b"BEGIN READ ONLY",q);self.assertIn(b"sha256(convert_to(rolpassword",q);self.assertNotIn(b"ALTER ROLE",q)
+        s=SimpleNamespace(work=Path("/synthetic"),token="123456abcdef")
+        others={str(i):"untouched" for i in range(15)}
+        creds={"version":1,"clusterNonce":"fixture-only","passwords":others|{r:"old-placeholder" for r in m.ROLES}}
+        old=(tuple((r,format(i+10,"064x")) for i,r in enumerate(m.ROLES)),"1"*64,"2"*64,"3"*64)
+        # Exact successful synthetic source flow before archive.
+        with patch.object(m,"gate"),patch.object(m,"_seed_owned_source",return_value=True),patch.object(m,"_seed_readback",side_effect=[old,old,observed]),patch.object(m,"prepare_synthetic_preseed_fixture",return_value=(setup,custody,key)),patch.object(m,"_seed_marker",return_value=True),patch.object(m,"_seed_apply",return_value=True):
+            self.assertEqual(m.seed_original_synthetic_auth_roles(s=s,root=None,project=None,db=db,creds=creds),(custody,key))
+        self.assertEqual({r:creds["passwords"][r] for r in others},others)
+        self.assertEqual({r:creds["passwords"][r] for r in m.ROLES},{r:p for r,p,v in setup.roles})
+        old_creds={"version":1,"clusterNonce":"fixture-only","passwords":others|{r:"old-placeholder" for r in m.ROLES}}
+        # Non-target drift refuses output and leaves caller creds untouched.
+        drift=(observed[0],"9"*64,observed[2],observed[3])
+        with patch.object(m,"gate"),patch.object(m,"_seed_owned_source",return_value=True),patch.object(m,"_seed_readback",side_effect=[old,old,drift]),patch.object(m,"prepare_synthetic_preseed_fixture",return_value=(setup,custody,key)),patch.object(m,"_seed_marker",return_value=True),patch.object(m,"_seed_apply",return_value=True):
+            with self.assertRaisesRegex(RuntimeError,"do not archive"):m.seed_original_synthetic_auth_roles(s=s,root=None,project=None,db=db,creds=old_creds)
+        self.assertEqual({r:old_creds["passwords"][r] for r in m.ROLES},{r:"old-placeholder" for r in m.ROLES})
+    def test_seed_once_marker_uses_directory_fd_and_fsync(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from pathlib import Path
+        import stat
+        from tests.deploy import current115_product_test_post_start_a01_fresh_auth_host as host
+        custody=m.SyntheticPreseedCustody("123456abcdef",tuple((r,format(i+10,"064x")) for i,r in enumerate(m.ROLES)),b"n"*12,b"opaque")
+        raw=m.canonical(dict(purpose="SMARTON_FRESH_AUTH_PRESEED_ONCE_V1",source_id="a"*64,scratch_token=custody.scratch_token,verifier_hashes=[list(x) for x in custody.verifier_hashes],execution_authorized=False))
+        row=lambda ino,size:SimpleNamespace(st_dev=5,st_ino=ino,st_uid=0,st_gid=0,st_mode=stat.S_IFREG|0o400,st_nlink=1,st_size=size)
+        base=(1,2,0,0,stat.S_IFDIR|0o700,1,0,0,0)
+        for inode,accepted in ((3,True),(4,False)):
+            with patch.object(m,"gate"),patch.object(host,"_protected_dir",return_value=7),patch.object(host,"_directory_identity",return_value=base),patch.object(m.os,"open",return_value=8) as op,patch.object(m.os,"fstat",side_effect=[row(3,0),row(3,len(raw))]),patch.object(m.os,"stat",return_value=row(inode,len(raw))),patch.object(m.os,"write",return_value=len(raw)),patch.object(m.os,"fsync") as sync,patch.object(m.os,"close"):
+                if accepted:
+                    self.assertTrue(m._seed_marker(Path("/synthetic"),"a"*64,custody))
+                    self.assertEqual([x.args[0] for x in sync.call_args_list],[8,7])
+                else:
+                    with self.assertRaises(ValueError):m._seed_marker(Path("/synthetic"),"a"*64,custody)
+                self.assertEqual(op.call_args.kwargs["dir_fd"],7)
+                self.assertTrue(op.call_args.args[1]&m.os.O_EXCL)
     def test_actual_paths_hold(self):
         with self.assertRaises(ValueError):m.install_fresh_auth_role_credentials(work_fd=None,lock_fd=None,approval_fd=None,signature_fd=None,public_fd=None)
         with self.assertRaises(ValueError):m.restore_fresh_auth_role_credentials(work_fd=None,lock_fd=None)

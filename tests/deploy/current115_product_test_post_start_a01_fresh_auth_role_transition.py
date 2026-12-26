@@ -9,7 +9,8 @@ cannot be established, retire the entire owned disposable scratch.
 """
 from dataclasses import dataclass
 from hashlib import sha256
-import base64,json,re,secrets,hmac
+import base64,json,re,secrets,hmac,os,stat,subprocess
+from pathlib import Path
 from hashlib import pbkdf2_hmac
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from tests.deploy.current115_product_test_post_start_a01_fresh_auth_host import AUTH_ROLES,AuthOnlyProjection,hex64,canonical
@@ -187,14 +188,123 @@ def verify_preseeded_original(*,scratch_token,custody,key,actual_target_hashes):
     del raw,values
     return True
 
-def seed_original_synthetic_auth_roles(*,work_fd,lock_fd):
-    # Actual setup adapter still HOLD. New preseed only for exact disposable
-    # fixture upstream before source archive. Existing source clone's salt
-    # cannot be reconstructed; never read a raw original DB verifier.
-    # Requires separate reviewed fixed quiet stdin transaction (no caller
-    # SQL or role names), matching exact four generated verifier strings and
-    # independent hash-only readback before archive/old application creation.
+# Exact prospective115 installer source topology (not runtime clone).
+SEED_SOURCE_IMAGE="postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
+_SEED_LOCAL="current_user='smarton_admin' AND session_user='smarton_admin' AND current_database()='smarton' AND inet_client_addr() IS NULL AND current_setting('listen_addresses')='' AND current_setting('password_encryption')='scram-sha-256'"
+_SEED_LOG=" AND ".join("current_setting('"+k+"')='"+v+"'" for k,v in (
+    ("log_statement","none"),("log_min_error_statement","panic"),("log_parameter_max_length","0"),("log_parameter_max_length_on_error","0"),
+    ("log_duration","off"),("log_min_duration_statement","-1"),("log_min_duration_sample","-1"),("log_transaction_sample_rate","0"),
+    ("debug_print_parse","off"),("debug_print_rewritten","off"),("debug_print_plan","off"),("log_statement_stats","off"),("log_parser_stats","off"),("log_planner_stats","off"),("log_executor_stats","off"),
+    ("shared_preload_libraries",""),("session_preload_libraries",""),("local_preload_libraries","")))
+_SEED_NAMES=",".join("'"+r+"'" for r in ROLES)
+_SEED_NO_CLIENTS="NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())"
+_SEED_PREDICATE=_SEED_LOCAL+" AND "+_SEED_LOG+" AND "+_SEED_NO_CLIENTS+" AND (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)=19 AND (SELECT count(*) FROM pg_authid WHERE rolname IN ("+_SEED_NAMES+") AND rolcanlogin AND rolpassword IS NOT NULL AND has_database_privilege(oid,'smarton','CONNECT') AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR rolinherit) AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=pg_authid.oid OR m.roleid=pg_authid.oid))=4 AND (SELECT count(*) FROM smarton_openai_a14_corrected_dormant_prospective_boundary.journal)=230 AND (SELECT count(*) FROM snapshot_v1.role_attempt_grant)=0 AND (SELECT count(*) FROM snapshot_v1.production_dispatch)=0 AND (SELECT count(*) FROM snapshot_v1.production_usage_receipt)=0"
+
+def _seed_owned_source(*,s,root,project,db):
+    from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports
     gate()
+    need(os.geteuid()==0 and type(root) is type(Path()) and root.parent==Path("/tmp") and root.resolve()==root)
+    need(type(project) is str and re.fullmatch(r"smarton-prospective115-[a-f0-9]{12}",project) is not None and re.fullmatch(re.escape(project)+r"-[a-z0-9_]{8}",root.name) is not None)
+    need(s.work.parent==root and s.work.name==s.prefix=="smarton-product-business-"+s.token and re.fullmatch(r"[a-f0-9]{12}",s.token) is not None and s.work.resolve()==s.work)
+    for p in (root,s.work):
+        a=p.lstat();need(stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700))
+    need(s.reserved==[] and s.identity is None and not os.path.lexists(s.work/"source.tar"))
+    need(type(db) is str and re.fullmatch(r"[a-f0-9]{64}",db) is not None)
+    item=inspect_resource("container",db);need(item is not None and item["Id"]==db and item["State"]["Running"] is True)
+    labels=item["Config"]["Labels"]
+    need((labels["com.docker.compose.project"],labels["com.docker.compose.service"],item["Config"]["Image"])==(project,"prospective-business-db",SEED_SOURCE_IMAGE))
+    need(item["HostConfig"]["NetworkMode"]=="none" and not item["HostConfig"]["PortBindings"] and set(item["NetworkSettings"]["Networks"])<= {"none"});no_ports(item)
+    mounts=item["Mounts"];need(len(mounts)==2 and all(x["Type"]=="volume" and x["RW"] is True for x in mounts))
+    need({(x["Name"],x["Destination"]) for x in mounts}=={(project+"_prospective115-business-data","/var/lib/postgresql/data"),(project+"_prospective115-local-peer","/var/run/postgresql")})
+    return True
+
+def _seed_psql_args(db):
+    need(type(db) is str and re.fullmatch(r"[a-f0-9]{64}",db) is not None)
+    # Fixed local postgres OS peer only. Never interpolate SQL into argv.
+    return ["docker","exec","-i","-u","postgres",db,"psql","-XAtwq","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-d","smarton","-U","smarton_admin","-f","-"]
+
+def _seed_readback(*,s,root,project,db):
+    from tests.deploy.current115_product_test_continued_host import catalogue_query
+    gate();need(_seed_owned_source(s=s,root=root,project=project,db=db) is True)
+    # All verifier values remain in PG: only target SHA and non-target
+    # aggregate SHA leave this exact source-local read-only transaction.
+    query="BEGIN READ ONLY; SELECT json_build_object('quiet',("+_SEED_PREDICATE+"),'count',(SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL),'target',(SELECT json_agg(json_build_array(rolname,encode(sha256(convert_to(rolpassword,'UTF8')),'hex')) ORDER BY rolname) FROM pg_authid WHERE rolname IN ("+_SEED_NAMES+")),'others',(SELECT encode(sha256(convert_to(string_agg(rolname||'|'||coalesce(encode(sha256(convert_to(rolpassword,'UTF8')),'hex'),'-'),E'\\n' ORDER BY rolname),'UTF8')),'hex') FROM pg_authid WHERE rolname NOT IN ("+_SEED_NAMES+")),'flags',(SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(a.rolname,a.rolsuper,a.rolinherit,a.rolcreaterole,a.rolcreatedb,a.rolcanlogin,a.rolreplication,a.rolbypassrls,a.rolconnlimit,a.rolvaliduntil,r.rolconfig) ORDER BY a.rolname)::text,'UTF8')),'hex') FROM pg_authid a JOIN pg_roles r ON r.oid=a.oid),'catalogue',("+catalogue_query()+")); ROLLBACK;\n"
+    r=subprocess.run(_seed_psql_args(db),input=query.encode("ascii"),capture_output=True,timeout=8)
+    need(r.returncode==0 and len(r.stdout)<=4096)
+    try:v=json.loads(r.stdout.decode("ascii"))
+    except Exception:raise ValueError("fresh auth seed readback HOLD") from None
+    need(type(v) is dict and set(v)=={"quiet","count","target","others","flags","catalogue"} and v["quiet"] is True and type(v["count"]) is int and v["count"]==19)
+    need(all(hex64(v[k]) for k in ("others","flags","catalogue")) and type(v["target"]) is list and len(v["target"])==4 and all(type(x) is list and len(x)==2 and hex64(x[1]) for x in v["target"]) and tuple(x[0] for x in v["target"])==ROLES)
+    return tuple(tuple(x) for x in v["target"]),v["others"],v["flags"],v["catalogue"]
+
+def _seed_apply(*,s,root,project,db,setup):
+    gate();need(_seed_owned_source(s=s,root=root,project=project,db=db) is True)
+    need(type(setup) is SyntheticRoleSetup and setup.execution_authorized is False and type(setup.roles) is tuple and len(setup.roles)==4 and all(type(x) is tuple and len(x)==3 for x in setup.roles) and tuple(x[0] for x in setup.roles)==ROLES)
+    # No role names or SQL from a caller; fixed roles and only newly
+    # generated SCRAM literals constrained by exact format.
+    statements=[];comparisons=[]
+    for role,password,verifier in setup.roles:
+        value=_scram_verifier(verifier);need(type(password) is str and re.fullmatch(r"[A-Za-z0-9_-]{64}",password) is not None)
+        # Generated precomputed verifier must match its synthetic setup password.
+        raw_salt=value.split(chr(36))[1].split(":")[1]
+        need(_generated_scram(password,base64.b64decode(raw_salt,validate=True))==value)
+        statements.append("ALTER ROLE "+role+" PASSWORD '"+value+"';")
+        comparisons.append("(SELECT encode(sha256(convert_to(rolpassword,'UTF8')),'hex') FROM pg_authid WHERE rolname='"+role+"')='"+digest(value.encode("ascii"))+"'")
+    script="BEGIN; DO $$ BEGIN IF NOT ("+_SEED_PREDICATE+") THEN RAISE EXCEPTION 'fixture preseed HOLD'; END IF; END $$;\n"+"\n".join(statements)+"\nDO $$ BEGIN IF NOT ("+_SEED_PREDICATE+" AND "+" AND ".join(comparisons)+") THEN RAISE EXCEPTION 'fixture preseed readback HOLD'; END IF; END $$; COMMIT; SELECT 'SEED_OK';\n"
+    # Never echo argv/scripts, stdout/stderr or database exception details.
+    r=subprocess.run(_seed_psql_args(db),input=script.encode("ascii"),capture_output=True,timeout=8)
+    need(r.returncode==0 and r.stdout==b"SEED_OK\n")
+    return True
+
+def _seed_marker(work,db,custody):
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_fresh_auth_host import _protected_dir,_directory_identity
+    need(type(custody) is SyntheticPreseedCustody and custody.execution_authorized is False)
+    name="fresh-auth-preseed-once"
+    raw=canonical(dict(purpose="SMARTON_FRESH_AUTH_PRESEED_ONCE_V1",source_id=db,scratch_token=custody.scratch_token,verifier_hashes=[list(x) for x in custody.verifier_hashes],execution_authorized=False))
+    d=_protected_dir(work,0,0,0o700)
+    try:
+        before=_directory_identity(d,work,0,0,0o700)
+        # Creation legitimately changes directory timestamps/size. Require
+        # same exact directory inode, owner, mode, and named protected path.
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=d)
+        try:
+            a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
+            need(os.write(fd,raw)==len(raw));os.fsync(fd)
+            b=os.fstat(fd);named=os.stat(name,dir_fd=d,follow_symlinks=False)
+            need((a.st_dev,a.st_ino)==(b.st_dev,b.st_ino)==(named.st_dev,named.st_ino) and b.st_size==named.st_size==len(raw) and (named.st_uid,named.st_gid,stat.S_IMODE(named.st_mode),named.st_nlink)==(0,0,0o400,1))
+        finally:os.close(fd)
+        # Durable one-shot marker before any source mutation.
+        os.fsync(d)
+        need(_directory_identity(d,work,0,0,0o700)[:5]==before[:5])
+    finally:os.close(d)
+    return True
+
+def seed_original_synthetic_auth_roles(*,s,root,project,db,creds):
+    """Only new exact disposable source before archive and old app bootstrap.
+    Default installer harness unchanged. Future expanded callback owns this
+    invocation after the terminal 115 checks and before stopping/archiving.
+    """
+    gate()
+    need(_seed_owned_source(s=s,root=root,project=project,db=db) is True)
+    need(type(creds) is dict and set(creds)=={"version","clusterNonce","passwords"} and creds["version"]==1 and type(creds["passwords"]) is dict and len(creds["passwords"])==19 and AUTH_ROLES.issubset(creds["passwords"]))
+    old=_seed_readback(s=s,root=root,project=project,db=db);setup,custody,key=prepare_synthetic_preseed_fixture(scratch_token=s.token)
+    need(set(x[1] for x in old[0]).isdisjoint(x[1] for x in custody.verifier_hashes))
+    need(_seed_marker(s.work,db,custody) is True)
+    try:
+        need(_seed_owned_source(s=s,root=root,project=project,db=db) is True)
+        need(_seed_readback(s=s,root=root,project=project,db=db)==old)
+        need(_seed_apply(s=s,root=root,project=project,db=db,setup=setup) is True)
+        after=_seed_readback(s=s,root=root,project=project,db=db)
+        need(after[1:]==old[1:] and verify_preseeded_original(scratch_token=s.token,custody=custody,key=key,actual_target_hashes=after[0]) is True)
+        need(_seed_owned_source(s=s,root=root,project=project,db=db) is True)
+        # Update only the exact four generated synthetic old app passwords
+        # after independently observed exact source baseline. Never read the
+        # original four old values or recover pre-existing DB verifier bytes.
+        for role,password,_ in setup.roles:creds["passwords"][role]=password
+        del setup
+        return custody,key
+    except BaseException:raise RuntimeError("fresh auth original seed HOLD; retire whole disposable source and do not archive") from None
 
 def install_fresh_auth_role_credentials(*,work_fd,lock_fd,approval_fd,signature_fd,public_fd):
     # HOLD before actual transition. Never capture raw DB verifiers; use
