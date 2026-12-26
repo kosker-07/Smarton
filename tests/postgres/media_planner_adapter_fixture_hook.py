@@ -54,9 +54,15 @@ def patch():
     raw=p.read_bytes()
     assert sha1(b'blob '+str(len(raw)).encode()+b'\x00'+raw).hexdigest()=='d8ac008567e016cf3b0d4eecddd47a60b0b1228c'
     s=raw.decode()
-    mark='                assert media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0'
+    mark='            for next_role in ("A03","A11"):\n'
     assert s.count(mark)==1
-    s=s.replace(mark,mark+'\n                return')
+    s=s.replace(mark,'''            # The exact actual A06 child already exists; A03/A11 are unrelated
+            # consumers and must not run for this isolated planner-only test.
+            from customer_strategy_media_execution_case import run_on_accepted_parent
+            media=run_on_accepted_parent(a,db,ctx["gm_authority"])
+            assert media.get("actual_parent_same_catalog") is True and media.get("external")==media.get("paid")==0
+            return
+'''+mark)
     p.write_text(s)
 
 if __name__=="__main__":
