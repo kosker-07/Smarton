@@ -25,7 +25,7 @@ CREATE TABLE a01_enrollment_fixture.current_attempt(
 );
 CREATE TABLE a01_enrollment_fixture.accepted_decision(
  decision_sha text PRIMARY KEY CHECK(decision_sha ~ '^[0-9a-f]{64}$'),
- fixture_id text UNIQUE REFERENCES a01_enrollment_fixture.current_attempt(fixture_id),
+ fixture_id text UNIQUE NOT NULL REFERENCES a01_enrollment_fixture.current_attempt(fixture_id),
  manifest_sha text NOT NULL, launch_sha text NOT NULL, authorizer_actor text NOT NULL,
  broker_actor text NOT NULL, expires_at timestamptz NOT NULL,
  CHECK(authorizer_actor<>broker_actor)
@@ -36,11 +36,11 @@ CREATE TABLE a01_enrollment_fixture.used_decision(
 );
 CREATE TABLE a01_enrollment_fixture.binding(
  fixture_id text PRIMARY KEY REFERENCES a01_enrollment_fixture.current_attempt(fixture_id),
- stage text CHECK(stage='A01'), epoch bigint CHECK(epoch=1), broker_actor text NOT NULL
+ stage text NOT NULL CHECK(stage='A01'), epoch bigint NOT NULL CHECK(epoch=1), broker_actor text NOT NULL
 );
 CREATE TABLE a01_enrollment_fixture.send_enable(
  fixture_id text PRIMARY KEY REFERENCES a01_enrollment_fixture.binding(fixture_id),
- stage text CHECK(stage='A01'), epoch bigint CHECK(epoch=1), launch_sha text NOT NULL,
+ stage text NOT NULL CHECK(stage='A01'), epoch bigint NOT NULL CHECK(epoch=1), launch_sha text NOT NULL,
  expires_at timestamptz NOT NULL
 );
 REVOKE ALL ON ALL TABLES IN SCHEMA a01_enrollment_fixture FROM PUBLIC;
@@ -74,9 +74,15 @@ END $$;
 REVOKE ALL ON FUNCTION a01_enrollment_fixture.enroll() FROM PUBLIC;
 -- Test-only catalog measurement: excludes production tables; not a production pin.
 CREATE FUNCTION a01_enrollment_fixture.policy_fp() RETURNS text LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
- SELECT encode(sha256(convert_to(coalesce(string_agg(p.polname||'|'||p.polcmd::text||'|'||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'<none>'),E'\n' ORDER BY p.polname),''),'UTF8')),'hex')
- FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname='a01_enrollment_fixture' AND c.relname='send_enable'
+ WITH rel AS (SELECT c.oid,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='a01_enrollment_fixture' AND c.relname='send_enable'),
+ pieces AS (
+ SELECT 'rel|'||relrowsecurity||'|'||relforcerowsecurity AS item FROM rel
+ UNION ALL
+ SELECT 'policy|'||p.polname||'|'||p.polcmd::text||'|'||p.polpermissive||'|'||
+ coalesce((SELECT string_agg(coalesce(pg_get_userbyid(x),'<public>'),',' ORDER BY coalesce(pg_get_userbyid(x),'<public>') COLLATE "C") FROM unnest(p.polroles) x),'<none>')||'|'||
+ coalesce(pg_get_expr(p.polqual,p.polrelid),'<none>')||'|'||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'<none>')
+ FROM pg_policy p JOIN rel r ON r.oid=p.polrelid)
+ SELECT encode(sha256(convert_to(string_agg(item,E'\n' ORDER BY item COLLATE "C"),'UTF8')),'hex') FROM pieces
 $$;
 REVOKE ALL ON FUNCTION a01_enrollment_fixture.policy_fp() FROM PUBLIC;
 SELECT a01_enrollment_fixture.policy_fp() AS before_pin \gset
@@ -86,7 +92,7 @@ CREATE POLICY fixture_send_insert ON a01_enrollment_fixture.send_enable FOR INSE
  WITH CHECK(session_user='a01_fixture_enroller' AND fixture_id='synthetic-current-A01');
 CREATE POLICY fixture_send_read ON a01_enrollment_fixture.send_enable FOR SELECT TO a01_fixture_owner USING(fixture_id='synthetic-current-A01');
 SELECT a01_enrollment_fixture.policy_fp() AS after_pin \gset
-SELECT :'before_pin' <> :'after_pin' AS pin_changed;
+SELECT 1 / ((:'before_pin' <> :'after_pin')::integer) AS fixture_pin_changed_asserted;
 GRANT EXECUTE ON FUNCTION a01_enrollment_fixture.enroll() TO a01_fixture_enroller;
 INSERT INTO a01_enrollment_fixture.current_attempt VALUES('synthetic-current-A01','manifest','launch','PRESEND',true,false,clock_timestamp()+interval '2 minutes','owner','worker','reviewer');
 RESET ROLE;
@@ -95,9 +101,28 @@ DO $$ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE
 RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION a01_fixture_verifier;
 INSERT INTO a01_enrollment_fixture.accepted_decision VALUES(repeat('a',64),'synthetic-current-A01','manifest','launch','independent','broker',clock_timestamp()+interval '1 minute');
+
 RESET SESSION AUTHORIZATION;
+-- Fixture supervisor deliberately corrupts *only* test rows to exercise denial.
+UPDATE a01_enrollment_fixture.accepted_decision SET authorizer_actor='owner';
 SET SESSION AUTHORIZATION a01_fixture_enroller;
-DO $$ BEGIN
+DO $ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'wrong actor accepted'; END IF; END $;
+RESET SESSION AUTHORIZATION;
+UPDATE a01_enrollment_fixture.accepted_decision SET authorizer_actor='independent', expires_at=clock_timestamp()-interval '1 second';
+SET SESSION AUTHORIZATION a01_fixture_enroller;
+DO $ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'expired decision accepted'; END IF; END $;
+RESET SESSION AUTHORIZATION;
+UPDATE a01_enrollment_fixture.accepted_decision SET expires_at=clock_timestamp()+interval '30 seconds';
+UPDATE a01_enrollment_fixture.current_attempt SET revoked=true;
+SET SESSION AUTHORIZATION a01_fixture_enroller;
+DO $ BEGIN IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'revoked attempt accepted'; END IF; END $;
+RESET SESSION AUTHORIZATION;
+UPDATE a01_enrollment_fixture.current_attempt SET revoked=false;
+DO $ BEGIN
+ IF EXISTS(SELECT FROM a01_enrollment_fixture.used_decision) OR EXISTS(SELECT FROM a01_enrollment_fixture.binding) OR EXISTS(SELECT FROM a01_enrollment_fixture.send_enable) THEN RAISE EXCEPTION 'denial wrote rows'; END IF;
+END $;
+SET SESSION AUTHORIZATION a01_fixture_enroller;
+DO $ BEGIN
  IF a01_enrollment_fixture.enroll() IS DISTINCT FROM true THEN RAISE EXCEPTION 'accepted decision refused'; END IF;
  IF a01_enrollment_fixture.enroll() IS DISTINCT FROM false THEN RAISE EXCEPTION 'decision replay accepted'; END IF;
  IF has_table_privilege(session_user,'a01_enrollment_fixture.binding','INSERT') OR has_table_privilege(session_user,'a01_enrollment_fixture.send_enable','INSERT') OR has_table_privilege(session_user,'a01_enrollment_fixture.accepted_decision','INSERT') THEN RAISE EXCEPTION 'broad enroller privilege'; END IF;
@@ -108,5 +133,5 @@ DO $$ BEGIN
 END $$;
 \echo FIXTURE_ONLY_BEFORE_PIN :before_pin
 \echo FIXTURE_ONLY_AFTER_PIN :after_pin
-\echo FIXTURE_ONLY_POSITIVE_MISSING_DECISION_REPLAY_ACL_ATOMIC_ROWS_OK
+\echo FIXTURE_ONLY_POSITIVE_MISSING_DECISION_WRONG_ACTOR_EXPIRY_REVOKE_REPLAY_ACL_ATOMIC_ROWS_OK
 ROLLBACK;
