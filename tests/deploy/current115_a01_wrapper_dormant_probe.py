@@ -1,6 +1,6 @@
 """Fresh corrected115 A01 owner-only compatibility wrapper negative probe."""
 import os,json
-def inspect(sql,admin,check,apply_sql):
+def inspect(sql,admin,check,apply_sql,profile):
     assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_A01_WRAPPER_DORMANT_ONLY")=="yes"
     query="""SELECT coalesce(json_object_agg(sig,v),'{}')::text FROM
      (SELECT p.oid::regprocedure::text sig,json_build_array(encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.proacl) v
@@ -11,7 +11,7 @@ def inspect(sql,admin,check,apply_sql):
     check("a01_wrapper_no_historical_function_or_acl_change",json.loads(sql(admin,query))==before)
     check("a01_wrapper_original_guards_unchanged",sql(admin,"SELECT snapshot_v1.manifest_launch_prerequisites() AND snapshot_v1.broker_metadata_prerequisites() AND snapshot_v1.broker_wire_prereqs() AND snapshot_v1.managed_a01_response_prereqs()")=="t")
     check("a01_wrapper_no_new_role_or_credential_activation",sql(admin,"SELECT (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)=19 AND NOT has_database_privilege('role_attempt_runtime','smarton','CONNECT') AND NOT has_database_privilege('production_usage_reviewer','smarton','CONNECT')")=="t")
-    check("a01_wrapper_all_new_functions_owner_only",sql(admin,"SELECT count(*)=6 AND bool_and(pg_get_userbyid(p.proowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) FROM pg_proc p WHERE p.pronamespace='current115_a01_review_v1'::regnamespace")=="t")
+    check("a01_wrapper_all_new_functions_owner_only",sql(admin,"SELECT count(*)=9 AND bool_and(pg_get_userbyid(p.proowner)='snapshot_owner' AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)) FROM pg_proc p WHERE p.pronamespace='current115_a01_review_v1'::regnamespace")=="t")
     check("a01_wrapper_worker_reviewer_no_schema_or_function_access",sql(admin,"SELECT NOT has_schema_privilege('role_attempt_runtime','current115_a01_review_v1','USAGE') AND NOT has_schema_privilege('production_usage_reviewer','current115_a01_review_v1','USAGE') AND NOT EXISTS(SELECT FROM pg_proc p WHERE p.pronamespace='current115_a01_review_v1'::regnamespace AND (has_function_privilege('role_attempt_runtime',p.oid,'EXECUTE') OR has_function_privilege('production_usage_reviewer',p.oid,'EXECUTE')))")=="t")
     check("a01_wrapper_no_raw_table_acl",sql(admin,"SELECT count(*)=2 AND bool_and(c.relrowsecurity AND c.relforcerowsecurity AND NOT EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner)) FROM pg_class c WHERE c.relnamespace='current115_a01_review_v1'::regnamespace AND c.relkind='r'")=="t")
     check("a01_wrapper_GM_hard_stops_retained",sql(admin,"SELECT count(*)=3 FROM pg_trigger WHERE tgname IN ('zz_gm_openai_grant_stopped','zz_gm_openai_dispatch_stopped','zz_gm_openai_deepseek_stopped') AND tgenabled='O' AND NOT tgisinternal")=="t")
@@ -22,5 +22,18 @@ def inspect(sql,admin,check,apply_sql):
     check("a01_wrapper_wrong_login_observe_denied",sql(admin,"SELECT current115_a01_review_v1.observe("+dummy+extra+")")=="f")
     confirm="'fixture-tenant','fixture-subject','"+"a"*48+"','"+("b"*64)+"','"+("c"*64)+"','"+("d"*64)+"','"+("e"*64)+"','"+("f"*64)+"','"+("a"*64)+"','"+("b"*64)+"',10,5,15"
     check("a01_wrapper_wrong_login_confirm_denied",sql(admin,"SELECT current115_a01_review_v1.confirm("+confirm+")")=="f")
+    check("a01_wrapper_exact_independent_installer_plan",sql(admin,"SELECT count(*)=1 FROM smarton_openai_a14_corrected_dormant_prospective_boundary.marker WHERE plan_sha256='"+profile.core.PLAN_SHA+"' AND scope='SMARTON_FRESH_OPENAI_A14_CORRECTED_DORMANT_STRATEGY_GA4_SCHEMA_REVIEW_V1'")=="t")
+    # Do not print scratch cluster identifier, actual journal or approval digest.
+    print("CURRENT115_INDEPENDENT_ARCHIVE_PLAN_SHA "+profile.core.PLAN_SHA,flush=True)
+    check("a01_wrapper_no_wrapper_scope_leak",sql(admin,"SELECT current115_a01_review_v1.scope_clean()")=="t")
+    stage="current115_a01_review_v1.profile_current(jsonb_populate_record(NULL::current115_a01_review_v1.binding,jsonb_build_object('profile_scope',m.scope,'cluster_identifier',m.system_identifier,'profile_plan_sha',m.plan_sha256,'journal_sha',j.digest)))"
+    source=" FROM smarton_openai_a14_corrected_dormant_prospective_boundary.marker m CROSS JOIN (SELECT encode(sha256(convert_to(string_agg(ordinal::text||'|'||event||'|'||phase||'|'||actor||'|'||source_sha256||'|'||catalog_sha256,E'\\n' ORDER BY ordinal,event),'UTF8')),'hex') digest FROM smarton_openai_a14_corrected_dormant_prospective_boundary.journal) j"
+    check("a01_wrapper_actual_archive_profile_metadata_admin",sql(admin,"SELECT "+stage+source)=="t")
+    wrong=stage.replace("m.system_identifier","'0000000000000000000'")
+    check("a01_wrapper_wrong_cluster_denied",sql(admin,"SELECT "+wrong+source)=="f")
+    wrong=stage.replace("j.digest","repeat('0',64)")
+    check("a01_wrapper_wrong_journal_denied",sql(admin,"SELECT "+wrong+source)=="f")
+    # Postgres may deny this function to owner; never add a privilege to make it pass.
+    print("CURRENT115_A01_PROFILE_OWNER_CONTROL_READ "+sql(admin,"SELECT has_function_privilege('snapshot_owner','pg_control_system()','EXECUTE')"),flush=True)
     check("a01_wrapper_zero_scope_attempt_dispatch_and_usage",sql(admin,"SELECT (SELECT count(*) FROM current115_a01_review_v1.binding)+(SELECT count(*) FROM current115_a01_review_v1.revoked)+(SELECT count(*) FROM snapshot_v1.role_attempt)+(SELECT count(*) FROM snapshot_v1.manifest_broker_consumed)+(SELECT count(*) FROM snapshot_v1.manifest_broker_wire_admission)+(SELECT count(*) FROM snapshot_v1.manifest_broker_response_observed)+(SELECT count(*) FROM snapshot_v1.manifest_broker_response_reviewed)+(SELECT count(*) FROM snapshot_v1.production_dispatch)+(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")=="0")
     print("CURRENT115_A01_WRAPPER_DORMANT_RESULT owner_only=true prior_unchanged=true no_grants=true actual_binding=false actual_parent=false provider_calls=0 production=false",flush=True)

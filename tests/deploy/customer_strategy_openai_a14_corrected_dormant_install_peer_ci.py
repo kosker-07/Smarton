@@ -178,8 +178,14 @@ def main():
             from tests.deploy import current115_a01_wrapper_dormant_probe
             def wrapper_sql(path):
                 assert path=="internal/db/current115_a01_review_wrapper_v1.proposal.sql"
-                return cmd("docker","exec","-i","-u","postgres",db,"psql","-XAtw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-d","smarton","-U",m.ADMIN,"-f","-",data=(ROOT/path).read_bytes())
-            current115_a01_wrapper_dormant_probe.inspect(sql,m.ADMIN,check,wrapper_sql)
+                result=subprocess.run(["docker","exec","-i","-u","postgres",db,"psql","-XAtw","-v","ON_ERROR_STOP=1","-v","VERBOSITY=verbose","-h","/var/run/postgresql","-d","smarton","-U",m.ADMIN,"-f","-"],input=(ROOT/path).read_bytes(),capture_output=True,timeout=40)
+                if result.returncode:
+                    import re
+                    diag=re.search(rb"psql:.*?:([0-9]+): ERROR:\\s+([0-9A-Z]{5}):",result.stderr)
+                    print("A01_WRAPPER_DORMANT_SQL_BLOCKED line="+(diag.group(1).decode() if diag else "unknown")+" sqlstate="+(diag.group(2).decode() if diag else "unknown"),flush=True)
+                    raise AssertionError("wrapper proposal installation failed")
+                return result.stdout
+            current115_a01_wrapper_dormant_probe.inspect(sql,m.ADMIN,check,wrapper_sql,profile)
         if os.environ.get("SMARTON_SPECIALIST_115_ADDITIVE_ONLY")=="yes":
             from tests.deploy import specialist_115_additive_probe
             def apply_sql(path):
