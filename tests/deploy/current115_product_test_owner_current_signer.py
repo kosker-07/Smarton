@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,l
 import base64,json,os,re,stat,subprocess,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
 from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,child_failure
+from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
 from internal.runtime.current115_product_test_canonical_binding import parse_native,parse_binding,ProductTestCanonicalBinding
 from internal.runtime.current115_product_test_native_identity import parse_approval
 from internal.contracts.service import Context
@@ -165,9 +166,11 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     r=inspect_resource("container",runtime);need(r is not None and r["Id"]==scratch["target_container_id"] and r["Image"]==scratch["target_image_id"] and r["State"]["Running"] is True and r["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(r)
     need(set(r["NetworkSettings"]["Networks"])=={scratch["network_name"]} and r["NetworkSettings"]["Networks"][scratch["network_name"]]["IPAddress"]==scratch["db_ip"])
     need(any(m["Type"]=="volume" and m["Name"]==scratch["target_volume"] and m["Destination"]=="/var/lib/postgresql/data" for m in r["Mounts"]))
-    mark("witness_archive")
-    original=inspect_resource("container",scratch["source_container_id"]);need(original is not None and original["Id"]==scratch["source_container_id"] and original["Image"]==scratch["source_image_id"] and original["State"]["Running"] is False and _hash_file(work/"source.tar")==scratch["source_archive_sha"])
-    need(any(m["Type"]=="volume" and m["Name"]==scratch["source_volume"] for m in original["Mounts"]) and scratch["source_volume"]!=scratch["target_volume"])
+    mark("witness_archive_original_identity")
+    need(verify_original_source_by_id(scratch) is True)
+    mark("witness_archive_digest")
+    need(_hash_file(work/"source.tar")==scratch["source_archive_sha"])
+    mark("witness_archive_network")
     n=inspect_resource("network",scratch["network_name"]);need(n is not None and n["Id"]==scratch["network_id"] and n["Internal"] is True and n["Labels"].get(BUSINESS_LABEL)==token)
     mark("witness_queue")
     need(business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]) and read_request(runtime,binding,1))

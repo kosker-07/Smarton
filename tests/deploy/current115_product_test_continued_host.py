@@ -192,13 +192,13 @@ class ProductTestContinuedHost:
     def catalogue_retired(self):return self.catalogue_current()
     def customer_session_witness(self,key,digest):
         l=self._l;b=l.binding.record();need(key==b["request_key"] and digest==l.session_digest)
-        app=inspect_resource("container",l.customer_id);need(app is not None and app["Id"]==l.customer_id and app["Image"]==l.customer_image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(app)
+        app=inspect_resource("container","smarton-product-business-"+self._host.record()["scratch_token"]+"-customer");need(app is not None and app["Id"]==l.customer_id and app["Image"]==l.customer_image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(app)
         need(app["Config"]["User"]=="65534:65534" and app["HostConfig"]["ReadonlyRootfs"] is True and app["NetworkSettings"]["Networks"][l.scratch["network_name"]]["IPAddress"]==b["customer_business_ip"])
         raw=h._run("docker","exec","-u","65534:65534",l.customer_id,"/usr/bin/python3","-I","/deployment/current115-product-test-continued-session-witness.py",*l.customer_pins,timeout=10,limit=2048)
         d,c=parse_witness(raw,binding=l.binding,expected_digest=digest,now=int(time.time()));need(d==digest);return c
     def verified_reviewer_identity(self,binding):
         l=self._l;b=binding.record();need(binding==l.binding and l.reviewer_policy.binding_sha==binding.digest)
-        app=inspect_resource("container",l.reviewer_id);need(app is not None and app["Id"]==l.reviewer_id and app["Image"]==l.reviewer_image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(app)
+        app=inspect_resource("container","smarton-product-business-"+self._host.record()["scratch_token"]+"-reviewer");need(app is not None and app["Id"]==l.reviewer_id and app["Image"]==l.reviewer_image and app["State"]["Running"] is True and app["Config"]["Labels"].get(BUSINESS_LABEL)==self._host.record()["scratch_token"]);no_ports(app)
         need(app["Config"]["User"]=="65534:65534" and app["HostConfig"]["ReadonlyRootfs"] is True and len(app["NetworkSettings"]["Networks"])==1 and next(iter(app["NetworkSettings"]["Networks"].values()))["IPAddress"]==b["reviewer_ui_ip"])
         mounts=[x for x in app["Mounts"] if x["Destination"]=="/run/smarton-product-test-reviewer-state"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["Source"]==str(l.reviewer_state.parent) and mounts[0]["RW"] is True)
         observed=observe_initial_identity(l.reviewer_state,l.reviewer_policy,l.reviewer_session_sha,file_identity=l.reviewer_inode,now=int(time.time()))

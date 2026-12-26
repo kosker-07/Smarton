@@ -19,6 +19,7 @@ from tests.deploy.current115_product_test_owner_current_bridge import START_ROLE
 from tests.deploy.current115_product_test_live_owner_current_continuation import reviewed_panel_type
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL,SCRATCH_FIELDS,business_catalog,read_only
 from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports
+from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PHASE_HOST_PINS=()
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_HOST_PHASE_V1"
@@ -118,8 +119,7 @@ def verify_live_host(approval,binding,scratch,source_archive,*,retirement=False)
     r=inspect_resource("container",runtime);need(r is not None and r["Id"]==a["runtime_id"] and r["Image"]==a["runtime_image"] and r["State"]["Running"] is True and r["Config"]["Labels"].get(BUSINESS_LABEL)==token);no_ports(r)
     need(set(r["NetworkSettings"]["Networks"])=={a["network_name"]} and r["NetworkSettings"]["Networks"][a["network_name"]]["IPAddress"]==scratch["db_ip"])
     vols=[x for x in r["Mounts"] if x["Type"]=="volume" and x["Destination"]=="/var/lib/postgresql/data"];need(len(vols)==1 and vols[0]["Name"]==scratch["target_volume"])
-    original=inspect_resource("container",scratch["source_container_id"]);need(original is not None and original["Id"]==scratch["source_container_id"] and original["Image"]==scratch["source_image_id"] and original["State"]["Running"] is False)
-    need(any(x["Type"]=="volume" and x["Name"]==scratch["source_volume"] for x in original["Mounts"]) and scratch["source_volume"]!=scratch["target_volume"])
+    need(verify_original_source_by_id(scratch) is True)
     mounts=[x for x in r["Mounts"] if x["Destination"]=="/run/smarton-product-test-business-runtime"];need(len(mounts)==1 and mounts[0]["Type"]=="bind" and mounts[0]["RW"] is False)
     socket_plan=a["socket_mount"];socket_path=Path(socket_plan["path"]);ss=socket_path.lstat();parent=socket_path.parent.lstat()
     need(socket_path.resolve()==socket_path and stat.S_ISDIR(ss.st_mode) and (ss.st_uid,ss.st_gid,stat.S_IMODE(ss.st_mode),ss.st_dev,ss.st_ino)==(70,70,0o700,socket_plan["device"],socket_plan["inode"]) and stat.S_ISDIR(parent.st_mode) and (parent.st_uid,parent.st_gid,stat.S_IMODE(parent.st_mode),parent.st_dev,parent.st_ino)==(0,0,0o700,socket_plan["parent_device"],socket_plan["parent_inode"]))
