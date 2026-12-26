@@ -166,7 +166,7 @@ def _revalidate(s,binding,scratch,runtime,facts):
     need(after==facts.phase1.phase1 and after.execution_authorized is False)
     return after
 
-def retire_identity_revalidate_only(*,s,binding,scratch,runtime,customer_app,panel,host,live,native,phase1,old_key_fingerprints,old_identity_binding,old_public):
+def _retire_identity_revalidate(*,s,binding,scratch,runtime,customer_app,panel,host,live,native,phase1,old_key_fingerprints,old_identity_binding,old_public):
     gate()
     from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,confirm_old_public_retired_revalidation
     need(type(old_public) is OldPublicCustodyObservation and old_public.execution_authorized is False)
@@ -207,7 +207,22 @@ def retire_identity_revalidate_only(*,s,binding,scratch,runtime,customer_app,pan
     # Independent root-custody observer re-observes actual restored state and
     # exact historical policy/actor/signer/host/retirement linkage, no authority.
     need(confirm_old_public_retired_revalidation(s=s,binding=binding,scratch=scratch,runtime=runtime,old=old_public,facts=facts)==old_public)
-    del facts,first,old_public
+    del first,old_public
+    return facts
+
+def retire_identity_revalidate_only(*,s,binding,scratch,runtime,customer_app,panel,host,live,native,phase1,old_key_fingerprints,old_identity_binding,old_public):
+    facts=_retire_identity_revalidate(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=customer_app,panel=panel,host=host,live=live,native=native,phase1=phase1,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
+    del facts
     # Evidence-only success. Caller performs original owned scratch teardown.
-    # No transferable observation, phase2 admission, or callback.
     return None
+
+def retire_identity_for_preliminary(*,s,binding,scratch,runtime,customer_app,panel,host,live,native,phase1,old_key_fingerprints,old_identity_binding,old_public):
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate,RetiredIdentityOnlyContext,verify_historical_context
+    preliminary_gate()
+    # Old native approval is historical public metadata only. The original
+    # resource dictionary, browser and keys/credentials are retired below.
+    old_identity=native["approval"]
+    facts=_retire_identity_revalidate(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=customer_app,panel=panel,host=host,live=live,native=native,phase1=phase1,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
+    context=RetiredIdentityOnlyContext(phase1,facts,old_public,old_identity)
+    verify_historical_context(context,binding)
+    return context

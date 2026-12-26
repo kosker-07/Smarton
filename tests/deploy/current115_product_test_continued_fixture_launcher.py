@@ -85,6 +85,8 @@ def _launch_once(phase1_only,retired_revalidation=False):
     gate();need(type(phase1_only) is bool and type(retired_revalidation) is bool and (not retired_revalidation or phase1_only))
     from tests.deploy.current115_product_test_phase1_retired_revalidation import require_revalidation_mode
     require_revalidation_mode(retired_revalidation)
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
+    require_preliminary_mode(False)
     if retired_revalidation:revalidation_gate()
     else:need(not REVIEWED_REVALIDATION_LAUNCHER_PINS)
     if phase1_only:phase1_gate()

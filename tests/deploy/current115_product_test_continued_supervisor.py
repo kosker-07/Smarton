@@ -40,7 +40,8 @@ def exact(path,want):
     raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want);return raw.decode("utf-8")
 def swap(s,old,new):
     need(s.count(old)==1);return s.replace(old,new,1)
-def compile_continued_sources():
+def compile_continued_sources(identity_preliminary=False):
+    need(type(identity_preliminary) is bool)
     identity=exact(IDENTITY_SOURCE,IDENTITY_BLOB)
     old='stage="identity_customer_image";app_image=s.prefix+"-app:review";app_image_id=s.build(app_image,"deploy/smarton/customer-current115-product-canonical-test/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)'
     new='stage="identity_customer_image";base_app=s.prefix+"-app-base:review";s.build(base_app,"deploy/smarton/customer-current115-product-canonical-test/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)\n        app_image=s.prefix+"-app:review";app_image_id=s.build(app_image,"deploy/smarton/customer-current115-product-test-continued-customer/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_CANONICAL_CUSTOMER_BASE="+base_app)\n        reviewer_image=s.prefix+"-reviewer-app:review";reviewer_image_id=s.build(reviewer_image,"deploy/smarton/customer-current115-product-test-reviewer-native/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)\n        relay_image=s.prefix+"-phase-relay:review";relay_image_id=s.build(relay_image,"deploy/smarton/customer-current115-product-test-private-phase-relay/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)'
@@ -63,6 +64,10 @@ def compile_continued_sources():
     customer=swap(customer,'"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),image],start=False)','"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),"--mount",mount(socket_dir,"/var/run/postgresql",False),image],start=False)')
     customer=swap(customer,'        # Customer-only positive ends here. No owner/START/claim or reuse in\n        # another scratch; session digest never logged or exported.','        # Fresh exact same-live continuation requires separate independent owner scope.\n        # Session digest remains private in this root process, never reused across scratch.')
     customer=swap(customer,'        del session_digest\n        s.stage="original_integrity"','        continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=pubsha,until=until,check=check)\n        del session_digest\n        s.stage="original_integrity"')
+    if identity_preliminary:
+        customer=swap(customer,'self.prepared_owner_current_code=None','self.prepared_owner_current_code=None;self.prepared_identity_images=None')
+        customer=swap(customer,'        s.prepared_owner_current_code=prepare_owner_current_code()','        s.prepared_owner_current_code=prepare_owner_current_code()\n        s.prepared_identity_images=prepare_identity_images_before_clock()')
+        customer=swap(customer,'        if self.operator_stage is not None:', '        if self.prepared_identity_images is not None:\n            try:retire_prepared_identity_images(self.prepared_identity_images)\n            except Exception:failed=True\n        if self.operator_stage is not None:')
     return identity,customer
 def build_continued_runtime(s,base_image):
     gate();image=s.prefix+"-continued-runtime:review";s.reserve("image",image)
@@ -196,7 +201,7 @@ def continued_check_adapter(installer_check):
         if actual!=expected:raise AssertionError(name)
         installer_check(name,True)
     return check
-def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False):
+def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
     by this supervisor or browser. Root phase and panel guards remain HOLD.
@@ -206,6 +211,8 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     require_mode(phase1_only)
     from tests.deploy.current115_product_test_phase1_retired_revalidation import require_revalidation_mode
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
+    require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
     # Only exact separately reviewed signer setup implementation may supply
     # protected external decision and two independent signatures.
     from tests.deploy.current115_product_test_continued_signer_setup import independently_authorize_fresh_continuation
@@ -290,8 +297,12 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         need(result.execution_authorized is False)
         check("actual_phase1_same_live_retired_handoff_no_A01",True)
         if retired_revalidation:
-            from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_revalidate_only
-            need(retire_identity_revalidate_only(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public) is None)
+            if identity_preliminary:
+                from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_for_preliminary
+                context=retire_identity_for_preliminary(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
+            else:
+                from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_revalidate_only
+                need(retire_identity_revalidate_only(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public) is None)
             del old_public,old_identity_binding,old_key_fingerprints
             check("actual_phase1_retired_native_identity_and_lock_absent",True)
             check("actual_phase1_retired_runtime_only_current_twice",True)
@@ -299,6 +310,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         # No persistent handoff or positive phase2. Normal caller now performs
         # original archive integrity verification and owned scratch teardown.
         del result
+        if identity_preliminary:return context
 
 def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
     return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=False)
@@ -313,16 +325,31 @@ def continue_fresh_phase1_revalidation(*,s,binding,scratch,native,runtime,app,se
     revalidation_gate()
     return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True)
 
-def _main(phase1_only,retired_revalidation=False):
+def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate,run_preliminary_identity_only
+    preliminary_gate()
+    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True)
+    # The completed old frame is gone. Do not pass its session/credential
+    # material into the new fixed preliminary host entry.
+    del native,session_digest,creds,exact_pins,approved_native,braw,rca,rcert,rkey
+    run_preliminary_identity_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_identity_images)
+    need(False)
+
+def _main(phase1_only,retired_revalidation=False,identity_preliminary=False):
     gate();need(type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
     require_mode(phase1_only)
     from tests.deploy.current115_product_test_phase1_retired_revalidation import require_revalidation_mode
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
-    identity,customer=compile_continued_sources()
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
+    require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    identity,customer=compile_continued_sources(identity_preliminary=identity_preliminary)
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_identity_preliminary if identity_preliminary else continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
+    if identity_preliminary:
+        from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import prepare_identity_images_before_clock,retire_prepared_identity_images
+        c["prepare_identity_images_before_clock"]=prepare_identity_images_before_clock;c["retire_prepared_identity_images"]=retire_prepared_identity_images
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 def main():return _main(False)
@@ -336,6 +363,12 @@ def main_two_phase_revalidation():
     from tests.deploy.current115_product_test_phase1_retired_revalidation import gate as revalidation_gate
     revalidation_gate()
     return _main(True,retired_revalidation=True)
+
+def main_identity_preliminary():
+    """Dormant distinct same-live preliminary identity-only route; HOLD."""
+    from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate
+    preliminary_gate()
+    return _main(True,retired_revalidation=True,identity_preliminary=True)
 
 if __name__=="__main__":
     try:main()

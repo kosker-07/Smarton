@@ -18,14 +18,15 @@ class Cases(unittest.TestCase):
         self.assertIn("actual_phase1_old_root_public_triple_bound_retired",live)
         self.assertNotIn("retired_revalidation=True",inspect.getsource(supervisor.continue_fresh_phase1))
     def test_exact_retirement_before_narrow_readonly_observer(self):
-        s=inspect.getsource(m.retire_identity_revalidate_only)
+        s=inspect.getsource(m._retire_identity_revalidate)
         self.assertLess(s.index("verify_product_test_owner_current_retirement"),s.index("_retire_old_lock"))
         self.assertLess(s.index("remove_labeled(cmd"),s.index("retire_identity(n)"))
         self.assertLess(s.index("retire_identity(n)"),s.index("native.clear()"))
         self.assertLess(s.index("_retire_dir(s.work/name"),s.index("_revalidate("))
         self.assertLess(s.index("retire_operator_stage"),s.index("_revalidate("))
         self.assertLess(s.index("first=_revalidate("),s.index("confirm_old_public_retired_revalidation("))
-        self.assertTrue(s.rstrip().endswith("return None"))
+        self.assertTrue(s.rstrip().endswith("return facts"))
+        self.assertTrue(inspect.getsource(m.retire_identity_revalidate_only).rstrip().endswith("return None"))
         r=inspect.getsource(m._revalidate)
         for text in ("verify_runtime_live(scratch,s.token)","_hashes(_read_config(target))","ident==INITIAL_IDENT","temporary_role_state(runtime)","catalogue_fingerprint(runtime)","rolpassword IS NOT NULL","client_addr IS NOT NULL","verify_original_source_by_id","facts.phase1.phase1","after==facts.phase1.phase1"):
             self.assertIn(text,r)
