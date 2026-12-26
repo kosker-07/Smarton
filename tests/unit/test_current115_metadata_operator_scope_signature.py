@@ -70,4 +70,20 @@ class OperatorSignatureTests(unittest.TestCase):
                 finally:os.close(badscope)
             finally:
                 for x in fds:os.close(x)
+    def test_host_and_operator_default_hold_no_legacy_or_enroll_grant(self):
+        import sys
+        from pathlib import Path
+        path=Path(__file__).resolve().parents[1]/"deploy"
+        sys.path.insert(0,str(path))
+        try:
+            import current115_metadata_review_scope_host as host
+            import current115_metadata_independent_operator_process as operator
+            with self.assertRaises(host.Hold):host.require_reviewed_scope_adapter()
+            with self.assertRaises(ValueError):operator.require_reviewed_operator()
+            grants=host.REVIEW_ONLY_GRANTS
+            self.assertEqual(set(grants),{"customer_strategy_limit_admin","customer_strategy_starter","role_attempt_runtime","customer_strategy_metadata_review_service"})
+            self.assertEqual(grants["role_attempt_runtime"][-1],("current115_metadata_admission_v1.collect_current_context(text,text,text,text,text,bigint,text)",))
+            for spec in grants.values():
+                self.assertTrue(all(x.startswith("current115_metadata_") and ".enroll(" not in x for x in spec[-1]))
+        finally:sys.path.remove(str(path))
 if __name__=="__main__":unittest.main()

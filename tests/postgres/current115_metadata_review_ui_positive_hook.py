@@ -25,10 +25,10 @@ def require_reviewed_activation():
     need(bool(REVIEWED_UI_ACTIVATION_PINS))
     for path,digest in REVIEWED_UI_ACTIVATION_PINS:
         raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==digest)
-    # Exact independently approved protected native/request/scratch scope,
-    # new service identity and normal UI state/PKCE/mTLS process adapter must
-    # be reviewed first. Never replace this with a global true or caller flag.
-    raise Hold("independent protected metadata UI activation adapter not installed")
+    # Independently reviewed exact protected signed scope adapter, still
+    # HOLD until accepted source pins and actual fresh approval verified.
+    from tests.deploy.current115_metadata_review_scope_host import require_reviewed_scope_adapter
+    require_reviewed_scope_adapter()
 
 def run_actual_native_review(panel,*,runtime,authority,native_request,request_sha,protected_scope,browser_driver,check):
     """Conditional actual proof; not currently callable."""
