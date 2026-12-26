@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,l
 from cryptography.x509.oid import ExtendedKeyUsageOID
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding,parse_native,parse_binding
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,parse_approval,canonical,digest
-from internal.runtime.current115_product_test_profile import CUSTOMER_ORIGIN
+from internal.runtime.current115_product_test_profile import CUSTOMER_ORIGIN,REVIEW_ORIGIN
 from tests.deploy.current115_product_test_post_start_a01 import PhaseOne,need,hexn
 from tests.deploy.current115_product_test_post_start_a01_fresh_customer_app import PostStartFreshCustomerApp,FreshCustomerCallbackMetadata,CURRENT,gate
 from tests.deploy.current115_product_test_post_start_a01_fresh_customer_exchange import AUTH,Reply
@@ -139,7 +139,7 @@ def _tls_context(material,identity):
     need(ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca and not leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
     need(set(leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value)=={ExtendedKeyUsageOID.SERVER_AUTH})
     san=list(leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
-    need(all(type(x) is x509.DNSName for x in san) and urlsplit(CUSTOMER_ORIGIN).hostname in {x.value for x in san})
+    need(len(san)==2 and all(type(x) is x509.DNSName for x in san) and {x.value for x in san}=={urlsplit(CUSTOMER_ORIGIN).hostname,urlsplit(REVIEW_ORIGIN).hostname})
     ca.public_key().verify(leaf.signature,leaf.tbs_certificate_bytes,PKCS1v15(),leaf.signature_hash_algorithm)
     spki=lambda k:k.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
     need(spki(leaf.public_key())==spki(key.public_key()))
@@ -173,6 +173,7 @@ def load_protected_auth_only(*,scope_sha,public_sha):
     need(phase["execution_authorized"] is False and hexn(phase["a01_job"],48) and type(phase["deadline_us"]) is int)
     phase1=PhaseOne(phase["commitment"],phase["binding_sha"],phase["a01_job"],phase["deadline_us"])
     fresh=parse_approval(data["fresh-identity.json"],expected_sha=m["fresh_identity_approval_sha"],now=int(time.time()))
+    need(parse_app_material(canonical(m),expected_sha=v["app_material_sha"],binding=binding,phase1=phase1,identity=fresh,native_policy_sha=m["fresh_native_policy_sha"],old_public_until=m["old_public_until"],historical_capture_time=m["historical_capture_time"],expires_at=m["expires_at"])==m)
     raw_keys=data["fresh-keys.json"];encoded=json.loads(raw_keys.decode("ascii"),object_pairs_hook=_pairs)
     need(type(encoded) is dict and 1<=len(encoded)<=4 and raw_keys==canonical(encoded))
     keys={}
