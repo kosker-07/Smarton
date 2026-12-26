@@ -11,7 +11,8 @@ from hashlib import sha1
 from pathlib import Path
 import json,os,re,stat,subprocess,sys,time
 from internal.runtime.current115_metadata_review_scope import _read_fd
-from tests.deploy.current115_product_test_continued_authorizer import verify_external_policy,REVIEWED_EXTERNAL_POLICY_PUBLIC_SHA
+from tests.deploy.current115_product_test_continued_authorizer import verify_external_policy
+from tests.deploy.current115_product_test_continued_permit_issuer import read_prepared_key_policy,CUSTODY,PREPARED_FILES
 from tests.deploy.current115_product_test_owner_current_signer import (
  AUTH_PURPOSE,_validate_actor_decision_scope,verify_actor_authorization,canonical,digest,need,_write_once
 )
@@ -26,25 +27,24 @@ from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
 from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports,protected_read,mkdir,write,mount,cmd,LABEL as NATIVE_LABEL
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_SETUP_PINS=()
-CUSTODY=Path("/run/smarton-current115-product-test-owner-current-authorizer")
-CUSTODY_FILES=frozenset(("policy.json","policy.sig","policy-public.key","authorizer-private.key","authorizer-public.key","signer-private.key","signer-public.key"))
 AUTHORIZER="tests/deploy/current115_product_test_continued_authorizer.py"
 SIGNER="tests/deploy/current115_product_test_owner_current_signer.py"
+ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 def gate():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
          and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_SETUP_PINS))
-    need({AUTHORIZER,SIGNER}.issubset({p for p,_ in REVIEWED_SETUP_PINS}))
+    need({ISSUER,AUTHORIZER,SIGNER}.issubset({p for p,_ in REVIEWED_SETUP_PINS}))
     for p,w in REVIEWED_SETUP_PINS:
         f=ROOT/p;need(f.is_file() and not f.is_symlink());raw=f.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==w)
 def _custody():
     # Fixed root-only, externally provisioned explicit policy. Never create
     # this directory or generate its keys from the root customer supervisor.
-    p=CUSTODY;a=p.lstat();need(p.resolve()==p and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700) and set(os.listdir(p))==CUSTODY_FILES)
+    p=CUSTODY;a=p.lstat();need(p.resolve()==p and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode))==(0,0,0o700) and set(os.listdir(p))==PREPARED_FILES)
     return p
 def _fd(stack,path):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW);stack.callback(os.close,fd);return fd
 def _process(source,args,fds):
-    need(source in (AUTHORIZER,SIGNER) and all(type(x) is int and x>=3 for x in fds))
+    need(source in (ISSUER,AUTHORIZER,SIGNER) and (source!=ISSUER or args[:2]==["--operation","issue"]) and all(type(x) is int and x>=3 for x in fds))
     env={"PATH":"/usr/bin:/bin","HOME":"/tmp","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres"),
       "GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes",
       "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY":"yes","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1"}
@@ -85,26 +85,31 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
     """Exact proposed integrated host call; protected external policy required.
     No fallback and no issuance by the customer/browser supervisor.
     """
-    gate();work=s.work;custody=_custody();relays=[];lock_fd=None;complete=False;verified_policy=False
+    gate();work=s.work;custody=_custody();relays=[];lock_fd=None;complete=False;verified_policy=False;prepared=False
     try:
         with ExitStack() as stack:
-            f={k:_fd(stack,custody/k) for k in sorted(CUSTODY_FILES)}
-            policy_raw=_read_fd(f["policy.json"],16384);policy_sig=_read_fd(f["policy.sig"],64);policy_pub=_read_fd(f["policy-public.key"],32)
-            authorizer_pub=_read_fd(f["authorizer-public.key"],32);signer_pub=_read_fd(f["signer-public.key"],32)
-            pol=json.loads(policy_raw);customer_path=work/"customer-only-public.key";customer_fd=_fd(stack,customer_path);customer_pub=_read_fd(customer_fd,32)
+            instruction,kp=read_prepared_key_policy();prepared=True
+            f={k:_fd(stack,custody/k) for k in ("authorizer-private.key","authorizer-public.key","signer-private.key","signer-public.key","policy-public.key")}
+            authorizer_pub=_read_fd(f["authorizer-public.key"],32);signer_pub=_read_fd(f["signer-public.key"],32);policy_pub=_read_fd(f["policy-public.key"],32)
+            need((digest(authorizer_pub),digest(signer_pub),digest(policy_pub))==(kp["authorizer_public_sha"],kp["signer_public_sha"],kp["policy_public_sha"]))
+            pol={"independent_authorizer_actor":instruction["operator_actor"],"expires_at":instruction["expires_at"]}
+            customer_path=work/"customer-only-public.key";customer_fd=_fd(stack,customer_path);customer_pub=_read_fd(customer_fd,32)
             need(digest(customer_pub)==customer_operator_public_sha)
             _write_once(work/"owner-current-session.digest",session_digest);session_fd=_fd(stack,work/"owner-current-session.digest")
             candidate=_candidate(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=customer_app,customer_pins=customer_pins,session_digest=session_digest,native=native,
                 reviewer_app=reviewer_app,reviewer_state=reviewer_state,reviewer_inode=reviewer_inode,reviewer_policy=reviewer_policy,reviewer_session_sha=reviewer_session_sha,
                 reviewer_browser_witness=reviewer_browser_witness,phase_pki=phase_pki,relay_image=relay_image,relay_image_id=relay_image_id,expires_at=expires_at,policy=pol,
                 authorizer_pub=authorizer_pub,signer_pub=signer_pub,customer_pub=customer_pub)
-            approved=verify_external_policy(raw=policy_raw,expected_sha=digest(policy_raw),signature=policy_sig,public=policy_pub,expected_public_sha=REVIEWED_EXTERNAL_POLICY_PUBLIC_SHA,
+            _write_once(work/"independent-owner-current-candidate.json",candidate.raw);candidate_fd=_fd(stack,work/"independent-owner-current-candidate.json")
+            issuer_args=dict(operation="issue",work=work,candidate_fd=candidate_fd,expected_candidate_sha=candidate.sha,customer_public_fd=customer_fd,customer_session_fd=session_fd)
+            policy_sha=_process(ISSUER,_args(issuer_args),[v for k,v in issuer_args.items() if k.endswith("_fd")])
+            check_instruction,check_kp=read_prepared_key_policy(allow_issued=True)
+            need(check_instruction==instruction and check_kp==kp)
+            f["policy.json"]=_fd(stack,custody/"policy.json");f["policy.sig"]=_fd(stack,custody/"policy.sig")
+            policy_raw=_read_fd(f["policy.json"],16384);policy_sig=_read_fd(f["policy.sig"],64)
+            approved=verify_external_policy(raw=policy_raw,expected_sha=policy_sha,signature=policy_sig,public=policy_pub,expected_public_sha=kp["policy_public_sha"],
                 candidate=candidate,binding=binding,now=int(time.time()));verified_policy=True
-            # External explicit policy is single-use in this exact protected
-            # custody. No later scratch may reuse it, including failure.
-            _write_once(work/"independent-external-policy-used",digest(policy_raw).encode("ascii"))
-            _write_once(work/"independent-owner-current-candidate.json",candidate.raw)
-            candidate_fd=_fd(stack,work/"independent-owner-current-candidate.json")
+            _write_once(work/"independent-external-policy-used",policy_sha.encode("ascii"))
             authorization_args=dict(work=work,candidate_fd=candidate_fd,expected_candidate_sha=candidate.sha,policy_fd=f["policy.json"],policy_signature_fd=f["policy.sig"],policy_public_fd=f["policy-public.key"],
                 expected_policy_sha=digest(policy_raw),authorizer_private_fd=f["authorizer-private.key"],authorizer_public_fd=f["authorizer-public.key"],expected_authorizer_public_sha=digest(authorizer_pub),
                 expected_signer_public_sha=digest(signer_pub),customer_public_fd=customer_fd,customer_session_fd=session_fd)
@@ -157,12 +162,14 @@ def independently_authorize_fresh_continuation(*,s,binding,scratch,runtime,custo
     finally:
         # No role activation here. Outer exact scratch cleanup is mandatory.
         errors=[]
-        if verified_policy:
+        if prepared:
             # Ephemeral authorizer/signer private custody consumed once. Do
             # not mask required relay/lock cleanup if key retirement fails.
-            for name in ("authorizer-private.key","signer-private.key"):
+            for name in ("policy-private.key","authorizer-private.key","signer-private.key"):
                 try:
-                    p=custody/name;a=p.lstat()
+                    p=custody/name
+                    if name=="policy-private.key" and not os.path.lexists(p):continue
+                    a=p.lstat()
                     need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1))
                     p.unlink();need(not p.exists())
                 except BaseException:errors.append("private-custody")
