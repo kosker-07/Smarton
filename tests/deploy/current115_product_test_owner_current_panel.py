@@ -67,7 +67,7 @@ class ProductTestOwnerCurrentPanel:
         v=binding.record();self.tenant=v["tenant"];self.subject=v["actors"]["customer_subject"];self.other_tenant="synthetic-never-authorized-negative-tenant"
         need(self.tenant!=self.other_tenant and permission.binding_sha==binding.digest and permission.request_key==v["request_key"])
         self.ROLES={r:"private-local-peer-only" for r in LOCAL_ROLES}
-        self._lock=RLock();self._active=set();self._passwords={};self._initial={};self._prepared=False;self._phase=None;self._retired=False
+        self._lock=RLock();self._active=set();self._passwords={};self._initial={};self._touched=set();self._browser_backends=set();self._prepared=False;self._phase=None;self._retired=False
         need(self.verify_live_product_test_continuation_context(binding,scratch,session_digest) is True)
         need(host.catalogue_current() is True)
     def _live(self):
@@ -118,8 +118,9 @@ class ProductTestOwnerCurrentPanel:
         rows=self.admin(ROLE_SQL,(role,));need(len(rows)==1);return rows[0]
     def _prepare_local_and_original_roles(self):
         need(not self._prepared and self.host.catalogue_current() is True)
+        baseline={}
         for role in sorted(TEMP_ROLES|{"snapshot_seed","snapshot_owner",BROWSER}):
-            old=self._state(role);self._initial[role]=old
+            old=self._state(role);baseline[role]=old
             need(not any(old[3:8]))
             if role==BROWSER:
                 # Existing archived core customer role. NO LOGIN, CONNECT,
@@ -128,6 +129,8 @@ class ProductTestOwnerCurrentPanel:
             elif role in TEMP_ROLES:need(old[1] and not old[2] and not old[8])
             else:need(old[1])
         need(self.admin("SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")==[(19,)])
+        self._initial=baseline
+        self._touched.update(("snapshot_owner","snapshot_seed"))
         with self.admin_connect("smarton") as c:
             for role in ("snapshot_owner","snapshot_seed"):
                 old=self._initial[role]
@@ -157,6 +160,7 @@ class ProductTestOwnerCurrentPanel:
         need(self._phase==(None if phase=="START" else "START") and not self._active.intersection(roles))
         if phase=="START":self._prepare_local_and_original_roles();self._enroll_exact_approved_actors()
         need(self.host.publish_phase(phase) is True and self.host.verify_phase(phase) is True)
+        self._touched.update(roles-{BROWSER})
         with self.admin_connect("smarton") as c:
             for role in sorted(roles-{BROWSER}):
                 need(self._initial[role][1] and not self._initial[role][2])
@@ -193,6 +197,9 @@ class ProductTestOwnerCurrentPanel:
             result=c.execute("""SELECT current_database(),current_user,session_user,ssl,client_dn,issuer_dn,client_serial,
                  host(inet_client_addr()),host(inet_server_addr()) FROM pg_stat_ssl WHERE pid=pg_backend_pid()""").fetchone()
             need(result in [("smarton",role,role,True,dn,m.client_issuer_dn,m.client_serial,m.relay_ip,m.db_ip) for dn in ("CN="+role,"/CN="+role)])
+            if role==BROWSER:
+                own=c.execute("SELECT pid,backend_start FROM pg_stat_activity WHERE pid=pg_backend_pid()").fetchone();need(own is not None)
+                self._browser_backends.add((own[0],own[1],m.relay_ip))
             if role=="role_attempt_runtime":c.execute("SET jit=off")
             c.commit();return c
         except BaseException:c.close();raise
@@ -215,8 +222,10 @@ class ProductTestOwnerCurrentPanel:
         try:
             if self._initial:
                 with self.admin_connect("smarton") as c:
-                    for role,old in sorted(self._initial.items()):
-                        if role==BROWSER:continue
+                    for pid,started,ip in self._browser_backends:
+                        c.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid=%s AND backend_start=%s AND usename=%s AND host(client_addr)=%s AND pid<>pg_backend_pid()",(pid,started,BROWSER,ip))
+                    for role in sorted(self._touched):
+                        old=self._initial[role];need(role!=BROWSER)
                         if role in TEMP_ROLES:
                             c.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=%s AND pid<>pg_backend_pid()",(role,))
                         if not old[2]:c.execute(sql.SQL("REVOKE CONNECT ON DATABASE smarton FROM {}").format(sql.Identifier(role)))
@@ -226,7 +235,7 @@ class ProductTestOwnerCurrentPanel:
                 need(self.admin("SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")==[(19,)])
         except BaseException:errors.append("role")
         finally:
-            self._passwords.clear();self._active.clear()
+            self._passwords.clear();self._active.clear();self._browser_backends.clear()
             try:need(self.host.restore_customer_only_phase() is True)
             except BaseException:errors.append("phase")
             self._retired=not errors
