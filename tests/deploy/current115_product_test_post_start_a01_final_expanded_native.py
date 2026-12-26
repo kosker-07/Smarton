@@ -256,7 +256,21 @@ def _inventory(token):
     need(dual._label_inventory(token)==expected)
     return tuple(rows)
 
-def _fresh_tls(root,issuer,old_tls,origin):
+def _compare_fresh_fingerprints(fresh_tls,fresh_jwt,old_tls,old_jwt,signed_rows):
+    """Exact five signed native rows, plus final reviewer-only extras."""
+    names=("db_ca_sha","issuer_ca_sha","issuer_cert_sha","ui_ca_sha","ui_cert_sha","reviewer_ui_ca_sha","reviewer_ui_cert_sha")
+    need(type(fresh_tls) is tuple and tuple(x[0] for x in fresh_tls)==names)
+    need(type(old_tls) is tuple and tuple(x[0] for x in old_tls)==names[:5])
+    need(all(type(x) is tuple and len(x)==3 and all(type(v) is str and re.fullmatch(r"[a-f0-9]{64}",v) is not None for v in x[1:]) for x in fresh_tls+old_tls))
+    need(type(fresh_jwt) is type(old_jwt) is tuple and bool(fresh_jwt) and bool(old_jwt))
+    need(all(type(x) is tuple and len(x)==2 and type(x[0]) is str and type(x[1]) is str and re.fullmatch(r"[a-f0-9]{64}",x[1]) is not None for x in fresh_jwt+old_jwt))
+    need(type(signed_rows) is bytes and signed_rows==canonical([list(x) for x in fresh_tls[:5]]))
+    old_set={x[2] for x in old_tls}|{x[1] for x in old_jwt};new_tls={x[2] for x in fresh_tls};new_jwt={x[1] for x in fresh_jwt}
+    need(len(new_tls)==len(fresh_tls) and len(new_jwt)==len(fresh_jwt) and new_tls.isdisjoint(new_jwt) and (new_tls|new_jwt).isdisjoint(old_set))
+    need({x[1] for x in fresh_tls}.isdisjoint({x[1] for x in old_tls}))
+    return True
+
+def _fresh_tls(root,issuer,old_tls,old_jwt,projection,origin):
     gate();a=issuer.approval.record()
     specs=(("db_ca_sha","db/ca.pem"),("issuer_ca_sha","issuer/ca.pem"),("issuer_cert_sha","issuer/server.pem"),
            ("ui_ca_sha","ui/ca.pem"),("ui_cert_sha","ui/server.pem"),("reviewer_ui_ca_sha","reviewer/ca.pem"),("reviewer_ui_cert_sha","reviewer/server.pem"))
@@ -266,7 +280,20 @@ def _fresh_tls(root,issuer,old_tls,origin):
     need(all(rawsha==want[k] for k,rawsha,_ in fp) and len({x[1] for x in fp})==len(fp) and len({x[2] for x in fp})==len(fp))
     need(not ({x[1] for x in fp}&{x[1] for x in old_tls.fingerprints}) and not ({x[2] for x in fp}&{x[2] for x in old_tls.fingerprints}))
     app=origin.work.path/"fresh-customer-app"
-    need(_read_fixed_group_file(app/"customer-ui-ca.pem",65534,65536)==public["ui_ca_sha"] and _read_fixed_group_file(app/"customer-ui-cert.pem",65534,65536)==public["ui_cert_sha"])
+    from tests.deploy import current115_product_test_post_start_a01_fresh_auth_host as host
+    from tests.deploy.current115_product_test_post_start_a01_fresh_customer_listener import verify_material_manifest
+    fd=host._protected_dir(app,0,65534,0o750)
+    try:
+        before=host._directory_identity(fd,app,0,65534,0o750)
+        manifest=host._stable_material_file(fd,"app-material.json",16384,0,65534,0o440)
+        record=verify_material_manifest(manifest,expected_sha=projection.app_material_sha)
+        signed_rows=host._stable_material_file(fd,"fresh-tls-fingerprints.json",16384,0,65534,0o440)
+        need(digest(signed_rows)==record["files"]["fresh-tls-fingerprints.json"] and _compare_fresh_fingerprints(fp,issuer.public_spki,old_tls.fingerprints,old_jwt,signed_rows) is True)
+        for name,key in (("customer-ui-ca.pem","ui_ca_sha"),("customer-ui-cert.pem","ui_cert_sha")):
+            raw=host._stable_material_file(fd,name,65536,0,65534,0o440)
+            need(raw==public[key] and digest(raw)==record["files"][name])
+        need(host._stable_material_file(fd,"app-material.json",16384,0,65534,0o440)==manifest and host._stable_material_file(fd,"fresh-tls-fingerprints.json",16384,0,65534,0o440)==signed_rows and host._directory_identity(fd,app,0,65534,0o750)==before)
+    finally:os.close(fd)
     _tls_leaf(a["app_ui_ip"],urlsplit(CUSTOMER_ORIGIN).hostname,public["ui_ca_sha"],public["ui_cert_sha"])
     need(all(protected_read(root/"pki"/name)==public[k] for k,name in specs))
     return fp
@@ -305,7 +332,7 @@ def observe_expanded_final_native(work_fd):
     need(rec["expires_at"]<=min(projection.expires_at,issuer.expires_at,intent.expires_at))
     _tls_leaf(issuer.reviewer_ip,urlsplit(REVIEW_ORIGIN).hostname,material["ui-ca.pem"],material["ui-cert.pem"])
     del material
-    fp=_fresh_tls(root,issuer,old_tls,origin)
+    fp=_fresh_tls(root,issuer,old_tls,old.public_spki,projection,origin)
     prior={(k,n):ident for k,n,ident in retired.pre.native_resources};current={(k,n):ident for k,n,ident in before}
     need(not (set(prior)&set(current)) and (issuer.db_id,issuer.issuer_id,issuer.db_network_id,issuer.ui_network_id,issuer.identity_volume,issuer.issuer_image_id,item["Id"],item["Image"])==(current[("container",prefix+"-db")],current[("container",prefix+"-issuer")],current[("network",prefix+"-dbnet")],current[("network",prefix+"-uinet")],current[("volume",prefix+"-identity")],current[("image",prefix+"-issuer:review")],current[("container",prefix+"-reviewer")],current[("image",prefix+"-app:review")]))
     old_ids={ident for kind,name,ident in retired.pre.native_resources if kind in ("container","network","volume")}|{ident for name,ident in retired.pre.old_business_containers}
@@ -319,5 +346,5 @@ def observe_expanded_final_native(work_fd):
     exact_network(policy["ui_network"],issuer.ui_network_id,token,issuer.ui_cidr,{prefix+"-issuer":issuer.issuer_ip,prefix+"-reviewer":issuer.reviewer_ip,customer_name:a["app_ui_ip"]})
     need(_read_relative(work_fd,origin.work.path,LOCATOR_NAME)==raw and _inventory(token)==before and _public_custody(work_fd,retired,lm,issuer)==public and _app_dirs(root)==(directory,state,di,si))
     need(read_policy(root/"operator-policy.json",v["operator_policy_sha"])==(policy,root) and _owned_reviewer_public(token=token,policy=policy,dir=directory,state=state,identity_public_sha=public_sha,identity_instruction_sha=instruction_sha)["Id"]==item["Id"])
-    need(_fresh_tls(root,issuer,old_tls,origin)==fp and resident.retained_native_inputs(work_fd)==(origin,retired,binding,scratch,old_identity,history,old_live,old_tls,projection,host_scope_sha,host_public_sha,intent))
+    need(_fresh_tls(root,issuer,old_tls,old.public_spki,projection,origin)==fp and resident.retained_native_inputs(work_fd)==(origin,retired,binding,scratch,old_identity,history,old_live,old_tls,projection,host_scope_sha,host_public_sha,intent))
     return LiveReviewerTransportObservation(issuer,item["Id"],item["Image"],scope.scope_sha,public_sha,instruction_sha,di,si),token

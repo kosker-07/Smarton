@@ -415,6 +415,25 @@ def _final_retired_facts(*,origin,retired,binding,scratch,history,pre):
     need(require_final_history_origin(3,work_fd=work_fd)==origin)
     return facts,work.path.name+"-runtime"
 
+def _host_signer_disjoint(history,old_tls,public):
+    """Pure negative check of pinned fresh host key vs retained old keys.
+    Independent intent pin is necessary but cannot authorize old key reuse.
+    """
+    from tests.deploy.current115_product_test_phase2_public_history import PublicHistory,NativePublicHistory
+    from tests.deploy.current115_product_test_old_public_custody import require_new_public_disjoint
+    need(type(history) is PublicHistory and history.execution_authorized is False and type(history.native_public) is NativePublicHistory and history.native_public.execution_authorized is False)
+    need(type(old_tls) is OldNativeTlsCapture and old_tls.execution_authorized is False and (old_tls.old_identity_sha,old_tls.native_inode,old_tls.history_capture_time)==(history.native_public.approval_sha,history.native_public.work_inode,history.capture_time))
+    raw_sha,spki_sha=require_new_public_disjoint(history.public,public)
+    prior={x for row in history.public.fingerprints for x in row[1:]}
+    native=history.native_public.public_spki
+    need(type(native) is tuple and 1<=len(native)<=4 and all(type(x) is tuple and len(x)==2 and hex64(x[1]) for x in native))
+    prior.update(x[1] for x in native)
+    tls=old_tls.fingerprints
+    need(type(tls) is tuple and len(tls)==5 and all(type(x) is tuple and len(x)==3 and hex64(x[1]) and hex64(x[2]) for x in tls))
+    prior.update(x for row in tls for x in row[1:])
+    need({raw_sha,spki_sha}.isdisjoint(prior))
+    return raw_sha,spki_sha
+
 def observe_final_staged_auth_only_material(work_fd):
     """Exact resident final stage3 only. No supplied scope or public key pin.
     Signed host material is comparison evidence; actual expanded native
@@ -439,6 +458,7 @@ def observe_final_staged_auth_only_material(work_fd):
             return result
         finally:os.close(fd)
     signed=signed_bytes();expected_sha=digest(signed[0]);need(digest(signed[2])==expected_public_sha)
+    need(_host_signer_disjoint(history,old_tls,signed[2])[0]==expected_public_sha)
     # Only signed scope metadata is read here. Fresh native identity is not
     # inferred as live; the next independent stage verifies actual issuer.
     fd=_protected_dir(app_path,0,65534,0o750)
@@ -460,6 +480,7 @@ def observe_final_staged_auth_only_material(work_fd):
         return _read_initial_public_config(work=work,scratch=scratch,runtime=runtime,facts=facts,final_work_fd=work_fd)
     projection=_observe_material_core(work=work,binding=binding,scratch=scratch,runtime=runtime,facts=facts,history=history,pre=pre,old_tls=old_tls,identity=identity,native_policy_sha=scope["native_policy_sha"],expected_sha=expected_sha,expected_public_sha=expected_public_sha,signed_bytes=signed_bytes,read_initial=read_initial,final_work_fd=work_fd)
     need(type(projection) is AuthOnlyProjection and projection.execution_authorized is False and signed_bytes()==signed)
+    need(_host_signer_disjoint(history,old_tls,signed[2])[0]==expected_public_sha)
     need(retained_baseline(work_fd)==context and require_final_history_origin(3,work_fd=work_fd)==origin)
     return projection,expected_sha,expected_public_sha
 

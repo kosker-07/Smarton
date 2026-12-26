@@ -77,10 +77,13 @@ class Cases(unittest.TestCase):
         from tests.deploy.current115_product_test_post_start_a01_fresh_customer_listener import parse_app_material
         from tests.deploy.current115_product_test_phase2_public_history import PublicHistory,NativePublicHistory
         from tests.deploy.current115_product_test_phase2_child_runtime_locator import PreRetirementObservation,OwnedWork
-        from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation
+        from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,NAMES,_fingerprint
         from pathlib import Path
         fp=(("kid","9"*64),);tls=tuple((k,old.record()[k],format(i+20,"064x")) for i,k in enumerate(("db_ca_sha","issuer_ca_sha","issuer_cert_sha","ui_ca_sha","ui_cert_sha")))
-        hist=PublicHistory(OldPublicCustodyObservation(binding.digest,sh,"1"*64,"2"*64,"3"*64,"4"*64,"5"*64,()),now-1,v["expires_at"],(1,2),("123456abcdef","1"*64,"2"*64,"sha256:"+"3"*64),NativePublicHistory(old.digest,v["native_key_policy_sha"],"6"*64,fp,(3,4)),old_public_expiry=now+90)
+        old_signers={name:Ed25519PrivateKey.generate() for name in NAMES}
+        old_publics={name:k.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw) for name,k in old_signers.items()}
+        old_fingerprints=tuple((name,*_fingerprint(old_publics[name])) for name in NAMES)
+        hist=PublicHistory(OldPublicCustodyObservation(binding.digest,sh,"1"*64,"2"*64,"3"*64,"4"*64,"5"*64,old_fingerprints),now-1,v["expires_at"],(1,2),("123456abcdef","1"*64,"2"*64,"sha256:"+"3"*64),NativePublicHistory(old.digest,v["native_key_policy_sha"],"6"*64,fp,(3,4)),old_public_expiry=now+90)
         pre=PreRetirementObservation(OwnedWork(9,Path("/tmp/business"),(1,2)),hist,phase,Path("/tmp/smarton-product-native-123456abcdef"),(3,4),(),(),None,(),True)
         self.assertIsNone(m._typed_pre_history(pre,hist,binding))
         from tests.deploy import current115_product_test_post_start_a01_final_history as final_history
@@ -121,6 +124,23 @@ class Cases(unittest.TestCase):
             self.assertEqual(m.observe_final_staged_auth_only_material(9),(stage_projection,m.digest(stage_scope),m.digest(public)))
             self.assertEqual(observed.call_args.kwargs["expected_public_sha"],stage_intent.fresh_auth_host_public_sha)
             self.assertEqual(observed.call_args.kwargs["final_work_fd"],9)
+        # Even a correctly externally pinned, correctly signed scope cannot
+        # reuse one of the independently retained old signer keys.
+        reused_public=old_publics["signer"];reused_scope=m.canonical(scoped|{"root_public_sha":m.digest(reused_public)})
+        reused_data=stage_data|{"auth-scope.json":reused_scope,"auth-scope.sig":old_signers["signer"].sign(m.DOMAIN+reused_scope),"auth-scope-public.key":reused_public}
+        reused_intent=replace(stage_intent,fresh_auth_host_public_sha=m.digest(reused_public))
+        reused_context=stage_context[:-1]+(reused_intent,)
+        with patch.object(final_history,"require_final_history_origin",return_value=stage_origin),patch.object(final_history,"retained_baseline",return_value=reused_context,create=True),patch.object(m,"_final_retired_facts",return_value=(exact_facts,"fixture")),patch.object(m,"_protected_dir",return_value=77),patch.object(m,"_inventory",return_value=("same",)),patch.object(m,"_stable_material_file",side_effect=lambda fd,name,*args:reused_data[name]),patch.object(m.os,"close"),patch.object(m,"_observe_material_core") as forbidden:
+            with self.assertRaises(ValueError):m.observe_final_staged_auth_only_material(9)
+            forbidden.assert_not_called()
+        # Also reject collision with retained native signing or TLS SPKI.
+        raw_sha,spki_sha=m._host_signer_disjoint(hist,capture,public)
+        self.assertEqual(raw_sha,m.digest(public))
+        collision_history=replace(hist,native_public=replace(hist.native_public,public_spki=(("kid",spki_sha),)))
+        collision_tls=replace(capture,fingerprints=(capture.fingerprints[0][:2]+(spki_sha,),)+capture.fingerprints[1:])
+        with self.assertRaises(ValueError):m._host_signer_disjoint(collision_history,capture,public)
+        with self.assertRaises(ValueError):m._host_signer_disjoint(hist,collision_tls,public)
+
 
         with self.assertRaises(ValueError):compare_app(fixed,historical_capture_time=now-2)
         for name in ("old-key-fingerprints.json","old-tls-fingerprints.json","phase1.json"):
