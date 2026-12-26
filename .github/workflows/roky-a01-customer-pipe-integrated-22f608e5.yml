@@ -1,0 +1,40 @@
+name: SMARTon combined dormant customer event and source admission checks
+on:
+  push:
+    branches: [review/roky-a01-customer-pipe-integrated-22f608e5]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source-only combined customer pipe and A01 preparation checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 22f608e5809ba44418170adac66f5bee8f7904ad
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_prepare_existing.py)" = 4b08de0f9dc99d6186acb0fbf59bed83cb0a231e
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_prepare_existing.py)" = 5ffaf63f2151600e2cbff6229815546c1e01af0b
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_customer_observer.py)" = f166ab115e14bb98d805fc0ab53bedd3ffb3382e
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_entry.py)" = 5d1759888b8099d6ddc0f132b05aadd570bbd66f
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer.py)" = 20221507d78c865825f8b81f3144ddd6f66f880c
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_final_observer_profile.py)" = 5b87532f1c22c31a3c0363d40c04616ca175fd53
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_customer_observer.py)" = f675752c92ca35192291f1bcb5d0a110d243fe16
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_final_observer_profile.py)" = a6601abc7e48832f6414d5ff3085a91beb7499b7
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser_host.py)" = 9467c9b08258872248460ae1fa2126f5049d9b73
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_customer_browser_host.py)" = 4bd61646ab21b9c2054149e11acce1c17ef8e8c9
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_auth_role_transition.py)" = 6a1d0067ffe8e4fa7e47554b26cb56c7ece17548
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_auth_role_transition.py)" = 08f72b9e0e5f4147e9b3d0a261de8ef0f9fcbadc
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_source_import.py)" = fe2d3084f4bb4b6fe948d930005aaddf87cc4b9a
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_source_import.py)" = 03a80cd2d8445c1a331dd482dfa88e600086ca55
+          test "$(git hash-object tests/postgres/current115_post_presend_enrollment_fixture_only.sql)" = fe2e6888ca8e1871db8f7e2ebc832b4698b854c5
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/a01-pipe-venv"
+          "$RUNNER_TEMP/a01-pipe-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/a01-pipe-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_final_observer tests.deploy.test_current115_product_test_post_start_a01_final_observer_profile tests.deploy.test_current115_product_test_post_start_a01_final_customer_observer tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_browser_host tests.deploy.test_current115_product_test_post_start_a01_fresh_auth_role_transition tests.deploy.test_current115_product_test_post_start_a01_source_import tests.deploy.test_current115_product_test_post_start_a01_prepare_existing
+          echo 'A01_COMBINED_DORMANT_CUSTOMER_PIPE_SOURCE_ONLY actual_process=false actual_browser=false actual_role=false actual_provider=false production=false'
