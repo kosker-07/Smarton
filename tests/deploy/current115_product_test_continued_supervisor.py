@@ -196,19 +196,22 @@ def continued_check_adapter(installer_check):
         if actual!=expected:raise AssertionError(name)
         installer_check(name,True)
     return check
-def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
     by this supervisor or browser. Root phase and panel guards remain HOLD.
     """
-    gate();need(time.time()<until and len(session_digest)==32)
+    gate();need(time.time()<until and len(session_digest)==32 and type(phase1_only) is bool)
+    if phase1_only:
+        from tests.deploy.current115_product_test_phase1_handoff import gate as phase1_gate
+        phase1_gate()
     # Only exact separately reviewed signer setup implementation may supply
     # protected external decision and two independent signatures.
     from tests.deploy.current115_product_test_continued_signer_setup import independently_authorize_fresh_continuation
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
-    from tests.deploy.current115_product_test_live_owner_current_continuation import continue_new_product_test_queued
+    from tests.deploy.current115_product_test_live_owner_current_continuation import continue_new_product_test_queued,continue_new_product_test_start_only
     from ipaddress import IPv4Network
-    panel=None;host=None;browser=None;live=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
+    panel=None;host=None;browser=None;live=None;phase1_before=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
     need(not browser_dir.exists())
     try:
         keys=_reviewer_keys(native);policy=ReviewerPolicy.from_binding(binding,native["approval"],keys,now=int(time.time()))
@@ -235,8 +238,14 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         continued_check=continued_check_adapter(check)
         panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
         stage="owner_current";reset_owner_host_diagnostic()
-        capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
-        need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
+        if phase1_only:
+            from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
+            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
+            phase1_before=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)
+            check("actual_phase1_canonical_readonly_projection",True)
+        else:
+            capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
+            need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
     except Exception as exc:
         from tests.deploy.current115_product_test_business_scratch import failure_category
         category,err=failure_category(exc);result={"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False}
@@ -262,13 +271,40 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
                         if stream is not None:stream.close()
                 if browser_dir.exists():need(browser_dir.is_dir() and not browser_dir.is_symlink() and browser_dir.name==s.prefix+"-reviewer-browser");shutil.rmtree(browser_dir)
                 if live is not None:os.close(live.lock_fd)
-def main():
-    gate();identity,customer=compile_continued_sources()
+    if phase1_only:
+        from tests.deploy.current115_product_test_phase1_handoff import finish_phase1_handoff
+        result=finish_phase1_handoff(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,browser=browser,browser_dir=browser_dir,phase1_before=phase1_before)
+        need(result.execution_authorized is False)
+        check("actual_phase1_same_live_retired_handoff_no_A01",True)
+        # No persistent handoff or positive phase2. Normal caller now performs
+        # original archive integrity verification and owned scratch teardown.
+        del result
+
+def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+    return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=False)
+
+def continue_fresh_phase1(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+    from tests.deploy.current115_product_test_phase1_handoff import gate as phase1_gate
+    phase1_gate()
+    return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True)
+
+def _main(phase1_only):
+    gate();need(type(phase1_only) is bool)
+    if phase1_only:
+        from tests.deploy.current115_product_test_phase1_handoff import gate as phase1_gate
+        phase1_gate()
+    identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
+def main():return _main(False)
+
+def main_phase1():
+    """Distinct default-off phase1-only entry; future launcher review required."""
+    return _main(True)
+
 if __name__=="__main__":
     try:main()
     except Exception:print("PRODUCT_TEST_CONTINUED_SUPERVISOR_HOLD",flush=True);raise SystemExit(78)

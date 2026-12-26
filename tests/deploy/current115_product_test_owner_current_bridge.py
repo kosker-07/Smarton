@@ -229,7 +229,7 @@ def capture_product_test_current(panel,key,envelope,a,request,attempt,repo,state
     need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0)])
     return ProductTestCurrentCapsule(a,request,attempt,repo,state["plan"],dict(envelope),dict(state["profiles"]))
 
-def run_product_test_owner_current(panel,binding,permission,check,*,prepared_code):
+def _run_product_test_start_prefix(panel,binding,permission,check,*,prepared_code):
     """Future exact reviewed fresh canonical bridge, never called in this source.
 
     Adapter must independently verify actual protected customer request and
@@ -272,6 +272,16 @@ def run_product_test_owner_current(panel,binding,permission,check,*,prepared_cod
     exec(prepared.code("start"),common)
     mark_owner("owner_bridge_start")
     common["run_start"](panel,key,check)
+    return v,actors,key,prepared,common
+
+def run_product_test_start_only(panel,binding,permission,check,*,prepared_code):
+    """Canonical START/round only. No A01 code execution or role activation."""
+    from tests.deploy.current115_product_test_phase1_handoff import gate
+    gate()
+    _run_product_test_start_prefix(panel,binding,permission,check,prepared_code=prepared_code)
+
+def run_product_test_owner_current(panel,binding,permission,check,*,prepared_code):
+    v,actors,key,prepared,common=_run_product_test_start_prefix(panel,binding,permission,check,prepared_code=prepared_code)
     mark_owner("owner_bridge_profiles_compile")
     hs=dict(common);exec(prepared.code("handoff"),hs)
     common["product_prepare_manifest"]=hs["prepare_manifest"]
