@@ -25,7 +25,7 @@ POLICY_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_EXPLICIT_AUTHORIZE_POLICY_V1"
 POLICY_DOMAIN=b"SMARTON_CURRENT115_PRODUCT_TEST_EXPLICIT_AUTHORIZE_POLICY_SIGNATURE_V1\0"
 APPROVE="APPROVE_ONE_FRESH_SYNTHETIC_OWNER_CURRENT"
 FIELDS=frozenset(("purpose","action","binding_sha","native_request_sha","scratch_sha","identity_policy_sha","actor_map","independent_authorizer_actor",
- "approval_public_sha","signer_public_sha","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro","expires_at",
+ "approval_public_sha","signer_public_sha","business_entitlement_sha","business_entitlement_until","relay_image_id","client_policy","start_roles","a01_roles","owner_cap_micro","expires_at",
  "fixture_only","owner_current_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def gate():
     need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
