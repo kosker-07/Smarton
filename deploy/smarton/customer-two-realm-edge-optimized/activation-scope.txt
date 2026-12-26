@@ -1,0 +1,6 @@
+SMARTon prospective optimized customer and GA4 consent identity edge review v2
+identity.smarton.4you-tech.com
+smarton-customers:smarton-customer-panel
+smarton-ga4-consent:smarton-ga4-consent
+native-consent-form=POST:/realms/smarton-ga4-consent/login-actions/consent:smarton-ga4-consent:application/x-www-form-urlencoded
+no-admin-no-wildcard-no-production-activation

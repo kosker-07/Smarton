@@ -1,0 +1,7 @@
+SMARTON-GA4-CONSENT-IDP-SCOPE-V1
+issuer=https://identity.smarton.4you-tech.com/realms/smarton-ga4-consent
+client=smarton-ga4-consent
+callback=https://consent.smarton.4you-tech.com/ga4/callback
+purpose=ga4:read:sessions
+identity-db=smarton-ga4-consent-idp-db.railway.internal/smarton_ga4_consent_identity
+separate-consent-idp,never-owner-or-customer-issuer

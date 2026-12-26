@@ -9,7 +9,7 @@ def wait_for(predicate,label,attempts=90,interval=.5):
         time.sleep(interval)
     raise AssertionError(label)
 
-def restart_stack(*,cmd,check,dc,info,ip_for,curl,names,rid,public_id,public_app,identity_ip,customer_ip,dbids,jwks,business_volume):
+def restart_stack(*,cmd,check,dc,info,ip_for,curl,names,rid,public_id,public_app,identity_ip,customer_ip,dbids,jwks,business_volume,identity_admin="smarton_identity",identity_db_names=("smarton_identity","smarton_identity"),consent_jwks=None):
     assert os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_RESTART_FIXTURE_ONLY")=="yes"
     assert names==["stack-customer-identity-db","stack-consent-identity-db","stack-customer-issuer","stack-consent-issuer","stack-identity-edge","stack-reader","stack-customer-https"]
     captures={n:info(n) for n in names}
@@ -67,9 +67,12 @@ def restart_stack(*,cmd,check,dc,info,ip_for,curl,names,rid,public_id,public_app
     value=lambda data:sorted(json.loads(data)["keys"],key=lambda x:x["kid"])
     rc,jwks_after=curl(identity_ip,"identity.smarton.4you-tech.com",public_id[0],"/realms/smarton-customers/protocol/openid-connect/certs")
     check("restart_exact_native_customer_signing_key_material_preserved",rc==200 and value(jwks_after)==value(jwks))
+    if consent_jwks is not None:
+        rc,consent_after=curl(identity_ip,"identity.smarton.4you-tech.com",public_id[0],"/realms/smarton-ga4-consent/protocol/openid-connect/certs")
+        check("restart_exact_native_consent_signing_key_material_preserved",rc==200 and value(consent_after)==value(consent_jwks))
     for i,n in enumerate(names[:2]):
         d=info(n);q="SELECT (SELECT system_identifier::text FROM pg_control_system())||'|'||(SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE s.ssl AND a.usename='smarton_identity' AND a.client_addr IS NOT NULL)"
-        result=cmd("docker","exec","-u","postgres",d["Id"],"psql","-XAtw","-d","smarton_identity","-U","smarton_identity","-c",q).decode().strip().split("|")
+        result=cmd("docker","exec","-u","postgres",d["Id"],"psql","-XAtw","-d",identity_db_names[i],"-U",identity_admin,"-c",q).decode().strip().split("|")
         check("restart_"+n+"_same_cluster_and_private_TLS",result[0]==dbids[i] and int(result[1])>0 and mounts(d)==old_mounts[n])
     check("restart_identity_admin_remains_denied",curl(identity_ip,"identity.smarton.4you-tech.com",public_id[0],"/admin/")[0]==404)
     cmd("docker","start",ids[names[5]])
