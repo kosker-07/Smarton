@@ -44,6 +44,16 @@ class Tests(unittest.TestCase):
         with self.assertRaises(Exception):self.call(current=replace(self.ob,scratch_sha="f"*64))
         with self.assertRaises(Exception):self.call(current=replace(self.ob,prior_send_rows=1))
         with self.assertRaises(Exception):self.call(pin=dict(self.pin,expires_at=150))
+    def test_pin_expiry_caps_all_current_authority(self):
+        with self.assertRaises(Exception):self.call(pin=dict(self.pin,expires_at=166))
+        with self.assertRaises(Exception):self.call(pin=dict(self.pin,expires_at=162),current=replace(self.ob,budget_until=161))
+        current=replace(self.ob,original_deadline_us=161000000)
+        self.fixture.v["original_deadline_us"]=current.original_deadline_us
+        self.decision=meta.canonical(self.fixture.v)
+        self.signature=self.fixture.key.sign(meta.DOMAIN+self.decision)
+        self.pin["decision_sha"]=sha256(self.decision).hexdigest()
+        self.assertFalse(self.call(current=current).execution_authorized)
+        with self.assertRaises(Exception):self.call(pin=dict(self.pin,expires_at=162),current=current)
     def test_descriptor_alias_and_permissions(self):
         fd=self.fd(self.decision)
         dup=os.dup(fd);self.fds.append(dup)

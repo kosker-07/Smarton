@@ -48,7 +48,8 @@ def compare_protected_intake(*,pin_fd,decision_fd,signature_fd,public_fd,expecte
     need(type(v) is dict and set(v)==FIELDS and pin==canonical(v) and v["purpose"]==PURPOSE)
     for k in ("binding_sha","scratch_sha","phase1_sha","final_decision_sha","presend_sha"):
         want=getattr(current,k);need(hexn(want,64) and v[k]==want)
-    need(type(v["expires_at"]) is int and now<v["expires_at"]<=min(now+120,current.lease_until,current.final_scope_until))
+    need(type(v["expires_at"]) is int and now<v["expires_at"]<=min(now+120,current.lease_until,current.final_scope_until,
+                                                 current.original_deadline_us//1000000,current.budget_until,current.provider_policy_until))
     need(type(v["retired_public_shas"]) is list)
     verdict=validate_enrollment_metadata(raw=decision,signature=signature,public=public,
         expected_decision_sha=v["decision_sha"],expected_public_sha=v["public_sha"],
