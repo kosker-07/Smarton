@@ -20,7 +20,7 @@ from internal.contracts.service import Context
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
 from tests.deploy.current115_product_test_live_owner_current_continuation import PURPOSE as OWNER_PURPOSE,DOMAIN as OWNER_DOMAIN,verify_owner_current_permission
 from tests.deploy.current115_product_test_business_scratch import SCRATCH_FIELDS,BUSINESS_LABEL,business_catalog,read_request,read_only,verify_operator_packet,sha_scratch
-from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports,protected_read
+from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports,protected_read,LABEL as NATIVE_LABEL
 from tests.deploy.current115_product_test_continued_phase_host import _hash_file,_read_config,temporary_role_state,INITIAL_IDENT
 from tests.deploy.current115_product_test_continued_session_witness import parse_witness
 from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
@@ -34,9 +34,9 @@ REVIEWER_ENTRY=["/usr/bin/python3","-I","/deployment/current115-product-test-rev
 FIELDS=frozenset(("purpose","binding_sha","scratch_sha","native_approval_sha","identity_policy_sha","request_key",
  "actor_map","independent_authorizer_actor","approval_public_sha","signer_public_sha","customer_only_packet_sha","customer_only_public_sha",
  "customer_container_id","customer_image_id","customer_material_sha","reviewer_container_id","reviewer_image_id","reviewer_state_dev","reviewer_state_ino",
- "reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha","session_commitment_sha","expires_at","owner_cap_micro","client_policy","start_roles","a01_roles",
+ "native_identity_token","native_ui_network_id","native_issuer_container_id","native_issuer_image_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha","session_commitment_sha","expires_at","owner_cap_micro","client_policy","start_roles","a01_roles",
  "owner_current_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
-BROWSER_FIELDS=frozenset(("purpose","binding_sha","reviewer_session_sha","browser_pid","browser_uid","browser_start_ticks","browser_source_sha","observed_at"))
+BROWSER_FIELDS=frozenset(("purpose","binding_sha","reviewer_session_sha","browser_pid","browser_uid","browser_start_ticks","browser_source_sha","browser_plan_path","browser_plan_sha","event_sha","observed_at"))
 def need(ok):
     if ok is not True:raise ValueError("independent product-test owner/current signer HOLD")
 def digest(raw):return sha256(raw).hexdigest()
@@ -81,6 +81,7 @@ def verify_actor_authorization(*,raw,expected_sha,signature,public,expected_publ
     hashes=[client[k] for k in ("server_ca_sha","start_client_ca_sha","a01_client_ca_sha")];need(len(set(hashes))==3 and all(hexn(x,64) for x in hashes))
     need(all(hexn(v[k],64) for k in ("customer_only_packet_sha","customer_only_public_sha","customer_container_id","customer_material_sha","reviewer_container_id","reviewer_browser_witness_sha","reviewer_session_sha","reviewer_nonce_sha")))
     need(v["customer_container_id"]!=v["reviewer_container_id"] and v["customer_image_id"]!=v["reviewer_image_id"] and all(type(v[k]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v[k]) is not None for k in ("customer_image_id","reviewer_image_id")))
+    need(hexn(v["native_identity_token"],12) and hexn(v["native_ui_network_id"],64) and hexn(v["native_issuer_container_id"],64) and type(v["native_issuer_image_id"]) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",v["native_issuer_image_id"]) is not None)
     need(type(v["reviewer_state_dev"]) is int and v["reviewer_state_dev"]>=0 and type(v["reviewer_state_ino"]) is int and v["reviewer_state_ino"]>0)
     try:Ed25519PublicKey.from_public_bytes(public).verify(signature,AUTH_DOMAIN+raw)
     except Exception:raise ValueError("independent product-test owner/current signer HOLD") from None
@@ -103,6 +104,9 @@ def _browser_witness(work,auth,now):
     v=parse(raw,a["reviewer_browser_witness_sha"],BROWSER_FIELDS)
     need(v["purpose"]==BROWSER_PURPOSE and (v["binding_sha"],v["reviewer_session_sha"])==(a["binding_sha"],a["reviewer_session_sha"]))
     need(type(v["observed_at"]) is int and 0<=now-v["observed_at"]<=30 and type(v["browser_pid"]) is int and v["browser_pid"]>1 and type(v["browser_uid"]) is int and v["browser_uid"] not in (0,65534) and type(v["browser_start_ticks"]) is int and v["browser_start_ticks"]>0)
+    event=("PRODUCT_TEST_REVIEWER_INITIAL_READY "+v["reviewer_session_sha"]+"\n").encode("ascii")
+    need(v["event_sha"]==digest(event) and hexn(v["browser_plan_sha"],64))
+    plan=Path(v["browser_plan_path"]);pa=plan.lstat();need(plan.is_absolute() and plan.name=="reviewer-plan.json" and plan.resolve()==plan and stat.S_ISREG(pa.st_mode) and (pa.st_uid,stat.S_IMODE(pa.st_mode),pa.st_nlink)==(0,0o440,1) and digest(plan.read_bytes())==v["browser_plan_sha"])
     # A second protected recipe must supply the live actual browser process
     # witness after its explicit current login confirmation. Check PID reuse,
     # uid and exact reviewed child source, not caller's bool/digest alone.
@@ -113,10 +117,10 @@ def _browser_witness(work,auth,now):
     argv=(proc/"cmdline").read_bytes().rstrip(b"\0").split(b"\0")
     # Exact future independently reviewed browser child source only; never
     # accept a generic executable or process chosen by an HTTP request.
-    sources=[(p,w) for p,w in REVIEWED_INDEPENDENT_SIGNER_PINS if p.endswith("current115_product_test_continued_reviewer_browser_child.py")]
+    sources=[(p,w) for p,w in REVIEWED_INDEPENDENT_SIGNER_PINS if p.endswith("current115_product_test_reviewer_initial_browser_child.py")]
     need(len(sources)==1)
     path=ROOT/sources[0][0];raw=path.read_bytes()
-    need(digest(raw)==v["browser_source_sha"] and os.fsencode(path) in argv)
+    need(digest(raw)==v["browser_source_sha"] and os.fsencode(path) in argv and os.fsencode(plan) in argv and v["browser_plan_sha"].encode("ascii") in argv)
     return v
 def _reconstruct(work,decision,session):
     # Root-owned actual scratch files; no earlier retired receipt/authority.
@@ -151,7 +155,9 @@ def _actual_queued(work,auth,binding,scratch,identity,session,customer_public):
     need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.queue_grant WHERE tenant_id="+t+" AND subject="+s+" AND active")=="1")
     need(read_only(runtime,"SELECT count(*) FROM snapshot_v1.customer_strategy_limit WHERE tenant_id="+t+" AND set_by="+o+" AND max_open=1 AND max_day=1")=="1")
     need(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
-    i=identity.record();ui_name=i["ui_network_name"]
+    i=identity.record();native_prefix="smarton-product-native-"+a["native_identity_token"];ui_name=native_prefix+"-uinet"
+    ui=inspect_resource("network",ui_name);need(ui is not None and ui["Id"]==a["native_ui_network_id"] and ui["Internal"] is True and ui["Labels"].get(NATIVE_LABEL)==a["native_identity_token"] and ui["IPAM"]["Config"][0]["Subnet"]==i["ui_cidr"])
+    issuer=inspect_resource("container",native_prefix+"-issuer");need(issuer is not None and issuer["Id"]==a["native_issuer_container_id"] and issuer["Image"]==a["native_issuer_image_id"] and issuer["State"]["Running"] is True and issuer["Config"]["Labels"].get(NATIVE_LABEL)==a["native_identity_token"] and issuer["NetworkSettings"]["Networks"][ui_name]["IPAddress"]==i["issuer_ui_ip"]);no_ports(issuer)
     pins=(b["native_approval_sha"],binding.digest,b["identity_approval_sha"],b["native_key_policy_sha"],b["product_identity_policy_sha"],b["scratch_identity_commitment_sha"])
     _app(token,"customer",a["customer_container_id"],a["customer_image_id"],CUSTOMER_ENTRY,pins+(a["customer_material_sha"],),
         {scratch["network_name"]:scratch["customer_business_ip"],ui_name:b["customer_ui_ip"]},[
