@@ -1,0 +1,96 @@
+{
+  "schema": "smarton-current115-native-metadata-reviewer-identity-fixture-v1",
+  "state": "HOLD",
+  "activationAuthorized": false,
+  "productionReady": false,
+  "syntheticFixtureOnly": true,
+  "sourceReviewCommit": "d73da43d4d5de5c6d205ba8e6e9aa00ba7f420db",
+  "scope": "SMARTON-CURRENT115-NATIVE-METADATA-REVIEWER-IDENTITY-FIXTURE-HOLD-V1",
+  "issuer": "https://identity.metadata-reviewer.smarton.invalid/realms/smarton-metadata-reviewers-fixture",
+  "client": "smarton-metadata-review-v1",
+  "callback": "https://metadata-reviewer.smarton.invalid/review/oidc/callback",
+  "decisionPath": "/review/metadata/decision",
+  "choices": [
+    "APPROVE_METADATA_ONLY",
+    "DENY_METADATA_ONLY"
+  ],
+  "authenticationOnly": true,
+  "nativeConsentIsDecision": false,
+  "authenticationPurposes": [
+    "INITIAL_AUTH",
+    "DECISION_STEP_UP"
+  ],
+  "requireFreshStateNoncePkcePerPurpose": true,
+  "requirePasswordAndOtp": true,
+  "acr": "2",
+  "amr": [
+    "pwd",
+    "mfa"
+  ],
+  "expectedToken": "RS256 ID token; exact single audience; verified independent server-mapped reviewer; no approval claim",
+  "nativeRealmProfile": {
+    "realm": "smarton-metadata-reviewers-fixture",
+    "enabled": false,
+    "clientEnabled": false,
+    "noUsers": true,
+    "noClientSecret": true,
+    "noFederation": true,
+    "baseImage": "quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165",
+    "build": "optimized PostgreSQL/health only",
+    "coldEntrypoint": "unconditional exit78"
+  },
+  "futureIsolatedFixture": {
+    "identityHost": "identity.metadata-reviewer.smarton.invalid",
+    "uiHost": "metadata-reviewer.smarton.invalid",
+    "identityDbHost": "metadata-reviewer-idp-db.smarton.invalid",
+    "identityDbName": "smarton_metadata_reviewer_fixture_identity",
+    "privateNetworkOnly": true,
+    "distinctNewDatabaseAndSigningMaterial": true,
+    "neverReuseOwnerCustomerOrGa4Identity": true,
+    "actualNetwork": null,
+    "actualDbVolume": null,
+    "actualIssuerCaSha256": null,
+    "actualReviewerSubject": null,
+    "actualActorMapping": null,
+    "actualReviewerServiceIdentity": null,
+    "actualNewRoleAclReview": null,
+    "actualProtectedOperatorApproval": null,
+    "actualClientSecret": null,
+    "actualCurrentNativeRequest": null,
+    "actualCurrentLease": null
+  },
+  "decisionBoundary": {
+    "initialAuth": "Only create independently verified reviewer session; no durable decision or approval from login",
+    "uiGet": "Show exact server-owned immutable metadata intent",
+    "uiPost": "Only server-owned session + state_token + csrf_token + choice; durable current independent action receipt by separate metadata-review state store; raw tokens never logged",
+    "stepUp": "New independently stored state/nonce/PKCE and exact same mapped reviewer actor; authentication only. Durable approval only after verified post-action step-up and exact actual action receipt in separate reviewed implementation.",
+    "identityActor": "server-owned tenant + exact reviewer actor; distinct customer subject, owner, operator, worker, launch reviewer, A15 reviewer and proposed broker",
+    "grants": false,
+    "actualActionReceipt": null,
+    "actualMetadataDecision": null,
+    "actualBrokerEpoch": null,
+    "transport": false
+  },
+  "activationReviewPrerequisites": [
+    "new independently approved scratch root descriptor purpose distinct from prior expired launch receipt; exact current profile, native request, original lease and owner manifest/launch/PRESEND",
+    "prepare isolated native reviewer issuer/realm/identity DB/client and trusted private TLS before short original A01 lease; never reuse previous clone or extend lease",
+    "independent server-owned reviewer actor mapping and service login; exact current metadata-owner decision and operator challenge; new scoped RPC only after reviewed grants",
+    "durable UI action state/CSRF and exact current canonical held/ref projection owned by separate reviewed metadata implementation",
+    "native initial login and separate post-action step-up actual receipt in same fresh authorized scope; wrong audience/actor/state/replay/decline and expired/revoked denial; no broker/transport/epoch"
+  ],
+  "sourcePins": {
+    "internal/auth/oidc_identity.py": "d1d4a63b40a0349ebbc5a4355d72d09b90184102",
+    "deploy/smarton/ga4-consent-idp/Dockerfile": "101ab6bbd0a87229b2135a515726724922529b8f",
+    "deploy/smarton/ga4-consent-idp/smarton-ga4-consent-realm.json": "905a71782d3f5fb94a8eb9c36d54386eb015dbd3",
+    "deploy/smarton/ga4-consent-idp/entry.sh": "4191d703320c0ae61b2d6ef86d8f9a51dc71ce30",
+    "internal/runtime/ga4_native_consent_profile.py": "839229de09aaeb81017ee1f492f2184c46d6088b",
+    "tests/deploy/customer_current115_native_prospective_launch_ci.py": "2b5654206693dc23f9bc93869397522065402716"
+  },
+  "packagePins": {
+    "deploy/smarton/customer-metadata-reviewer-fixture-idp/Dockerfile": "91ea25d9bb4ff32b522321dc22435b3aceb0e94b",
+    "deploy/smarton/customer-metadata-reviewer-fixture-idp/.dockerignore": "0bb0ff2398a7511bb66e15ad8862a36da73d82d5",
+    "deploy/smarton/customer-metadata-reviewer-fixture-idp/entry.sh": "2703f623dc65567cb909c15c5be97a040f1e26ff",
+    "deploy/smarton/customer-metadata-reviewer-fixture-idp/activation-scope.txt": "4a1a6c09749501c85448c03f0c4feed84252312d",
+    "deploy/smarton/customer-metadata-reviewer-fixture-idp/smarton-metadata-reviewers-fixture-realm.json": "069a2faa8eb66dd33d6fb19482c4dfac98ffc231"
+  }
+}
