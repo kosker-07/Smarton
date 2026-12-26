@@ -1,0 +1,27 @@
+name: SMARTon dormant customer browser lifecycle source only
+on:
+  push:
+    branches: [review/roky-a01-browser-host-c930d3e6]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact dormant browser lifecycle and locator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c930d3e6021eeae62a915146ae7e5438db6e48c1
+          test "$(git hash-object tests/postgres/profile-browser-requirements.txt)" = 4d113485a121c6236c5765674fe94278f3e2f3b0
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_fresh_customer_browser_host.py)" = d45a58df3f8d05b72add78e7c10c79bb482cb47f
+          test "$(git hash-object tests/deploy/test_current115_product_test_post_start_a01_fresh_customer_browser_host.py)" = fdbc5e8cf7b6719c192f2f447bfc37ee9144d73f
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/browser-host-venv"
+          "$RUNNER_TEMP/browser-host-venv/bin/pip" install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/browser-host-venv/bin/python" -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_fresh_customer_browser_host
+          echo 'A01_DORMANT_BROWSER_HOST_SOURCE_ONLY actual_process=false actual_browser=false production=false'
