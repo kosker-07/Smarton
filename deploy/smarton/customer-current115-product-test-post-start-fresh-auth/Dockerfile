@@ -10,7 +10,7 @@ COPY internal/contracts/service.py /app/internal/contracts/service.py
 COPY internal/budget/report.py /app/internal/budget/report.py
 COPY internal/runtime/current115_product_test_profile.py internal/runtime/current115_product_test_native_identity.py internal/runtime/current115_product_test_canonical_binding.py internal/runtime/current115_a01_metadata_review_intent.py internal/runtime/railway_mtls_customer.py /app/internal/runtime/
 COPY tests/deploy/current115_product_test_post_start_a01_phase_one_only.py /app/tests/deploy/current115_product_test_post_start_a01.py
-COPY tests/deploy/current115_product_test_post_start_a01_fresh_customer_app.py tests/deploy/current115_product_test_post_start_a01_fresh_customer_exchange.py /app/tests/deploy/
+COPY tests/deploy/current115_product_test_post_start_a01_fresh_customer_app.py tests/deploy/current115_product_test_post_start_a01_fresh_customer_exchange.py tests/deploy/current115_product_test_post_start_a01_fresh_customer_listener.py /app/tests/deploy/
 COPY deploy/smarton/customer-current115-product-test-post-start-fresh-auth/entry.py /deployment/fresh-customer-auth-entry.py
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
 USER 65534:65534
