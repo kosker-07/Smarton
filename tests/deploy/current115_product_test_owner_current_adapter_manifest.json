@@ -1,0 +1,112 @@
+{
+  "schema": "SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_ADAPTER_MANIFEST_V1",
+  "state": "HOLD_INDEPENDENT_REVIEW_AND_FRESH_CANONICAL_QUEUED",
+  "operational_authority": false,
+  "execution_authorized": false,
+  "enrollment_authorized": false,
+  "transport_authorized": false,
+  "production_authorized": false,
+  "purpose": "SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1",
+  "dependency": {
+    "bridge_commit": "be29f9b6177a35c773f0e32683f8e311db0d46b3",
+    "bridge_path": "tests/deploy/current115_product_test_owner_current_bridge.py",
+    "bridge_blob": "ff4f328d2dea8e12e0b0b85fd6d10da1f89898cf",
+    "native_business_purpose": "SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_V1",
+    "native_binding_purpose": "SMARTON_CURRENT115_PRODUCT_TEST_CANONICAL_CUSTOMER_BINDING_V1",
+    "native_binding_path": "internal/runtime/current115_product_test_canonical_binding.py",
+    "native_binding_blob": "4dcfb7258851c602afe0b9b6d1b58a2f8ba76321",
+    "historical_panel_path": "tests/deploy/customer_current115_native_signed_a01_claim_ci.py",
+    "historical_panel_blob": "a5d2e970eccacacad9d9d56e1f1fc86cd4162f8d"
+  },
+  "host": {
+    "fixed_business_db_host": "business.product-test.smarton.invalid",
+    "database": "smarton",
+    "network": "approved isolated disposable business network only",
+    "scratch_fields": [
+      "source_container_id",
+      "source_volume",
+      "source_image_id",
+      "source_archive_sha",
+      "target_container_id",
+      "target_volume",
+      "target_image_id",
+      "network_id",
+      "network_name",
+      "private_cidr",
+      "db_ip",
+      "customer_business_ip",
+      "reviewer_business_ip",
+      "cluster_identifier",
+      "journal_sha",
+      "plan_sha",
+      "approval_mount_sha"
+    ],
+    "scratch_commitment": "sha256 sorted canonical ASCII JSON without terminal newline",
+    "actual_source_must_remain_stopped": true,
+    "independent_operator_permission": "separate protected purpose, pinned verification identity, immutable binding digest and exact native request key, owner+operator actors, cap 50000 micro, original bounded expiry; no client-created authorization",
+    "peer_and_mtls": "actual isolated host, exact role-bound client peer/CA and fixed server identity; no historical HBA changes or generic DSN"
+  },
+  "role_phases": {
+    "customer_only_existing": [
+      "oidc_challenge_runtime",
+      "session_issuer",
+      "session_resolver",
+      "session_revoker",
+      "customer_strategy_requester"
+    ],
+    "start": [
+      "customer_strategy_starter",
+      "customer_strategy_dispatcher",
+      "customer_strategy_limit_admin"
+    ],
+    "a01": [
+      "a01_source_approver",
+      "a01_source_importer",
+      "a01_plan_reader",
+      "a01_source_reader",
+      "a01_hold_writer",
+      "vault_admin_issuer",
+      "vault_writer",
+      "owner_spend_approver",
+      "role_attempt_runtime",
+      "customer_strategy_manifest_gate",
+      "profile_writer",
+      "profile_approver",
+      "customer_strategy_launch_reviewer"
+    ],
+    "forbidden": "Any remaining role including customer_strategy_transport_broker, production_usage_reviewer, metadata allocator and provider/cipher/dispatch capability; no role/table grants in this manifest."
+  },
+  "preconditions": [
+    "Fresh actual native customer PG QUEUED request from release adapter; exact tenant/subject/request key and live actual customer session digest reverified under existing session resolver. Verify no run/end/manifest/attempt and no dispatch/usage. Never read prior retired scratch/precursor receipts.",
+    "Independent protected owner/current permission and actual target/scratch verification before each phase. Product test guard pins remain empty until separately approved.",
+    "Actual independent native reviewer VerifiedIdentity MFA actor bound to same fresh native policy before A01 lease. Login is not reviewer decision.",
+    "Verify actual canonical POLICY principal and owner membership, START principal and operator membership (all active), exact current tenant; customer owner and operator different. Owner permission and start role setup separately reviewed, no synthetic insertion of request/run/history.",
+    "Verify actual independent actor membership rows: worker artifact_producer_A01, configuration reviewer artifact_reviewer_A15, launch reviewer customer_strategy_launch_approver. Distinct actual enrolled identities; canonical reviewed owner/role enrollment interface must be established by host before bridge. No implicit admin enrollment or direct grants from caller.",
+    "All actual role original flags/login/password-null/CONNECT and effective ACL/body/ownership/config fingerprint measured against reviewed archived 115 catalogue before any separate scope. No privilege broadening beyond exact separately reviewed phase identity policy."
+  ],
+  "panel_methods": {
+    "verify_fresh_product_test_queued_binding": "return exact ProductTestCanonicalBinding after fresh protected actual request and actual scratch checks",
+    "verify_product_test_owner_current_permission": "return exact ProductTestOwnerCurrentPermission only from separate independent protected operator decision; no caller authority",
+    "verify_fresh_product_test_customer_session_digest": "same live scratch root protected actual 32-byte digest only; reverify canonical session Context; never raw session token",
+    "verify_fresh_product_test_reviewer_identity_before_claim": "actual fresh independently verified native MFA identity, exact binding actor; not precursor receipt",
+    "activate_product_test_start_roles": "future closed separately reviewed exact phase only, effective ACL preflight and actual role mTLS identity; not implemented/authorized here",
+    "activate_product_test_A01_roles": "same as above, separate exact A01 phase; forbid any additional authority",
+    "invoke_product_test_root_operator": "fixed reviewed compiled private product-test process, one exact request, enumerated start/round mode and fixed negative controls; no generic source/DSN",
+    "retirement": "expiry-independent mandatory actual cleanup; restore every temporary phase identity, password/CONNECT/login/config and existing catalogue, remove private process/client material, retire exact scratch on success/failure; no authority recovery"
+  },
+  "expected_actual_proof": [
+    "Exact original current115 catalogue before/after; source original remains stopped; actual target ID/volume/image/network/cluster/journal/plan and private approval mount match protected binding",
+    "Independent owner run window using canonical set_customer_strategy_run_window; no owner window or wrong root operator UID denied; actual START once, duplicate ALREADY; canonical round exactly five PLANNED generation 0",
+    "Actual independent canonical profile import and approval, actual current source approvals, HELD amount/ref/expiry and canonical owner manifest signature with exact all-five prospective descriptors",
+    "Actual A01 queue RUNNING generation1, original role attempt PRESEND and current, exact independent launch reviewer and unmodified owner envelope, remaining original lease; other four PLANNED; no reuse or renewal",
+    "Actual zero broker binding/send enable/dispatch/usage/enrollment/epoch/provider calls and no synthetic acceptance; current capsule only not execution authorization",
+    "Wrong binding, wrong/missing actor or membership, stale/expired permission, prior request/history, wrong target/CA/role, duplicate START and any unexpected role all closed before further transition",
+    "Partial failure retirement proof: restore exact prior role state/config and catalogue (apart from legitimate new canonical business rows), terminate all temporary sessions and remove temporary client/private process material, destroy target scratch and verify original unchanged. No provider or production."
+  ],
+  "limitations": [
+    "No role activation implementation or historical grant in this manifest.",
+    "Fresh actual canonical QUEUED supervisor is separately pending.",
+    "Exact authorized canonical role enrollment/host implementation followed by independent source review is required. No fabricated principal or membership history.",
+    "No receipt, epoch, allocation, transport, provider or live product."
+  ]
+}
