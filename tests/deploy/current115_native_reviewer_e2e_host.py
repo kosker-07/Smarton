@@ -15,6 +15,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from psycopg import sql
+from current115_native_reviewer_ipc import publish_phase
 from internal.runtime.current115_metadata_reviewer_native_identity import ReviewerBinding,ISSUER
 from internal.runtime.current115_metadata_reviewer_identity import native_policy_commitment
 from internal.runtime.current115_metadata_application_repository import MetadataAllocationRepository,REVIEW_ROLE
@@ -237,7 +238,7 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
     categories=("guard_hold","playwright_timeout","timeout","import_error","os_error","value_error","playwright_error","other")
     from current115_native_reviewer_browser_child import NETWORK_CATEGORIES
     network_categories=NETWORK_CATEGORIES|{"not_playwright","unclassified","ambiguous","other"}
-    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","network_category":"unobserved","action_http_status":None,"action_state":"unobserved","production":False}
+    state={"reviewer_browser_phase_diagnostic":True,"expected_phase":phase if phase in allowed else "unknown","child_exit":process.poll(),"event_present":path.exists(),"event_verified":False,"remaining_seconds":max(-1,min(3600,int(until-time.time()))),"child_stage":"unobserved","child_category":"unobserved","errno_category":"unobserved","network_category":"unobserved","action_http_status":None,"action_state":"unobserved","production":False}
     if state["event_present"]:
         try:state["event_verified"]=read_phase(path,uid,gid)==phase
         except Exception:pass
@@ -250,8 +251,8 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
                 if not line.startswith(b"{"):continue
                 try:d=json.loads(line)
                 except Exception:continue
-                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","network_category","action_http_status","action_state"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["network_category"] in network_categories and (d["action_http_status"] is None or type(d["action_http_status"]) is int and 100<=d["action_http_status"]<=599) and d["action_state"] in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD","missing","other","unobserved"):
-                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["network_category"]=d["network_category"];state["action_http_status"]=d["action_http_status"];state["action_state"]=d["action_state"]
+                if type(d) is dict and set(d)=={"reviewer_browser_child_diagnostic","stage","category","errno_category","network_category","action_http_status","action_state"} and d["reviewer_browser_child_diagnostic"] is True and d["stage"] in DIAGNOSTIC_STAGES and d["category"] in categories and d["errno_category"] in ("not_os_error","EACCES","ENOENT","EPERM","EEXIST","ELOOP","EIO","ENOTDIR","other") and d["network_category"] in network_categories and (d["action_http_status"] is None or type(d["action_http_status"]) is int and 100<=d["action_http_status"]<=599) and d["action_state"] in ("STEP_UP_REQUIRED","NO_APPROVAL_OR_HOLD","HOLD","missing","other","unobserved"):
+                    state["child_stage"]=d["stage"];state["child_category"]=d["category"];state["errno_category"]=d["errno_category"];state["network_category"]=d["network_category"];state["action_http_status"]=d["action_http_status"];state["action_state"]=d["action_state"]
         except Exception:pass
     print(json.dumps(state,sort_keys=True),flush=True)
 
@@ -584,7 +585,7 @@ class ReviewerEnvironment:
             if phase=="ACTION_STORED":private_post_hold_diagnostic(self.app)
             raise
     def ack(self,phase,**extra):
-        private_write(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),gid=self.browser_gid,mode=0o440)
+        publish_phase(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),uid=0,gid=self.browser_gid,mode=0o440)
     def counts(self):
         return self.panel.admin("""SELECT (SELECT count(*) FROM current115_metadata_ui_v1.pending_state),(SELECT count(*) FROM current115_metadata_ui_v1.action_receipt),(SELECT count(*) FROM current115_metadata_admission_v1.review_decision),(SELECT count(*) FROM current115_metadata_admission_v1.enrollment),(SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)""")
     def prepare_operator_policy(self,authority):
