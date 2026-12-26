@@ -14,9 +14,13 @@ from tests.deploy.current115_product_test_owner_current_bridge import START_ROLE
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_FIXTURE_LAUNCHER_PINS=()
 REVIEWED_FIXTURE_RECIPE_SHA=None
+REVIEWED_PHASE1_LAUNCHER_PINS=()
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 SUPERVISOR="tests/deploy/current115_product_test_continued_supervisor.py"
 SETUP="tests/deploy/current115_product_test_continued_signer_setup.py"
+PHASE1_LAUNCHER="tests/deploy/current115_product_test_phase1_fixture_launcher.py"
+PHASE1_ENTRY="tests/deploy/current115_product_test_phase1_fixture_entry.py"
+PHASE1_HANDOFF="tests/deploy/current115_product_test_phase1_handoff.py"
 FIXTURE_OPERATOR="synthetic-independent-product-test-fixture-authorizer"
 def need(ok):
     if ok is not True:raise ValueError("explicit continued fixture launcher HOLD")
@@ -56,8 +60,21 @@ def _wait_supervisor(process):
         if process.poll() is None:process.send_signal(signal.SIGINT)
         process.wait()
         raise
-def launch_once():
-    gate();need(not os.path.lexists(CUSTODY));raw=instruction(REVIEWED_FIXTURE_RECIPE_SHA,int(time.time()));validate_instruction(raw,digest(raw),REVIEWED_FIXTURE_RECIPE_SHA,int(time.time()))
+def phase1_gate():
+    gate()
+    from tests.deploy.current115_product_test_phase1_handoff import gate as handoff_gate
+    handoff_gate()
+    need(bool(REVIEWED_PHASE1_LAUNCHER_PINS) and {PHASE1_LAUNCHER,PHASE1_ENTRY,PHASE1_HANDOFF,ISSUER,SUPERVISOR}.issubset({p for p,_ in REVIEWED_PHASE1_LAUNCHER_PINS}))
+    for path,want in REVIEWED_PHASE1_LAUNCHER_PINS:
+        p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
+def _launch_once(phase1_only):
+    gate();need(type(phase1_only) is bool)
+    if phase1_only:phase1_gate()
+    else:
+        from tests.deploy.current115_product_test_phase1_handoff import require_mode
+        require_mode(False);need(not REVIEWED_PHASE1_LAUNCHER_PINS)
+    need(not os.path.lexists(CUSTODY));raw=instruction(REVIEWED_FIXTURE_RECIPE_SHA,int(time.time()));validate_instruction(raw,digest(raw),REVIEWED_FIXTURE_RECIPE_SHA,int(time.time()))
     result=None;process=None
     with tempfile.TemporaryDirectory(prefix="smarton-explicit-continued-fixture-") as td:
         d=Path(td);d.chmod(0o700);p=d/"root-instruction.json";fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
@@ -75,7 +92,7 @@ def launch_once():
             # Root fixture process starts customer supervisor only after the
             # actual independent issuer prepared custody. No retry or key
             # access from launcher. Fixed supervisor emits redacted checks.
-            process=subprocess.Popen([sys.executable,"-B",str(ROOT/SUPERVISOR)],start_new_session=True)
+            process=subprocess.Popen([sys.executable,"-B",str(ROOT/PHASE1_ENTRY if phase1_only else ROOT/SUPERVISOR)],start_new_session=True)
             result=_wait_supervisor(process)
         finally:
             # Never claim cleanup or retire keys needed by a still-live
@@ -83,6 +100,12 @@ def launch_once():
             need(process is None or process.poll() is not None)
             need(_retire_owned_custody(raw));print("EXPLICIT_SYNTHETIC_PERMIT_CUSTODY_RETIRED",flush=True)
     need(result==0)
+def launch_once():return _launch_once(False)
+
+def launch_phase1_once():
+    phase1_gate()
+    return _launch_once(True)
+
 if __name__=="__main__":
     try:need(len(sys.argv)==1);launch_once()
     except Exception:print("EXPLICIT_CONTINUED_FIXTURE_LAUNCHER_HOLD",file=sys.stderr,flush=True);raise SystemExit(78)
