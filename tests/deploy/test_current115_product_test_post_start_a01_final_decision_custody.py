@@ -58,6 +58,8 @@ class FinalDecisionCustodyTest(unittest.TestCase):
             result=m.verify_completed_publication_metadata(scope,public,raw,sig,complete,burn,self._intent(),101)
             self.assertFalse(result.execution_authorized);self.assertEqual(result.decision_sha,sha)
             verify.assert_called_once_with(public,m.decision.DOMAIN,raw,sig)
+            for pin in ("fresh_auth_host_public_sha","fresh_source_policy_public_sha"):
+                with self.assertRaises(ValueError):m.verify_completed_publication_metadata(replace(scope,intent=replace(scope.intent,**{pin:pub})),public,raw,sig,complete,burn,self._intent(),101)
             for bad in (b"wrong",complete+b"x"):
                 with self.assertRaises(ValueError):m.verify_completed_publication_metadata(scope,public,raw,sig,bad,burn,self._intent(),101)
             with self.assertRaises(ValueError):m.verify_completed_publication_metadata(replace(scope,customer_until=100),public,raw,sig,complete,burn,self._intent(),101)

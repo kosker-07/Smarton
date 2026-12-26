@@ -105,13 +105,19 @@ def _scope_sha(scope):
     common=_scope_record(scope)
     return digest(canonical(dict(common=common,old_public=scope.old.fingerprints,preliminary_public_sha=scope.preliminary_public_sha,preliminary_spki_sha=scope.preliminary_spki_sha,reviewer_until=scope.reviewer_until,customer_until=scope.customer_until,source_policy_until=scope.source_policy_until,intent_sha=scope.intent.sha,recipe_sha=scope.intent.recipe_sha)))
 
+def _final_public_disjoint(scope,public):
+    """Same exact signer separation for publication and reaped readback."""
+    raw_sha,spki=require_new_public_disjoint(scope.old,public)
+    pins=(scope.intent.fresh_auth_host_public_sha,scope.intent.fresh_source_policy_public_sha)
+    prior={scope.preliminary_public_sha,scope.preliminary_spki_sha,*[x for row in scope.old.fingerprints for x in row[1:]]}
+    need(all(hexn(x,64) for x in pins) and len(set(pins))==2 and set(pins).isdisjoint(prior))
+    need({raw_sha,spki}.isdisjoint(set(pins)|prior))
+    return raw_sha,spki
+
 def unsigned_final_decision(scope,public,now):
     """Pure metadata constructor; supplied scope is not an actual witness."""
     common=_scope_record(scope)
-    raw_sha,spki=require_new_public_disjoint(scope.old,public)
-    pins=(scope.intent.fresh_auth_host_public_sha,scope.intent.fresh_source_policy_public_sha)
-    need(all(hexn(x,64) for x in pins) and len(set(pins))==2 and set(pins).isdisjoint({scope.preliminary_public_sha,scope.preliminary_spki_sha,*[x for row in scope.old.fingerprints for x in row[1:]]}))
-    need(raw_sha not in {*pins,scope.preliminary_public_sha} and spki not in {*pins,scope.preliminary_spki_sha})
+    raw_sha,spki=_final_public_disjoint(scope,public)
     need(type(now) is int)
     until=min(now+120,scope.intent.expires_at,scope.reviewer_until,scope.customer_until,scope.source_policy_until,scope.phase1.deadline_us//1000000)
     need(now<until and until*1000000<=scope.phase1.deadline_us)
@@ -295,8 +301,7 @@ def verify_completed_publication_metadata(scope,public,raw,signature,mark,burn,i
     """Compare independently observed public inventory. Never confer authority."""
     common=_scope_record(scope)
     need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64)
-    public_sha,spki=require_new_public_disjoint(scope.old,public)
-    need(public_sha!=scope.preliminary_public_sha and spki!=scope.preliminary_spki_sha)
+    public_sha,spki=_final_public_disjoint(scope,public)
     need(validate_final_intent(intent_raw,expected_sha=scope.intent.sha,expected_recipe_sha=scope.intent.recipe_sha,now=now)==scope.intent)
     sha=digest(raw);v=parse(raw,sha,decision.FIELDS)
     need(v["purpose"]==decision.PURPOSE and v["public_sha"]==public_sha and all(v[k]==x for k,x in common.items()))
@@ -313,13 +318,18 @@ def verify_completed_publication_metadata(scope,public,raw,signature,mark,burn,i
     return FinalDecisionPublication(sha,public_sha)
 
 def observe_independent_publication_scope(work_fd,intent_fd,intent_pin_fd):
-    """Separate final parent actual observer, not preliminary MFA or signer result.
+    """Resident actual reobservation after exact separate signer reap.
 
-    Requires independent same-live fresh customer stored PG expiry, fresh
-    reviewer native MFA/nonce/session, actual source policy, and exact
-    retired/current original state. No such fixed parent profile is armed.
+    No signer-returned scope or browser-event replay is accepted. The
+    resident retains its own actual source and same-live browser/PG proof.
     """
-    gate();need(False)
+    gate()
+    work=observe_exact_reaped_final_work(work_fd)
+    from tests.deploy.current115_product_test_post_start_a01_final_history import observe_actual_resident_scope
+    scope=observe_actual_resident_scope(work_fd,intent_fd,intent_pin_fd)
+    need(type(scope) is FinalObservedScope and scope.execution_authorized is False and scope.work==work)
+    need(observe_exact_reaped_final_work(work_fd)==work)
+    return scope
 
 def observe_completed_final_publication(work_fd,intent_fd,intent_pin_fd):
     """Future parent-only, read-only final publication readback. No activation.
