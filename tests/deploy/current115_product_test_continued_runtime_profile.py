@@ -20,7 +20,7 @@ from tests.deploy.current115_product_test_owner_current_bridge import START_ROLE
 from tests.deploy.current115_product_test_live_owner_current_continuation import verify_owner_current_permission_fds
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PHASE_PINS=(
-    ("tests/deploy/current115_product_test_owner_current_bridge.py","9cfa5148828cb7314e9f93490e5e8e5442317041"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","067265cf8d4700a569fad3406c4e9ca772b07e90"),
     ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
     ("deploy/smarton/customer-current115-product-test-continued-runtime/phase-profile.json","c905c1a743ba1d81c3a57202690266444116471f"),
     ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),

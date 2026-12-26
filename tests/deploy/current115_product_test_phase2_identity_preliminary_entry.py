@@ -13,7 +13,7 @@ if __name__=="__main__":
     try:
         gate()
         fd,pin=exact_fd_args(sys.argv)
-        main_identity_preliminary(intent_fd=fd,intent_pin_fd=pin)
+        main_identity_preliminary(intent_fd=fd,intent_pin_fd=pin,fixture_profile="strict39")
     except Exception:
         print("PRODUCT_TEST_IDENTITY_PRELIMINARY_SUPERVISOR_HOLD",flush=True)
         raise SystemExit(78)

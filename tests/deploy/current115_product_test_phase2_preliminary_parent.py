@@ -5,11 +5,11 @@ from pathlib import Path
 import os,re
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PRELIMINARY_PARENT_PINS=(
-    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
-    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","0708aaca3ac6a69d147de9b359153bb13bd2e6cd"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","b12b846deb33fabc18ede9da4b705cd41314d9b9"),
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","639daec6df9a2b85b541afb8e68fe26e3d78dd6d"),
     ("tests/deploy/current115_product_test_phase2_fresh_issuer_evidence.py","24fad50384b5562aff6dd79d0ba4f771f5c0e7db"),
-    ("tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py","6622ac803c88b70275d403ed4bda56585a1d848f"),
-    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py","a79c108579ec9ec88a5c34c86dfc6ab8f7cf0342"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","d1a330c54c1e3586c2677ee2d856f9fe74130633"),
     ("tests/deploy/current115_product_test_phase2_preliminary_installer.py","cae58db42fb2c5c6225832f6e04fab3da4b96d15"),
 )
 REQUIRED_PRELIMINARY_PARENT_SOURCES=frozenset((

@@ -23,7 +23,7 @@ from tests.deploy.current115_product_test_original_source import verify_original
 from tests.deploy.current115_product_test_short_socket_path import short_socket_path
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PHASE_HOST_PINS=(
-    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a95609770cf6d77ecc95a20636382dc14ec76919"),
     ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
     ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
     ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),

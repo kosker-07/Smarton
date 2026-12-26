@@ -26,11 +26,11 @@ from tests.deploy.current115_product_test_owner_current_bridge import (
 ROOT=Path(__file__).resolve().parents[2]
 HOST_PATH="tests/deploy/current115_product_test_continued_host.py"
 REVIEWED_PANEL_PINS=(
-    ("tests/deploy/current115_product_test_continued_host.py","ebfc1bf976a923aca097839bd96740cb94e3344c"),
-    ("tests/deploy/current115_product_test_owner_current_bridge.py","9cfa5148828cb7314e9f93490e5e8e5442317041"),
+    ("tests/deploy/current115_product_test_continued_host.py","9373ec6e85bfb895444ab4a9e8a656176b2aae29"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","067265cf8d4700a569fad3406c4e9ca772b07e90"),
     ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
     ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
-    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a95609770cf6d77ecc95a20636382dc14ec76919"),
     ("internal/auth/session.py","b53c9eb44eaa599cbaa09bb0bee10a950baf2958"),
     ("internal/contracts/service.py","08cce87e8f005abb21d04cae9fb2b81cf8b1b02b"),
     ("tests/deploy/current115_product_test_owner_current_diagnostic.py","faf754f695f07d7d441f554a3d799d0c6db48b7e"),
@@ -241,8 +241,8 @@ class ProductTestOwnerCurrentPanel:
     def activate_product_test_A01_roles(self,roles):
         need(type(roles) is frozenset and roles==A01_ROLES);self._activate_phase("A01",roles)
     def _material(self,role):
-        need(role in self._active and role in START_ROLES|A01_ROLES and self.host.verify_phase(self._phase) is True)
-        m=self.host.role_material(role);need(type(m) is PhaseRoleMaterial and m.role==role)
+        need(role in self._active and role in START_ROLES|A01_ROLES)
+        m=self.host.role_material(role,expected_phase=self._phase);need(type(m) is PhaseRoleMaterial and m.role==role)
         policy=self.host.client_policy;start=role in START_ROLES
         need(m.relay_ip==policy["start_client_ip" if start else "a01_client_ip"] and m.db_ip==self._scratch["db_ip"])
         need(digest_file(m.server_ca)==policy["server_ca_sha"])

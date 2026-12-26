@@ -55,8 +55,8 @@ REVIEWED_STRICT40_CUSTODY_LOCK_PINS=(
     ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
     ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
     ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
-    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","eca88067a4be635a3ced35226f4b9c0cb79d3bd1"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","ab6fee61a6b21f298988300ce382a01d13320ca3"),
 )
 
 def _reviewed_leaf_sources():

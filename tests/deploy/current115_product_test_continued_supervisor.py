@@ -26,22 +26,22 @@ from cryptography.hazmat.primitives.serialization import load_der_public_key
 import base64
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_CONTINUED_SUPERVISOR_PINS=(
-    ("tests/deploy/current115_product_test_continued_signer_setup.py","9d73a1540ecbbd0ddba1e8fc8eac225a9f61ab67"),
-    ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
-    ("tests/deploy/current115_product_test_continued_authorizer.py","d38f20c9a9b15d362a94d5cba31e105f2e2e4c8f"),
-    ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","e4b1c34e91fed6dfab15a0577214674d49c2315e"),
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","075fec1bbb2cb9f40a5d0b2c3e899eaa89a86b78"),
+    ("tests/deploy/current115_product_test_continued_authorizer.py","aca9e3d10dd9018d782e0369a677664ef658df28"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","99314d06f9644fc5edda8dfc41df4de7e7fac309"),
     ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
-    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
-    ("tests/deploy/current115_product_test_owner_current_panel.py","648a762326602894fe6ac6e59fc2aa6b9faff570"),
-    ("tests/deploy/current115_product_test_continued_host.py","ebfc1bf976a923aca097839bd96740cb94e3344c"),
-    ("tests/deploy/current115_product_test_continued_phase_host.py","85bec5712f8b5b7717ce3b4acb1446938515debc"),
-    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","eca88067a4be635a3ced35226f4b9c0cb79d3bd1"),
+    ("tests/deploy/current115_product_test_owner_current_panel.py","c113515ccc1e93cfde1d999242a624987bf06a12"),
+    ("tests/deploy/current115_product_test_continued_host.py","9373ec6e85bfb895444ab4a9e8a656176b2aae29"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","cb918c4210dd6fa6313e3e48b5f8353107be8b84"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a95609770cf6d77ecc95a20636382dc14ec76919"),
     ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
     ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
     ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),
     ("tests/deploy/current115_product_test_reviewer_native_browser.py","69034ef14549f5e02378948cf7bf361d38afc43d"),
     ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
-    ("tests/deploy/current115_product_test_owner_current_bridge.py","9cfa5148828cb7314e9f93490e5e8e5442317041"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","067265cf8d4700a569fad3406c4e9ca772b07e90"),
     ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
     ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
     ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
@@ -73,24 +73,24 @@ REVIEWED_CONTINUED_SUPERVISOR_PINS=(
     ("tests/deploy/current115_product_test_continued_entitlement_policy.py","b64e57154c38f403fc47538af1cf24953011b701"),
     ("tests/deploy/current115_product_test_phase1_handoff.py","54c4eea582f7c8a3c5da72a6de5a4b26bdc1dced"),
     ("tests/deploy/current115_product_test_post_start_a01.py","94344301abc0b722661c4369bab986f86023989a"),
-    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","0708aaca3ac6a69d147de9b359153bb13bd2e6cd"),
-    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
-    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","e77b700df5d48e870cefa1bf223e18a814a3f255"),
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","639daec6df9a2b85b541afb8e68fe26e3d78dd6d"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","b12b846deb33fabc18ede9da4b705cd41314d9b9"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","ab6fee61a6b21f298988300ce382a01d13320ca3"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","d1a330c54c1e3586c2677ee2d856f9fe74130633"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","ab68224c330faf87c54de2da472f802b46b7fff7"),
     ("tests/deploy/current115_product_test_phase2_preliminary_installer.py","cae58db42fb2c5c6225832f6e04fab3da4b96d15"),
     ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","dda967b3cb684f88fa7ff51d2e77a6d54861c52f"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_resources.py","13cde599c93ec54251032cc370f308d3ba8c3896"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_startup.py","924e06f2fa2eb7ee640c8eb2bcd81ca791f4d099"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","5b0b9097dd95a139f9d3bfd3ef6638d6ecb92783"),
     ("tests/deploy/current115_product_test_phase2_strict40_reviewer_startup.py","911cecce68a969e5784643dfb30c7c638ad5bef4"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_child_observers.py","b80bc0f76cd4a11a64f35eac4ff8e5816d7833af"),
-    ("tests/deploy/current115_product_test_phase2_preliminary_child_custody.py","abcdf0588f6e1689a4e7210e9971f1955e9b8974"),
-    ("tests/deploy/current115_product_test_post_start_a01_identity_provenance.py","5da63833a3bf2dfcb9a93a1eabdb66c8ffa5cb8f"),
-    ("tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py","f3e6a9158f70623731cc3117b46696e080e00784"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_child_observers.py","a3d1c17f2bb14c0ca2394b2e22173c943bcf3ca5"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_child_custody.py","f7a0e9d68edbf961b55b4b11e46cc4ac6979a323"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_provenance.py","f67a67b193ad907d8022653e166c5fc3b8df2365"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py","297909f4fc9c9aaa1dc43dfa2b6070f95241d13d"),
     ("tests/deploy/current115_product_test_post_start_a01_identity_custody_operations.py","0f7ef299bde24660f332d3495318c56f70c8d27b"),
     ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","dc816740162deca34a1fa1dbd0de7438dd3c2385"),
-    ("tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py","6622ac803c88b70275d403ed4bda56585a1d848f"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py","a79c108579ec9ec88a5c34c86dfc6ab8f7cf0342"),
 )
 CUSTOMER_SOURCE="tests/deploy/current115_product_test_business_scratch_supervisor.py"
 CUSTOMER_BLOB="1ec83200a3611ec2d75c78cbc35bebe1c32bac09"
@@ -295,7 +295,7 @@ def _strict40_checkpoint(enabled,label,started,old_until=None,original=None):
         print(json.dumps(row,sort_keys=True),flush=True)
     except Exception:pass
 
-def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False):
+def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False,fixture_profile="strict40"):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
     by this supervisor or browser. Root phase and panel guards remain HOLD.
@@ -307,6 +307,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or identity_preliminary is True))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
     require_evidence_mode(evidence_only);need(not evidence_only or (retired_revalidation is True and identity_preliminary is False))
     # Only exact separately reviewed signer setup implementation may supply
@@ -372,7 +373,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         stage="owner_current";evidence_checkpoint="start_prefix";reset_owner_host_diagnostic()
         if phase1_only:
             from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
-            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
+            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code,fixture_profile=fixture_profile)
             evidence_checkpoint="parent_projection"
             phase1_before=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)
             check("actual_phase1_canonical_readonly_projection",True)
@@ -469,10 +470,10 @@ def continue_fresh_phase1_revalidation(*,s,binding,scratch,native,runtime,app,se
     revalidation_gate()
     return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True)
 
-def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,fixture_profile="strict40"):
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate,run_preliminary_identity_only
     preliminary_gate()
-    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True)
+    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True,fixture_profile=fixture_profile)
     # The completed old frame is gone. Do not pass its session/credential
     # material into the new fixed preliminary host entry.
     del native,session_digest,creds,exact_pins,approved_native,braw,rca,rcert,rkey
@@ -492,7 +493,7 @@ def continue_fresh_issuer_evidence(*,s,binding,scratch,native,runtime,app,sessio
     need(run_fresh_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_evidence_images,controller=s.fresh_evidence_controller,check=check) is None)
     del context
 
-def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None,evidence_only=False):
+def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None,evidence_only=False,fixture_profile="strict40"):
     gate();need(type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
     require_mode(phase1_only)
@@ -500,6 +501,7 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or identity_preliminary is True))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
     require_evidence_mode(evidence_only);need(not evidence_only or (retired_revalidation is True and identity_preliminary is False))
     if evidence_only:
@@ -518,6 +520,10 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
     c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_issuer_evidence if evidence_only else continue_fresh_identity_preliminary if identity_preliminary else continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     if identity_preliminary:
+        if fixture_profile=="strict39":
+            from functools import partial
+            c["prepare_owner_current_code"]=partial(prepare_owner_current_code,fixture_profile="strict39")
+            c["continue_fresh"]=partial(continue_fresh_identity_preliminary,fixture_profile="strict39")
         from tests.deploy.current115_product_test_phase2_strict40_native_resources import prepare_images_before_clock as prepare_identity_images_before_clock,retire_prepared_images as retire_prepared_identity_images
         from tests.deploy.current115_product_test_phase2_preliminary_observer import register_preliminary_work,retire_preliminary_child,verify_preliminary_child_absent,verify_preliminary_custody_absent
         c["prepare_identity_images_before_clock"]=prepare_identity_images_before_clock;c["retire_prepared_identity_images"]=retire_prepared_identity_images;c["preliminary_intent_fd"]=intent_fd;c["preliminary_intent_pin_fd"]=intent_pin_fd
@@ -547,11 +553,11 @@ def main_two_phase_revalidation():
     revalidation_gate()
     return _main(True,retired_revalidation=True)
 
-def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None):
+def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None,fixture_profile="strict40"):
     """Dormant distinct same-live preliminary identity-only route; HOLD."""
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate
     preliminary_gate()
-    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
+    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd,fixture_profile=fixture_profile)
 
 def main_fresh_issuer_evidence(*,intent_fd=None,intent_pin_fd=None):
     """Separate evidence-only route, no preliminary signing or reviewer."""

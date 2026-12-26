@@ -16,11 +16,11 @@ from tests.deploy.current115_product_test_owner_current_lock import locked_origi
 ROOT=Path(__file__).resolve().parents[2]
 CUSTODY=Path("/run/smarton-current115-product-test-owner-current-authorizer")
 REVIEWED_PERMIT_ISSUER_PINS=(
-    ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","99314d06f9644fc5edda8dfc41df4de7e7fac309"),
     ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
-    ("tests/deploy/current115_product_test_owner_current_bridge.py","9cfa5148828cb7314e9f93490e5e8e5442317041"),
-    ("tests/deploy/current115_product_test_continued_host.py","ebfc1bf976a923aca097839bd96740cb94e3344c"),
-    ("tests/deploy/current115_product_test_continued_phase_host.py","85bec5712f8b5b7717ce3b4acb1446938515debc"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","067265cf8d4700a569fad3406c4e9ca772b07e90"),
+    ("tests/deploy/current115_product_test_continued_host.py","9373ec6e85bfb895444ab4a9e8a656176b2aae29"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","cb918c4210dd6fa6313e3e48b5f8353107be8b84"),
     ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
     ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
     ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),

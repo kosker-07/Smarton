@@ -26,9 +26,9 @@ PANEL_PATH="tests/deploy/current115_product_test_owner_current_panel.py"
 # panel and this continuation recipe. Do not copy actual old customer-only
 # activation pins or derive authority from its retired receipt.
 REVIEWED_CONTINUATION_PINS=(
-    ("tests/deploy/current115_product_test_owner_current_panel.py","648a762326602894fe6ac6e59fc2aa6b9faff570"),
-    ("tests/deploy/current115_product_test_continued_host.py","ebfc1bf976a923aca097839bd96740cb94e3344c"),
-    ("tests/deploy/current115_product_test_owner_current_bridge.py","9cfa5148828cb7314e9f93490e5e8e5442317041"),
+    ("tests/deploy/current115_product_test_owner_current_panel.py","c113515ccc1e93cfde1d999242a624987bf06a12"),
+    ("tests/deploy/current115_product_test_continued_host.py","9373ec6e85bfb895444ab4a9e8a656176b2aae29"),
+    ("tests/deploy/current115_product_test_owner_current_bridge.py","067265cf8d4700a569fad3406c4e9ca772b07e90"),
     ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
     ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
     ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
@@ -112,7 +112,7 @@ def reviewed_panel_type():
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     return ProductTestOwnerCurrentPanel
 
-def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,phase1_only):
+def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,phase1_only,fixture_profile="strict40"):
     """Call only in the SAME live new scratch supervisor after browser QUEUED.
 
     No callback registry, no persisted capsule or old fixture replay. The
@@ -120,6 +120,7 @@ def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dig
     enrollments; permission is independently consumed by the canonical bridge.
     The outer integrated host must retire the exact scratch even on error.
     """
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or phase1_only is True))
     begin_owner();mark_owner("owner_continue_gate")
     expires=permission.expires_at if type(permission) is ProductTestOwnerCurrentPermission else None
     try:
@@ -146,7 +147,7 @@ def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dig
             (binding.record()["tenant"],binding.record()["actors"]["metadata_reviewer_actor"],True))
         mark_owner("owner_continue_bridge")
         if phase1_only is True:
-            run_product_test_start_only(panel,binding,permission,check,prepared_code=prepared_code)
+            run_product_test_start_only(panel,binding,permission,check,prepared_code=prepared_code,fixture_profile=fixture_profile)
             return None
         need(phase1_only is False)
         capsule=run_product_test_owner_current(panel,binding,permission,check,prepared_code=prepared_code)
@@ -169,7 +170,7 @@ def _continue_new_product_test_queued(*,panel,binding,scratch,actual_session_dig
 def continue_new_product_test_queued(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code=None):
     return _continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=False)
 
-def continue_new_product_test_start_only(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code):
+def continue_new_product_test_start_only(*,panel,binding,scratch,actual_session_digest,permission,check,prepared_code,fixture_profile="strict40"):
     from tests.deploy.current115_product_test_phase1_handoff import gate
     gate()
-    need(_continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=True) is None)
+    need(_continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=actual_session_digest,permission=permission,check=check,prepared_code=prepared_code,phase1_only=True,fixture_profile=fixture_profile) is None)

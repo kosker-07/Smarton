@@ -21,10 +21,10 @@ from tests.deploy.current115_product_test_owner_current_signer import (
 from tests.deploy.current115_product_test_owner_current_lock import locked_original_request
 ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_AUTHORIZER_PINS=(
-    ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
-    ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","075fec1bbb2cb9f40a5d0b2c3e899eaa89a86b78"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","99314d06f9644fc5edda8dfc41df4de7e7fac309"),
     ("tests/deploy/current115_product_test_owner_current_lock.py","2d69f523e7877de5c6a647ba5d754173b1c02235"),
-    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","eca88067a4be635a3ced35226f4b9c0cb79d3bd1"),
     ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
     ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
     ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),

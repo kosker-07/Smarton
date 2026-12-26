@@ -22,9 +22,9 @@ REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS=(
     ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
     ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
     ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
-    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","b12b846deb33fabc18ede9da4b705cd41314d9b9"),
     ("tests/deploy/current115_product_test_phase1_handoff.py","54c4eea582f7c8a3c5da72a6de5a4b26bdc1dced"),
-    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","0708aaca3ac6a69d147de9b359153bb13bd2e6cd"),
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","639daec6df9a2b85b541afb8e68fe26e3d78dd6d"),
 )
 PRELIMINARY_ENV="SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY"
 
