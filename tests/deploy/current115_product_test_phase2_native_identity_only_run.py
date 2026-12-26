@@ -80,7 +80,9 @@ def gate(*,intent_fds=None):
 def _independent_instruction(*,controller,s,binding,scratch,runtime,context,prepared,native):
     gate()
     from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_instruction
-    need(advance_preliminary_instruction(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native) is None)
+    before=advance_preliminary_instruction(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+    need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False)
+    return before
 
 def _independent_scope(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state):
     gate()
@@ -273,6 +275,15 @@ def _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc):
         # Diagnostics must not replace or suppress the original refusal.
         pass
 
+def _diagnostic_fresh_approval_remaining(native):
+    """Previously read synthetic approval expiry, relative seconds only."""
+    try:
+        if type(native) is dict and type(native.get("until")) is int:
+            remaining=max(0,min(120,native["until"]-int(time.time())))
+            print("STRICT40_NATIVE_FRESH_APPROVAL_REMAINING seconds="+str(remaining),flush=True)
+    except Exception:
+        pass
+
 def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd,controller,check):
     """Fixed future caller only; returns no reusable identity or token."""
     started_ns=None;deadline_us=None;stage="entry_gate"
@@ -299,13 +310,16 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         stage="locator_publication"
         first=publish_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
         need(type(first) is DualTopologyObservation and first.execution_authorized is False)
-        stage="before_instruction"
-        before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
-        need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
-        check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)
+        # Controller performs actual parent before/after provenance and
+        # current equality around the independent child exchange. Reuse its
+        # typed actual result, not an ACK or caller-supplied digest.
+        _diagnostic_fresh_approval_remaining(native)
         custody_attempted=True
         stage="child_instruction"
-        _independent_instruction(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        before=_independent_instruction(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        stage="before_instruction"
+        need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
+        check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)
         stage="public_instruction"
         instruction,public_material=_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=False)
         need(type(instruction) is ops.PreliminaryInstructionPublication and instruction.execution_authorized is False)

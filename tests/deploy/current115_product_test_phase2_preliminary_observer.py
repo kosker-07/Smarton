@@ -313,18 +313,20 @@ def _clip_child_started(phase):
 
 
 def _read_frame(fd,frame,budget,deadline):
+    _instruction_ack_checkpoint("ready")
     need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLIN,deadline,budget);common._stage_check(budget,deadline)
-    raw=os.read(fd,max(map(len,FRAMES))+1);common._stage_check(budget,deadline);need(raw==frame)
+    _instruction_ack_checkpoint("read");raw=os.read(fd,max(map(len,FRAMES))+1);common._stage_check(budget,deadline);_instruction_ack_checkpoint("frame_match");need(raw==frame)
 
 def _write_frame(fd,frame,budget,deadline):
     need(frame in FRAMES);common._stage_check(budget,deadline);common._ready(fd,select.POLLOUT,deadline,budget);common._stage_check(budget,deadline)
     n=os.write(fd,frame);common._stage_check(budget,deadline);need(n==len(frame))
 
 def _exchange_frame(peer,fd,frame,budget,deadline,send):
+    _instruction_ack_checkpoint("gate")
     gate();need(type(send) is bool);direction=os.O_WRONLY if send else os.O_RDONLY
-    common._stage_check(budget,deadline);before=_pipe(peer,fd,direction)
+    common._stage_check(budget,deadline);_instruction_ack_checkpoint("pre_pipe");before=_pipe(peer,fd,direction)
     (_write_frame if send else _read_frame)(fd,frame,budget,deadline)
-    need(_pipe(peer,fd,direction)==before);common._stage_check(budget,deadline)
+    _instruction_ack_checkpoint("post_pipe");need(_pipe(peer,fd,direction)==before);_instruction_ack_checkpoint("final_budget");common._stage_check(budget,deadline)
 
 def _child_boot(parent,fds,budget,deadline):
     local=common._pipe_metadata(fds[3],os.O_RDONLY),common._pipe_metadata(fds[4],os.O_WRONLY);need(local[0]!=local[1])
@@ -639,7 +641,44 @@ def _diagnostic_boundary(label,budget):
     except Exception as exc:
         _report_parent_hold(label,budget,started,exc);raise
 
-def _parent_stage(c,stage):
+_INSTRUCTION_ACK_POINTS=frozenset(("gate","pre_pipe","ready","read","frame_match","post_pipe","final_budget"))
+
+def _instruction_remaining_snapshot(budget,deadline,fresh_until):
+    # Diagnostics only; never changes any polling/authority ceiling.
+    try:
+        wall,mono=common._clock()
+        return dict(outer_remaining_ms=max(0,min(900000,(budget.wall_limit_us-wall)//1000,(budget.mono_limit_ns-mono)//1000000)),
+            stage_remaining_ms=max(0,min(40000,int(deadline*1000)-mono//1000000)),
+            fresh_remaining_ms=max(0,min(900000,fresh_until*1000-wall//1000)) if type(fresh_until) is int else None)
+    except Exception:return None
+
+def _report_instruction_ack_hold(point,budget,deadline,fresh_until,before_send,after_send,exc):
+    try:
+        if point not in _INSTRUCTION_ACK_POINTS:return
+        print(json.dumps(dict(preliminary_instruction_ack_hold=True,stage=point,category=_category(exc),
+            before_send=before_send,after_send=after_send,at_failure=_instruction_remaining_snapshot(budget,deadline,fresh_until)),sort_keys=True),flush=True)
+    except Exception:pass
+
+_INSTRUCTION_ACK_ACTIVE=False
+_INSTRUCTION_ACK_POINT="gate"
+
+def _instruction_ack_checkpoint(point):
+    global _INSTRUCTION_ACK_POINT
+    try:
+        if _INSTRUCTION_ACK_ACTIVE and point in _INSTRUCTION_ACK_POINTS:_INSTRUCTION_ACK_POINT=point
+    except Exception:pass
+
+def _instruction_ack_frame(peer,fd,budget,deadline,fresh_until,before_send,after_send):
+    # Existing exact receive path unchanged; diagnostics only.
+    global _INSTRUCTION_ACK_ACTIVE,_INSTRUCTION_ACK_POINT
+    _INSTRUCTION_ACK_ACTIVE=True;_INSTRUCTION_ACK_POINT="gate"
+    try:_exchange_frame(peer,fd,ACK[3],budget,deadline,False)
+    except Exception as exc:
+        _report_instruction_ack_hold(_INSTRUCTION_ACK_POINT,budget,deadline,fresh_until,before_send,after_send,exc);raise
+    finally:_INSTRUCTION_ACK_ACTIVE=False;_INSTRUCTION_ACK_POINT="gate"
+
+
+def _parent_stage(c,stage,*,fresh_until=None):
     # Parent has no independently retained earliest signed old-public cap.
     # The child enforces its exact observed old cap on stage1 transfer and
     # ACK. Never fabricate a parent expiry or extend the original budget.
@@ -647,8 +686,12 @@ def _parent_stage(c,stage):
     need(_controller_entry(c).state=="RUNNING")
     deadline=common._stage_deadline(c.budget)
     label={1:"started",2:"retired",3:"instruction",4:"scope"}[stage]
+    before_send=_instruction_remaining_snapshot(c.budget,deadline,fresh_until) if stage==3 else None
     with _diagnostic_boundary(label+"_send",c.budget):_exchange_frame(c.peer,c.write_fd,WHEN[stage],c.budget,deadline,True)
-    with _diagnostic_boundary(label+"_ack",c.budget):_exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
+    after_send=_instruction_remaining_snapshot(c.budget,deadline,fresh_until) if stage==3 else None
+    with _diagnostic_boundary(label+"_ack",c.budget):
+        if stage==3:_instruction_ack_frame(c.peer,c.read_fd,c.budget,deadline,fresh_until,before_send,after_send)
+        else:_exchange_frame(c.peer,c.read_fd,ACK[stage],c.budget,deadline,False)
     c.stage=exact_exchange(stage,WHEN[stage],ACK[stage])
 
 def advance_preliminary_started(controller,*,s,binding,scratch,runtime):
@@ -696,15 +739,22 @@ def verify_preliminary_retired_current(controller,*,s,binding,scratch,runtime,co
 def advance_preliminary_instruction(controller,*,s,binding,scratch,runtime,context,prepared,native):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==3)
     with _diagnostic_boundary("instruction_current",controller.budget):
-        need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
+        _parent_scope(controller,s)
         intent_fd,pin_fd=controller.peer.fds[:2]
         before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)
-    _parent_stage(controller,3)
+        need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.phase1==controller.phase1)
+        _parent_scope(controller,s);common._same_started(controller.budget,before.phase1,*common._clock())
+    _parent_stage(controller,3,fresh_until=before.fresh_policy.expires_at)
     with _diagnostic_boundary("instruction_recheck",controller.budget):
-        need(provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)==before)
-        need(verify_preliminary_retired_current(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context) is True)
-        # Publication must be independently read under actual parent operation
-        # lock; no hashes returned by child or this controller.
+        _parent_scope(controller,s)
+        after=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=pin_fd)
+        need(type(after) is provenance.BeforeInstructionObservation and after.execution_authorized is False and after==before and after.phase1==controller.phase1)
+        _parent_scope(controller,s);common._same_started(controller.budget,after.phase1,*common._clock())
+        # Each provenance observation independently reads actual current
+        # before and after native issuer observation. No extra identical
+        # adjacent parent current read, no ACK-derived hash or authority.
+        return after
+
 
 def advance_preliminary_stopped_scope(controller,*,s,binding,scratch,runtime,context,prepared,native,dir,state):
     gate();need(type(controller) is PreliminaryObserverController and controller.stage==4)
