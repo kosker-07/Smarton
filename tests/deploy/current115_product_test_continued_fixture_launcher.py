@@ -15,14 +15,62 @@ from tests.deploy.current115_product_test_continued_permit_issuer import (
 )
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_FIXTURE_LAUNCHER_PINS=()
-REVIEWED_FIXTURE_RECIPE_SHA=None
-REVIEWED_PHASE1_LAUNCHER_PINS=()
-REVIEWED_REVALIDATION_LAUNCHER_PINS=()
+REVIEWED_FIXTURE_LAUNCHER_PINS=(
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
+    ("tests/deploy/current115_product_test_continued_authorizer.py","d38f20c9a9b15d362a94d5cba31e105f2e2e4c8f"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","fc8a7597d2c337d2bf1fd4916ac41da47f044b49"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","2e67cad450b410428bb048ae3e099042a113b752"),
+    ("tests/deploy/current115_product_test_owner_current_panel.py","648a762326602894fe6ac6e59fc2aa6b9faff570"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
+    ("tests/deploy/current115_product_test_continued_host.py","ebfc1bf976a923aca097839bd96740cb94e3344c"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","85bec5712f8b5b7717ce3b4acb1446938515debc"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
+    ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+)
+REVIEWED_FIXTURE_RECIPE_SHA="d012fa507f9ffc7ae56ae8402dcfb70c2e58644fd3d26c884fadfe613aad56b8"
+REVIEWED_PHASE1_LAUNCHER_PINS=(
+    ("tests/deploy/current115_product_test_phase1_fixture_launcher.py","9ef38f83f7c6ae02789125e5b300e484be55c9b7"),
+    ("tests/deploy/current115_product_test_phase1_fixture_entry.py","da5ce26580bbae81bc927154712213793b5af2f6"),
+    ("tests/deploy/current115_product_test_phase1_handoff.py","54c4eea582f7c8a3c5da72a6de5a4b26bdc1dced"),
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","2e67cad450b410428bb048ae3e099042a113b752"),
+)
+REVIEWED_REVALIDATION_LAUNCHER_PINS=(
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation_launcher.py","b2574782d919d0b0737b0707ab9fb2aa3153c444"),
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation_entry.py","e62f8c2a1d8db0dc9dffee819d023875a1502fa0"),
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","0708aaca3ac6a69d147de9b359153bb13bd2e6cd"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","fc8a7597d2c337d2bf1fd4916ac41da47f044b49"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","2e67cad450b410428bb048ae3e099042a113b752"),
+)
 REVIEWED_PRELIMINARY_LAUNCHER_PINS=()
 REVIEWED_PRELIMINARY_RECIPE_SHA=None
-REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS=()
-REVIEWED_FRESH_EVIDENCE_RECIPE_SHA=None
+REVIEWED_FRESH_EVIDENCE_LAUNCHER_PINS=(
+    ("tests/deploy/current115_product_test_phase2_fresh_evidence_launcher.py","8f6bfa2d7e2b22e429d6ddc2a62df9767b10c07e"),
+    ("tests/deploy/current115_product_test_phase2_fresh_evidence_entry.py","55a7779edac6050c648934de8c713cde1819138b"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_evidence.py","0deb48d028fae100a48dc7c52d617b779eccf6f9"),
+    ("tests/deploy/current115_product_test_phase2_fresh_evidence_observer.py","0079ab6d7ca29b50c3c3a2edb0063790f3d3894f"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_only_run.py","95ee21bdbf33047da83549cf643d572bd31e83ab"),
+    ("tests/deploy/current115_product_test_phase2_fresh_evidence_installer.py","216fdb6ed468f624f8d6779c288bfd6526c1cb21"),
+    ("tests/deploy/current115_product_test_continued_signer_setup.py","fc8a7597d2c337d2bf1fd4916ac41da47f044b49"),
+    ("tests/deploy/current115_product_test_continued_supervisor.py","2e67cad450b410428bb048ae3e099042a113b752"),
+    ("tests/deploy/current115_product_test_continued_permit_issuer.py","122916808a5e6d673e35bfbd80952b92b8e7e2e9"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","90c59ef34df4a10e1aeb5db7b20f49c645f7d128"),
+    ("tests/deploy/current115_product_test_phase2_child_runtime_locator.py","322eb9cab1f7b86e711e7caf1ab858418b644d51"),
+    ("tests/deploy/current115_product_test_phase2_public_history.py","7eb23a0b516bcf2f9b81c0efddbbcee72076b907"),
+    ("tests/deploy/current115_product_test_phase2_observer_process.py","723a3de86e826025047e63996e3f6b23ce85c183"),
+    ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
+    ("tests/deploy/current115_product_test_phase2_fresh_issuer_native_adapter.py","43c0819be42aced44fbb46cd8d272ca24aaafb2d"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_locator.py","eafb474845363255f417913aa101363f67ab79a4"),
+    ("tests/deploy/customer_prospective115_host_compose_ci.py","c0c939435354e711cdde74543ca5be6b4f8734bd"),
+    ("deploy/smarton/customer-current115-product-test-native-idp/Dockerfile","a52a33fb1931b7b1017c3611db0bad52110788c2"),
+    ("deploy/smarton/customer-current115-product-test-native-idp/entry.sh","30d3d94669efa8d5113868dece43534480ecd62a"),
+)
+REVIEWED_FRESH_EVIDENCE_RECIPE_SHA="296a8e3e22554270b1efd4f49ea615bb8d75224a94d2d4173b05e962ae060bde"
 ISSUER="tests/deploy/current115_product_test_continued_permit_issuer.py"
 SUPERVISOR="tests/deploy/current115_product_test_continued_supervisor.py"
 SETUP="tests/deploy/current115_product_test_continued_signer_setup.py"

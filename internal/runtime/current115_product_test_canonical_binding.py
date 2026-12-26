@@ -17,7 +17,19 @@ ROOT=Path(__file__).resolve().parents[2]
 BIND_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_CANONICAL_CUSTOMER_BINDING_V1"
 DB_HOST="business.product-test.smarton.invalid"
 ROLES=frozenset(("oidc_challenge_runtime","session_issuer","session_resolver","session_revoker","customer_strategy_requester"))
-REVIEWED_CANONICAL_CUSTOMER_PINS=()
+REVIEWED_CANONICAL_CUSTOMER_PINS=(("internal/runtime/current115_product_test_business_roles.py","59eb0895a81aa6e2f86ef9af6ad3fae873df216b"),
+    ("internal/runtime/current115_product_test_canonical_customer.py","8e1bbea9461465469d68349fb89096001b51583c"),
+    ("internal/runtime/current115_a01_metadata_review_intent.py","abb620301bee3044e024e0dc5c61aa3b6b0605a4"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("internal/auth/oidc_identity.py","d1d4a63b40a0349ebbc5a4355d72d09b90184102"),
+    ("internal/auth/oidc_callback.py","4af75a78553654c50c4b11d95b148ca29dfc3660"),
+    ("internal/auth/oidc_challenge.py","a78904b954b074e003d07fa2e1fc3798f63793cc"),
+    ("internal/auth/session.py","b53c9eb44eaa599cbaa09bb0bee10a950baf2958"),
+    ("internal/runtime/customer_strategy_request.py","86682b087fca45e2db0e5a7747a1faf06de63cd6"),
+    ("internal/runtime/railway_mtls_customer.py","3d3c85d5947449f2e08ce7bd7d33113d4e4d2357"),
+    ("internal/runtime/railway_customer_db_params.py","723e7117d069556be83e9c6bc099ac763894cc61"),
+    ("internal/contracts/service.py","08cce87e8f005abb21d04cae9fb2b81cf8b1b02b"),)
 def gate():
     need(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_CANONICAL_CUSTOMER_PINS))
     for p,want in REVIEWED_CANONICAL_CUSTOMER_PINS:

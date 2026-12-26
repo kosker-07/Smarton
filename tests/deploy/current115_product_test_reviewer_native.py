@@ -21,7 +21,19 @@ from internal.runtime.current115_product_test_canonical_binding import ProductTe
 from internal.runtime.current115_product_test_profile import ISSUER,AUDIENCE,REVIEW_ORIGIN,CALLBACK
 from tests.deploy.current115_product_test_active_scope_contract import product_test_reviewer_policy_commitment
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_PRODUCT_TEST_REVIEWER_NATIVE_PINS=()
+REVIEWED_PRODUCT_TEST_REVIEWER_NATIVE_PINS=(
+    ("tests/deploy/current115_product_test_active_scope_contract.py","bac1b09d292102a1b005691da79e749400975698"),
+    ("tests/deploy/current115_product_test_profile_compiler.py","51c831781446010b70c562c1ac820f3885eca264"),
+    ("tests/deploy/current115_product_test_intent.py","1412041f23c68feb99917da302dc5ca60dfa424e"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("internal/runtime/current115_a01_metadata_review_intent.py","abb620301bee3044e024e0dc5c61aa3b6b0605a4"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("internal/auth/oidc_identity.py","d1d4a63b40a0349ebbc5a4355d72d09b90184102"),
+    ("internal/auth/session.py","b53c9eb44eaa599cbaa09bb0bee10a950baf2958"),
+    ("internal/contracts/service.py","08cce87e8f005abb21d04cae9fb2b81cf8b1b02b"),
+)
 INITIAL="INITIAL_AUTH";STEPUP="DECISION_STEP_UP"
 AUTH=ISSUER+"/protocol/openid-connect/auth";TOKEN_PATH=urlsplit(ISSUER).path+"/protocol/openid-connect/token"
 INITIAL_PAGE="/review/initial"
