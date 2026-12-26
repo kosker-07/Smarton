@@ -1,0 +1,30 @@
+name: Corrected115 native A01 bound negative hook source review
+on:
+  push:
+    branches: ['review/roky-current115-a01-bound-negative-source-v2']
+permissions: {}
+jobs:
+  unit:
+    if: github.repository == 'kosker-07/Smarton'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Exact source-only checkout
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = "515b6dcae434ed29271874614a9988f67c1b7b77"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Source import only and gate default HOLD
+        run: |
+          set -euo pipefail
+          sudo unshare -n -- env PYTHONPATH="$PWD:$PWD/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -c 'import current115_a01_wrapper_bound_negative_case as h; assert len(h.PINS)==9; assert callable(h.run_bound_negatives)'
+          echo 'NATIVE115_A01_BOUND_NEGATIVE_SOURCE_IMPORT_ONLY actual_DB=false credentials=0 external=0 production=false enrollment=false activation=false'
