@@ -11,7 +11,8 @@ COPY internal/auth/oidc_identity.py /app/internal/auth/oidc_identity.py
 # must explicitly pin this destination blob, not the original PG adapter.
 COPY tests/deploy/current115_product_test_phase2_verified_identity_only.py /app/internal/auth/session.py
 COPY internal/runtime/current115_product_test_profile.py internal/runtime/current115_product_test_native_identity.py internal/runtime/current115_a01_metadata_review_intent.py internal/runtime/current115_product_test_canonical_binding.py internal/runtime/current115_metadata_review_scope.py /app/internal/runtime/
-COPY tests/deploy/current115_product_test_active_scope_contract.py tests/deploy/current115_product_test_profile_compiler.py tests/deploy/current115_product_test_intent.py tests/deploy/current115_product_test_reviewer_native.py tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py /app/tests/deploy/
+COPY tests/deploy/current115_product_test_active_scope_contract.py tests/deploy/current115_product_test_profile_compiler.py tests/deploy/current115_product_test_intent.py tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py /app/tests/deploy/
+COPY tests/deploy/current115_product_test_phase2_reviewer_native_variant.py /app/tests/deploy/current115_product_test_reviewer_native.py
 COPY deploy/smarton/customer-current115-product-test-phase2-reviewer-native/entry.py /deployment/phase2-reviewer-entry.py
 RUN install -d -o 65534 -g 65534 -m 0700 /run/smarton-product-test-post-start-a01-reviewer-state
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1

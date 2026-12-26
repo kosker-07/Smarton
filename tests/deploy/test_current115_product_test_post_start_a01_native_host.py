@@ -122,10 +122,12 @@ class Cases(unittest.TestCase):
             "internal/runtime/current115_product_test_native_identity.py","internal/runtime/current115_a01_metadata_review_intent.py",
             "internal/runtime/current115_product_test_canonical_binding.py","internal/runtime/current115_metadata_review_scope.py",
             "tests/deploy/current115_product_test_active_scope_contract.py","tests/deploy/current115_product_test_profile_compiler.py",
-            "tests/deploy/current115_product_test_intent.py","tests/deploy/current115_product_test_reviewer_native.py",
+            "tests/deploy/current115_product_test_intent.py","tests/deploy/current115_product_test_phase2_reviewer_native_variant.py",
             "tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","deploy/smarton/customer-current115-product-test-phase2-reviewer-native/entry.py"}
         self.assertEqual(copied,allowed)
         self.assertIn("COPY tests/deploy/current115_product_test_phase2_verified_identity_only.py /app/internal/auth/session.py",src)
+        self.assertIn("COPY tests/deploy/current115_product_test_phase2_reviewer_native_variant.py /app/tests/deploy/current115_product_test_reviewer_native.py",src)
+        self.assertEqual((ROOT/"tests/deploy/current115_product_test_phase2_reviewer_native_variant.py").read_bytes(),(ROOT/"tests/deploy/current115_product_test_reviewer_native.py").read_bytes())
         self.assertIn("FROM python@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e",src)
         self.assertNotIn("SMARTON_PRODUCT_TEST_READER_BASE",src)
         req=(IMAGE/"requirements.txt").read_text().splitlines()
