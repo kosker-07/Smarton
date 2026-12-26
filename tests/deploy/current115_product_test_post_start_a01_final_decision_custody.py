@@ -280,3 +280,74 @@ def retire_final_owned_custody(work_fd):
         owned=primitives._directory(CUSTODY);need((owned.dev,owned.ino)==(v["custody_dev"],v["custody_ino"]))
         check();_retire_directory(owned)
         need(observe_exact_reaped_final_work(work_fd)==work and not os.path.lexists(CUSTODY))
+
+def verify_completed_publication_metadata(scope,public,raw,signature,mark,burn,intent_raw,now):
+    """Compare independently observed public inventory. Never confer authority."""
+    common=_scope_record(scope)
+    need(type(public) is bytes and len(public)==32 and type(signature) is bytes and len(signature)==64)
+    public_sha,spki=require_new_public_disjoint(scope.old,public)
+    need(public_sha!=scope.preliminary_public_sha and spki!=scope.preliminary_spki_sha)
+    need(validate_final_intent(intent_raw,expected_sha=scope.intent.sha,expected_recipe_sha=scope.intent.recipe_sha,now=now)==scope.intent)
+    sha=digest(raw);v=parse(raw,sha,decision.FIELDS)
+    need(v["purpose"]==decision.PURPOSE and v["public_sha"]==public_sha and all(v[k]==x for k,x in common.items()))
+    need(type(v["generation"]) is int and v["generation"]==0 and type(v["original_deadline_us"]) is int)
+    need(type(v["owner_cap_micro"]) is int and v["owner_cap_micro"]==50000 and v["roles"]==sorted(decision.PHASE2_ROLES))
+    need(all(v[k] is False for k in ("provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized","request_resubmission","start_authorized")))
+    until=v["expires_at"]
+    need(type(now) is int and type(until) is int and now<until<=min(now+120,scope.intent.expires_at,scope.reviewer_until,scope.customer_until,scope.source_policy_until,scope.phase1.deadline_us//1000000))
+    need(sha!=scope.old.owner_permission_sha)
+    expected_burn=canonical(dict(purpose=SIGN_PURPOSE,scope_sha=_scope_sha(scope),intent_sha=scope.intent.sha,decision_sha=sha,public_sha=public_sha))
+    expected_complete=canonical(dict(purpose=COMPLETE_PURPOSE,scope_sha=_scope_sha(scope),intent_sha=scope.intent.sha,decision_sha=sha,public_sha=public_sha,signature_sha=digest(signature)))
+    need(burn==expected_burn and mark==expected_complete)
+    primitives._verify_signature(public,decision.DOMAIN,raw,signature)
+    return FinalDecisionPublication(sha,public_sha)
+
+def observe_independent_publication_scope(work_fd,intent_fd,intent_pin_fd):
+    """Separate final parent actual observer, not preliminary MFA or signer result.
+
+    Requires independent same-live fresh customer stored PG expiry, fresh
+    reviewer native MFA/nonce/session, actual source policy, and exact
+    retired/current original state. No such fixed parent profile is armed.
+    """
+    gate();need(False)
+
+def observe_completed_final_publication(work_fd,intent_fd,intent_pin_fd):
+    """Future parent-only, read-only final publication readback. No activation.
+
+    Reap and independent live scope are checked before and after protected
+    public reads; the private key must already have been destroyed. Any
+    changed scope or owner, burn, lock, inventory, signature, expiry: HOLD.
+    """
+    gate()
+    work=observe_exact_reaped_final_work(work_fd)
+    scope=observe_independent_publication_scope(work_fd,intent_fd,intent_pin_fd)
+    need(type(scope) is FinalObservedScope and scope.execution_authorized is False and work==scope.work)
+    lockraw=_lock_raw(scope)
+    owned=primitives._directory(CUSTODY)
+    with _hold_lock(work,lockraw) as (check,ident):
+        check();owner_raw=_owner_raw(scope,owned,ident,lockraw)
+        with primitives._dir_fd(work) as fd:
+            need(_read(work,fd,WORK_OWNER,8192)==owner_raw)
+            need(_read(work,fd,WORK_BURN,8192)==_burn(scope))
+        with primitives._dir_fd(owned) as fd:
+            need(set(os.listdir(fd))==KNOWN-{PRIVATE})
+            public=_read(owned,fd,"final-public.key",32)
+            raw=_read(owned,fd,"decision.json",8192)
+            signature=_read(owned,fd,"decision.sig",64)
+            mark=_read(owned,fd,"complete.pin",8192)
+            burn=_read(owned,fd,"sign-attempt-once",8192)
+            intent_raw=_read(owned,fd,"intent.json",8192)
+            result=verify_completed_publication_metadata(scope,public,raw,signature,mark,burn,intent_raw,int(time.time()))
+            need(set(os.listdir(fd))==KNOWN-{PRIVATE})
+        check()
+        need(observe_exact_reaped_final_work(work_fd)==work)
+        need(observe_independent_publication_scope(work_fd,intent_fd,intent_pin_fd)==scope)
+        with primitives._dir_fd(work) as fd:
+            need(_read(work,fd,WORK_OWNER,8192)==owner_raw and _read(work,fd,WORK_BURN,8192)==_burn(scope))
+        with primitives._dir_fd(owned) as fd:
+            need(set(os.listdir(fd))==KNOWN-{PRIVATE})
+            for name,data in (("final-public.key",public),("decision.json",raw),("decision.sig",signature),("complete.pin",mark),("sign-attempt-once",burn),("intent.json",intent_raw)):
+                need(_read(owned,fd,name,8192)==data)
+        check()
+        need(verify_completed_publication_metadata(scope,public,raw,signature,mark,burn,intent_raw,int(time.time()))==result)
+        return result
