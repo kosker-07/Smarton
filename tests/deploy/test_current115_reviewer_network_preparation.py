@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import current115_native_reviewer_e2e_host as host
-from current115_native_metadata_reviewer_activation import scratch_identity_db_plan,require_reviewed_activation,compile_synthetic_realm
-from current115_native_reviewer_issuer_operator import require_reviewed_operator
+from current115_native_metadata_reviewer_activation import require_reviewed_activation,Hold as ActivationHold
+from current115_native_reviewer_issuer_operator import guard as require_reviewed_operator,Hold as OperatorHold
 
 def command(*args):
     return subprocess.run(args,check=True,capture_output=True,timeout=180).stdout
@@ -109,7 +109,7 @@ class NetworkPreparation(unittest.TestCase):
         self.assertIsNone(host.inspect_resource("network",collision))
     def test_ordinary_issuer_approval_entry_gates_still_closed(self):
         require_actual()
-        with self.assertRaises(Exception):require_reviewed_activation()
-        with self.assertRaises(Exception):require_reviewed_operator()
+        with self.assertRaises(ActivationHold):require_reviewed_activation()
+        with self.assertRaises(OperatorHold):require_reviewed_operator()
         with self.assertRaises(host.Hold):host.require_reviewed_e2e()
 if __name__=="__main__":unittest.main(verbosity=2)
