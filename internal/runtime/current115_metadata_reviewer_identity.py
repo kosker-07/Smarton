@@ -126,3 +126,48 @@ def verify_and_record(*,challenge,action,token,expected_nonce,issuer,keys,bindin
         if verified is None or (verified.tenant,verified.subject)!=(challenge.tenant,challenge.reviewer_actor) or verified.mfa is not True or not called:return False
         return True
     except Exception:return False
+
+def native_policy_commitment(*,binding,keys):
+    """Exact dedicated release fixture policy, not an arbitrary OIDC profile."""
+    from internal.runtime.current115_metadata_reviewer_native_identity import ReviewerBinding,ISSUER,AUDIENCE as NATIVE_AUDIENCE
+    _need(type(binding) is ReviewerBinding and type(keys) is dict and bool(keys))
+    public={kid:_sha(key.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)) for kid,key in keys.items()}
+    mapped=dict(tenant=binding.tenant,external_sub_sha=_sha(binding.external_sub.encode("ascii")),reviewer_actor=binding.reviewer_actor,
+        customer_subject=binding.customer_subject,owner_actor=binding.owner_actor,operator_actor=binding.operator_actor,
+        worker_actor=binding.worker_actor,launch_reviewer_actor=binding.launch_reviewer_actor,a15_reviewer_actor=binding.a15_reviewer_actor,
+        proposed_broker_actor=binding.proposed_broker_actor)
+    raw=json.dumps(dict(domain="smarton-current115-native-metadata-review-policy-v1",issuer=ISSUER,audience=NATIVE_AUDIENCE,
+        public=public,binding=mapped,amr=["mfa","pwd"],acr="2",purposes=["INITIAL_AUTH","DECISION_STEP_UP"],
+        max_auth_age=300,max_token_age=300),sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+    return _sha(raw)
+
+def verify_native_and_record(*,challenge,action,token,expected_nonce,binding,configuration_reviewer_actor,keys,record,clock=time.time):
+    """Actual dedicated fixture composition: no generic issuer fallback.
+    Caller already validated the distinct post-action native state/code/PKCE.
+    Initial native login has its own redemption and never reaches this method.
+    """
+    try:
+        from internal.runtime.current115_metadata_reviewer_native_identity import ReviewerBinding,ReviewerNativeIdentityVerifier,DECISION_STEP_UP
+        _need(type(challenge) is ReviewChallenge and type(action) is ReviewAction and type(binding) is ReviewerBinding and callable(record))
+        _need((binding.tenant,binding.reviewer_actor,binding.customer_subject,binding.owner_actor,binding.operator_actor,binding.worker_actor,binding.launch_reviewer_actor,binding.a15_reviewer_actor,binding.proposed_broker_actor)==
+            (challenge.tenant,challenge.reviewer_actor,challenge.customer_subject,challenge.owner_actor,challenge.operator_actor,challenge.worker_actor,challenge.launch_reviewer_actor,configuration_reviewer_actor,challenge.broker_actor))
+        _need(type(expected_nonce) is str and _sha(expected_nonce.encode("ascii"))==challenge.nonce_sha and clock()<challenge.expires_at)
+        policy=native_policy_commitment(binding=binding,keys=keys);_need(policy==challenge.identity_policy_sha)
+        _need((action.tenant,action.actor,action.intent_sha,action.nonce_sha,action.policy_sha,action.choice)==
+            (challenge.tenant,challenge.reviewer_actor,challenge.intent_sha,challenge.nonce_sha,policy,APPROVE))
+        _need(type(action.expires_at) is int and clock()<action.expires_at<=challenge.expires_at)
+        _need(action.action_sha==action_commitment(tenant=action.tenant,actor=action.actor,intent_sha=action.intent_sha,
+            nonce_sha=action.nonce_sha,policy_sha=action.policy_sha,expires_at=action.expires_at))
+        called=False
+        def redeem(purpose,nonce):
+            nonlocal called
+            if called or purpose!=DECISION_STEP_UP or nonce!=expected_nonce or clock()>=min(challenge.expires_at,action.expires_at):return False
+            called=True
+            value="|".join((DOMAIN,challenge.tenant,challenge.reviewer_actor,challenge.intent_sha,challenge.nonce_sha,policy,action.action_sha))
+            evidence=ReviewIdentityEvidence(challenge.tenant,challenge.reviewer_actor,challenge.intent_sha,challenge.nonce_sha,policy,
+                action.action_sha,action.expires_at,_sha(value.encode("ascii")),min(challenge.expires_at,action.expires_at))
+            return record(evidence) is True
+        verifier=ReviewerNativeIdentityVerifier(binding=binding,keys=keys,redeem_nonce=redeem,clock=clock)
+        verified=verifier.verify(token,purpose=DECISION_STEP_UP,expected_nonce=expected_nonce)
+        return verified is not None and (verified.tenant,verified.subject,verified.mfa)==(challenge.tenant,challenge.reviewer_actor,True) and called
+    except Exception:return False

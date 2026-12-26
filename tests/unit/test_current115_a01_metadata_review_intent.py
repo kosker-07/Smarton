@@ -15,10 +15,11 @@ def fixture():
         worker_actor="worker-a",generation=1,attempt_id="b"*32,attempt_state="PRESEND",
         manifest_sha=h("manifest"),launch_sha=h("launch"),plan_sha=h("plan"),source_sha=h("source"),
         request_sha=h("request"),payload_sha=h("payload"),configuration_sha=h("configuration"),
-        owner_actor="owner-a",operator_actor="operator-a",launch_reviewer_actor="reviewer-a",
+        owner_actor="owner-a",operator_actor="operator-a",launch_reviewer_actor="reviewer-a",configuration_reviewer_actor="reviewer-config",
         proposed_metadata_reviewer_actor="reviewer-b",proposed_broker_actor="broker-a",
         reservation_id="reservation-a",reservation_generation=1,hold_commitment_sha=h("hold"),
-        credential_ref_commitment_sha=h("credential-reference-only"),credential_generation=1,
+        credential_ref_commitment_sha=h("credential-reference-only"),credential_generation=1,held_amount_minor=1,reserved_microusd=10000,
+        hold_commitment_version="smarton-a01-metadata-hold-v2",reference_commitment_version="smarton-a01-metadata-ref-v2",
         owner_review_until=NOW+60,launch_review_until=NOW+45,lease_until=NOW+45,
         hold_until=NOW+50,requested_review_until=NOW+30,
         profile_scope=SCOPE,profile_plan_sha=PLAN,profile_journal_sha=h("journal"),
@@ -62,7 +63,7 @@ class MetadataReviewIntentTests(unittest.TestCase):
     def test_exact_json_scalar_types_match_sql(self):
         for field,value in (("request_key",123456789012345678901234567890123456789012345678),("job_id",123456789012345678901234567890123456789012345678),
             ("attempt_id",12345678901234567890123456789012),("profile_cluster_identifier",12345678901234567890),
-            ("credential_generation",10**12),("owner_review_until",10**12)):
+            ("credential_generation",10**12),("owner_review_until",10**12),("held_amount_minor",True),("reserved_microusd",9999),("hold_commitment_version","unknown")):
             with self.subTest(field=field),self.assertRaises(ValueError):prepare_review_intent(dict(fixture(),**{field:value}),now=NOW)
     def test_scope_mapping_and_current_bounds(self):
         v=fixture()
