@@ -6,7 +6,8 @@ row/context values. All callers are independently gated test processes.
 from contextlib import contextmanager
 from pathlib import Path
 import os,re,select,subprocess,time
-from tests.deploy.current115_product_test_business_scratch import literal
+from tests.deploy.current115_product_test_business_scratch import literal,SCRATCH_FIELDS,sha_scratch,BUSINESS_LABEL,business_catalog
+from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 def need(ok):
     if ok is not True:raise ValueError("owner/current locked witness HOLD")
@@ -33,10 +34,14 @@ def _line(process,deadline):
     remaining=deadline-time.monotonic();need(remaining>0 and bool(select.select([process.stdout],[],[],remaining)[0]))
     row=process.stdout.readline(256);need(row.endswith(b"\n") and len(row)<=128);return row
 @contextmanager
-def locked_original_request(runtime,binding):
-    need(os.geteuid()==0 and type(runtime) is str and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}-runtime",runtime) is not None)
+def locked_original_request(runtime,binding,scratch):
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes")
+    need(type(runtime) is str and re.fullmatch(r"smarton-product-business-[a-f0-9]{12}-runtime",runtime) is not None and type(binding) is ProductTestCanonicalBinding and type(scratch) is dict and set(scratch)==SCRATCH_FIELDS and sha_scratch(scratch)==binding.record()["scratch_identity_commitment_sha"])
+    token=runtime.split("-")[-2];r=inspect_resource("container",runtime)
+    need(r is not None and r["Id"]==scratch["target_container_id"] and r["Image"]==scratch["target_image_id"] and r["Config"]["Labels"].get(BUSINESS_LABEL)==token and r["State"]["Running"] is True);no_ports(r)
+    need(business_catalog(runtime)==(scratch["cluster_identifier"],scratch["journal_sha"],scratch["plan_sha"]))
     p=subprocess.Popen(["docker","exec","-i","-u","postgres",runtime,"psql","-XAtqw","-v","ON_ERROR_STOP=1","-d","smarton","-U","smarton_admin"],
-        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0)
     try:
         p.stdin.write(lock_sql(binding).encode("ascii"));p.stdin.flush()
         end=time.monotonic()+8
