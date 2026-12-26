@@ -255,6 +255,26 @@ def browser_phase_diagnostic(process,path,phase,uid,gid,until):
         except Exception:pass
     print(json.dumps(state,sort_keys=True),flush=True)
 
+def private_post_hold_diagnostic(app):
+    # Extract only one exact finite marker; never forward container output.
+    allowed={"request_host_target","request_target_parse","request_cookie_operator_expiry","request_session_lookup","action_preconditions","action_no_session","action_no_scope","action_origin_mismatch","action_origin_null","action_origin_missing","action_content_type_mismatch","action_current_scope","action_form_validation","action_durable_ui","action_stepup_open","action_stepup_redirect"}
+    result={"reviewer_private_post_hold_diagnostic":True,"category":"unobserved","kind":"unobserved","sent_redirect":"unobserved","sent_referrer_policy":"unobserved","sent_csp":"unobserved","production":False}
+    try:
+        q=subprocess.run(["docker","logs","--tail","40",app],capture_output=True,timeout=3)
+        matches=[];responses=[]
+        if q.returncode==0 and len(q.stdout)+len(q.stderr)<=65536:
+            for line in (q.stdout+b"\n"+q.stderr).splitlines():
+                m=re.fullmatch(rb"REVIEWER_PRIVATE_POST_HOLD ([a-z_]+) (guard|exception)",line)
+                if m and m[1].decode() in allowed:matches.append((m[1].decode(),m[2].decode()))
+                p=re.fullmatch(rb"REVIEWER_PRIVATE_POST_RESPONSE (issuer_exact|same_action|none|other) (referrer_no_referrer) (csp_self_only)",line)
+                if p:responses.append(tuple(x.decode() for x in p.groups()))
+        if len(matches)==1:result["category"],result["kind"]=matches[0]
+        elif len(matches)>1:result["category"]="ambiguous"
+        if len(responses)==1:result["sent_redirect"],result["sent_referrer_policy"],result["sent_csp"]=responses[0]
+        elif len(responses)>1:result["sent_redirect"]="ambiguous"
+    except Exception:pass
+    print(json.dumps(result,sort_keys=True),flush=True)
+
 def private_ui_health_diagnostic(app,ui_ip,ca_path):
     # Fixed unauthenticated root path only; no action, cookies or TLS bypass.
     out={"reviewer_private_ui_health_diagnostic":True,"container_state":"unavailable","container_exit":None,"container_oom":False,"curl_exit":None,"http_status":0,"expected_root_404":False,"production":False}
@@ -561,6 +581,7 @@ class ReviewerEnvironment:
         except Exception:
             browser_phase_diagnostic(self.browser,path,phase,self.browser_uid,self.browser_gid,until)
             private_ui_health_diagnostic(self.app,self.ui_ip,self.ui_ca_path)
+            if phase=="ACTION_STORED":private_post_hold_diagnostic(self.app)
             raise
     def ack(self,phase,**extra):
         private_write(self.acks/phase,canon(dict(phase=phase,accepted=True,**extra)),gid=self.browser_gid,mode=0o440)

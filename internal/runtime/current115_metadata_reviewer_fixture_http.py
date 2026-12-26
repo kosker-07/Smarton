@@ -329,10 +329,14 @@ class ReviewerFixtureHTTP:
         return projection.witness,self._server_nonce,ui
     def handle(self,*,method,target,host,cookie="",origin=None,content_type=None,body=b""):
         """Only actual fixed decision path/callback. No generic auth route."""
+        phase="request_host_target"
         try:
             need(host==UI_HOST and type(target) is str and target.startswith("/") and len(target)<=4096 and all(33<=ord(x)<127 for x in target))
+            phase="request_target_parse"
             u=urlsplit(target);need(not u.scheme and not u.netloc and not u.fragment)
+            phase="request_cookie_operator_expiry"
             c=cookies(cookie);now=now_s(self._clock);need(now<self._until)
+            phase="request_session_lookup"
             session=self._tx.session(c.get(SESSION_COOKIE))
             if u.path==ACTION_PATH and method=="GET" and not u.query and not body:
                 if session is None:
@@ -344,12 +348,19 @@ class ReviewerFixtureHTTP:
                 rr=ui.get_decision(path=ACTION_PATH,identity=session[0],server_nonce=n)
                 return Reply(rr.status,rr.state,rr.html or "")
             if u.path==ACTION_PATH and method=="POST" and not u.query:
+                phase="action_preconditions"
                 need(session is not None and self._scope is not None and origin==UI_ORIGIN and content_type=="application/x-www-form-urlencoded")
+                phase="action_current_scope"
                 w,n,ui=self._current_scope();need(now<w.expires_at)
-                form=decision_form(body);rr=ui.post_decision(path=ACTION_PATH,identity=session[0],server_nonce=n,form=form)
+                phase="action_form_validation"
+                form=decision_form(body)
+                phase="action_durable_ui"
+                rr=ui.post_decision(path=ACTION_PATH,identity=session[0],server_nonce=n,form=form)
                 if rr.state!="STEP_UP_REQUIRED":return Reply(rr.status,rr.state,rr.html or "")
                 # Actual UI recorded explicit action before this separate auth.
+                phase="action_stepup_open"
                 a=self._tx.open(purpose=DECISION_STEP_UP,binding_token=c[SESSION_COOKIE],nonce=n,expires_at=min(w.expires_at,session[1]))
+                phase="action_stepup_redirect"
                 return Reply(303,"STEP_UP_REQUIRED",location=reviewer_authorization_url(purpose=a.purpose,server_state=a.state,server_nonce=a.nonce,pkce_challenge=a.challenge))
             if u.path==CALLBACK_PATH and method=="GET" and not body:
                 code,state=callback_query(u.query);token_binding=c.get(SESSION_COOKIE) if session is not None else c.get(INIT_COOKIE)
@@ -373,7 +384,21 @@ class ReviewerFixtureHTTP:
                 except Exception:
                     self._tx.terminal(claim);raise
             return Reply(404,"HOLD")
-        except Exception:return Reply(403,"HOLD","<p>Metadata review unavailable. Do not retry automatically.</p>")
+        except Exception as error:
+            # Local private disposable fixture log only; never print values, exception
+            # detail, cookies, target, form, token or request body. No retry.
+            if method=="POST" and target==ACTION_PATH:
+                try:
+                    category=phase
+                    if phase=="action_preconditions":
+                        if session is None:category="action_no_session"
+                        elif self._scope is None:category="action_no_scope"
+                        elif origin!=UI_ORIGIN:category=("action_origin_null" if origin=="null" else "action_origin_missing" if origin is None else "action_origin_mismatch")
+                        elif content_type!="application/x-www-form-urlencoded":category="action_content_type_mismatch"
+                    kind="guard" if type(error) is Hold else "exception"
+                    print("REVIEWER_PRIVATE_POST_HOLD "+category+" "+kind,flush=True)
+                except Exception:pass
+            return Reply(403,"HOLD","<p>Metadata review unavailable. Do not retry automatically.</p>")
 
 def serve_fixture(app,*,bind_ip,ui_cidr,cert_path,key_path,expected_ui_cert_sha):
     """Proposed fixed private fixture listener. No invocation from this source.
@@ -421,6 +446,11 @@ def serve_fixture(app,*,bind_ip,ui_cidr,cert_path,key_path,expected_ui_cert_sha)
                     self.send_header("Location",reply.location)
                 for value in reply.cookies:self.send_header("Set-Cookie",value)
                 self.end_headers();self.wfile.write(raw)
+                if self.command=="POST" and self.path==ACTION_PATH:
+                    try:
+                        redirect=("issuer_exact" if reply.location and reply.location.startswith(ISSUER+"/protocol/openid-connect/auth?") else "same_action" if reply.location==ACTION_PATH else "none" if reply.location is None else "other")
+                        print("REVIEWER_PRIVATE_POST_RESPONSE "+redirect+" referrer_no_referrer csp_self_only",flush=True)
+                    except Exception:pass
             except Exception:
                 # No code/state/nonce/token/request logs or exception detail.
                 self.close_connection=True
