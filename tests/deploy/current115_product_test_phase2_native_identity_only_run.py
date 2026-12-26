@@ -243,8 +243,8 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         # Separate strict40 startup preserves partial ownership until the
         # controller is reaped; strict37/full host source unchanged.
         native=startup.fresh_native_after_preliminary_retirement(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared)
-        first=observe_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
-        publish_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,observed=first.native)
+        first=publish_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        need(type(first) is DualTopologyObservation and first.execution_authorized is False)
         before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
         need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
         check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)
