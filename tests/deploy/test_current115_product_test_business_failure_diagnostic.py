@@ -1,5 +1,5 @@
 """Source-only narrow customer-only failure diagnostics, no actual DB/roles."""
-import ast,contextlib,io,json,errno,subprocess,unittest
+import ast,contextlib,hashlib,io,json,errno,os,sqlite3,subprocess,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -38,6 +38,33 @@ class Cases(unittest.TestCase):
         out=io.StringIO()
         with contextlib.redirect_stdout(out):failure_diagnostic(s,{},Hold("raw-secret"))
         d=json.loads(out.getvalue());self.assertEqual(d["stage"],"archive_backup");self.assertIsNone(d["original_archive_unchanged"]);self.assertIsNone(d["local_marker"]);self.assertEqual(d["catalog"],{});self.assertNotIn("raw-secret",out.getvalue())
+    def test_actual_local_marker_readonly_and_invalid_unavailable(self):
+        # Exact fixture ownership is part of the diagnostic policy; CI runs this
+        # local-only regression as root to create the same nobody-owned file.
+        self.assertEqual(os.geteuid(),0)
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d);path=state/"request.sqlite"
+            s=SimpleNamespace(stage="browser",browser_last_line=b"",work=state)
+            def observe():
+                out=io.StringIO()
+                with contextlib.redirect_stdout(out):failure_diagnostic(s,{"state":state},Hold("raw-secret"))
+                self.assertNotIn("raw-secret",out.getvalue())
+                return json.loads(out.getvalue())["local_marker"]
+            def put(values):
+                if path.exists():path.unlink()
+                with sqlite3.connect(path) as db:
+                    db.execute("CREATE TABLE request_gate(phase TEXT)")
+                    db.executemany("INSERT INTO request_gate VALUES(?)",[(x,) for x in values])
+                os.chown(path,65534,65534);path.chmod(0o600)
+            for phase in ("OPEN","CLAIMED","QUEUED"):
+                put([phase]);before=hashlib.sha256(path.read_bytes()).digest()
+                expected={"rows":1,"open":int(phase=="OPEN"),"claimed":int(phase=="CLAIMED"),"queued":int(phase=="QUEUED")}
+                self.assertEqual(observe(),expected);self.assertEqual(hashlib.sha256(path.read_bytes()).digest(),before)
+            put([]);self.assertEqual(observe(),{"rows":0,"open":0,"claimed":0,"queued":0})
+            for values in (["INVALID"],[None],["OPEN","QUEUED"]):
+                put(values);self.assertIsNone(observe())
+            put(["OPEN"]);path.chmod(0o644);self.assertIsNone(observe())
+            path.unlink();self.assertIsNone(observe());self.assertFalse(path.exists())
     def test_original_customer_browser_action_and_security_ast_unchanged(self):
         previous=subprocess.run(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show","06bc6192fe2bc2683a414adac9c742266310b80c:"+BROWSER],check=True,capture_output=True).stdout
         before=next(x for x in ast.parse(previous).body if isinstance(x,ast.FunctionDef) and x.name=="run_customer")

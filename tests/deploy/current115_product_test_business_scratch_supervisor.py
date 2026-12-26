@@ -6,7 +6,7 @@ only, no previous precursor action or session reuse.
 """
 from pathlib import Path
 from dataclasses import asdict
-import base64,hashlib,json,os,pwd,re,secrets,select,shutil,subprocess,sys,time
+import base64,hashlib,json,os,pwd,re,secrets,select,shutil,sqlite3,stat,subprocess,sys,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,PrivateFormat,NoEncryption
 from cryptography import x509
