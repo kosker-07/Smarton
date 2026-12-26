@@ -58,7 +58,9 @@ def run_actual_native_review(panel,*,runtime,authority,native_request,request_sh
     need(v["budget_state"]=="HELD" and v["held_amount_minor"]*10000==v["reserved_microusd"]==authority.reserved_microusd)
     need(panel.admin("SELECT current_database(),current_user,session_user,inet_client_addr() IS NULL")==[("smarton","smarton_admin","smarton_admin",True)])
     # Actual existing owner/START application identities, new scoped RPC only.
+    from tests.deploy.current115_metadata_owner_decision_diagnostic import report_owner_witness
     with panel.tls("customer_strategy_limit_admin") as c:
+        report_owner_witness(panel,c,approved=approved,scope_digest=protected_scope.digest,intent=v,authority=authority)
         need(c.execute("SELECT current115_metadata_owner_v1.record_owner_decision(%s,%s,%s,%s,%s,%s,%s,%s,%s,to_timestamp(%s))",
             (s,native_request,j,intent.commitment_sha256,v["manifest_sha"],v["native_approval_sha"],v["scratch_identity_commitment_sha"],proposed_reviewer,proposed_broker,v["requested_review_until"])).fetchone()==(True,))
         c.commit()
