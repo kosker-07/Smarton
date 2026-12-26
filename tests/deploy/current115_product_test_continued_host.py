@@ -34,7 +34,21 @@ from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,
 from tests.deploy.current115_product_test_business_scratch import read_request,read_only,business_catalog,BUSINESS_LABEL
 from tests.deploy.current115_product_test_native_scratch import inspect_resource,no_ports,remove_labeled,cmd
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_CONTINUED_HOST_PINS=()
+REVIEWED_CONTINUED_HOST_PINS=(
+    ("tests/deploy/current115_product_test_continued_phase_host.py","85bec5712f8b5b7717ce3b4acb1446938515debc"),
+    ("tests/deploy/current115_product_test_continued_runtime_profile.py","a958cdfe957bc2e252b474ca6e5d97c48d43c372"),
+    ("tests/deploy/current115_product_test_private_phase_relay.py","d226da82b03bbac15d6ed6218978ec279e0c16ee"),
+    ("deploy/smarton/customer-current115-product-test-private-phase-relay/relay-profile.json","625089199faa525489f965122324b4d1ace72af3"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_peer_root_operator.py","192592a6c2d679b149c7a029b253caefc367191e"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_operator_prestage.py","bfce4863c06c5ba0a956becc5bcf5b526cb4f90b"),
+    ("tests/deploy/current115_product_test_business_entitlement.py","72fc3d293979da08df0d374de9e6f705c9afcf49"),
+)
 LOCAL=frozenset(("smarton_admin","snapshot_owner","snapshot_seed"))
 ROOT_MAP=b"product_test_business_local postgres smarton_admin\nproduct_test_business_local root smarton_admin\n"
 def need(ok):

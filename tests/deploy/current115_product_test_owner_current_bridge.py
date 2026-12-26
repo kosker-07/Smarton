@@ -33,8 +33,31 @@ OP_GATE="SMARTON_PRODUCT_TEST_STRATEGY_OPERATOR_ENABLE"
 PINS={CLAIM:"a5d2e970eccacacad9d9d56e1f1fc86cd4162f8d",POS:"5160d13408d7d38c5e001c46c3cc44645ef7e00a",
  LAUNCH:"2b5654206693dc23f9bc93869397522065402716",HANDOFF:"1ce6723e9f9cbd66fb11eedca301183ae9e0a230",
  OP:"507e74ca7f14045b234cd6a82482c3cdfedb9910",OP_PROCESS:"7601e358a9629b77fae063d99704aa434e8dfc81"}
-REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS=()
-REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS=()
+REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS=(
+    ("tests/deploy/customer_current115_native_signed_a01_claim_ci.py","a5d2e970eccacacad9d9d56e1f1fc86cd4162f8d"),
+    ("tests/deploy/customer_strategy_signed_a01_measured_positive_review_ci.py","5160d13408d7d38c5e001c46c3cc44645ef7e00a"),
+    ("tests/deploy/customer_current115_native_prospective_launch_ci.py","2b5654206693dc23f9bc93869397522065402716"),
+    ("tests/deploy/current115_native_four_stage_handoff.py","1ce6723e9f9cbd66fb11eedca301183ae9e0a230"),
+    ("tests/postgres/customer_strategy_operator_root_fixture.py","507e74ca7f14045b234cd6a82482c3cdfedb9910"),
+    ("internal/runtime/customer_strategy_operator_process.py","7601e358a9629b77fae063d99704aa434e8dfc81"),
+    ("tests/deploy/current115_product_test_owner_current_adapter_manifest.json","a18a7817228f2e5724bc5f4fa1c9b32de803765d"),
+    ("tests/deploy/current115_product_test_peer_root_operator.py","192592a6c2d679b149c7a029b253caefc367191e"),
+    ("tests/deploy/current115_product_test_owner_current_diagnostic.py","faf754f695f07d7d441f554a3d799d0c6db48b7e"),
+    ("tests/deploy/current115_product_test_continued_diagnostic.py","e6bc3d2abf4a64c574919a2d728b5f44ee703cfe"),
+    ("tests/deploy/current115_product_test_phase1_handoff.py","54c4eea582f7c8a3c5da72a6de5a4b26bdc1dced"),
+)
+REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS=(
+    ("tests/deploy/current115_product_test_business_scratch_supervisor.py","1ec83200a3611ec2d75c78cbc35bebe1c32bac09"),
+    ("tests/deploy/current115_product_test_business_identity_only.py","0399ed9bf964633fa6ffa182828d41ef6cc34742"),
+    ("tests/deploy/current115_product_test_canonical_session_witness.py","824e10e0cecaab1a16917dfd2cddea3414fe9663"),
+    ("tests/deploy/current115_product_test_continued_session_witness.py","a3be074f0eedd1950575d8a999750388e160cfd0"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("internal/runtime/current115_product_test_canonical_customer.py","8e1bbea9461465469d68349fb89096001b51583c"),
+    ("internal/runtime/current115_product_test_business_roles.py","59eb0895a81aa6e2f86ef9af6ad3fae873df216b"),
+    ("tests/deploy/current115_product_test_reviewer_native.py","fd33527f87cc88ee961146f8095a233d235db168"),
+    ("tests/deploy/current115_product_test_reviewer_native_browser.py","69034ef14549f5e02378948cf7bf361d38afc43d"),
+    ("tests/deploy/current115_product_test_reviewer_initial_browser_child.py","055d329b5335d73c15a5ad5230cf9718244780b9"),
+)
 STAGES=("A01","A02","A13","A14","GM")
 LIMIT="customer_strategy_limit_admin"
 OWNER_CURRENT_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1"
