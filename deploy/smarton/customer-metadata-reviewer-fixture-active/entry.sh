@@ -12,7 +12,31 @@ for var in SMARTON_CURRENT115_REVIEWER_ROOT_APPROVAL_SHA256 SMARTON_CURRENT115_R
 done
 root=/run/smarton-metadata-reviewer-active
 realm=/opt/keycloak/data/import/smarton-metadata-reviewers-fixture-realm.json
-readonly_mount(){ awk -v p="$1" '$5==p {n=split($6,a,",");for(i=1;i<=n;i++)if(a[i]=="ro")found++}END{exit(found==1?0:1)}' /proc/self/mountinfo; }
+# Linux mountinfo fields: id parent major:minor root mountpoint options
+# optional fields, "-" separator, filesystem type, source, super-options.
+# Bash-only exact parser: exactly one matching path, one ro, no rw.
+readonly_mount_records(){
+ local p="$1" found=0 separator i option ro rw
+ local -a fields=() options=()
+ while IFS=' ' read -r -a fields || (( ${#fields[@]} > 0 )); do
+  [[ ${#fields[@]} -ge 10 && "${fields[0]}" =~ ^[0-9]+$ && "${fields[1]}" =~ ^[0-9]+$ && "${fields[2]}" =~ ^[0-9]+:[0-9]+$ && "${fields[3]}" == /* && "${fields[4]}" == /* ]] || return 1
+  separator=0
+  for ((i=6;i<${#fields[@]};i++)); do
+   if [[ "${fields[i]}" == "-" ]]; then separator=$i; break; fi
+  done
+  [[ $separator -ge 6 && ${#fields[@]} -eq $((separator+4)) && -n "${fields[5]}" && ",${fields[5]}," != *,,* ]] || return 1
+  [[ "${fields[4]}" == "$p" ]] || continue
+  ((found+=1)); [[ $found -eq 1 ]] || return 1
+  IFS=',' read -r -a options <<< "${fields[5]}"
+  ro=0;rw=0
+  for option in "${options[@]}"; do
+   if [[ "$option" == ro ]]; then ((ro+=1)); elif [[ "$option" == rw ]]; then ((rw+=1)); fi
+  done
+  [[ $ro -eq 1 && $rw -eq 0 ]] || return 1
+ done
+ [[ $found -eq 1 ]]
+}
+readonly_mount(){ readonly_mount_records "$1" < /proc/self/mountinfo; }
 [[ -d "$root" && ! -L "$root" && $(stat -c '%u:%g:%a' "$root") == 0:0:750 ]] || hold ROOT_DIRECTORY_METADATA
 readonly_mount "$root" && readonly_mount "$realm" || hold READONLY_MOUNTS
 [[ "$(ls -A "$root" | sort | tr '\n' ' ')" == 'identity-db-ca.pem identity-db-password issuer-ca.pem issuer-tls-cert.pem issuer-tls-key.pem projection.txt ' ]] || hold MOUNT_INVENTORY

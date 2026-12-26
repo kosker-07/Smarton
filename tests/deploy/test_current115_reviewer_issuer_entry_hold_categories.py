@@ -20,6 +20,9 @@ ENV_PROJECTION="SMARTON_CURRENT115_REVIEWER_PROJECTION_SHA256"
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def write(p,raw,mode=0o440):
     p.write_bytes(raw);os.chown(p,0,0);p.chmod(mode)
+def parser_source(current):
+    a=current.index("# Linux mountinfo fields:");b=current.index('readonly_mount "$root" && readonly_mount "$realm"',a)
+    return current[a:b].rstrip("\n")
 def require_probe():
     assert os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton"
     assert os.getenv("SMARTON_ISSUER_ENTRY_OFFLINE_DIAGNOSTIC_ONLY")=="yes" and host.REVIEWED_E2E_PINS==()
@@ -31,7 +34,10 @@ class EntryDiagnostic(unittest.TestCase):
         self.assertEqual(tuple(re.findall(r"\|\| hold ([A-Z_]+)(?=;|$)",current,re.M)),CATS)
         stripped=re.sub(r"\|\| hold [A-Z_]+(?=;|$)","|| hold",current,flags=re.M)
         stripped=stripped.replace('printf \'SMARTON_REVIEWER_ISSUER_ENTRY_HOLD_%s\\n\' "$1" >&2; ','')
-        self.assertEqual(stripped.encode(),original)
+        parser=parser_source(stripped)
+        legacy=next(line for line in original.decode().splitlines() if line.startswith("readonly_mount(){"))
+        self.assertIn("awk -v",legacy);self.assertNotIn("awk ",parser)
+        self.assertEqual(stripped.replace(parser,legacy).encode(),original)
         self.assertIn("exec env -i",current)
         for cat in CATS:
             self.assertEqual(host.issuer_log_categories((MARK+cat+"\nSECRET").encode()),["entry_hold_"+cat.lower()])
@@ -48,7 +54,6 @@ class EntryDiagnostic(unittest.TestCase):
         default=subprocess.run(["docker","run","--rm","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user","1000:0",tag],capture_output=True,timeout=30)
         self.assertEqual(default.returncode,78)
         self.assertIn((MARK+"FIXTURE_GATE").encode(),default.stderr.splitlines())
-        toolchain="postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
         def exercise(case,image):
             with tempfile.TemporaryDirectory(prefix="smarton-issuer-entry-offline-") as td:
                 work=Path(td);root=work/"files";root.mkdir();os.chown(root,0,0);root.chmod(0o750)
@@ -91,7 +96,7 @@ class EntryDiagnostic(unittest.TestCase):
                 reached=b"OFFLINE_PREFIX_REACHED_NO_ISSUER" in q.stderr.splitlines()
                 self.assertEqual(q.returncode,78,(case,q.returncode,tags,reached))
                 if case=="KEYCLOAK_BASELINE":
-                    self.assertEqual(tags,["READONLY_MOUNTS"]);self.assertFalse(reached)
+                    self.assertTrue(reached and not tags,(case,tags,reached))
                     # Same actual image and two actual ro mounts. Bash reads
                     # mountinfo directly to distinguish missing awk from a
                     # genuinely non-readonly or missing mount. Never print
@@ -111,14 +116,41 @@ printf 'AWK_PRESENT=%s ROOT_RO=%s REALM_RO=%s\n' "$a" "$r" "$f"
                     diag=subprocess.run(args[:-1]+["-c",diagnostic],capture_output=True,timeout=30)
                     self.assertEqual(diag.returncode,0)
                     self.assertEqual(diag.stdout.strip(),b"AWK_PRESENT=0 ROOT_RO=1 REALM_RO=1")
-                    print("ACTUAL_ISSUER_IMAGE_READONLY_MOUNTS_TRUE_AWK_MISSING",flush=True)
+                    print("ACTUAL_ISSUER_IMAGE_BASH_READONLY_MOUNTS_PASS_AWK_ABSENT",flush=True)
                 elif case=="BASELINE":self.assertTrue(reached and not tags,(case,tags,reached))
                 else:self.assertEqual(tags,[case],(case,tags,reached));self.assertFalse(reached)
         exercise("KEYCLOAK_BASELINE",tag)
-        # A distinct offline pinned toolchain supplies the existing awk
-        # executable; same unchanged conditions, terminal exec still removed.
-        exercise("BASELINE",toolchain)
         for cat in CATS:
-            with self.subTest(category=cat):exercise(cat,toolchain)
+            with self.subTest(category=cat):exercise(cat,tag)
         print("ACTUAL_OFFLINE_ISSUER_ENTRY_ALL_20_FIXED_HOLD_CATEGORIES_NO_EXEC",flush=True)
+    def test_actual_image_mount_parser_strict_records(self):
+        require_probe()
+        tag=os.environ["SMARTON_ISSUER_ENTRY_OFFLINE_IMAGE"]
+        p=ROOT_MOUNT
+        def rec(path=p,opts="ro,nosuid",identity="41 25 8:1",tail="- ext4 /dev/offline rw"):
+            return (identity+" / "+path+" "+opts+" "+tail+"\n").encode()
+        good=rec();other=rec("/offline/other","rw,nosuid","42 25 8:1")
+        rows=[
+            ("exact_ro",good,True),("other_then_exact",other+good,True),
+            ("optional_fields",rec(tail="shared:7 - ext4 /dev/offline rw"),True),
+            ("no_target",other,False),("prefix_not_exact",rec(p+"-other"),False),
+            ("writable",rec(opts="rw,nosuid"),False),("ro_substring",rec(opts="rofoo,nosuid"),False),
+            ("ro_and_rw",rec(opts="ro,rw"),False),("ro_duplicate",rec(opts="ro,ro"),False),
+            ("empty_option",rec(opts="ro,,nosuid"),False),("trailing_option",rec(opts="ro,"),False),
+            ("duplicate_ro",good+rec(identity="42 25 8:1"),False),
+            ("ambiguous_rw",good+rec(opts="rw",identity="42 25 8:1"),False),
+            ("bad_id",rec(identity="bad 25 8:1"),False),("bad_device",rec(identity="41 25 bad"),False),
+            ("missing_separator",rec(tail="x ext4 /dev/offline rw"),False),
+            ("extra_post_separator",rec(tail="- ext4 /dev/offline rw extra"),False),
+            ("truncated",b"41 25 8:1 / "+p.encode()+b"\n",False),
+            ("malformed_unrelated",b"bad record\n"+good,False),
+            ("empty",b"",False),
+        ]
+        source=parser_source((ROOT/ENTRY).read_text())
+        script="set -euo pipefail\n"+source+"\nif readonly_mount_records \"$1\"; then exit 0; else exit 78; fi\n"
+        for label,raw,expected in rows:
+            with self.subTest(label=label):
+                r=subprocess.run(["docker","run","--rm","-i","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user","1000:0","--entrypoint","/bin/bash",tag,"-c",script,"offline-parser",p],input=raw,capture_output=True,timeout=30)
+                self.assertEqual(r.returncode,0 if expected else 78,(label,r.returncode))
+        print("ACTUAL_ISSUER_IMAGE_BASH_MOUNT_PARSER_20_STRICT_RECORD_CASES",flush=True)
 if __name__=="__main__":unittest.main(verbosity=2)

@@ -1,0 +1,5 @@
+# Equivalent Bash-only reviewer issuer mount check
+
+The actual pinned Keycloak image has no awk. The prior entry classified a readonly mount HOLD although both exact mounts were readonly. Replace only the missing-tool implementation: Bash reads the real Linux mountinfo, requires valid record structure, exactly one record for the fixed path, exactly one readonly option, no writable option. No authority, expiry, protected mount inventory, digest, role, TLS or entry condition is relaxed.
+
+The offline harness still removes the terminal Keycloak exec from a distinct test copy, uses dummy structural material, builds the same immutable Keycloak base and proves no awk is present, both actual readonly mounts pass, all original 20 guard categories still reject and 20 parser cases cover exact path, mount ambiguity, writable/duplicate options, malformed records and missing paths. Actual image default no-approval entry remains HOLD. All activation pins remain empty; no issuer startup until independent review.
