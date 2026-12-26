@@ -1,0 +1,152 @@
+name: Current115 phase2 native reviewer package-only acceptance
+on:
+  push:
+    branches: [review/roky-current115-phase2-native-reviewer-package-20261226]
+permissions:
+  contents: read
+jobs:
+  package-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact local package build and networkless image inspection
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d11a995a36410a74ec2d95ee0fbb0dd036ba487d
+          directory=deploy/smarton/customer-current115-product-test-phase2-reviewer-native
+          test "$(git hash-object "$directory/Dockerfile")" = 551ab9cda934a68103db28bfbb02886e35d35b64
+          test "$(git hash-object "$directory/requirements.txt")" = e038ef95051848e411dac3623efb5eb164854b10
+          test "$(git hash-object "$directory/entry.py")" = a8bb90d945e5ec68bddf8157905b9a558e265998
+          test "$(git hash-object tests/deploy/current115_product_test_phase2_verified_identity_only.py)" = 13ed5de04b3c009a49a3a8a1577910bf777aef6b
+          test "$(git hash-object tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py)" = c2a87003ad08b6de30c478fdeed18b6de0d8b1d7
+          owner="phase2-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          image="smarton-$owner:review"
+          inspect_name="smarton-$owner-inspect"
+          default_name="smarton-$owner-default"
+          dummy_name="smarton-$owner-dummy"
+          label="smarton.review.package.owner"
+          docker info >/dev/null
+          if docker image inspect "$image" >/dev/null 2>&1; then exit 1; fi
+          for name in "$inspect_name" "$default_name" "$dummy_name"; do
+            if docker container inspect "$name" >/dev/null 2>&1; then exit 1; fi
+          done
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            set +e
+            failed=0
+            docker info >/dev/null 2>&1 || failed=1
+            for name in "$inspect_name" "$default_name" "$dummy_name"; do
+              if docker container inspect "$name" >/dev/null 2>&1; then
+                actual=$(docker container inspect --format '{{index .Config.Labels "smarton.review.package.owner"}}' "$name")
+                if test "$actual" = "$owner"; then
+                  docker container rm -f "$name" >/dev/null || failed=1
+                else
+                  failed=1
+                fi
+              fi
+              if docker container inspect "$name" >/dev/null 2>&1; then failed=1; fi
+            done
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              actual=$(docker image inspect --format '{{index .Config.Labels "smarton.review.package.owner"}}' "$image")
+              if test "$actual" = "$owner"; then
+                docker image rm "$image" >/dev/null || failed=1
+              else
+                failed=1
+              fi
+            fi
+            if docker image inspect "$image" >/dev/null 2>&1; then failed=1; fi
+            test "$failed" = 0 || exit 1
+            echo 'actual_phase2_package_owned_container_image_tag_cleanup=true'
+            if test "$rc" = 0; then
+              echo 'ACTUAL_PHASE2_NATIVE_REVIEWER_PACKAGE_ONLY_STRICT_TERMINAL image_build=true exact_files=13 exact_packages=4 network_none=true default_hold=true dummy_pin_hold=true actual_pg=false actual_issuer=false actual_key_custody=false actual_identity=false actual_login=false actual_owner=false actual_consent=false actual_decision=false actual_issuance=false role_activation=false provider=false production=false'
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          # Build resolves only the pinned public base and exact package deps;
+          # no registry login, credentials, image push, or deployed service.
+          docker build --pull=false --label "$label=$owner" --tag "$image" -f "$directory/Dockerfile" .
+          docker image inspect "$image" > "$RUNNER_TEMP/phase2-image-config.json"
+          python3 - "$RUNNER_TEMP/phase2-image-config.json" "$owner" <<'PY'
+          import json,sys
+          rows=json.load(open(sys.argv[1],encoding="utf-8"));assert len(rows)==1
+          cfg=rows[0]["Config"]
+          assert cfg["Labels"]["smarton.review.package.owner"]==sys.argv[2]
+          assert cfg["User"]=="65534:65534" and cfg["WorkingDir"]=="/app"
+          assert cfg["Entrypoint"]==["/usr/local/bin/python3","-I","/deployment/phase2-reviewer-entry.py"]
+          assert cfg.get("Cmd") in (None,[]) and not cfg.get("ExposedPorts") and not cfg.get("Volumes")
+          print("actual_phase2_package_config_nonroot_fixed_entry_no_ports=true")
+          PY
+          python3 - "$RUNNER_TEMP/phase2-manifest.json" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          source={
+              "/app/internal/auth/oidc_identity.py":"internal/auth/oidc_identity.py",
+              "/app/internal/auth/session.py":"tests/deploy/current115_product_test_phase2_verified_identity_only.py",
+              "/deployment/phase2-reviewer-entry.py":"deploy/smarton/customer-current115-product-test-phase2-reviewer-native/entry.py",
+          }
+          for f in ("current115_product_test_profile.py","current115_product_test_native_identity.py","current115_a01_metadata_review_intent.py","current115_product_test_canonical_binding.py","current115_metadata_review_scope.py"):
+              source["/app/internal/runtime/"+f]="internal/runtime/"+f
+          for f in ("current115_product_test_active_scope_contract.py","current115_product_test_profile_compiler.py","current115_product_test_intent.py","current115_product_test_reviewer_native.py","current115_product_test_post_start_a01_native_reviewer_app.py"):
+              source["/app/tests/deploy/"+f]="tests/deploy/"+f
+          assert len(source)==13
+          result={dst:hashlib.sha256(Path(src).read_bytes()).hexdigest() for dst,src in source.items()}
+          Path(sys.argv[1]).write_text(json.dumps(result,sort_keys=True,separators=(",",":")),encoding="ascii")
+          PY
+          cat > "$RUNNER_TEMP/phase2-package-inspect.py" <<'PY'
+          import dataclasses,hashlib,importlib.metadata,importlib.util,json,os,sys
+          from pathlib import Path
+          expected=json.loads(sys.argv[1]);assert len(expected)==13 and os.geteuid()==os.getegid()==65534
+          paths={}
+          for root in (Path("/app"),Path("/deployment")):
+              for p in root.rglob("*"):
+                  assert not p.is_symlink()
+                  if p.is_file():paths[str(p)]=hashlib.sha256(p.read_bytes()).hexdigest()
+          assert paths==expected
+          packages={d.metadata["Name"].lower().replace("_","-"):d.version for d in importlib.metadata.distributions()}
+          assert packages=={"pyjwt":"2.15.1","cryptography":"51.0.1","cffi":"2.1.1","pycparser":"3.12"}
+          for module in ("psycopg","psycopg_binary","gunicorn","sqlalchemy","asyncpg"):
+              assert importlib.util.find_spec(module) is None
+          sys.path.insert(0,"/app")
+          import internal.auth.session as slim
+          import internal.auth.oidc_identity as oidc
+          from tests.deploy import current115_product_test_reviewer_native as native
+          from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
+          assert str(Path(slim.__file__))=="/app/internal/auth/session.py"
+          assert str(Path(oidc.__file__))=="/app/internal/auth/oidc_identity.py"
+          assert str(Path(native.__file__))=="/app/tests/deploy/current115_product_test_reviewer_native.py"
+          assert str(Path(child.__file__))=="/app/tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py"
+          assert oidc.VerifiedIdentity is slim.VerifiedIdentity and native.VerifiedIdentity is slim.VerifiedIdentity
+          assert [x.name for x in dataclasses.fields(slim.VerifiedIdentity)]==["tenant","subject","mfa"]
+          assert not hasattr(slim,"PostgresSessionAuthority")
+          assert not Path("/run/smarton-product-test-post-start-a01-reviewer").exists()
+          state=Path("/run/smarton-product-test-post-start-a01-reviewer-state")
+          assert state.is_dir() and not any(state.iterdir()) and state.stat().st_uid==65534 and state.stat().st_gid==65534
+          assert not Path("/app/internal/queue").exists() and not Path("/app/internal/connectors").exists()
+          assert not Path("/app/tests/deploy/current115_product_test_post_start_a01_native_host.py").exists()
+          assert not Path("/app/tests/deploy/current115_product_test_post_start_a01_native_reviewer.py").exists()
+          try:
+              child.gate()
+          except Exception:
+              pass
+          else:
+              raise AssertionError("operational gate unexpectedly open")
+          print("actual_phase2_package_exact_source_files=13 exact_distributions=4 slim_identity_imports=true gate_closed=true")
+          PY
+          common=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --user 65534:65534 --pids-limit 64 --memory 256m --label "$label=$owner")
+          docker run "${common[@]}" --name "$inspect_name" --entrypoint /usr/local/bin/python3 "$image" -I -B -c "$(cat "$RUNNER_TEMP/phase2-package-inspect.py")" "$(cat "$RUNNER_TEMP/phase2-manifest.json")"
+          # No mounts, keys, authentication, issuer or business runtime.
+          set +e
+          docker run "${common[@]}" --name "$default_name" "$image" > "$RUNNER_TEMP/phase2-default.out" 2>&1
+          default_rc=$?
+          docker run "${common[@]}" --name "$dummy_name" "$image" 0000000000000000000000000000000000000000000000000000000000000000 1111111111111111111111111111111111111111111111111111111111111111 > "$RUNNER_TEMP/phase2-dummy.out" 2>&1
+          dummy_rc=$?
+          set -e
+          test "$default_rc" = 78 && test "$dummy_rc" = 78
+          echo 'actual_phase2_package_network_none_default_and_dummy_pin_hold=true'
