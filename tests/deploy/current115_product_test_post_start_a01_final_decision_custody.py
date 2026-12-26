@@ -109,7 +109,9 @@ def unsigned_final_decision(scope,public,now):
     """Pure metadata constructor; supplied scope is not an actual witness."""
     common=_scope_record(scope)
     raw_sha,spki=require_new_public_disjoint(scope.old,public)
-    need(raw_sha!=scope.preliminary_public_sha and spki!=scope.preliminary_spki_sha)
+    pins=(scope.intent.fresh_auth_host_public_sha,scope.intent.fresh_source_policy_public_sha)
+    need(all(hexn(x,64) for x in pins) and len(set(pins))==2 and set(pins).isdisjoint({scope.preliminary_public_sha,scope.preliminary_spki_sha,*[x for row in scope.old.fingerprints for x in row[1:]]}))
+    need(raw_sha not in {*pins,scope.preliminary_public_sha} and spki not in {*pins,scope.preliminary_spki_sha})
     need(type(now) is int)
     until=min(now+120,scope.intent.expires_at,scope.reviewer_until,scope.customer_until,scope.source_policy_until,scope.phase1.deadline_us//1000000)
     need(now<until and until*1000000<=scope.phase1.deadline_us)

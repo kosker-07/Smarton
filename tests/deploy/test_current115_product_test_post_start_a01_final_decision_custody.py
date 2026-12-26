@@ -34,6 +34,9 @@ class FinalDecisionCustodyTest(unittest.TestCase):
         with self.assertRaises(ValueError):m.unsigned_final_decision(replace(scope,customer_until=99),public,100)
         raw,spki=m.require_new_public_disjoint(scope.old,public)
         with self.assertRaises(ValueError):m.unsigned_final_decision(replace(scope,preliminary_public_sha=raw,preliminary_spki_sha=spki),public,100)
+        for pin in ("fresh_auth_host_public_sha","fresh_source_policy_public_sha"):
+            with self.assertRaises(ValueError):m.unsigned_final_decision(replace(scope,intent=replace(scope.intent,**{pin:raw})),public,100)
+            with self.assertRaises(ValueError):m.unsigned_final_decision(replace(scope,intent=replace(scope.intent,**{pin:scope.preliminary_public_sha})),public,100)
     def test_hard_hold_before_actual_provenance_or_keys(self):
         with patch.object(m,"observe_actual_final_scope") as observe,patch.object(m.Ed25519PrivateKey,"generate") as key,patch.object(m,"observe_exact_reaped_final_work") as reap:
             with self.assertRaises(ValueError):m.issue_final_decision(3,4,5)
