@@ -1,0 +1,200 @@
+"""Closed fresh product-test QUEUED -> canonical START/manifest/hold/PRESEND.
+
+Source-only exact adaptation of independently proven canonical fixture
+helpers. No prior reviewer request/receipt/lease, no fake customer session,
+no direct insertion of customer request/run/queue/attempt history, no
+broker/dispatch/key-cipher operation. No activation route or grants here.
+Actual native business adapter, protected owner/current permission and
+reviewed source pins required before any operation.
+"""
+from dataclasses import dataclass,asdict,replace
+from hashlib import sha1,sha256
+from pathlib import Path
+import ast,json,os,secrets,sys,time
+from psycopg.types.json import Jsonb
+from internal.contracts.service import Context
+from internal.runtime.profile_repository import ProfileRepository
+from internal.runtime.openai_managed_preflight import OpenAIReviewedConfiguration
+from internal.skills.role_execution import _json
+
+ROOT=Path(__file__).resolve().parents[2]
+CLAIM="tests/deploy/customer_current115_native_signed_a01_claim_ci.py"
+POS="tests/deploy/customer_strategy_signed_a01_measured_positive_review_ci.py"
+LAUNCH="tests/deploy/customer_current115_native_prospective_launch_ci.py"
+HANDOFF="tests/deploy/current115_native_four_stage_handoff.py"
+OP="tests/postgres/customer_strategy_operator_root_fixture.py"
+PINS={CLAIM:"a5d2e970eccacacad9d9d56e1f1fc86cd4162f8d",POS:"5160d13408d7d38c5e001c46c3cc44645ef7e00a",
+ LAUNCH:"2b5654206693dc23f9bc93869397522065402716",HANDOFF:"1ce6723e9f9cbd66fb11eedca301183ae9e0a230",
+ OP:"507e74ca7f14045b234cd6a82482c3cdfedb9910"}
+REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS=()
+REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS=()
+STAGES=("A01","A02","A13","A14","GM")
+LIMIT="customer_strategy_limit_admin"
+OWNER_CURRENT_PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_V1"
+START_ROLES=frozenset(("customer_strategy_starter","customer_strategy_dispatcher",LIMIT))
+A01_ROLES=frozenset(("a01_source_approver","a01_source_importer","a01_plan_reader","a01_source_reader","a01_hold_writer","vault_admin_issuer","vault_writer","owner_spend_approver","role_attempt_runtime","customer_strategy_manifest_gate","profile_writer","profile_approver","customer_strategy_launch_reviewer"))
+def need(ok):
+    if ok is not True:raise ValueError("product-test owner/current bridge HOLD")
+def exact(path):
+    raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==PINS[path]);return raw.decode()
+def swap(source,old,new):
+    need(source.count(old)==1);return source.replace(old,new,1)
+def function(source,name):
+    tree=ast.parse(source);nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name==name]
+    need(len(nodes)==1);return ast.get_source_segment(source,nodes[0])+"\n"
+def h(raw):return sha256(raw if type(raw) is bytes else raw.encode()).hexdigest()
+def product_owner_current_guard():
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes")
+    need(bool(REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS) and bool(REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS))
+    for path,want in REVIEWED_PRODUCT_TEST_OWNER_BRIDGE_PINS+REVIEWED_FRESH_CUSTOMER_ADAPTER_PINS:
+        raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
+def compile_owner_current_sources():
+    """Return fixed source strings only. No role activation, DB or exec."""
+    claim=exact(CLAIM);pos=exact(POS);launch=exact(LAUNCH);handoff=exact(HANDOFF);exact(OP)
+    operator=function(claim,"operator")
+    start=function(claim,"run_start")
+    a=start.index('    t,s=panel.tenant,panel.subject;actor="synthetic-strategy-operator"')
+    b=start.index('    check("bridge_wrong_operator_OS_identity_refused"',a)
+    start=start[:a]+"""    t,s=panel.tenant,panel.subject;actors=panel.product_test_binding.record()["actors"]
+    actor=actors["operator_actor"];owner=actors["owner_actor"]
+    panel.activate_product_test_start_roles(START_ROLES)
+    check("product_test_actual_independently_enrolled_owner_start_principals",panel.admin("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,))==[("POLICY",owner,True),("START",actor,True)])
+    check("product_test_actual_independent_owner_start_memberships",panel.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[owner,actor]))==sorted([(owner,"customer_strategy_owner",True),(actor,"customer_strategy_operator",True)]))
+"""+start[b:]
+    # Original root operator script untouched, product scope checked outside.
+    profile=function(launch,"profiles_before_manifest")
+    profile=swap(profile,"    guard()","    product_owner_current_guard()")
+    prospective=function(launch,"prospective_setup")
+    prospective=swap(prospective,"    guard()","    product_owner_current_guard()")
+    prospective=swap(prospective,"    exact(HANDOFF,HANDOFF_BLOB)\n    from current115_native_four_stage_handoff import prepare_manifest\n","    prepare_manifest=product_prepare_manifest\n")
+    # Exact original read-only all-five manifest preflight, only the
+    # fixture launch guard becomes this distinct closed product-test guard.
+    handoff=swap(handoff,'    _need(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("SMARTON_CURRENT115_NATIVE_CHAIN_DISPOSABLE_ONLY")=="yes")',
+        "    product_owner_current_guard()")
+
+    boundary="    # Actual independent launch review of this immutable signed plan."
+    need(pos.count(boundary)==1)
+    i=pos.index(boundary);end="    from signed_a01_mtls_broker_actual_case import run as wire";need(pos.count(end)==1);j=pos.index(end,i)
+    source=pos[:i];fragment=pos[i:j]
+    source=swap(source,'worker="synthetic-A01-worker";reviewer="synthetic-A15-reviewer";scope="synthetic-A01-scope"',
+        'worker=panel.product_test_binding.record()["actors"]["worker_actor"];reviewer=panel.product_test_binding.record()["actors"]["configuration_reviewer_actor"];scope="synthetic-A01-scope"')
+    # Actual root-approved actors must already be enrolled in this fresh
+    # product-test scratch. No membership/history fabricated in bridge.
+    old='''        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_producer_A01',true),(%s,%s,'artifact_reviewer_A15',true),(%s,%s,'customer_strategy_launch_approver',true),(%s,%s,'customer_strategy_transport_broker',true)",(t,worker,t,reviewer,t,"synthetic-independent-A01-launch",t,"synthetic-independent-A01-broker"))
+        c.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,'artifact_evidence',true)",(t,"synthetic-independent-A01-evidence"))'''
+    new='''        launch_actor=panel.product_test_binding.record()["actors"]["launch_reviewer_actor"]
+        check("product_test_fresh_independent_enrolled_A01_roles",panel.admin("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[worker,reviewer,launch_actor])),sorted([(worker,"artifact_producer_A01",True),(reviewer,"artifact_reviewer_A15",True),(launch_actor,"customer_strategy_launch_approver",True)]))'''
+    source=swap(source,old,new)
+    # Vault browser session uses the genuine native customer session issued
+    # for the exact actual request, never mint VerifiedIdentity from fields.
+    source=swap(source,"    token=authority.issue(VerifiedIdentity(t,s,True));d=session_digest(token)",'''    d=panel.verify_fresh_product_test_customer_session_digest(key)
+    if type(d) is not bytes or len(d)!=32:raise ValueError("actual product customer session unavailable")
+    check("product_test_actual_request_session_reverified",authority.verify_digest(d),Context(t,s,True,True))''')
+    # Existing reviewed independent profile import APIs and same manifest plan.
+    anchor='    check("positive_private_synthetic_vault_cap",vault.handle(Context(t,s,True),"cap",{"monthlyCapMinor":100},vb),Response(200,{"configured":True}))'
+    source=swap(source,anchor,anchor+'\n    STATE["profiles"]=prospective_profiles(panel,d)')
+    anchor='STATE.update(t=t,s=s,j=j,root=key,worker=worker,reviewer=reviewer,source=source,config=cfg.commitment(),cfg_body=cfg_body,plan=plan,execution=p,authority=a,request=request)'
+    source=swap(source,anchor,anchor[:-1]+",configuration=cfg)")
+    source=swap(source,'        c.execute("INSERT INTO snapshot_v1.managed_openai_review_configuration(tenant_id,configuration_sha,config_body,reviewed_by) VALUES(%s,%s,%s,%s)",(t,STATE["config"],STATE["cfg_body"],reviewer))\n',"")
+    source=swap(source,'''    retire_roles(panel)
+    print(json.dumps({"actual_signed_A01_independent_acceptance":True,"actual_fixture_tls_calls":1,"actual_A01_accepted":True,"provider_calls":0,"production":False,"passed":len(CHECKS),"failed":0,"checks":CHECKS},sort_keys=True),flush=True)''',"    # Original role retirement handled by separately reviewed outer host.")
+    # No key resolution or transport RPC even as a negative probe in this
+    # product-test bridge. Preserve actual claim, exact zero-row assertions.
+    cut=source.index("    def no_cipher():")
+    source=source[:cut]+'''    check("product_test_claim_exact_no_dispatch_or_usage",count_state(),[("RUNNING",1,1,0,0)])
+'''
+    fragment=swap(fragment,'rr="customer_strategy_launch_reviewer";br="customer_strategy_transport_broker"','rr="customer_strategy_launch_reviewer"')
+    fragment=swap(fragment,'ra="synthetic-independent-A01-launch";ba="synthetic-independent-A01-broker"','ra=panel.product_test_binding.record()["actors"]["launch_reviewer_actor"]')
+    fragment=swap(fragment,'        c.execute("INSERT INTO snapshot_v1.manifest_broker_binding VALUES(%s,%s,%s,%s,\'A01\',%s,1)",(br,t,s,j,ba));c.commit()','        c.commit()')
+    a=fragment.index("    with db() as c:");b=fragment.index('    check("launch_no_revocation_or_broker_send"',a)
+    fragment=fragment[:a]+'''    check("product_test_presend_zero_dispatch_usage",count_state(),[("RUNNING",1,1,0,0)])
+'''+fragment[b:]
+    source+=fragment+'\n    STATE["product_current_capsule"]=capture_product_test_current(panel,key,envelope,a,request,attempt,repo,STATE)\n'
+    for forbidden in ("INSERT INTO snapshot_v1.customer_strategy_request","INSERT INTO snapshot_v1.customer_strategy_run","INSERT INTO snapshot_v1.queue_job","INSERT INTO snapshot_v1.role_attempt","INSERT INTO snapshot_v1.manifest_broker_binding","consume_production_dispatch(","resolve_customer_key_cipher(","authority.issue(VerifiedIdentity("):
+        need(forbidden not in source and forbidden not in start)
+    return {"start":operator+"\n"+start,"profiles":profile,"prospective":prospective,"handoff":handoff,"claim_launch":source}
+
+@dataclass(frozen=True,slots=True,repr=False)
+class ProductTestOwnerCurrentPermission:
+    """Future independently signed protected owner/current approval result."""
+    approval_sha:str
+    binding_sha:str
+    request_key:str
+    owner_actor:str
+    operator_actor:str
+    expires_at:int
+    owner_cap_micro:int
+    execution_authorized:bool=False
+@dataclass(frozen=True,slots=True,repr=False)
+class ProductTestCurrentCapsule:
+    """Same-process actual canonical current only, never serializable history."""
+    authority:object
+    request:object
+    attempt:object
+    repository:object
+    source_plan:object
+    envelope:dict
+    profiles:dict
+    execution_authorized:bool=False
+
+def capture_product_test_current(panel,key,envelope,a,request,attempt,repo,state):
+    product_owner_current_guard()
+    need(repo.current(a.key)==a and a.key.lease_generation==1 and time.time()+8<a.lease_until)
+    t,s=a.key.tenant,a.key.subject
+    need(panel.admin("SELECT m.envelope,m.owner_actor,m.operator_actor,l.reviewer_actor,at.state,q.state,q.generation FROM snapshot_v1.customer_strategy_manifest m JOIN snapshot_v1.manifest_launch_approval l ON (l.tenant_id,l.subject,l.request_key)=(m.tenant_id,m.subject,m.request_key) JOIN snapshot_v1.queue_job q ON (q.tenant_id,q.subject,q.request_key)=(l.tenant_id,l.subject,l.job_id) JOIN snapshot_v1.role_attempt at ON (at.tenant_id,at.subject,at.job_id,at.lease_generation)=(q.tenant_id,q.subject,q.request_key,q.generation) WHERE (m.tenant_id,m.subject,m.request_key,l.job_id)=(%s,%s,%s,%s)",(t,s,key,a.key.job_id))==[(envelope,panel.product_test_binding.record()["actors"]["owner_actor"],panel.product_test_binding.record()["actors"]["operator_actor"],panel.product_test_binding.record()["actors"]["launch_reviewer_actor"],"PRESEND","RUNNING",1)])
+    need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.manifest_broker_binding),(SELECT count(*) FROM snapshot_v1.manifest_broker_send_enable),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0)])
+    return ProductTestCurrentCapsule(a,request,attempt,repo,state["plan"],dict(envelope),dict(state["profiles"]))
+
+def run_product_test_owner_current(panel,binding,permission,check):
+    """Future exact reviewed fresh canonical bridge, never called in this source.
+
+    Adapter must independently verify actual protected customer request and
+    owner/current permission; no caller-created binding/permission authorizes
+    operation. Existing actual customer callback session digest is rechecked
+    against PG, and fresh independent reviewer identity readiness is required
+    before claiming original lease for eventual continued scope. No provider.
+    """
+    product_owner_current_guard()
+    from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
+    need(type(binding) is ProductTestCanonicalBinding and type(permission) is ProductTestOwnerCurrentPermission)
+    v=binding.record();key=v["request_key"];actors=v["actors"]
+    need(panel.verify_fresh_product_test_queued_binding()==binding and panel.verify_product_test_owner_current_permission()==permission)
+    need(permission.binding_sha==binding.digest and permission.request_key==key and permission.owner_actor==actors["owner_actor"] and permission.operator_actor==actors["operator_actor"] and permission.owner_cap_micro==50000 and permission.execution_authorized is False and time.time()<permission.expires_at<=v["expires_at"])
+    need((panel.tenant,panel.subject)==(v["tenant"],actors["customer_subject"]))
+    need(panel.admin("""SELECT count(*) FROM snapshot_v1.customer_strategy_request r
+      WHERE (r.tenant_id,r.subject,r.request_key)=(%s,%s,%s) AND r.valid_until>clock_timestamp()
+      AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_run u WHERE (u.tenant_id,u.subject,u.request_key)=(r.tenant_id,r.subject,r.request_key))
+      AND NOT EXISTS(SELECT FROM snapshot_v1.customer_strategy_end e WHERE (e.tenant_id,e.subject,e.request_key)=(r.tenant_id,r.subject,r.request_key))""",(panel.tenant,panel.subject,key))==[(1,)])
+    need(panel.admin("SELECT (SELECT count(*) FROM snapshot_v1.customer_strategy_run_job),(SELECT count(*) FROM snapshot_v1.customer_strategy_manifest),(SELECT count(*) FROM snapshot_v1.role_attempt),(SELECT count(*) FROM snapshot_v1.production_dispatch),(SELECT count(*) FROM snapshot_v1.production_usage_receipt)")==[(0,0,0,0,0)])
+    panel.product_test_binding=binding
+    sources=compile_owner_current_sources()
+    common=dict(globals(),product_owner_current_guard=product_owner_current_guard)
+    exec(compile(sources["start"],"<reviewed-product-test-start>","exec"),common)
+    common["run_start"](panel,key,check)
+    hs=dict(common);exec(compile(sources["handoff"],"<reviewed-product-test-manifest-preflight>","exec"),hs)
+    common["product_prepare_manifest"]=hs["prepare_manifest"]
+    exec(compile(sources["profiles"],"<reviewed-product-test-profile-import>","exec"),common)
+    exec(compile(sources["prospective"],"<reviewed-product-test-prospective>","exec"),common)
+    ns=dict(common,__name__="product_test_owner_current",__file__=str(ROOT/POS))
+    exec(compile(sources["claim_launch"],"<reviewed-product-test-A01-current>","exec"),ns)
+    ns["connect"]=lambda _panel,role:panel.tls(role)
+    ns["ROLES"]=A01_ROLES;ns["secrets_material"]=secrets.token_bytes(32)
+    ns["open_roles"]=lambda _panel,_cmd:panel.activate_product_test_A01_roles(A01_ROLES)
+    ns["prospective_profiles"]=lambda p,d:common["profiles_before_manifest"](p,d,check)
+    envelope={}
+    for stage in STAGES:
+        d=lambda x:h("unbound-product-test:"+stage+":"+x)
+        cfg=OpenAIReviewedConfiguration(panel.tenant,"openai","gpt-approved-test",d("tokenizer"),d("pricing"),4096,256,1,1,int(time.time())+1800)
+        envelope[stage]={"provider":"openai","model":cfg.model,"config_sha":cfg.commitment(),"credential_ref":"ref-unbound-product-test-"+stage,"credential_generation":1,"source_version_sha":d("unattested"),"purpose":"strategy-draft:"+stage,"cap_micro":1000}
+    # Genuine fresh reviewer identity readiness before lease acquisition.
+    need(panel.verify_fresh_product_test_reviewer_ready(binding) is True)
+    ns["before_manifest"](panel,key,envelope,panel.cmd)
+    envelope=common["prospective_setup"](panel,key,v["native_request_sha"],envelope,ns,check)
+    with panel.tls(LIMIT) as c:
+        need(c.execute("SELECT snapshot_v1.approve_customer_strategy_manifest(%s,%s,clock_timestamp()+interval '30 minutes',50000,%s)",(panel.subject,key,Jsonb(envelope))).fetchone()==(True,))
+        c.commit()
+    ns["after_manifest"](panel,key,envelope,panel.cmd)
+    capsule=ns["STATE"]["product_current_capsule"]
+    need(type(capsule) is ProductTestCurrentCapsule and capsule.execution_authorized is False)
+    return capsule
