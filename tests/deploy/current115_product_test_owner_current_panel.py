@@ -37,7 +37,7 @@ ROLE_SQL="""SELECT a.rolcanlogin,a.rolpassword IS NULL,
 # Same exact role fields, with the role name added solely to prove complete
 # ordered membership. No additional privilege, no state retained across
 # phases; all baseline predicates are checked before any mutation.
-ROLE_VECTOR_SQL=ROLE_SQL.replace("SELECT a.rolcanlogin","SELECT a.rolname,a.rolcanlogin",1).replace("WHERE a.rolname=%s","WHERE a.rolname=ANY(%s) ORDER BY a.rolname",1)
+ROLE_VECTOR_SQL=ROLE_SQL.replace("SELECT a.rolcanlogin","SELECT a.rolname,a.rolcanlogin",1).replace("WHERE a.rolname=%s","WHERE a.rolname=ANY(%s::name[]) ORDER BY a.rolname",1)
 def need(ok):
     if ok is not True:raise ValueError("product-test current panel HOLD")
 def digest_file(path):
@@ -136,6 +136,7 @@ class ProductTestOwnerCurrentPanel:
         # authenticated root transaction, before any LOGIN/CONNECT mutation.
         mark_owner("owner_panel_baseline_role")
         with self.admin_connect("smarton") as c:
+            c.execute("SET TRANSACTION READ ONLY")
             vector=c.execute(ROLE_VECTOR_SQL,(roles,)).fetchall()
             need(len(vector)==len(roles) and all(len(row)==12 for row in vector) and [row[0] for row in vector]==roles)
             for row in vector:
@@ -169,6 +170,7 @@ class ProductTestOwnerCurrentPanel:
         # Adjacent fixed read-only enrollment checks share the same live
         # authenticated root peer; separate actual seed/owner writes unchanged.
         with self.admin_connect("smarton") as c:
+            c.execute("SET TRANSACTION READ ONLY")
             mark_owner("owner_panel_enroll_policy")
             need(c.execute("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,)).fetchall()==[("POLICY",a["owner_actor"],True)])
             mark_owner("owner_panel_enroll_owner_membership")
@@ -187,6 +189,7 @@ class ProductTestOwnerCurrentPanel:
             c.execute("INSERT INTO snapshot_v1.customer_strategy_principal(duty,tenant_id,actor) VALUES('START',%s,%s)",(t,a["operator_actor"]))
         mark_owner("owner_panel_enroll_verify")
         with self.admin_connect("smarton") as c:
+            c.execute("SET TRANSACTION READ ONLY")
             need(c.execute("SELECT duty,actor,active FROM snapshot_v1.customer_strategy_principal WHERE tenant_id=%s ORDER BY duty",(t,)).fetchall()==[("POLICY",a["owner_actor"],True),("START",a["operator_actor"],True)])
             need(c.execute("SELECT subject,member_role,active FROM snapshot_v1.membership WHERE tenant_id=%s AND subject=ANY(%s) ORDER BY subject",(t,[x[0] for x in rows])).fetchall()==sorted((x,y,True) for x,y in rows))
     def _activate_phase(self,phase,roles):
