@@ -19,18 +19,28 @@ class Stability(unittest.TestCase):
     def test_bounded_unstable_bad_health_expired_no_browser(self):
         calls=[]
         def changing(deadline):
-            calls.append(1);return ("a" if len(calls)%2 else "b")*64
+            calls.append(1);return {"digest":("a" if len(calls)%2 else "b")*64,"tentative_addresses":0,"dadfailed_addresses":0}
         with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(host.Hold):
-            host.preauth_network_stability(operator_until=int(time.time())+30,health=lambda:True,snapshot=changing)
-        self.assertLessEqual(len(calls),8)
+            host.preauth_network_stability(operator_until=int(time.time())+30,preparation_until=time.time()+2.0,health=lambda:True,snapshot=changing)
+        self.assertLessEqual(len(calls),20)
         self.assertEqual(json.loads(out.getvalue())["category"],"topology_unstable")
         calls.clear()
         with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(host.Hold):
             host.preauth_network_stability(operator_until=int(time.time())+30,health=lambda:False,snapshot=changing)
         self.assertEqual(calls,[]);self.assertEqual(json.loads(out.getvalue())["category"],"health_refused")
         with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(host.Hold):
-            host.preauth_network_stability(operator_until=int(time.time())-1,health=lambda:True,snapshot=changing)
+            host.preauth_network_stability(operator_until=int(time.time())-1,preparation_until=time.time()+2.0,health=lambda:True,snapshot=changing)
         self.assertEqual(calls,[])
+    def test_tentative_and_failed_duplicate_address_detection_never_stable(self):
+        base={"family":"inet6","local":"fe80::1","prefixlen":64,"scope":"link"}
+        for z,expected in [(dict(base,tentative=True),(True,False)),(dict(base,flags=["tentative"]),(True,False)),(dict(base,optimistic=True),(True,False)),(dict(base,dadfailed=True),(False,True)),(base,(False,False))]:
+            _,tentative,dadfailed=host.address_observation(z);self.assertEqual((tentative,dadfailed),expected)
+        for tentative,dadfailed in ((1,0),(0,1)):
+            def unsettled(deadline):return {"digest":"a"*64,"tentative_addresses":tentative,"dadfailed_addresses":dadfailed}
+            with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(host.Hold):
+                host.preauth_network_stability(operator_until=int(time.time())+30,preparation_until=time.time()+2,health=lambda:True,snapshot=unsettled)
+            report=json.loads(out.getvalue())
+            self.assertEqual(report["stable_samples"],0);self.assertGreater(report["tentative_samples"]+report["dadfailed_samples"],0)
     def test_actual_owned_network_change_stability_and_hardened_unauthenticated_browser(self):
         require_probe()
         before=host.preauth_network_snapshot(time.monotonic()+4)
