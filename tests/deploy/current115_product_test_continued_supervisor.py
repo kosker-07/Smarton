@@ -65,9 +65,13 @@ def compile_continued_sources(identity_preliminary=False,evidence_only=False):
     customer=swap(customer,'        # Customer-only positive ends here. No owner/START/claim or reuse in\n        # another scratch; session digest never logged or exported.','        # Fresh exact same-live continuation requires separate independent owner scope.\n        # Session digest remains private in this root process, never reused across scratch.')
     customer=swap(customer,'        del session_digest\n        s.stage="original_integrity"','        continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=pubsha,until=until,check=check)\n        del session_digest\n        s.stage="original_integrity"')
     if identity_preliminary:
-        customer=swap(customer,'self.prepared_owner_current_code=None','self.prepared_owner_current_code=None;self.prepared_identity_images=None;self.identity_intent_fds=(preliminary_intent_fd,preliminary_intent_pin_fd)')
-        customer=swap(customer,'        s.prepared_owner_current_code=prepare_owner_current_code()','        s.prepared_owner_current_code=prepare_owner_current_code()\n        s.prepared_identity_images=prepare_identity_images_before_clock()')
-        customer=swap(customer,'        if self.operator_stage is not None:', '        if self.prepared_identity_images is not None:\n            try:retire_prepared_identity_images(self.prepared_identity_images)\n            except Exception:failed=True\n        if self.operator_stage is not None:')
+        customer=swap(customer,'self.work=mkdir(root/self.prefix);','self.work=mkdir(root/self.prefix);register_preliminary_work(self.work);')
+        customer=swap(customer,'self.prepared_owner_current_code=None','self.prepared_owner_current_code=None;self.prepared_identity_images=None;self.preliminary_native_prep_attempted=False;self.preliminary_controller=None;self.identity_intent_fds=(preliminary_intent_fd,preliminary_intent_pin_fd)')
+        customer=swap(customer,'        s.prepared_owner_current_code=prepare_owner_current_code()','        s.prepared_owner_current_code=prepare_owner_current_code()\n        s.preliminary_native_prep_attempted=True\n        s.prepared_identity_images=prepare_identity_images_before_clock(s.work)\n        check("actual_phase2_identity_images_prestaged_before_old_clock",True)')
+        customer=swap(customer,'    def cleanup(self):\n        failed=False','    def cleanup(self):\n        if self.preliminary_controller is not None:retire_preliminary_child(self.preliminary_controller)\n        need(verify_preliminary_child_absent(self.work) is True)\n        need(verify_preliminary_custody_absent(self.work) is True)\n        need(self.prepared_identity_images is not None or self.preliminary_native_prep_attempted is False)\n        if self.prepared_identity_images is not None:\n            need(self.preliminary_native_prep_attempted is True)\n            need(retire_prepared_identity_images(self.prepared_identity_images,work=self.work) is True)\n        failed=False')
+        # Any failed exact cleanup preserves the registered work/root. Do
+        # not let the original best-effort directory loop erase provenance.
+        customer=swap(customer,'        for created,path in ((self.browser_created,self.browser_dir),(True,self.work)):\n            if created:', '        need(not failed)\n        for created,path in ((self.browser_created,self.browser_dir),(True,self.work)):\n            need(not failed)\n            if created:')
     if evidence_only:
         customer=swap(customer,'self.work=mkdir(root/self.prefix);','self.work=mkdir(root/self.prefix);register_fresh_evidence_work(self.work);')
         customer=swap(customer,'self.prepared_owner_current_code=None','self.prepared_owner_current_code=None;self.prepared_evidence_images=None;self.fresh_evidence_controller=None;self.evidence_intent_fds=(evidence_intent_fd,evidence_intent_pin_fd)')
@@ -207,7 +211,25 @@ def continued_check_adapter(installer_check):
         if actual!=expected:raise AssertionError(name)
         installer_check(name,True)
     return check
-def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False):
+_STRICT40_PARENT_CHECKPOINTS=frozenset(["before_child_started","after_child_started","before_role_retirement","before_old_browser_retirement","after_old_browser_retirement","before_phase1_handoff","after_phase1_handoff","before_old_identity_retirement","after_old_identity_retirement","before_child_retired","after_child_retired","before_identity_only_wrapper","after_identity_only_wrapper"])
+
+def _strict40_clock():
+    try:return time.monotonic()
+    except Exception:return None
+
+def _strict40_checkpoint(enabled,label,started,old_until=None,original=None):
+    # Best-effort fixed synthetic diagnostics must never interrupt cleanup.
+    if enabled is not True:return
+    try:
+        if label not in _STRICT40_PARENT_CHECKPOINTS:return
+        elapsed=max(0,min(900000,int((time.monotonic()-started)*1000))) if type(started) in (int,float) else -1
+        row={"strict40_parent_checkpoint":label,"elapsed_ms":elapsed,"production":False}
+        if type(old_until) is int:row["old_clock_remaining_s"]=max(0,min(900,int(old_until-time.time())))
+        if type(original) is int:row["original_remaining_s"]=max(0,min(900,int(original/1000000-time.time())))
+        print(json.dumps(row,sort_keys=True),flush=True)
+    except Exception:pass
+
+def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False,fixture_profile="strict40"):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
     by this supervisor or browser. Root phase and panel guards remain HOLD.
@@ -219,6 +241,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or identity_preliminary is True))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
     require_evidence_mode(evidence_only);need(not evidence_only or (retired_revalidation is True and identity_preliminary is False))
     # Only exact separately reviewed signer setup implementation may supply
@@ -227,6 +250,10 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     from tests.deploy.current115_product_test_live_owner_current_continuation import continue_new_product_test_queued,continue_new_product_test_start_only
     from ipaddress import IPv4Network
+    diagnostic_start=_strict40_clock()
+    def trace(label):
+        try:_strict40_checkpoint(identity_preliminary,label,diagnostic_start,until,getattr(phase1_before,"deadline_us",None))
+        except Exception:pass
     panel=None;host=None;browser=None;live=None;phase1_before=None;old_key_fingerprints=None;old_identity_binding=None;old_public=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
     need(not browser_dir.exists())
     try:
@@ -250,12 +277,18 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         # reviewer browser/app and reserved relay identity; output protected
         # files are never generated by this app or caller.
         stage="independent_owner_host_signatures"
-        setup_result=independently_authorize_fresh_continuation(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,customer_pins=exact_pins,session_digest=session_digest,native=native,reviewer_app=item["Id"],reviewer_state=state,reviewer_inode=inode,reviewer_policy=policy,reviewer_session_sha=reviewer_session_sha,reviewer_browser_witness=witness_path,relay_image=native["relay_image"],relay_image_id=native["relay_image_id"],phase_pki=phase_pki,socket_dir=socket_dir,existing_browser_password=creds["passwords"]["browser_session_runtime"],customer_operator_public_sha=customer_operator_public_sha,expires_at=min(until,observed.expires_at),capture_old_public=retired_revalidation,evidence_only=evidence_only,evidence_intent_fd=s.evidence_intent_fds[0] if evidence_only else None,evidence_intent_pin_fd=s.evidence_intent_fds[1] if evidence_only else None)
+        setup_result=independently_authorize_fresh_continuation(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,customer_pins=exact_pins,session_digest=session_digest,native=native,reviewer_app=item["Id"],reviewer_state=state,reviewer_inode=inode,reviewer_policy=policy,reviewer_session_sha=reviewer_session_sha,reviewer_browser_witness=witness_path,relay_image=native["relay_image"],relay_image_id=native["relay_image_id"],phase_pki=phase_pki,socket_dir=socket_dir,existing_browser_password=creds["passwords"]["browser_session_runtime"],customer_operator_public_sha=customer_operator_public_sha,expires_at=min(until,observed.expires_at),capture_old_public=retired_revalidation,evidence_only=evidence_only,evidence_intent_fd=s.evidence_intent_fds[0] if evidence_only else None,evidence_intent_pin_fd=s.evidence_intent_fds[1] if evidence_only else None,preliminary_only=identity_preliminary,preliminary_intent_fd=s.identity_intent_fds[0] if identity_preliminary else None,preliminary_intent_pin_fd=s.identity_intent_fds[1] if identity_preliminary else None)
         if evidence_only:
             from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import FreshEvidenceSetupResult
             from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import FreshEvidenceController
             need(type(setup_result) is FreshEvidenceSetupResult and type(setup_result.controller) is FreshEvidenceController)
             s.fresh_evidence_controller=setup_result.controller
+            setup_result=setup_result.old_setup
+        elif identity_preliminary:
+            from tests.deploy.current115_product_test_phase2_preliminary_parent import PreliminarySetupResult
+            from tests.deploy.current115_product_test_phase2_preliminary_observer import PreliminaryObserverController
+            need(type(setup_result) is PreliminarySetupResult and type(setup_result.controller) is PreliminaryObserverController)
+            s.preliminary_controller=setup_result.controller
             setup_result=setup_result.old_setup
         if retired_revalidation:
             from tests.deploy.current115_product_test_old_public_custody import OldPublicSetupResult,OldPublicCustodyObservation
@@ -274,7 +307,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         stage="owner_current";evidence_checkpoint="start_prefix";reset_owner_host_diagnostic()
         if phase1_only:
             from tests.deploy.current115_product_test_phase1_handoff import observe_phase1
-            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
+            continue_new_product_test_start_only(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code,fixture_profile=fixture_profile)
             evidence_checkpoint="parent_projection"
             phase1_before=observe_phase1(s=s,binding=binding,scratch=scratch,runtime=runtime)
             check("actual_phase1_canonical_readonly_projection",True)
@@ -283,6 +316,11 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import advance_fresh_evidence_started
                 advance_fresh_evidence_started(s.fresh_evidence_controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
                 check("actual_phase2_evidence_child_start_current",True)
+            elif identity_preliminary:
+                from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_started
+                trace("before_child_started")
+                advance_preliminary_started(s.preliminary_controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
+                trace("after_child_started")
         else:
             capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=continued_check,prepared_code=s.prepared_owner_current_code)
             need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
@@ -295,6 +333,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
             if evidence_only:result["fresh_evidence_checkpoint"]=evidence_checkpoint
         print(json.dumps(result,sort_keys=True),flush=True);raise
     finally:
+        trace("before_role_retirement")
         try:
             if panel is not None:
                 panel.retire_product_test_owner_current_roles();need(panel.verify_product_test_owner_current_retirement() is True);check("actual_continued_owner_current_roles_and_peer_retirement",True)
@@ -302,6 +341,7 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 # No panel role activation occurred; restore only exact phase.
                 need(host.restore_customer_only_phase() is True and host.verify_retirement() is True)
         finally:
+            trace("before_old_browser_retirement")
             try:
                 if browser is not None and browser.poll() is None:
                     browser.stdin.write(b"RETIRE_ONLY\n");browser.stdin.flush()
@@ -313,9 +353,12 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                         if stream is not None:stream.close()
                 if browser_dir.exists():need(browser_dir.is_dir() and not browser_dir.is_symlink() and browser_dir.name==s.prefix+"-reviewer-browser");shutil.rmtree(browser_dir)
                 if live is not None:os.close(live.lock_fd)
+        trace("after_old_browser_retirement")
     if phase1_only:
         from tests.deploy.current115_product_test_phase1_handoff import finish_phase1_handoff
+        trace("before_phase1_handoff")
         result=finish_phase1_handoff(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,browser=browser,browser_dir=browser_dir,phase1_before=phase1_before)
+        trace("after_phase1_handoff")
         need(result.execution_authorized is False)
         check("actual_phase1_same_live_retired_handoff_no_A01",True)
         if retired_revalidation:
@@ -324,7 +367,9 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 context=retire_identity_for_evidence(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
             elif identity_preliminary:
                 from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_for_preliminary
+                trace("before_old_identity_retirement")
                 context=retire_identity_for_preliminary(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public)
+                trace("after_old_identity_retirement")
             else:
                 from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_revalidate_only
                 need(retire_identity_revalidate_only(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding,old_public=old_public) is None)
@@ -336,6 +381,11 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
                 from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import advance_fresh_evidence_retired
                 advance_fresh_evidence_retired(s.fresh_evidence_controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context)
                 check("actual_phase2_evidence_child_retired_current",True)
+            elif identity_preliminary:
+                from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_retired
+                trace("before_child_retired")
+                advance_preliminary_retired(s.preliminary_controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context)
+                trace("after_child_retired")
         # No persistent handoff or positive phase2. Normal caller now performs
         # original archive integrity verification and owned scratch teardown.
         del result
@@ -354,16 +404,19 @@ def continue_fresh_phase1_revalidation(*,s,binding,scratch,native,runtime,app,se
     revalidation_gate()
     return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True)
 
-def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+def continue_fresh_identity_preliminary(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,fixture_profile="strict40"):
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate,run_preliminary_identity_only
     preliminary_gate()
-    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True)
+    context=_continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True,identity_preliminary=True,fixture_profile=fixture_profile)
     # The completed old frame is gone. Do not pass its session/credential
     # material into the new fixed preliminary host entry.
     del native,session_digest,creds,exact_pins,approved_native,braw,rca,rcert,rkey
     need(type(s.identity_intent_fds) is tuple and len(s.identity_intent_fds)==2)
-    run_preliminary_identity_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_identity_images,intent_fd=s.identity_intent_fds[0],intent_pin_fd=s.identity_intent_fds[1])
-    need(False)
+    diagnostic_start=_strict40_clock()
+    _strict40_checkpoint(True,"before_identity_only_wrapper",diagnostic_start)
+    need(run_preliminary_identity_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_identity_images,intent_fd=s.identity_intent_fds[0],intent_pin_fd=s.identity_intent_fds[1],controller=s.preliminary_controller,check=check) is None)
+    _strict40_checkpoint(True,"after_identity_only_wrapper",diagnostic_start)
+    del context
 
 def continue_fresh_issuer_evidence(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import gate as evidence_gate
@@ -374,7 +427,7 @@ def continue_fresh_issuer_evidence(*,s,binding,scratch,native,runtime,app,sessio
     need(run_fresh_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=s.prepared_evidence_images,controller=s.fresh_evidence_controller,check=check) is None)
     del context
 
-def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None,evidence_only=False):
+def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,intent_fd=None,intent_pin_fd=None,evidence_only=False,fixture_profile="strict40"):
     gate();need(type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
     require_mode(phase1_only)
@@ -382,6 +435,7 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     require_revalidation_mode(retired_revalidation);need(not retired_revalidation or phase1_only is True)
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import require_preliminary_mode
     require_preliminary_mode(identity_preliminary);need(not identity_preliminary or retired_revalidation is True)
+    need(type(fixture_profile) is str and fixture_profile in ("strict40","strict39") and (fixture_profile=="strict40" or identity_preliminary is True))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
     require_evidence_mode(evidence_only);need(not evidence_only or (retired_revalidation is True and identity_preliminary is False))
     if evidence_only:
@@ -389,6 +443,8 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
         need(type(intent_fd) is int and type(intent_pin_fd) is int and intent_fd>=3 and intent_pin_fd>=3 and intent_fd!=intent_pin_fd)
         need(read_fresh_evidence_intent_fds(intent_fd,intent_pin_fd).execution_authorized is False)
     elif identity_preliminary:
+        from tests.deploy.current115_product_test_phase2_preliminary_parent import gate as preliminary_parent_gate
+        preliminary_parent_gate()
         from tests.deploy.current115_product_test_post_start_a01_identity_provenance import read_reviewed_intent_fds
         need(type(intent_fd) is int and type(intent_pin_fd) is int and intent_fd>=3 and intent_pin_fd>=3 and intent_fd!=intent_pin_fd)
         need(read_reviewed_intent_fds(intent_fd,intent_pin_fd).execution_authorized is False)
@@ -398,8 +454,14 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
     c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_issuer_evidence if evidence_only else continue_fresh_identity_preliminary if identity_preliminary else continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     if identity_preliminary:
-        from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import prepare_identity_images_before_clock,retire_prepared_identity_images
+        if fixture_profile=="strict39":
+            from functools import partial
+            c["prepare_owner_current_code"]=partial(prepare_owner_current_code,fixture_profile="strict39")
+            c["continue_fresh"]=partial(continue_fresh_identity_preliminary,fixture_profile="strict39")
+        from tests.deploy.current115_product_test_phase2_strict40_native_resources import prepare_images_before_clock as prepare_identity_images_before_clock,retire_prepared_images as retire_prepared_identity_images
+        from tests.deploy.current115_product_test_phase2_preliminary_observer import register_preliminary_work,retire_preliminary_child,verify_preliminary_child_absent,verify_preliminary_custody_absent
         c["prepare_identity_images_before_clock"]=prepare_identity_images_before_clock;c["retire_prepared_identity_images"]=retire_prepared_identity_images;c["preliminary_intent_fd"]=intent_fd;c["preliminary_intent_pin_fd"]=intent_pin_fd
+        c["register_preliminary_work"]=register_preliminary_work;c["retire_preliminary_child"]=retire_preliminary_child;c["verify_preliminary_child_absent"]=verify_preliminary_child_absent;c["verify_preliminary_custody_absent"]=verify_preliminary_custody_absent
     if evidence_only:
         from tests.deploy.current115_product_test_phase2_fresh_issuer_only_run import prepare_evidence_images_before_clock,retire_evidence_images
         from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import retire_fresh_evidence_child,verify_fresh_evidence_child_absent,register_fresh_evidence_work
@@ -408,6 +470,9 @@ def _main(phase1_only,retired_revalidation=False,identity_preliminary=False,inte
     if evidence_only:
         from tests.deploy.current115_product_test_phase2_fresh_evidence_installer import _run_evidence_installer
         return _run_evidence_installer(c["actual_request_only"])
+    if identity_preliminary:
+        from tests.deploy.current115_product_test_phase2_preliminary_installer import _run_preliminary_installer
+        return _run_preliminary_installer(c["actual_request_only"])
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 def main():return _main(False)
@@ -422,11 +487,11 @@ def main_two_phase_revalidation():
     revalidation_gate()
     return _main(True,retired_revalidation=True)
 
-def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None):
+def main_identity_preliminary(*,intent_fd=None,intent_pin_fd=None,fixture_profile="strict40"):
     """Dormant distinct same-live preliminary identity-only route; HOLD."""
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as preliminary_gate
     preliminary_gate()
-    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
+    return _main(True,retired_revalidation=True,identity_preliminary=True,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd,fixture_profile=fixture_profile)
 
 def main_fresh_issuer_evidence(*,intent_fd=None,intent_pin_fd=None):
     """Separate evidence-only route, no preliminary signing or reviewer."""

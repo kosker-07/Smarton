@@ -27,6 +27,13 @@ ROOT=Path(__file__).resolve().parents[2]
 REVIEWED_PRELIMINARY_PROVENANCE_PINS=()
 # Exact dependency set for a future independently reviewed fixed fixture.
 # Outer distinct launcher pins this module (no self/reciprocal pin here).
+# Host recipe pins the container profile blob externally. The installed
+# profile's own non-self pin list remains separate; never embed self hash.
+STRICT40_CONTAINER_PACKAGE_SOURCES=frozenset((
+    "deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile",
+    "tests/deploy/current115_product_test_phase2_strict40_container_profile.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py"))
 RECIPE_SOURCES=frozenset((
     "internal/runtime/current115_metadata_review_scope.py",
     "internal/runtime/current115_product_test_canonical_binding.py",
@@ -39,8 +46,9 @@ RECIPE_SOURCES=frozenset((
     "tests/deploy/current115_product_test_post_start_a01_identity_custody.py",
     "tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py",
     "tests/deploy/current115_product_test_post_start_a01_native_observer.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_observation.py",
     "tests/deploy/current115_product_test_post_start_a01_native_host.py",
-    "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py"))
+    "tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py"))|STRICT40_CONTAINER_PACKAGE_SOURCES
 PREPARE_MARKER_NAME="phase2-identity-only-prepare-attempt-once"
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -64,8 +72,9 @@ class StoppedScopeObservation:
     execution_authorized:bool=False
 
 def observation_gate():
-    # Future exact fixed independent root-intent / observed-state bridge is
-    # not reviewed for execution. No actual FD, host, PG or custody access.
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent","child"))
+    _reviewed_recipe_manifest()
     need(False)
 
 def recipe_pin_sha(pins):
@@ -91,6 +100,8 @@ def read_reviewed_intent_fds(intent_fd,intent_pin_fd):
     caller expected-recipe input. No authority returned.
     """
     observation_gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent","child"),intent_fds=(intent_fd,intent_pin_fd))
     need(type(intent_fd) is int and type(intent_pin_fd) is int and intent_fd>=3 and intent_pin_fd>=3 and intent_fd!=intent_pin_fd)
     recipe=_reviewed_recipe_manifest()
     pin=_read_fd(intent_pin_fd,65);need(re.fullmatch(rb"[a-f0-9]{64}\n",pin) is not None)
@@ -109,8 +120,11 @@ def observe_before_instruction(*,s,binding,scratch,runtime,retired,native,intent
     The same retired/current scope must still exist after issuer observation.
     """
     observation_gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import RetiredIdentityOnlyContext,verify_retired_identity_only_current
-    from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation,observe_preliminary_issuer
+    from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_preliminary_issuer
     need(type(binding) is ProductTestCanonicalBinding and type(retired) is RetiredIdentityOnlyContext and retired.execution_authorized is False
          and type(retired.old_public) is OldPublicCustodyObservation and type(retired.old_identity) is NativePrecursorApproval)
     intent=read_reviewed_intent_fds(intent_fd,intent_pin_fd)
@@ -174,8 +188,11 @@ def observe_stopped_before_scope(*,s,binding,scratch,runtime,retired,native,dir,
     scope signature, key access, issuance, launch, claim or provider.
     """
     observation_gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
+    _profile_preconditions(roles=("parent",))
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import verify_retired_identity_only_current
-    from tests.deploy.current115_product_test_post_start_a01_native_observer import StoppedReviewerObservation,observe_stopped_reviewer
+    from tests.deploy.current115_product_test_post_start_a01_native_observer import StoppedReviewerObservation
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_stopped_reviewer
     before=observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=retired,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
     seen,raw=_read_issued_instruction(s,before,retired.old_public)
     stopped=observe_stopped_reviewer(native,dir,state,seen.public_sha,seen.instruction_sha)

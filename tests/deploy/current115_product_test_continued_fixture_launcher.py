@@ -99,15 +99,57 @@ def revalidation_gate():
     for path,want in REVIEWED_REVALIDATION_LAUNCHER_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 
+# Fixed current strict40 source leaves. This is a dormant manifest contract,
+# not a pin activation. The four dedicated reviewer runtime package files
+# enter through the exact provenance recipe; the profile is pinned externally.
+PRELIMINARY_REQUIRED_LAUNCHER_SOURCES=frozenset((
+    PRELIMINARY_LAUNCHER,PRELIMINARY_ENTRY,PRELIMINARY_HANDOFF,PRELIMINARY_PROVENANCE,PRELIMINARY_CUSTODY,ISSUER,SUPERVISOR,SETUP,
+    "tests/deploy/current115_product_test_phase2_preliminary_parent.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_installer.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_observer.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_child_observers.py",
+    "tests/deploy/current115_product_test_phase2_preliminary_child_custody.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_observation.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_resources.py",
+    "tests/deploy/current115_product_test_phase2_strict40_native_startup.py",
+    "tests/deploy/current115_product_test_phase2_strict40_reviewer_startup.py",
+    "tests/deploy/current115_product_test_phase2_native_identity_only_run.py",
+    "tests/deploy/current115_product_test_post_start_a01_identity_custody_operations.py",
+    "tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py",
+    "tests/deploy/current115_product_test_phase2_public_history.py",
+    "tests/deploy/current115_product_test_phase2_child_runtime_locator.py",
+    "tests/deploy/current115_product_test_phase2_old_native_live_observer.py",
+    "tests/deploy/current115_product_test_phase2_observer_process.py",
+    "tests/deploy/current115_product_test_phase2_fresh_evidence_installer.py",
+    "tests/deploy/customer_prospective115_host_compose_ci.py"))
+
+def preliminary_launcher_pin_paths():
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import RECIPE_SOURCES,STRICT40_CONTAINER_PACKAGE_SOURCES
+    paths=PRELIMINARY_REQUIRED_LAUNCHER_SOURCES|RECIPE_SOURCES
+    need(STRICT40_CONTAINER_PACKAGE_SOURCES<=RECIPE_SOURCES)
+    need("tests/deploy/current115_product_test_continued_fixture_launcher.py" not in paths)
+    return paths
+
+def validate_preliminary_launcher_pin_manifest(pins,recipe_pins):
+    """Pure exact set/duplicate/hash agreement, no actual pin permission."""
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import RECIPE_SOURCES,recipe_pin_sha
+    need(type(pins) is tuple and all(type(x) is tuple and len(x)==2 and type(x[0]) is str and type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need(len(pins)==len(preliminary_launcher_pin_paths()) and {p for p,_ in pins}==preliminary_launcher_pin_paths())
+    recipe_sha=recipe_pin_sha(recipe_pins)
+    need({p for p,_ in recipe_pins}==RECIPE_SOURCES and all(dict(pins)[p]==want for p,want in recipe_pins))
+    return recipe_sha
+
 def preliminary_gate():
     revalidation_gate()
     from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import gate as handoff_gate
-    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import _reviewed_recipe_manifest
+    from tests.deploy.current115_product_test_post_start_a01_identity_provenance import _reviewed_recipe_manifest,REVIEWED_PRELIMINARY_PROVENANCE_PINS
     handoff_gate()
-    need(bool(REVIEWED_PRELIMINARY_LAUNCHER_PINS) and {PRELIMINARY_LAUNCHER,PRELIMINARY_ENTRY,PRELIMINARY_HANDOFF,PRELIMINARY_PROVENANCE,PRELIMINARY_CUSTODY,ISSUER,SUPERVISOR}.issubset({p for p,_ in REVIEWED_PRELIMINARY_LAUNCHER_PINS}))
+    from tests.deploy.current115_product_test_phase2_preliminary_parent import gate as parent_gate
+    parent_gate()
+    recipe=validate_preliminary_launcher_pin_manifest(REVIEWED_PRELIMINARY_LAUNCHER_PINS,REVIEWED_PRELIMINARY_PROVENANCE_PINS)
     for path,want in REVIEWED_PRELIMINARY_LAUNCHER_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
-    need(type(REVIEWED_PRELIMINARY_RECIPE_SHA) is str and re.fullmatch(r"[a-f0-9]{64}",REVIEWED_PRELIMINARY_RECIPE_SHA) is not None and _reviewed_recipe_manifest()==REVIEWED_PRELIMINARY_RECIPE_SHA)
+    need(type(REVIEWED_PRELIMINARY_RECIPE_SHA) is str and re.fullmatch(r"[a-f0-9]{64}",REVIEWED_PRELIMINARY_RECIPE_SHA) is not None and _reviewed_recipe_manifest()==recipe==REVIEWED_PRELIMINARY_RECIPE_SHA)
 
 def identity_preliminary_intent(recipe_sha,now):
     """Fixed non-authorizing synthetic identity-only root fixture intent."""
@@ -391,6 +433,31 @@ def _retire_fresh_evidence_instruction_directory(directory,created):
         d.rmdir();need(not os.path.lexists(d) and os.fstat(fd).st_nlink==0)
     finally:os.close(fd)
 
+def _preliminary_instruction_directory():
+    d=Path(tempfile.mkdtemp(prefix="smarton-explicit-preliminary-fixture-",dir="/tmp"));a=d.lstat()
+    fd=os.open(d,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW);inode=(a.st_dev,a.st_ino)
+    try:
+        _verify_preliminary_instruction_directory(d,fd,inode)
+        return d,fd,inode
+    except BaseException:os.close(fd);raise
+
+def _verify_preliminary_instruction_directory(d,fd,inode):
+    a=d.lstat();b=os.fstat(fd)
+    need(d.parent==Path("/tmp") and d.resolve()==d and d.name.startswith("smarton-explicit-preliminary-fixture-") and stat.S_ISDIR(a.st_mode) and stat.S_ISDIR(b.st_mode)
+        and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,*inode)==(b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode),b.st_dev,b.st_ino))
+def _retire_preliminary_instruction_directory(directory,created):
+    d,fd,inode=directory
+    try:
+        _verify_preliminary_instruction_directory(d,fd,inode)
+        need(set(os.listdir(fd))==({"root-instruction.json"} if created is not None else set()))
+        if created is not None:
+            _evidence_root_instruction_stat(fd,created)
+            _verify_preliminary_instruction_directory(d,fd,inode)
+            os.unlink("root-instruction.json",dir_fd=fd);os.fsync(fd)
+        need(not os.listdir(fd));_verify_preliminary_instruction_directory(d,fd,inode)
+        d.rmdir();need(not os.path.lexists(d) and os.fstat(fd).st_nlink==0)
+    finally:os.close(fd)
+
 def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=False,evidence_only=False):
     gate();need(type(phase1_only) is bool and type(retired_revalidation) is bool and type(identity_preliminary) is bool and type(evidence_only) is bool and (not retired_revalidation or phase1_only) and (not identity_preliminary or retired_revalidation) and (not evidence_only or (retired_revalidation and not identity_preliminary)))
     from tests.deploy.current115_product_test_phase2_fresh_issuer_evidence import require_evidence_mode
@@ -417,28 +484,29 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
         if evidence_only:pair=_prepare_fresh_evidence_intent_pair()
         elif identity_preliminary:pair=_prepare_identity_intent_pair()
         if evidence_only:evidence_instruction=_fresh_evidence_instruction_directory()
-        with (nullcontext(str(evidence_instruction[0])) if evidence_only else tempfile.TemporaryDirectory(prefix="smarton-explicit-continued-fixture-")) as td:
+        elif identity_preliminary:evidence_instruction=_preliminary_instruction_directory()
+        with (nullcontext(str(evidence_instruction[0])) if evidence_only or identity_preliminary else tempfile.TemporaryDirectory(prefix="smarton-explicit-continued-fixture-")) as td:
             d=Path(td);p=d/"root-instruction.json"
-            if not evidence_only:d.chmod(0o700)
-            if evidence_only:
-                _verify_fresh_evidence_instruction_directory(*evidence_instruction)
+            if not evidence_only and not identity_preliminary:d.chmod(0o700)
+            if evidence_only or identity_preliminary:
+                (_verify_preliminary_instruction_directory if identity_preliminary else _verify_fresh_evidence_instruction_directory)(*evidence_instruction)
                 fd=os.open("root-instruction.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=evidence_instruction[1])
             else:fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
             try:
-                if evidence_only:
+                if evidence_only or identity_preliminary:
                     a=os.fstat(fd);evidence_instruction_inode=(a.st_dev,a.st_ino)
                     _evidence_root_instruction_stat(evidence_instruction[1],evidence_instruction_inode)
                 with os.fdopen(fd,"wb",closefd=False) as f:f.write(raw);f.flush();os.fsync(f.fileno())
             finally:os.close(fd)
             try:
-                if evidence_only:
-                    _verify_fresh_evidence_instruction_directory(*evidence_instruction)
+                if evidence_only or identity_preliminary:
+                    (_verify_preliminary_instruction_directory if identity_preliminary else _verify_fresh_evidence_instruction_directory)(*evidence_instruction)
                     fd=os.open("root-instruction.json",os.O_RDONLY|os.O_NOFOLLOW,dir_fd=evidence_instruction[1])
                 else:fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
                 try:
-                    if evidence_only:
+                    if evidence_only or identity_preliminary:
                         a=os.fstat(fd);need((a.st_dev,a.st_ino)==evidence_instruction_inode);_evidence_root_instruction_stat(evidence_instruction[1],evidence_instruction_inode)
-                    if evidence_only:permit_attempted=True
+                    if evidence_only or identity_preliminary:permit_attempted=True
                     prepared=subprocess.run([sys.executable,"-B",str(ROOT/ISSUER),"--operation","prepare","--instruction-fd",str(fd),"--expected-instruction-sha",digest(raw)],pass_fds=(fd,),capture_output=True,timeout=30)
                 finally:os.close(fd)
                 need(prepared.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",prepared.stdout) is not None)
@@ -453,6 +521,7 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
                     process=subprocess.Popen([sys.executable,"-B",str(ROOT/FRESH_EVIDENCE_ENTRY),"--intent-fd",str(pair.intent_fd),"--intent-pin-fd",str(pair.pin_fd)],pass_fds=(pair.intent_fd,pair.pin_fd),start_new_session=True)
                 elif pair is not None:
                     need(type(pair) is _IdentityIntentFDPair)
+                    supervisor_attempted=True
                     process=subprocess.Popen([sys.executable,"-B",str(ROOT/PRELIMINARY_ENTRY),"--intent-fd",str(pair.intent_fd),"--intent-pin-fd",str(pair.pin_fd)],pass_fds=(pair.intent_fd,pair.pin_fd),start_new_session=True)
                 else:process=subprocess.Popen([sys.executable,"-B",str(ROOT/REVALIDATION_ENTRY if retired_revalidation else ROOT/PHASE1_ENTRY if phase1_only else ROOT/SUPERVISOR)],start_new_session=True)
                 result=_wait_supervisor(process)
@@ -460,7 +529,7 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
                 # Never claim cleanup or retire keys needed by a still-live
                 # supervised child. Actual business cleanup is its own terminal.
                 need(process is None or process.poll() is not None)
-                if evidence_only:need(_evidence_supervisor_cleanup_known(supervisor_attempted,process,result))
+                if evidence_only or identity_preliminary:need(_evidence_supervisor_cleanup_known(supervisor_attempted,process,result))
                 need(_retire_owned_custody(raw));permit_retired=True;print("EXPLICIT_SYNTHETIC_PERMIT_CUSTODY_RETIRED",flush=True)
     finally:
         if evidence_only:
@@ -471,6 +540,13 @@ def _launch_once(phase1_only,retired_revalidation=False,identity_preliminary=Fal
             need((not permit_attempted or permit_retired) and not os.path.lexists(CUSTODY))
             if evidence_instruction is not None:_retire_fresh_evidence_instruction_directory(evidence_instruction,evidence_instruction_inode)
             if pair is not None:_retire_fresh_evidence_intent_pair(pair,process)
+        elif identity_preliminary:
+            need(_evidence_supervisor_cleanup_known(supervisor_attempted,process,result))
+            need((not permit_attempted or permit_retired) and not os.path.lexists(CUSTODY))
+            from tests.deploy.current115_product_test_post_start_a01_identity_custody import CUSTODY as PRELIMINARY_IDENTITY_CUSTODY
+            need(not os.path.lexists(PRELIMINARY_IDENTITY_CUSTODY))
+            if evidence_instruction is not None:_retire_preliminary_instruction_directory(evidence_instruction,evidence_instruction_inode)
+            if pair is not None:_retire_identity_intent_pair(pair,process)
         elif pair is not None:_retire_identity_intent_pair(pair,process)
     need(result==0)
 def launch_once():return _launch_once(False)

@@ -330,8 +330,8 @@ class ProductTestContinuedHost:
     def verify_phase(self,phase):
         return phase==self._phase and self._peer=="smarton_admin" and h._read_config(self._target())==h._projection_parts(self._project) and self._peer_read()==_peer_bytes(self._project,"smarton_admin")
     @_owner_host_observe("role_material","material_scope")
-    def role_material(self,role):
-        gate();need(role in self._project.permitted_roles and role in self._l.phase_pki.roles and self.verify_phase(self._phase))
+    def role_material(self,role,*,expected_phase):
+        gate();need(type(expected_phase) is str and expected_phase==self._phase and role in self._project.permitted_roles and role in self._l.phase_pki.roles and self.verify_phase(expected_phase) is True)
         _owner_host_mark("material_identity")
         m=self._l.phase_pki.roles[role];need(type(m) is PhaseRoleMaterial and m.role==role)
         _owner_host_mark("material_issuer")
@@ -353,7 +353,7 @@ class ProductTestContinuedHost:
     def run_root_operator(self,mode,key,variant,password,material,expires_at):
         gate();need(mode in ("start","round") and variant in ("normal","wrong_uid") and key==self.binding.record()["request_key"] and type(material) is PhaseRoleMaterial and type(password) is str and 0<int(time.time())<expires_at<=self._permission.expires_at)
         _owner_host_mark("operator_material")
-        role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher";need(material==self.role_material(role))
+        role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher";need(material==self.role_material(role,expected_phase=self._phase))
         _owner_host_mark("operator_prestage_verify")
         script=verify_prepared_operator_stage(self._operator_stage,work=self._l.work,start_peer_ip=material.relay_ip,db_ip=material.db_ip,private_cidr=self._l.scratch["private_cidr"],issuer_dn=material.client_issuer_dn)
         _owner_host_mark("operator_protected_input")
