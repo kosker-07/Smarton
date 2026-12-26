@@ -72,6 +72,42 @@ class FreshEvidenceObserverTest(unittest.TestCase):
             m._diagnostic_wait_started_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,108)
             self.assertEqual(budget.wall_limit_us,1000000000)
 
+    def test_retired_passive_wait_retains_original_paired_started_budget(self):
+        from dataclasses import replace
+        budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,1,2000000,2000000000)
+        with patch.object(m.common,"_clock",return_value=(1000000,1000000000)):
+            self.assertEqual(m._retired_passive_deadline(origin),101.0)
+            self.assertEqual(m._retired_passive_deadline(replace(origin,budget=replace(budget,wall_limit_us=31000000))),31.0)
+            self.assertEqual(m._retired_passive_deadline(replace(origin,budget=replace(budget,mono_limit_ns=21000000000))),21.0)
+            for changed in (replace(origin,stage=0),replace(origin,budget=replace(budget,phase1_deadline_us=None)),replace(origin,budget=replace(budget,phase1_commitment="x")),replace(origin,budget=replace(budget,wall_limit_us=300000001)),replace(origin,budget=replace(budget,mono_limit_ns=1000000000))):
+                with self.assertRaises(ValueError):m._retired_passive_deadline(changed)
+        self.assertIs(origin.budget,budget)
+
+    def test_exact_retired_frame_starts_only_bounded_observation_after_passive(self):
+        budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)
+        origin=m._ChildOrigin(None,(3,4,5,6,7),8,9,m.Path("/mock"),(1,2),(),budget,1.0,1,200000000,200000000000)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_clock",side_effect=[(1000000,1000000000),(60000000,60000000000),(60000000,60000000000)]),patch.object(m,"_exchange_frame") as exchange:
+            self.assertEqual(m._child_when(2),100.0)
+            exchange.assert_called_once_with(None,6,m.WHEN[2],budget,101.0,False)
+            self.assertEqual(m._CHILD_ORIGIN.stage,2)
+            self.assertIs(m._CHILD_ORIGIN.budget,budget)
+        with patch.object(m,"_CHILD_ORIGIN",origin),patch.object(m,"_CHILD_ORIGIN_STATE","BOUND"),patch.object(m,"_reobserve_child_origin",side_effect=lambda **kwargs:m._CHILD_ORIGIN),patch.object(m.common,"_clock",side_effect=[(1000000,1000000000),(101000000,101000000000)]),patch.object(m,"_exchange_frame") as exchange:
+            with self.assertRaises(ValueError):m._child_when(2)
+            exchange.assert_called_once_with(None,6,m.WHEN[2],budget,101.0,False)
+            self.assertIs(m._CHILD_ORIGIN,origin)
+
+    def test_retired_wait_diagnostics_and_ack_elapsed_do_not_change_state(self):
+        budget=m.common.ObserverBudget(300000000,300000000000,300000000,"a"*64)
+        with patch.object(m,"_CHILD_HOLD_CODE",62),patch.object(m.common,"_clock",return_value=(1000000,1000000000)):
+            m._diagnostic_wait_retired_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,62)
+        for wall,mono,code in ((1000000,40000000000,65),(300000000,40000000000,66),(1000000,39999000000,67)):
+            with patch.object(m,"_CHILD_HOLD_CODE",62),patch.object(m.common,"_clock",return_value=(wall,mono)):
+                m._diagnostic_wait_retired_clock(budget,40.0);self.assertEqual(m._CHILD_HOLD_CODE,code)
+        with patch("builtins.print") as out,patch.object(m.common,"_clock",return_value=(1000000,1000000000)),patch.object(m.time,"monotonic_ns",return_value=62000000000):
+            m._diagnostic_parent_failure("retired_send_pre_peer",budget,1000000000,2000000000)
+            out.assert_called_once_with("FRESH_EVIDENCE_PARENT_HOLD retired_send_pre_peer remaining_seconds=299 ack1_elapsed_seconds=60",flush=True)
+
     def test_started_ack_classification_only_observes_existing_limits(self):
         budget=m.common.ObserverBudget(1000000000,1000000000000)
         for wall,mono,want in ((1000000,1000000000,"started_ack"),(1000000,39999000000,"started_ack_near_stage_boundary"),(1000000,40000000000,"started_ack_stage_elapsed"),(1000000000,40000000000,"started_ack_budget_elapsed")):
