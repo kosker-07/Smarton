@@ -44,7 +44,10 @@ def main():
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(headless=True,chromium_sandbox=True,args=["--ignore-certificate-errors-spki-list="+",".join(args["pins"]),"--host-resolver-rules=MAP "+HOST+" "+args["customer_ip"]+",MAP "+IDP+" "+args["identity_ip"]+",MAP * ~NOTFOUND"])
         try:
-            for lang,who,state,label in (("en","other-tenant","NONE","default_no_grant"),("tr","customer","NONE","own_tr"),("en","customer","QUEUED","own_en"),("en","other-tenant","NONE","other_tenant"),("tr","other-person","NONE","other_person")):
+            cases=(("en","other-tenant","NONE","default_no_grant"),("tr","customer","NONE","own_tr"),("en","customer","QUEUED","own_en"),("en","other-tenant","NONE","other_tenant"),("tr","other-person","NONE","other_person"))
+            focused=os.getenv("SMARTON_CURRENT115_OPTIMIZED_FOCUSED_CUSTOMER_FIXTURE_ONLY")=="yes"
+            if focused:cases=(("tr","customer","NONE","own_tr"),)
+            for lang,who,state,label in cases:
                 text=TEXT[lang];creds=args["identities"][who]
                 ctx=chrome.new_context(service_workers="block",locale="tr-TR" if lang=="tr" else "en-GB",reduced_motion="reduce",viewport={"width":390 if lang=="tr" else 1440,"height":900})
                 page=ctx.new_page();page.set_default_timeout(25000)
@@ -116,5 +119,7 @@ def main():
                     check(label+"_signed_logout_closed",page.evaluate("async()=>{const r=await fetch('/v1/session/status',{cache:'no-store'});return r.status}")==401)
                 finally:ctx.close()
         finally:chrome.close()
-    print(json.dumps({"actual_native_customer_chromium":True,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"request_key_sha256":__import__("hashlib").sha256(last_key.encode()).hexdigest(),"production":False},sort_keys=True),flush=True)
+    report={"actual_native_customer_chromium":True,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"request_key_sha256":__import__("hashlib").sha256(last_key.encode()).hexdigest(),"production":False}
+    if focused:report["focused_optimized_source"]=True
+    print(json.dumps(report,sort_keys=True),flush=True)
 if __name__=="__main__":main()

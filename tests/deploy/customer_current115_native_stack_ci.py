@@ -251,7 +251,8 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
         with tempfile.TemporaryDirectory(prefix="smarton-native-browser-") as bdir:
             bp=Path(bdir);os.chown(bp,uid,gid);bp.chmod(0o700)
             f=bp/"plan.json";f.write_bytes(enc(browser));os.chown(f,uid,gid);f.chmod(0o400)
-            p=subprocess.run(["sudo","-n","-u",runner,"env","GITHUB_ACTIONS=true","SMARTON_CURRENT115_STACK_BROWSER_FIXTURE_ONLY=yes","SMARTON_CURRENT115_BROWSER_PLAN="+str(f),"PLAYWRIGHT_BROWSERS_PATH="+os.environ["PLAYWRIGHT_BROWSERS_PATH"],sys.executable,"-B",str(ROOT/"tests/deploy/customer_current115_native_stack_browser_ci.py")],capture_output=True,timeout=300)
+            focused=optimized and os.getenv("SMARTON_CURRENT115_OPTIMIZED_FOCUSED_CUSTOMER_FIXTURE_ONLY")=="yes"
+            p=subprocess.run(["sudo","-n","-u",runner,"env","GITHUB_ACTIONS=true","SMARTON_CURRENT115_STACK_BROWSER_FIXTURE_ONLY=yes","SMARTON_CURRENT115_BROWSER_PLAN="+str(f),"PLAYWRIGHT_BROWSERS_PATH="+os.environ["PLAYWRIGHT_BROWSERS_PATH"],*(["SMARTON_CURRENT115_OPTIMIZED_FOCUSED_CUSTOMER_FIXTURE_ONLY=yes"] if focused else []),sys.executable,"-B",str(ROOT/"tests/deploy/customer_current115_native_stack_browser_ci.py")],capture_output=True,timeout=300)
             lines=p.stderr.decode(errors="replace").splitlines()
             login_probes=[]
             for line in lines:
@@ -273,7 +274,7 @@ def after(root,project,runtime_project,net,volume,env,opts,rid,ip,server,client,
                 print(json.dumps({"requests":requests,"browser_exit":p.returncode,"assertion":next((v.split("AssertionError: ",1)[1] for v in reversed(lines) if v.startswith("AssertionError: ") and re.fullmatch(r"[A-Za-z0-9_]+",v.split("AssertionError: ",1)[1])),""),"timeout":any("TimeoutError" in s for s in lines),"sandbox_error":any("No usable sandbox" in s or "namespace" in s.lower() and "operation not permitted" in s.lower() for s in lines),"error_class":next((s.split(":",1)[0] for s in reversed(lines) if re.fullmatch(r"[A-Za-z0-9_.]+(?:Error|Exception):.*",s)),""),"last_check":next((s.removeprefix("STACK_BROWSER_CHECK ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_CHECK [A-Za-z0-9_]+",s)),""),"last_step":next((s.removeprefix("STACK_BROWSER_STEP ") for s in reversed(lines) if re.fullmatch(r"STACK_BROWSER_STEP [A-Za-z0-9_]+",s)),"")}),flush=True)
                 raise AssertionError("actual native browser fixture rejected")
             b=json.loads(p.stdout);assert b["actual_native_customer_chromium"] and b["failed"]==0
-            check("stack_actual_native_browser_all_checks",b["passed"]>=30)
+            check("stack_actual_native_browser_all_checks",b["passed"]==13 and b.get("focused_optimized_source") is True if focused else b["passed"]>=30)
             print(json.dumps(b,sort_keys=True),flush=True)
         def consent_decline(label,private_ip):
             assert optimized and label in ("initial","restart")

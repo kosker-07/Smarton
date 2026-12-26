@@ -18,19 +18,14 @@ def main():
     verifier=secrets.token_urlsafe(32);state=secrets.token_urlsafe(32);nonce=secrets.token_urlsafe(32)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     args={"response_type":"code","client_id":CLIENT,"redirect_uri":REDIRECT,"scope":"openid "+SCOPE,"state":state,"nonce":nonce,"code_challenge":challenge,"code_challenge_method":"S256","prompt":"consent"}
-    observed={}
-    # Do not load or submit anything to the future consent callback service.
-    # Chromium intercepts the expected native decline redirect before DNS.
-    def intercept(route):
-        target=urlsplit(route.request.url);q=parse_qs(target.query)
-        observed.update(exact=target._replace(query="").geturl()==REDIRECT and not target.fragment,state=q.get("state")==[state],issuer=q.get("iss")==[ISSUER],denied=q.get("error")==["access_denied"],no_code="code" not in q)
-        route.abort()
+    observed={};callback_attempted=[]
+    action_path="/realms/smarton-ga4-consent/login-actions/consent"
+    action_origin="https://"+IDP
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(headless=True,chromium_sandbox=True,args=["--ignore-certificate-errors-spki-list="+p["identity_pin"],"--host-resolver-rules=MAP "+IDP+" "+p["identity_ip"]+",MAP * ~NOTFOUND"])
         try:
             ctx=chrome.new_context(service_workers="block",locale="en-GB")
             page=ctx.new_page();page.set_default_timeout(30000)
-            page.route(REDIRECT+"?**",intercept)
             page.goto(ISSUER+"/protocol/openid-connect/auth?"+urlencode(args),wait_until="domcontentloaded")
             page.locator("input[name=username]").wait_for()
             check(label+"_optimized_consent_actual_native_username_form",urlsplit(page.url).netloc==IDP and not observed)
@@ -49,19 +44,41 @@ def main():
             check(label+"_optimized_consent_MFA_stops_at_explicit_review",urlsplit(page.url).netloc==IDP and not observed and accept.is_visible() and cancel.is_visible())
             check(label+"_optimized_consent_exact_fixture_scope_presentation",PRESENTATION in page.locator("body").inner_text())
             form=urlsplit(cancel.evaluate("e=>e.form.action"))
-            action_path="/realms/smarton-ga4-consent/login-actions/consent"
             check(label+"_optimized_consent_actual_form_action_fixed_realm_client",form.scheme=="https" and form.netloc==IDP and form.path==action_path and parse_qs(form.query).get("client_id")==[CLIENT] and not form.fragment)
-            # Use the exact rendered native cancel form in the same Chromium
-            # page/cookie context. Manual redirect is essential: the real
-            # customer consent callback is deliberately not provisioned here.
-            with page.expect_response(lambda r:urlsplit(r.url).path==action_path and r.request.method=="POST") as action_event:
-                manual=cancel.evaluate("""async e=>{const f=e.form,fields=new FormData(f,e);if(!fields.has('cancel')||fields.has('accept'))throw Error('fixture cancel submitter');const body=new URLSearchParams();for(const [k,v] of fields){if(typeof v!=='string')throw Error('fixture form field');body.append(k,v)}const r=await fetch(f.action,{method:'POST',body,credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'manual'});return {type:r.type,status:r.status,redirected:r.redirected}}""")
-            response=action_event.value
-            location=response.header_value("location") or ""
-            target=urlsplit(location);params=parse_qs(target.query)
-            check(label+"_optimized_consent_actual_POST_decline_redirect",response.status in (302,303) and target._replace(query="").geturl()==REDIRECT and not target.fragment and params.get("state")==[state] and params.get("iss")==[ISSUER] and params.get("error")==["access_denied"] and "code" not in params)
+            # Normal native browser cancel click. Pause the *actual upstream
+            # response* before the browser follows its future callback. The
+            # fixture then substitutes only a 204 in this scratch browser;
+            # real issuer POST/302 headers are independently recorded first.
+            cdp=ctx.new_cdp_session(page)
+            def paused(event):
+                rid=event["requestId"];request=event["request"];url=urlsplit(request["url"])
+                try:
+                    if url._replace(query="").geturl()==REDIRECT:
+                        callback_attempted.append(True)
+                        cdp.send("Fetch.failRequest",{"requestId":rid,"errorReason":"Aborted"})
+                        return
+                    if url.scheme!="https" or url.netloc!=IDP or url.path!=action_path or request["method"]!="POST" or "responseStatusCode" not in event:
+                        cdp.send("Fetch.failRequest",{"requestId":rid,"errorReason":"Aborted"})
+                        observed.update(unexpected=True);return
+                    locations=[h["value"] for h in event.get("responseHeaders",[]) if h["name"].lower()=="location"]
+                    target=urlsplit(locations[0]) if len(locations)==1 else urlsplit("")
+                    params=parse_qs(target.query)
+                    observed.update(post=True,redirect=event["responseStatusCode"] in (302,303),exact=target._replace(query="").geturl()==REDIRECT and not target.fragment,state=params.get("state")==[state],issuer=params.get("iss")==[ISSUER],denied=params.get("error")==["access_denied"],no_code="code" not in params)
+                    cdp.send("Fetch.fulfillRequest",{"requestId":rid,"responseCode":204,"responseHeaders":[{"name":"Cache-Control","value":"no-store"},{"name":"Content-Length","value":"0"}],"body":""})
+                    observed["navigation_suppressed"]=True
+                except Exception:
+                    observed["cdp_error"]=True
+                    try:cdp.send("Fetch.failRequest",{"requestId":rid,"errorReason":"Aborted"})
+                    except Exception:pass
+            cdp.on("Fetch.requestPaused",paused)
+            cdp.send("Fetch.enable",{"patterns":[{"urlPattern":action_origin+action_path+"*","requestStage":"Response"},{"urlPattern":REDIRECT+"*","requestStage":"Request"}]})
+            cancel.click(no_wait_after=True)
+            deadline=time.time()+15
+            while not observed and time.time()<deadline:page.wait_for_timeout(100)
+            check(label+"_optimized_consent_actual_POST_decline_redirect",all(observed.get(k) is True for k in ("post","redirect","exact","state","issuer","denied","no_code")))
             page.wait_for_timeout(250)
-            check(label+"_optimized_consent_native_decline_no_code_no_callback_wire",manual=={"type":"opaqueredirect","status":0,"redirected":False} and not observed and urlsplit(page.url).netloc==IDP)
+            check(label+"_optimized_consent_native_decline_no_code_no_callback_wire",observed=={"post":True,"redirect":True,"exact":True,"state":True,"issuer":True,"denied":True,"no_code":True,"navigation_suppressed":True} and not callback_attempted and urlsplit(page.url).netloc==IDP)
+            cdp.send("Fetch.disable");cdp.detach()
             ctx.close()
         finally:chrome.close()
     print(json.dumps({"actual_optimized_native_consent_decline":True,"label":label,"passed":len(CHECKS),"checks":CHECKS,"failed":0,"collection_authorized":False,"external":0,"production":False}),flush=True)
