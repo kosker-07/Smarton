@@ -575,7 +575,7 @@ def _replace_fresh_config(*,s,scratch,runtime,projection,before,after):
         raise
     return True
 
-def install_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,history,pre,old_tls,identity,native_policy_sha,work_fd,lock_fd,approval_fd,signature_fd,public_fd,expected_sha,expected_public_sha):
+def install_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,history,pre,old_tls,identity,native_policy_sha,work_fd,lock_fd,approval_fd,signature_fd,public_fd,expected_sha,expected_public_sha,preseed_custody,preseed_key):
     # No actual material or host operation before this separate hard gate.
     # Credential transition currently also hard HOLD; missing quiet reviewed
     # local transaction means config never changes and no peer may start.
@@ -589,7 +589,8 @@ def install_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,history,pre,o
     need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=projection) is True)
     # No config publish until an independently reviewed role adapter returns
     # actual four-verifier rotation proof. Current adapter cannot return True.
-    rotated=install_fresh_auth_role_credentials(work_fd=work_fd,lock_fd=lock_fd,approval_fd=approval_fd,signature_fd=signature_fd,public_fd=public_fd)
+    context=dict(s=s,binding=binding,scratch=scratch,runtime=runtime,projection=projection,approval_sha=expected_sha,work_fd=work_fd,lock_fd=lock_fd)
+    rotated=install_fresh_auth_role_credentials(context=context,preseed_custody=preseed_custody,preseed_key=preseed_key)
     # A bare boolean is not a role transition witness; exact before/after
     # independently observed baseline and fresh hash-only vector required.
     try:
@@ -602,13 +603,13 @@ def install_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,history,pre,o
         need(_replace_fresh_config(s=s,scratch=scratch,runtime=runtime,projection=projection,before=original,after=_config_parts(projection)) is True)
     except BaseException:
         try:
-            restored=restore_fresh_auth_role_credentials(work_fd=work_fd,lock_fd=lock_fd)
+            restored=restore_fresh_auth_role_credentials(context=context,preseed_custody=preseed_custody,preseed_key=preseed_key,original=role_original,fresh_target_hashes=fresh_hashes)
             need(verify_transition(projection,role_original,restored,fresh_target_hashes=fresh_hashes,restored=True) is True)
         except BaseException:raise RuntimeError("fresh auth role restoration HOLD; retire whole isolated scratch") from None
         raise
     return InstalledAuthOnlyHost(projection,tuple(sorted(original.items())),scratch["target_container_id"],lock,expected_sha,role_original,fresh_hashes)
 
-def restore_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,installed,work_fd,lock_fd):
+def restore_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,installed,work_fd,lock_fd,preseed_custody,preseed_key):
     # Exact reaped app/peer and zero network clients precede restore. No
     # expiration renewal: restoration remains necessary after expiry.
     gate()
@@ -622,8 +623,9 @@ def restore_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,installed,wor
     original=dict(installed.original)
     # Close candidate trust first, then restore exact archived verifier bytes.
     need(_replace_fresh_config(s=s,scratch=scratch,runtime=runtime,projection=p,before=_config_parts(p),after=original) is True)
+    context=dict(s=s,binding=binding,scratch=scratch,runtime=runtime,projection=p,approval_sha=installed.approval_sha,work_fd=work_fd,lock_fd=lock_fd)
     try:
-        restored=restore_fresh_auth_role_credentials(work_fd=work_fd,lock_fd=lock_fd)
+        restored=restore_fresh_auth_role_credentials(context=context,preseed_custody=preseed_custody,preseed_key=preseed_key,original=installed.role_original,fresh_target_hashes=installed.fresh_target_hashes)
         need(verify_transition(p,installed.role_original,restored,fresh_target_hashes=installed.fresh_target_hashes,restored=True) is True)
     except BaseException:raise RuntimeError("fresh auth role restoration HOLD; retire whole isolated scratch") from None
     initial,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)

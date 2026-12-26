@@ -209,17 +209,22 @@ class Cases(unittest.TestCase):
         old=roles.RoleCredentialBaseline(roles._scope(p),"3"*64,p.catalogue_sha,"4"*64,tuple((r,format(i+20,"064x")) for i,r in enumerate(roles.ROLES)),19,0)
         fresh=replace(old,target_verifier_hashes=tuple((r,format(i+30,"064x")) for i,r in enumerate(roles.ROLES)))
         binding=SimpleNamespace(digest=p.binding_sha);fact=SimpleNamespace(phase1=SimpleNamespace(phase1=SimpleNamespace(commitment=p.phase1_commitment)),initial_hashes=p.initial_hashes,initial_ident_sha=p.initial_ident_sha,role_baseline_sha=p.role_baseline_sha,catalogue_sha=p.catalogue_sha)
-        args=dict(s=None,binding=binding,scratch={"target_container_id":"a"*64},runtime="fixture",facts=fact,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,work_fd=9,lock_fd=10,approval_fd=11,signature_fd=12,public_fd=13,expected_sha="5"*64,expected_public_sha="6"*64)
+        args=dict(s=None,binding=binding,scratch={"target_container_id":"a"*64},runtime="fixture",facts=fact,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,work_fd=9,lock_fd=10,approval_fd=11,signature_fd=12,public_fd=13,expected_sha="5"*64,expected_public_sha="6"*64,preseed_custody=object(),preseed_key=object())
         with patch.object(m,"gate"),patch.object(m,"_fresh_lock",return_value=(1,2)),patch.object(m,"observe_fresh_auth_only_material",return_value=p),patch.object(m,"_actual_initial_config",return_value=(parts,p.old_client_spki,server)),patch.object(m,"_assert_owned_no_peer",return_value=True),patch.object(m,"_replace_fresh_config",return_value=True) as config:
             # Actual role adapter remains hard HOLD even when host test gate is mocked.
             with self.assertRaises(ValueError):m.install_fresh_auth_only_host(**args)
             config.assert_not_called()
-            with patch.object(roles,"install_fresh_auth_role_credentials",return_value=(old,fresh,fresh.target_verifier_hashes)):
+            with patch.object(roles,"install_fresh_auth_role_credentials",return_value=(old,fresh,fresh.target_verifier_hashes)) as rotate:
                 installed=m.install_fresh_auth_only_host(**args)
+                self.assertEqual(rotate.call_args.kwargs["context"],dict(s=None,binding=binding,scratch=args["scratch"],runtime="fixture",projection=p,approval_sha=args["expected_sha"],work_fd=9,lock_fd=10))
+                self.assertIs(rotate.call_args.kwargs["preseed_custody"],args["preseed_custody"])
+                self.assertIs(rotate.call_args.kwargs["preseed_key"],args["preseed_key"])
             self.assertEqual((installed.role_original,installed.fresh_target_hashes),(old,fresh.target_verifier_hashes))
             config.assert_called_once()
-            with patch.object(roles,"restore_fresh_auth_role_credentials",return_value=old):
-                self.assertTrue(m.restore_fresh_auth_only_host(s=None,binding=binding,scratch=args["scratch"],runtime="fixture",facts=fact,installed=installed,work_fd=9,lock_fd=10))
+            with patch.object(roles,"restore_fresh_auth_role_credentials",return_value=old) as restore:
+                self.assertTrue(m.restore_fresh_auth_only_host(s=None,binding=binding,scratch=args["scratch"],runtime="fixture",facts=fact,installed=installed,work_fd=9,lock_fd=10,preseed_custody=args["preseed_custody"],preseed_key=args["preseed_key"]))
+                self.assertEqual(restore.call_args.kwargs["original"],old)
+                self.assertEqual(restore.call_args.kwargs["fresh_target_hashes"],fresh.target_verifier_hashes)
             self.assertEqual(config.call_count,2)
             self.assertEqual(config.call_args.kwargs["after"],parts)
     def test_final_stage3_gate_precedes_any_staged_reads(self):
