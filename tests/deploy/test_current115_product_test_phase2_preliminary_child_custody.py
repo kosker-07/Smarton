@@ -40,4 +40,18 @@ class PreliminaryChildCustodyTest(unittest.TestCase):
         from tests.deploy.current115_product_test_phase2_fresh_evidence_observer import FRAMES
         self.assertTrue(set(controller.WHEN+controller.ACK).isdisjoint(FRAMES))
 
+    def test_actual_inner_current_reused_only_inside_each_complete_observation(self):
+        import inspect
+        source=inspect.getsource(m.observe_child_before)
+        self.assertNotIn("verify_preliminary_child_current_again(",source)
+        self.assertLess(source.index("_verified_scope(work,retired.history)"),source.index("observe_preliminary_independent_issuer(work_fd,retired)"))
+        self.assertLess(source.index("read_reviewed_intent_fds(intent_fd,intent_pin_fd)"),source.index("observe_preliminary_independent_issuer(work_fd,retired)"))
+        self.assertIn("observed.current==retired",source)
+        self.assertIn("current,issuer=observed.current,observed.issuer",source)
+        self.assertIn("require_preliminary_child_origin(stages=(3,4),work_fd=work_fd)",source)
+        issue=inspect.getsource(m.prepare_and_issue_child_instruction)
+        self.assertEqual(issue.count("observe_child_before(work_fd,retired,old,intent_fd,intent_pin_fd)"),3)
+        self.assertLess(issue.index("prepare_child_lock(work_fd,retired)"),issue.index("with _hold(work_fd,retired)"))
+        self.assertLess(issue.rindex("observe_child_before("),issue.index("sig=key.sign("))
+
 if __name__=="__main__":unittest.main()

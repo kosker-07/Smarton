@@ -350,14 +350,17 @@ def observe_preliminary_old_native_live(work_fd,history):
 
 def observe_preliminary_independent_issuer(work_fd,retired):
     _origin((3,4),work_fd)
-    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_independent_issuer
+    from tests.deploy.current115_product_test_phase2_strict40_native_observation import observe_independent_issuer,IndependentIssuerCurrentObservation
     from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
-    # This exact native leaf performs the actual full retired/current read
-    # before AND after its independent issuer/locator observation. Do not
-    # repeat those adjacent reads in this outer origin/type projection.
+    # The fixed native leaf independently measures actual current before
+    # and after issuer/locator observation. Return its exact typed actual
+    # current, not a caller expectation or a fabricated observation.
     actual=observe_independent_issuer(work_fd,retired)
-    need(type(actual) is NativeIssuerObservation and actual.execution_authorized is False)
+    need(type(actual) is IndependentIssuerCurrentObservation and actual.execution_authorized is False)
+    need(type(actual.current) is ChildRetirementObservation and actual.current.execution_authorized is False and actual.current==retired)
+    need(type(actual.issuer) is NativeIssuerObservation and actual.issuer.execution_authorized is False)
     _origin((3,4),work_fd);return actual
+
 
 def observe_preliminary_stopped_reviewer(work_fd,retired):
     _origin((4,),work_fd)

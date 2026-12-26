@@ -37,11 +37,12 @@ class PreliminaryChildObserverTest(unittest.TestCase):
         from dataclasses import replace
         from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
         actual=NativeIssuerObservation(*([None]*20))
-        prior=object();locator=object()
+        prior=m.ChildRetirementObservation(None,None,"a"*64,"b"*64,"c"*64);locator=object()
         with patch.object(m,"_origin") as origin,patch.object(m,"verify_preliminary_child_current_again") as outer,patch.object(native,"_child_gate"),patch.object(native,"_child_current",return_value=prior) as inner,patch.object(native,"_read_locator",return_value=locator) as loc,patch.object(native,"_actual_issuer",return_value=actual):
-            self.assertIs(m.observe_preliminary_independent_issuer(3,prior),actual)
+            result=m.observe_preliminary_independent_issuer(3,prior)
+            self.assertIs(result.current,prior);self.assertIs(result.issuer,actual);self.assertFalse(result.execution_authorized)
             self.assertEqual(origin.call_count,2);self.assertEqual(inner.call_count,2);self.assertEqual(loc.call_count,2);outer.assert_not_called()
-        with patch.object(m,"_origin"),patch.object(native,"observe_independent_issuer",return_value=replace(actual,execution_authorized=True)):
+        with patch.object(m,"_origin"),patch.object(native,"observe_independent_issuer",return_value=native.IndependentIssuerCurrentObservation(prior,replace(actual,execution_authorized=True))):
             with self.assertRaises(ValueError):m.observe_preliminary_independent_issuer(3,prior)
 
     def test_measured_inherited_signed_business_union(self):
@@ -69,5 +70,13 @@ class PreliminaryChildObserverTest(unittest.TestCase):
             actual[label]=original
         a["customer_container_id"]="f"*64
         with self.assertRaises(ValueError):m._expected_old_native_resources(work,token,a,h)
+
+    def test_issuer_outer_refuses_changed_inner_current(self):
+        from dataclasses import replace
+        from tests.deploy.current115_product_test_post_start_a01_native_observer import NativeIssuerObservation
+        actual=NativeIssuerObservation(*([None]*20))
+        prior=m.ChildRetirementObservation(None,None,"a"*64,"b"*64,"c"*64)
+        with patch.object(m,"_origin"),patch.object(native,"_child_gate"),patch.object(native,"_child_current",side_effect=[prior,replace(prior,retirement_sha="d"*64)]),patch.object(native,"_read_locator",return_value=object()),patch.object(native,"_actual_issuer",return_value=actual):
+            with self.assertRaises(ValueError):m.observe_preliminary_independent_issuer(3,prior)
 
 if __name__=="__main__":unittest.main()

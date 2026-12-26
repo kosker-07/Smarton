@@ -5,6 +5,7 @@ signing, browser, network mutation or authority. Shared frozen types and
 reviewed pure/protected readers are reused. Actual graph stays HOLD.
 """
 from pathlib import Path
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 import json,os,re,stat,subprocess,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -116,6 +117,158 @@ def _same_mount_records(first,second):
         return canonical([result[name] for name in sorted(result)])
     return by_destination(first)==by_destination(second)
 
+
+def _batch_child_policy_images(token):
+    """Exact reviewed batched typed inventory+inspect for two fixed images."""
+    gate()
+    from tests.deploy.current115_product_test_native_scratch import LABEL
+    need(type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None)
+    prefix="smarton-product-native-"+token
+    names=(prefix+"-issuer:review",prefix+"-app:review")
+    listed=subprocess.run(["docker","image","ls","--all","--format","{{json .}}"],capture_output=True,timeout=10)
+    need(listed.returncode==0 and not listed.stderr and type(listed.stdout) is bytes and len(listed.stdout)<=4194304)
+    counts={name:0 for name in names}
+    for line in listed.stdout.splitlines():
+        row=json.loads(line);need(type(row) is dict and type(row.get("Repository")) is str and type(row.get("Tag")) is str)
+        name=row["Repository"]+":"+row["Tag"]
+        if name in counts:counts[name]+=1
+    need(all(n==1 for n in counts.values()))
+    result=subprocess.run(["docker","image","inspect",*names],capture_output=True,timeout=10)
+    need(result.returncode==0 and not result.stderr and type(result.stdout) is bytes and len(result.stdout)<=len(names)*1048576)
+    rows=json.loads(result.stdout);need(type(rows) is list and len(rows)==len(names))
+    out={}
+    for name,item in zip(names,rows):
+        need(type(item) is dict and type(item.get("RepoTags")) is list and name in item["RepoTags"] and
+            type(item.get("Id")) is str and re.fullmatch(r"sha256:[0-9a-f]{64}",item["Id"]) is not None and type(item.get("Config")) is dict)
+        labels=item["Config"].get("Labels");need(type(labels) is dict and labels.get(LABEL)==token)
+        out[name]=item
+    need(set(out)==set(names));return out
+
+def _read_child_issuer_policy(path,sha):
+    gate()
+    from tests.deploy.current115_product_test_native_scratch_operator import FIELDS
+    raw=protected_read(path,16384);need(digest(raw)==sha)
+    def pairs(items):
+        out={}
+        for k,v in items:need(k not in out);out[k]=v
+        return out
+    v=json.loads(raw.decode("ascii"),object_pairs_hook=pairs);need(type(v) is dict and set(v)==FIELDS and raw==canonical(v))
+    need(v["purpose"]=="SMARTON_CURRENT115_PRODUCT_NATIVE_PRECURSOR_OPERATOR_POLICY_V1" and type(v["token"]) is str and re.fullmatch(r"[a-f0-9]{12}",v["token"]) is not None)
+    prefix="smarton-product-native-"+v["token"]
+    need((v["db_name"],v["db_network"],v["ui_network"],v["volume"],v["issuer_image"],v["app_image"])==(prefix+"-db",prefix+"-dbnet",prefix+"-uinet",prefix+"-identity",prefix+"-issuer:review",prefix+"-app:review"))
+    images=_batch_child_policy_images(v["token"])
+    need(images[v["issuer_image"]]["Id"]==v["issuer_image_id"] and images[v["app_image"]]["Id"]==v["app_image_id"])
+    root=Path(v["work"]);need(root.is_absolute() and root.resolve()==root and root.name==prefix and path==root/"operator-policy.json")
+    rs=root.lstat();need(rs.st_uid==0 and rs.st_gid==0 and (rs.st_mode&0o777)==0o700)
+    need(type(v["expires_at"]) is int and int(time.time())<v["expires_at"]<=int(time.time())+600)
+    return v,root
+
+def _verify_child_db_issuer_config(v,root,token,issuer,approval,projection):
+    """Independent pinned image + actual effective config; read-only."""
+    gate()
+    db=owned("container",v["db_name"],token)
+    need(db["Id"]==v["db_id"] and db["Config"]["Image"]==PG)
+    # Fixed read-only digest reference, not a caller-selected command or tag.
+    # Exact owned issuer tag inventory, then one inspect for the two images.
+    from tests.deploy.current115_product_test_native_scratch import LABEL
+    ri=subprocess.run(["docker","image","ls","--all","--format","{{json .}}"],capture_output=True,timeout=10)
+    need(ri.returncode==0 and not ri.stderr and type(ri.stdout) is bytes and len(ri.stdout)<=4194304)
+    count=0
+    for line in ri.stdout.splitlines():
+        row=json.loads(line);need(type(row) is dict and type(row.get("Repository")) is str and type(row.get("Tag")) is str)
+        if row["Repository"]+":"+row["Tag"]==v["issuer_image"]:count+=1
+    need(count==1)
+    q=subprocess.run(["docker","image","inspect",PG,v["issuer_image"]],capture_output=True,timeout=8)
+    need(q.returncode==0 and not q.stderr and type(q.stdout) is bytes and len(q.stdout)<=2097152)
+    rows=json.loads(q.stdout);need(type(rows) is list and len(rows)==2 and all(type(r) is dict for r in rows));pg,image=rows
+    need(type(image.get("RepoTags")) is list and v["issuer_image"] in image["RepoTags"] and type(image.get("Config")) is dict and type(image["Config"].get("Labels")) is dict and image["Config"]["Labels"].get(LABEL)==token)
+    need(pg["Id"]==db["Image"] and any(x in (PG,"docker.io/library/"+PG) for x in pg["RepoDigests"]))
+    volume=owned("volume",v["volume"],token);need(volume["Name"]==v["volume_id"]==v["volume"] and volume["Driver"]=="local")
+    dbdir=root/"identity-db";dbmounts=(("volume",v["volume"],"/var/lib/postgresql/data",True),
+        ("bind",str(dbdir),"/run/product-test-idp-db",False),("bind",str(dbdir/"init.sql"),"/docker-entrypoint-initdb.d/00-product-test.sql",False))
+    from internal.runtime.current115_product_test_native_identity import IDENTITY_DB_ADMIN
+    validate_effective_config(db,pg,kind="db",image_id=pg["Id"],image_ref=PG,network=v["db_network"],environment=db_environment(IDENTITY_DB_ADMIN),mounts=dbmounts)
+    need(set(db["NetworkSettings"]["Networks"])=={v["db_network"]})
+    validate_endpoint(db,name=v["db_network"],network_id=v["db_network_id"],ip=v["db_ip"],running=True)
+    need(image["Id"]==v["issuer_image_id"])
+    imounts=(("bind",str(root/"issuer"),"/run/smarton-product-test-idp",False),
+        ("bind",str(root/"active-realm.json"),"/opt/keycloak/data/import/smarton-product-review-test-realm.json",False))
+    validate_effective_config(issuer,image,kind="issuer",image_id=v["issuer_image_id"],image_ref=v["issuer_image"],network=v["db_network"],
+        environment=issuer_environment(approval.digest,digest(projection)),mounts=imounts)
+    need(set(issuer["NetworkSettings"]["Networks"])=={v["db_network"],v["ui_network"]})
+    validate_endpoint(issuer,name=v["db_network"],network_id=v["db_network_id"],ip=v["issuer_db_ip"],running=True)
+    validate_endpoint(issuer,name=v["ui_network"],network_id=v["ui_network_id"],ip=v["issuer_ui_ip"],running=True)
+    return db["Id"],volume["Name"]
+
+def _observe_independent_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key_policy_sha,reviewer_ui_ca_sha,reviewer_ui_cert_sha,work_fd):
+    """Private common actual read-only observer; no Supervisor/native object.
+
+    Locator values are nonauthorizing comparison commitments; independent
+    caller must first resolve the original current business state and public
+    locator from its fixed protected path. No arbitrary paths/secret inputs.
+    """
+    _child_gate((3,4),work_fd);need(os.geteuid()==0 and type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None)
+    prefix="smarton-product-native-"+token;work=Path("/tmp")/prefix
+    def work_current():
+        a=work.lstat();need(work.resolve()==work and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,work_dev,work_ino))
+    work_current();policy_path=work/"operator-policy.json";pin=policy_sha;v,root=_read_child_issuer_policy(policy_path,pin)
+    need(root==work and v["token"]==token)
+    approval_path=work/"approved-precursor.json";keys_path=work/"approved-public-keys.json"
+    raw=protected_read(approval_path,16384);approval=parse_approval(raw,expected_sha=approval_sha,now=int(time.time()));a=approval.record()
+    need(db_observation(v)==a["identity_db_cluster"])
+    need(all(a[k]==v[k] for k in ("tenant","actors","customer_external_sub","reviewer_external_sub","db_cidr","ui_cidr","db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip","expires_at")))
+    reviewer_ip=fixed_native_slots(a["db_cidr"],a["ui_cidr"])["reviewer_ip"];need(reviewer_slot(approval,reviewer_ip)==reviewer_ip)
+    # Actual rooted fresh realm commitment, exact same approved issuer material.
+    realm=protected_read(work/"realm.json");r=json.loads(realm,object_pairs_hook=_pairs);users=r["users"]
+    need(digest(realm)==a["realm_sha"] and canonical(r)==realm and type(users) is list and len(users)==2 and {u["id"] for u in users}=={a["customer_external_sub"],a["reviewer_external_sub"]})
+    need(all(type(u["username"]) is str and re.fullmatch(r"product-test-"+("reviewer" if u["id"]==a["reviewer_external_sub"] else "customer")+r"-[a-f0-9]{12}",u["username"]) for u in users))
+    need(_read_fixed_group_file(work/"active-realm.json",0,65536)==realm)
+    issuer_name=prefix+"-issuer";item=owned("container",issuer_name,token);no_ports(item)
+    need(item["State"]["Running"] is True and item["Image"]==v["issuer_image_id"] and
+        set(item["NetworkSettings"]["Networks"])=={v["db_network"],v["ui_network"]})
+    mounts=item["Mounts"];need(len(mounts)==2 and all(not x["RW"] and x["Type"]=="bind" for x in mounts) and
+        {x["Destination"]:x["Source"] for x in mounts}=={"/run/smarton-product-test-idp":str(work/"issuer"),"/opt/keycloak/data/import/smarton-product-review-test-realm.json":str(work/"active-realm.json")})
+    exact_network(v["db_network"],v["db_network_id"],token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
+    expected={issuer_name:v["issuer_ui_ip"]}
+    exact_network(v["ui_network"],v["ui_network_id"],token,v["ui_cidr"],expected)
+    ca=protected_read(work/"pki/issuer/ca.pem");cert=protected_read(work/"pki/issuer/server.pem");key=protected_read(work/"pki/issuer/server.key")
+    rca=protected_read(work/"pki/reviewer/ca.pem");rcert=protected_read(work/"pki/reviewer/server.pem");rkey=protected_read(work/"pki/reviewer/server.key")
+    need(digest(ca)==a["issuer_ca_sha"] and digest(cert)==a["issuer_cert_sha"] and digest(rca)!=digest(ca) and digest(rcert)!=digest(cert)
+        and digest(rca)==reviewer_ui_ca_sha and digest(rcert)==reviewer_ui_cert_sha)
+    now=int(time.time())
+    tls_material(ca,cert,key,urlsplit(ISSUER).hostname,now,a["expires_at"])
+    tls_material(rca,rcert,rkey,urlsplit(REVIEW_ORIGIN).hostname,now,a["expires_at"])
+    from internal.runtime.current115_product_test_native_identity import issuer_projection
+    projection=issuer_projection(approval,realm)
+    issuer_dir=work/"issuer";d=issuer_dir.lstat();need(issuer_dir.resolve()==issuer_dir and stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,0,0o750))
+    need(set(x.name for x in issuer_dir.iterdir())=={"identity-db-ca.pem","identity-db-password","issuer-ca.pem","issuer-tls-cert.pem","issuer-tls-key.pem","projection.txt"})
+    need(_read_fixed_group_file(issuer_dir/"issuer-ca.pem",0,65536)==ca and _read_fixed_group_file(issuer_dir/"issuer-tls-cert.pem",0,65536)==cert and
+        _read_fixed_group_file(issuer_dir/"issuer-tls-key.pem",0,65536)==key and _read_fixed_group_file(issuer_dir/"projection.txt",0,16384)==projection and
+        _read_fixed_group_file(issuer_dir/"identity-db-ca.pem",0,65536)==protected_read(work/"pki/db/ca.pem") and
+        _read_fixed_group_file(issuer_dir/"identity-db-password",0,120)==_read_fixed_group_file(work/"identity-db/identity-role-password",70,120))
+    del key,rkey
+    db_id,volume=_verify_child_db_issuer_config(v,root,token,item,approval,projection)
+    before=protected_read(keys_path,16384)
+    _tls_leaf(a["issuer_ui_ip"],urlsplit(ISSUER).hostname,ca,cert)
+    document=issuer_doc(v,root,"/.well-known/openid-configuration")
+    need((document["issuer"],document["authorization_endpoint"],document["token_endpoint"],document["jwks_uri"])==
+        (ISSUER,ISSUER+"/protocol/openid-connect/auth",ISSUER+"/protocol/openid-connect/token",ISSUER+"/protocol/openid-connect/certs"))
+    pub,spki=exact_approved_jwks(approval,before,issuer_doc(v,root,"/protocol/openid-connect/certs"),key_policy_sha)
+    _tls_leaf(a["issuer_ui_ip"],urlsplit(ISSUER).hostname,ca,cert)
+    exact_network(v["db_network"],v["db_network_id"],token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
+    exact_network(v["ui_network"],v["ui_network_id"],token,v["ui_cidr"],expected)
+    again=owned("container",issuer_name,token);no_ports(again)
+    need(_verify_child_db_issuer_config(v,root,token,again,approval,projection)==(db_id,volume))
+    need(protected_read(keys_path,16384)==before)
+    need(protected_read(approval_path,16384)==raw)
+    need(_read_child_issuer_policy(policy_path,pin)==(v,root))
+    need((again["Id"],again["Image"],again["State"]["Running"])==(item["Id"],item["Image"],True))
+    need(_same_mount_records(item["Mounts"],again["Mounts"]))
+    need(db_observation(v)==a["identity_db_cluster"])
+    need(int(time.time())<a["expires_at"])
+    work_current()
+    return NativeIssuerObservation(approval,pin,key_policy_sha,pub,spki,item["Id"],item["Image"],v["ui_network_id"],
+        a["ui_cidr"],a["issuer_ui_ip"],reviewer_ip,digest(rca),digest(rcert),a["expires_at"],db_id,v["db_network_id"],v["db_cidr"],v["db_ip"],v["issuer_db_ip"],volume)
 
 def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key_policy_sha,reviewer_ui_ca_sha,reviewer_ui_cert_sha,live_reviewer):
     """Private common actual read-only observer; no Supervisor/native object.
@@ -332,13 +485,23 @@ def _actual_issuer(locator,*,live):
     need(type(result) is obs.NativeIssuerObservation and result.execution_authorized is False and result.expires_at*1000000<=v["original_deadline_us"] and _native_work(locator)==work)
     return result
 
+@dataclass(frozen=True,slots=True,repr=False)
+class IndependentIssuerCurrentObservation:
+    current:"ChildRetirementObservation"
+    issuer:NativeIssuerObservation
+    execution_authorized:bool=False
+
 def observe_independent_issuer(work_fd,retired):
-    """Independent child on actual release observation, no caller native dict."""
+    """Fixed child issuer-only snapshot batching; no cached transition."""
     _child_gate((3,4),work_fd);first=_child_current(work_fd,retired);loc=_read_locator(work_fd,first)
-    issuer=_actual_issuer(loc,live=False)
-    after=_child_current(work_fd,retired);need(_read_locator(work_fd,after)==loc)
+    v=loc.record();work=_native_work(loc)
+    issuer=_observe_independent_issuer_public(token=v["native_token"],work_dev=v["native_work_dev"],work_ino=v["native_work_ino"],
+        policy_sha=v["operator_policy_sha"],approval_sha=v["approval_sha"],key_policy_sha=v["native_key_policy_sha"],
+        reviewer_ui_ca_sha=v["reviewer_ui_ca_sha"],reviewer_ui_cert_sha=v["reviewer_ui_cert_sha"],work_fd=work_fd)
+    need(type(issuer) is NativeIssuerObservation and issuer.execution_authorized is False and issuer.expires_at*1000000<=v["original_deadline_us"] and _native_work(loc)==work)
+    after=_child_current(work_fd,retired);need(first==after==retired and _read_locator(work_fd,after)==loc)
     _child_gate((3,4),work_fd)
-    return issuer
+    return IndependentIssuerCurrentObservation(after,issuer)
 
 def _public_custody(work_fd,current,locator,issuer,*,sealed):
     """Public fixed custody files only; no signing-private file read.
