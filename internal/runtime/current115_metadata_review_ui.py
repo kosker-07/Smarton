@@ -54,3 +54,10 @@ class MetadataReviewUI:
         if result.state=="REVIEW_COMMITTED":
             return UIResponse(200,"METADATA_REVIEW_COMMITTED","<p>Independent metadata-only reviewer decision recorded. No provider call, enrollment epoch or transport permission.</p>")
         return UIResponse(403,"HOLD","<p>Metadata review unconfirmed. Do not retry automatically.</p>")
+
+class NativeMetadataReviewUI(MetadataReviewUI):
+    """Dedicated native fixture composition; generic mock profile cannot run it."""
+    def __init__(self,repository,*,enabled=False):
+        if enabled and (type(repository) is not MetadataReviewerRepository or repository.native_review_policy_sha is None):
+            raise ValueError("exact native metadata reviewer policy required")
+        super().__init__(repository,enabled=enabled)

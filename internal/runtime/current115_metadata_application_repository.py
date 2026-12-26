@@ -11,7 +11,7 @@ from ipaddress import IPv4Address,IPv4Network
 import json,re,time
 from internal.runtime.current115_a01_metadata_review_intent import prepare_review_intent
 from internal.runtime.current115_metadata_reviewer_identity import (
-    ReviewChallenge,ReviewAction,ReviewIdentityEvidence,verify_and_record,
+    ReviewChallenge,ReviewAction,ReviewIdentityEvidence,verify_and_record,native_policy_commitment,verify_native_and_record,
 )
 from internal.runtime.current115_metadata_review_action import MetadataReviewActionService
 from internal.skills.role_attempts import RoleAttemptRepository,AttemptUnavailable
@@ -124,12 +124,21 @@ class MetadataReviewerRepository:
     enabled is server configuration, not authority or a request parameter.
     The SQL service role and exact scope must be independently authorized.
     """
-    def __init__(self,connections,actions,*,expected_server,client_dn,issuer_dn,issuer,keys,bindings,mfa_acr,enabled=False,clock=time.time):
+    def __init__(self,connections,actions,*,expected_server,client_dn,issuer_dn,issuer,keys,bindings,mfa_acr,enabled=False,clock=time.time,native_binding=None):
         _need(callable(connections) and type(actions) is MetadataReviewActionService and callable(clock) and type(enabled) is bool)
         _need(_private(expected_server) and _role_dn(client_dn,REVIEW_ROLE) and _dn(issuer_dn) and type(keys) is dict and type(bindings) is dict and type(mfa_acr) in (set,frozenset))
         self._connections=connections;self._actions=actions;self._server=expected_server;self._client_dn=client_dn;self._issuer_dn=issuer_dn
         self._issuer=issuer;self._keys=dict(keys);self._bindings=dict(bindings);self._acr=frozenset(mfa_acr)
-        self._enabled=enabled;self._clock=clock
+        self._enabled=enabled;self._clock=clock;self._native_binding=native_binding
+        if native_binding is not None:
+            from internal.runtime.current115_metadata_reviewer_native_identity import ReviewerBinding,ISSUER
+            from internal.auth.oidc_identity import SubjectBinding
+            _need(type(native_binding) is ReviewerBinding and issuer==ISSUER and set(mfa_acr)=={"2"}
+                and bindings=={native_binding.external_sub:SubjectBinding(native_binding.tenant,native_binding.reviewer_actor)})
+
+    @property
+    def native_review_policy_sha(self):
+        return None if self._native_binding is None else native_policy_commitment(binding=self._native_binding,keys=self._keys)
 
     def _read_stored(self,expected_nonce):
         """Dedicated read-only UI scope; no decision or raw credential."""
@@ -198,8 +207,19 @@ class MetadataReviewerRepository:
                         if db.execute(APPROVE_SQL,(ev.nonce_sha,ev.intent_sha,ev.tenant,ev.actor,ev.policy_sha,
                                      ev.action_sha,ev.action_until,ev.identity_sha,ev.expires_at)).fetchone()!=(True,):return False
                         recorded.append(ev);return True
-                    good=verify_and_record(challenge=stored.challenge,action=action,token=token,expected_nonce=expected_nonce,
-                        issuer=self._issuer,keys=self._keys,bindings=self._bindings,mfa_acr=self._acr,record=record,clock=self._clock)
+                    if self._native_binding is not None:
+                        # Actual dedicated native fixture uses purpose-specific
+                        # fixed issuer/audience, pwd+mfa and independent A15
+                        # binding; no generic policy fallback on failure.
+                        v=json.loads(stored.canonical_record.decode("ascii"))["intent"]
+                        good=verify_native_and_record(challenge=stored.challenge,action=action,token=token,expected_nonce=expected_nonce,
+                            binding=self._native_binding,configuration_reviewer_actor=v["configuration_reviewer_actor"],keys=self._keys,record=record,clock=self._clock)
+                    else:
+                        # Previously reviewed generic adapter remains synthetic
+                        # unit composition only; native activation requires the
+                        # independently configured exact native_binding.
+                        good=verify_and_record(challenge=stored.challenge,action=action,token=token,expected_nonce=expected_nonce,
+                            issuer=self._issuer,keys=self._keys,bindings=self._bindings,mfa_acr=self._acr,record=record,clock=self._clock)
                     if good is not True or len(recorded)!=1:
                         db.rollback();return MetadataReviewResult("HOLD_DENIED")
                     commit_started=True
