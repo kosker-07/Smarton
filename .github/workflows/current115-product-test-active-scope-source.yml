@@ -1,0 +1,20 @@
+name: Current115 product-test active scope host source review
+on:
+  push:
+    branches: [review/roky-current115-product-test-active-scope-source]
+permissions:
+  contents: read
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and isolated test scope contract
+        run: |
+          test "$(git rev-parse HEAD^)" = f6df95997fd062a183a94e7b445ce86fd282f594
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy" PYTHONDONTWRITEBYTECODE=1 "$(command -v python3)" -B -m unittest -v tests.unit.test_current115_product_test_active_scope_contract tests.unit.test_current115_product_test_active_scope_host tests.unit.test_current115_product_test_visibility_supervisor
+          echo 'product_test_active_scope_source_only=true actual_scope=false actual_identity=false grant=false receipt=false epoch=false provider=false production=false'
