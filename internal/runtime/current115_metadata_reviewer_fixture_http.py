@@ -440,7 +440,7 @@ def serve_fixture(app,*,bind_ip,ui_cidr,cert_path,key_path,expected_ui_cert_sha)
                 need(type(reply) is Reply)
                 raw=reply.body.encode("utf-8")
                 self.send_response(reply.status)
-                for k,v in (("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("Referrer-Policy","no-referrer"),("X-Content-Type-Options","nosniff"),("Content-Security-Policy","default-src 'none'; form-action 'self'; frame-ancestors 'none'"),("X-SMARTON-REVIEW-STATE",reply.state),("Connection","close")):self.send_header(k,v)
+                for k,v in (("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("Referrer-Policy","same-origin"),("X-Content-Type-Options","nosniff"),("Content-Security-Policy","default-src 'none'; form-action 'self' "+ISSUER+"/protocol/openid-connect/auth; frame-ancestors 'none'"),("X-SMARTON-REVIEW-STATE",reply.state),("Connection","close")):self.send_header(k,v)
                 if reply.location:
                     need(reply.location==ACTION_PATH or reply.location.startswith(ISSUER+"/protocol/openid-connect/auth?"))
                     self.send_header("Location",reply.location)
@@ -449,7 +449,7 @@ def serve_fixture(app,*,bind_ip,ui_cidr,cert_path,key_path,expected_ui_cert_sha)
                 if self.command=="POST" and self.path==ACTION_PATH:
                     try:
                         redirect=("issuer_exact" if reply.location and reply.location.startswith(ISSUER+"/protocol/openid-connect/auth?") else "same_action" if reply.location==ACTION_PATH else "none" if reply.location is None else "other")
-                        print("REVIEWER_PRIVATE_POST_RESPONSE "+redirect+" referrer_no_referrer csp_self_only",flush=True)
+                        print("REVIEWER_PRIVATE_POST_RESPONSE "+redirect+" referrer_same_origin csp_exact_issuer_auth",flush=True)
                     except Exception:pass
             except Exception:
                 # No code/state/nonce/token/request logs or exception detail.

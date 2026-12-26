@@ -267,7 +267,7 @@ def private_post_hold_diagnostic(app):
             for line in (q.stdout+b"\n"+q.stderr).splitlines():
                 m=re.fullmatch(rb"REVIEWER_PRIVATE_POST_HOLD ([a-z_]+) (guard|exception)",line)
                 if m and m[1].decode() in allowed:matches.append((m[1].decode(),m[2].decode()))
-                p=re.fullmatch(rb"REVIEWER_PRIVATE_POST_RESPONSE (issuer_exact|same_action|none|other) (referrer_no_referrer) (csp_self_only)",line)
+                p=re.fullmatch(rb"REVIEWER_PRIVATE_POST_RESPONSE (issuer_exact|same_action|none|other) (referrer_same_origin) (csp_exact_issuer_auth)",line)
                 if p:responses.append(tuple(x.decode() for x in p.groups()))
         if len(matches)==1:result["category"],result["kind"]=matches[0]
         elif len(matches)>1:result["category"]="ambiguous"
