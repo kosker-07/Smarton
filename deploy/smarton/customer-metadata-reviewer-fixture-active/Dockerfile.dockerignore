@@ -1,0 +1,8 @@
+**
+!customer-metadata-reviewer-fixture-idp/
+customer-metadata-reviewer-fixture-idp/**
+!customer-metadata-reviewer-fixture-idp/smarton-metadata-reviewers-fixture-realm.json
+!customer-metadata-reviewer-fixture-active/
+customer-metadata-reviewer-fixture-active/**
+!customer-metadata-reviewer-fixture-active/Dockerfile
+!customer-metadata-reviewer-fixture-active/entry.sh

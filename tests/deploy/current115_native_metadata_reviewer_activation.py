@@ -1,0 +1,217 @@
+"""Separate reviewer-issuer fixture activation preparation; source only.
+
+No Docker, listener, DB, role grant, protected-file write, browser or network
+operation here. A separately reviewed parent native approval and an independent
+reviewer-issuer root FD must exist BEFORE activation. Pure test values cannot
+authorize a real scope. The reviewed-profile pin list intentionally stays empty.
+"""
+from dataclasses import dataclass
+from hashlib import sha1,sha256
+from ipaddress import IPv4Address,IPv4Network
+from pathlib import Path
+from uuid import UUID
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.x509.oid import ExtendedKeyUsageOID
+from datetime import datetime,timezone
+import fcntl,json,os,re,stat,time
+from internal.runtime.current115_metadata_reviewer_native_identity import (
+    ISSUER,AUDIENCE,CALLBACK,REALM,ReviewerBinding,
+)
+
+ROOT=Path(__file__).resolve().parents[2]
+NATIVE_SCOPE="SMARTON_FRESH_OPENAI_A14_CORRECTED_DORMANT_STRATEGY_GA4_SCHEMA_REVIEW_V1"
+NATIVE_PLAN="e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58"
+NATIVE_PURPOSE="SMARTON_CURRENT115_NATIVE_A01_METADATA_REVIEW_DISPOSABLE_V1"
+ISSUER_PURPOSE="SMARTON_CURRENT115_NATIVE_METADATA_REVIEWER_IDP_DISPOSABLE_V1"
+BASE_REALM="deploy/smarton/customer-metadata-reviewer-fixture-idp/smarton-metadata-reviewers-fixture-realm.json"
+BASE_REALM_BLOB="069a2faa8eb66dd33d6fb19482c4dfac98ffc231"
+IDENTITY_MODULE="internal/runtime/current115_metadata_reviewer_native_identity.py"
+IDENTITY_BLOB="4989ce737f96f71e48c5ab327cb7e21dd0b45a14"
+REVIEWED_ACTIVATION_PINS=()  # independent reviewer must explicitly approve successor, no bypass
+DIGEST_FIELDS=frozenset(("parent_approval_sha","native_request_sha","active_realm_sha","reviewer_db_ca_sha","reviewer_db_cert_sha","issuer_ca_sha","issuer_cert_sha","ui_ca_sha","ui_cert_sha"))
+FIELD_NAMES=frozenset(("purpose","fixture_only","parent_approval_sha","native_request_sha","parent_cluster","reviewer_db_cluster","reviewer_actor","reviewer_external_sub","reviewer_db_cidr","reviewer_ui_cidr","reviewer_db_ip","issuer_db_ip","issuer_ui_ip","reviewer_ui_ip","active_realm_sha","reviewer_db_ca_sha","reviewer_db_cert_sha","issuer_ca_sha","issuer_cert_sha","ui_ca_sha","ui_cert_sha","expires_at"))
+class Hold(RuntimeError):pass
+def need(ok):
+    if ok is not True:raise Hold("native reviewer fixture activation HOLD")
+def sha(raw):return sha256(raw).hexdigest()
+def hex64(x):return type(x) is str and re.fullmatch(r"[a-f0-9]{64}",x) is not None
+def label(x):return type(x) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}",x) is not None
+def cluster(x):return type(x) is str and re.fullmatch(r"[0-9]{19,20}",x) is not None
+def exact(path,want):
+    p=ROOT/path;raw=p.read_bytes()
+    need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+    return raw
+def disposable():
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_CURRENT115_NATIVE_A01_METADATA_REVIEW_DISPOSABLE_ONLY")=="yes")
+def require_reviewed_activation():
+    disposable();need(bool(REVIEWED_ACTIVATION_PINS))
+    for path,digest in REVIEWED_ACTIVATION_PINS:exact(path,digest)
+def private_net(text):
+    try:n=IPv4Network(text,strict=True)
+    except ValueError:raise Hold("native reviewer fixture network HOLD") from None
+    need(str(n)==text and 16<=n.prefixlen<=30 and any(n.subnet_of(IPv4Network(k)) for k in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")))
+    return n
+def private_host(text,n):
+    try:ip=IPv4Address(text)
+    except ValueError:raise Hold("native reviewer fixture endpoint HOLD") from None
+    need(str(ip)==text and ip in n and ip not in (n.network_address,n.broadcast_address));return ip
+def uuid_value(text):
+    try:return type(text) is str and str(UUID(text))==text
+    except (ValueError,AttributeError):return False
+def root_readonly_fd(fd):
+    need(type(fd) is int and fd>=0 and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY)
+    a=os.fstat(fd);need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1) and 0<a.st_size<=16384)
+    raw=os.pread(fd,16385,0);b=os.fstat(fd)
+    ident=lambda v:(v.st_dev,v.st_ino,v.st_uid,v.st_gid,v.st_mode,v.st_nlink,v.st_size,v.st_mtime_ns,v.st_ctime_ns)
+    need(len(raw)==a.st_size and ident(a)==ident(b));return raw
+
+@dataclass(frozen=True,slots=True,repr=False)
+class ParentNativeApproval:
+    digest:str
+    system_identifier:str
+    journal_sha:str
+    cidr:str
+    request_sha:str
+    expires_at:int
+
+def parse_parent(raw,*,expected_sha,now):
+    need(type(raw) is bytes and hex64(expected_sha) and sha(raw)==expected_sha and type(now) is int)
+    try:scope,system,journal,plan,cidr,request,expiry,purpose=raw.decode("ascii").splitlines()
+    except (ValueError,UnicodeError):raise Hold("native parent approval HOLD") from None
+    need(raw==("\n".join((scope,system,journal,plan,cidr,request,expiry,purpose))+"\n").encode("ascii"))
+    need(scope==NATIVE_SCOPE and plan==NATIVE_PLAN and purpose==NATIVE_PURPOSE and cluster(system) and all(hex64(v) for v in (journal,request)) and re.fullmatch(r"[0-9]{10}",expiry) is not None)
+    private_net(cidr);until=int(expiry);need(now<until<=now+1800)
+    return ParentNativeApproval(expected_sha,system,journal,cidr,request,until)
+
+def _pairs(items):
+    d={}
+    for k,v in items:need(k not in d);d[k]=v
+    return d
+@dataclass(frozen=True,slots=True,repr=False)
+class IssuerApproval:
+    digest:str
+    canonical_record:bytes
+    parent:ParentNativeApproval
+    def record(self):return json.loads(self.canonical_record)
+
+def parse_issuer(raw,*,expected_sha,parent,binding,now):
+    """Compare independent issuer scope to exact native parent; not approval creation."""
+    need(type(raw) is bytes and 0<len(raw)<=16384 and hex64(expected_sha) and sha(raw)==expected_sha and type(parent) is ParentNativeApproval and type(binding) is ReviewerBinding and type(now) is int)
+    try:v=json.loads(raw.decode("ascii"),object_pairs_hook=_pairs)
+    except Exception:raise Hold("reviewer issuer approval HOLD") from None
+    need(type(v) is dict and set(v)==FIELD_NAMES and raw==(json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n").encode("ascii"))
+    need(v["purpose"]==ISSUER_PURPOSE and v["fixture_only"] is True and all(hex64(v[x]) for x in DIGEST_FIELDS))
+    need((v["parent_approval_sha"],v["native_request_sha"],v["parent_cluster"])==(parent.digest,parent.request_sha,parent.system_identifier))
+    need(cluster(v["reviewer_db_cluster"]) and v["reviewer_db_cluster"]!=parent.system_identifier)
+    need(len({v["reviewer_db_ca_sha"],v["issuer_ca_sha"],v["ui_ca_sha"]})==3 and len({v["reviewer_db_cert_sha"],v["issuer_cert_sha"],v["ui_cert_sha"]})==3)
+    need((v["reviewer_actor"],v["reviewer_external_sub"])==(binding.reviewer_actor,binding.external_sub))
+    db,ui=private_net(v["reviewer_db_cidr"]),private_net(v["reviewer_ui_cidr"])
+    native=private_net(parent.cidr)
+    need(not db.overlaps(ui) and not db.overlaps(native) and not ui.overlaps(native))
+    need(private_host(v["reviewer_db_ip"],db)!=private_host(v["issuer_db_ip"],db) and private_host(v["issuer_ui_ip"],ui)!=private_host(v["reviewer_ui_ip"],ui))
+    need(type(v["expires_at"]) is int and now<v["expires_at"]<=parent.expires_at)
+    return IssuerApproval(expected_sha,raw,parent)
+
+def approval_from_fds(*,parent_fd,parent_sha,issuer_fd,issuer_sha,binding,now):
+    require_reviewed_activation()
+    parent=parse_parent(root_readonly_fd(parent_fd),expected_sha=parent_sha,now=now)
+    return parse_issuer(root_readonly_fd(issuer_fd),expected_sha=issuer_sha,parent=parent,binding=binding,now=now)
+
+@dataclass(frozen=True,slots=True,repr=False)
+class SyntheticRealmMaterial:
+    external_sub:str
+    username:str
+    password:str
+    otp:str
+    client_secret:str
+    def __post_init__(self):
+        need(uuid_value(self.external_sub) and type(self.username) is str and re.fullmatch(r"fixture-metadata-reviewer-[a-f0-9]{12}",self.username) is not None)
+        need(type(self.password) is str and re.fullmatch(r"[A-Za-z0-9_-]{35,100}-Az1!",self.password) is not None)
+        need(type(self.otp) is str and re.fullmatch(r"[a-f0-9]{40}",self.otp) is not None)
+        need(type(self.client_secret) is str and re.fullmatch(r"[A-Za-z0-9_-]{43,120}",self.client_secret) is not None and len({self.password,self.otp,self.client_secret})==3)
+
+def compile_synthetic_realm(material,binding):
+    """Pure in-memory compiler, no writes, credentials are synthetic only.
+    Do not use output until an externally approved hash matches issuer scope.
+    """
+    need(type(material) is SyntheticRealmMaterial and type(binding) is ReviewerBinding and material.external_sub==binding.external_sub)
+    realm=json.loads(exact(BASE_REALM,BASE_REALM_BLOB))
+    need(realm["enabled"] is False and realm["users"]==[] and len(realm["clients"])==1)
+    c=realm["clients"][0];need(c["clientId"]==AUDIENCE and c["enabled"] is False and "secret" not in c and c["consentRequired"] is False and c["redirectUris"]==[CALLBACK])
+    realm["enabled"]=True;c.update(enabled=True,secret=material.client_secret)
+    realm["users"]=[{"id":material.external_sub,"username":material.username,"enabled":True,"emailVerified":True,"firstName":"Synthetic","lastName":"Metadata Reviewer","email":material.username+"@example.invalid","requiredActions":[],"credentials":[{"type":"password","value":material.password,"temporary":False},{"type":"otp","userLabel":"Fixture authenticator","secretData":json.dumps({"value":material.otp}),"credentialData":json.dumps({"subType":"totp","digits":6,"counter":0,"period":30,"algorithm":"HmacSHA1"})}]}]
+    return (json.dumps(realm,sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n").encode("ascii")
+
+def issuer_projection(approval,active_realm):
+    """Nonsecret projection for protected mount; never a root approval itself.
+    No write/start. Actual supervisor must independently validate DB system ID,
+    host/IP/CA/key/cert and private networks, then mount read-only.
+    """
+    need(type(approval) is IssuerApproval and type(active_realm) is bytes)
+    v=approval.record();need(sha(active_realm)==v["active_realm_sha"])
+    fields=(ISSUER_PURPOSE,approval.digest,approval.parent.digest,approval.parent.request_sha,v["reviewer_db_cluster"],v["active_realm_sha"],v["reviewer_db_ca_sha"],v["issuer_cert_sha"],v["issuer_ca_sha"],str(v["expires_at"]),"fixture-only")
+    return ("\n".join(fields)+"\n").encode("ascii")
+
+IDENTITY_DB_HOST="metadata-reviewer-idp-db.smarton.invalid"
+IDENTITY_DB_NAME="smarton_metadata_reviewer_fixture_identity"
+IDENTITY_DB_ROLE="smarton_metadata_reviewer_idp"
+IDENTITY_DB_LOCAL_ADMIN="smarton_metadata_reviewer_ci_admin"
+# Separate identity scratch DB only. No existing product DB role, grant,
+# bootstrap, schema, connection or runtime mutation.
+IDENTITY_DB_BOOTSTRAP_SQL="""DO $bootstrap$
+DECLARE v text;
+BEGIN
+ v:=pg_read_file('/run/smarton-reviewer-db/identity-role-password',0,121);
+ IF v !~ '^[A-Za-z0-9_-]{43,120}$' THEN RAISE EXCEPTION 'invalid fixture identity password'; END IF;
+ EXECUTE format('CREATE ROLE smarton_metadata_reviewer_idp LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L',v);
+END;
+$bootstrap$;
+CREATE DATABASE smarton_metadata_reviewer_fixture_identity OWNER smarton_metadata_reviewer_idp;
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+REVOKE CONNECT ON DATABASE smarton_metadata_reviewer_fixture_identity FROM PUBLIC;
+GRANT CONNECT ON DATABASE smarton_metadata_reviewer_fixture_identity TO smarton_metadata_reviewer_idp;
+"""
+def scratch_identity_db_plan(*,issuer_db_ip,reviewer_db_cidr):
+    """Pure target plan for a NEW synthetic identity cluster, not execution."""
+    ip=private_host(issuer_db_ip,private_net(reviewer_db_cidr))
+    hba=("local all "+IDENTITY_DB_LOCAL_ADMIN+" peer map=smarton_reviewer_fixture\nlocal all all reject\nhostssl "+IDENTITY_DB_NAME+" "+IDENTITY_DB_ROLE+" "+str(ip)+"/32 scram-sha-256\nhost all all 0.0.0.0/0 reject\nhost all all ::0/0 reject\n")
+    return {"db_host":IDENTITY_DB_HOST,"db_name":IDENTITY_DB_NAME,"local_admin":IDENTITY_DB_LOCAL_ADMIN,"db_role":IDENTITY_DB_ROLE,"bootstrap_sql":IDENTITY_DB_BOOTSTRAP_SQL,"pg_hba":hba,"pg_ident":"smarton_reviewer_fixture postgres "+IDENTITY_DB_LOCAL_ADMIN+"\n","fixture_only":True}
+
+def _cert_pair(*,host,ca_pem,cert_pem,key_pem):
+    ca=x509.load_pem_x509_certificate(ca_pem);leaf=x509.load_pem_x509_certificate(cert_pem)
+    now=datetime.now(timezone.utc)
+    need(ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is True and leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is False)
+    need(leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)==[host])
+    need(ExtendedKeyUsageOID.SERVER_AUTH in leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value)
+    need(ca.not_valid_before_utc<=now<ca.not_valid_after_utc and leaf.not_valid_before_utc<=now<leaf.not_valid_after_utc)
+    leaf.verify_directly_issued_by(ca)
+    key=serialization.load_pem_private_key(key_pem,password=None)
+    _pub=lambda k:k.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+    need(_pub(key.public_key())==_pub(leaf.public_key()))
+
+def prepare_protected_issuer_mount(*,work,approval,active_realm,db_password,db_ca_pem,db_cert_pem,issuer_ca_pem,issuer_cert_pem,issuer_key_pem):
+    """Future independently reviewed scratch supervisor ONLY. No container or
+    DB start. Caller must also independently attest actual DB cluster and all
+    private network/endpoint identifiers against the operator approval.
+    """
+    require_reviewed_activation()
+    need(type(approval) is IssuerApproval and type(db_password) is str and re.fullmatch(r"[A-Za-z0-9_-]{43,120}",db_password) is not None)
+    v=approval.record();need(time.time()<v["expires_at"])
+    for raw,name in ((active_realm,"active_realm_sha"),(db_ca_pem,"reviewer_db_ca_sha"),(db_cert_pem,"reviewer_db_cert_sha"),(issuer_ca_pem,"issuer_ca_sha"),(issuer_cert_pem,"issuer_cert_sha")):
+        need(type(raw) is bytes and 0<len(raw)<=65536 and sha(raw)==v[name])
+    _cert_pair(host="identity.metadata-reviewer.smarton.invalid",ca_pem=issuer_ca_pem,cert_pem=issuer_cert_pem,key_pem=issuer_key_pem)
+    work=Path(work);need(work.is_absolute() and work.resolve()==work and not work.is_symlink())
+    st=work.stat();need(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and st.st_gid==0 and stat.S_IMODE(st.st_mode)==0o700)
+    mount=work/"reviewer-issuer-activation";mount.mkdir(mode=0o750);os.chown(mount,0,0);mount.chmod(0o750)
+    def write(p,raw):
+        fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:
+            with os.fdopen(fd,"wb",closefd=False) as f:f.write(raw)
+            os.fchown(fd,0,0);os.fchmod(fd,0o440)
+        finally:os.close(fd)
+    projection=issuer_projection(approval,active_realm)
+    for name,data in (("projection.txt",projection),("identity-db-password",db_password.encode("ascii")),("identity-db-ca.pem",db_ca_pem),("issuer-ca.pem",issuer_ca_pem),("issuer-tls-cert.pem",issuer_cert_pem),("issuer-tls-key.pem",issuer_key_pem)):
+        write(mount/name,data)
+    realm=work/"reviewer-active-realm.json";write(realm,active_realm)
+    return mount,realm,sha(projection)
