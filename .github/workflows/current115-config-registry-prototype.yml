@@ -1,0 +1,30 @@
+name: Config registry enrollment prototype (source only)
+on:
+  push:
+    branches: [ci/current115-config-registry-prototype-20261227]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ecf21664e72d8540f0e07ff2f302f25318fcb01b
+          test "$(git rev-parse HEAD^^{tree})" = f032c0753b9e5740a7ca42384366b5440315720e
+          test "$(git hash-object tests/deploy/current115_product_test_config_registry_enrollment.py)" = a6ac5c6dd5bf9ab7027b472680c9dfe922f60a66
+          test "$(git hash-object tests/deploy/test_current115_product_test_config_registry_enrollment.py)" = 74ca9923229b09dff7c49b5652b195edbfb28b48
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+          sudo -n unshare --net env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_config_registry_enrollment
