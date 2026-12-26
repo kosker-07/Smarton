@@ -2,7 +2,7 @@
   "purpose": "SMARTON_STRICT40_BOUNDED_DIAGNOSTIC_FIXTURE_GRAPH",
   "state": "UNPUSHED_INDEPENDENT_REVIEW_REQUIRED",
   "prior_graph": "cde671fd0ff7c266cba107a3165aa41b6d773b5c",
-  "dormant_source": "890cef9a0f45d3f2da70498cfc6e9d8d42efc550",
+  "dormant_source": "e8c180659b43c1ad88bd9399ea33f76b57fd3f18",
   "failed_actual_run": 52009939136,
   "failed_job": 160809699574,
   "failed_category": "browser_terminal/value_error",
@@ -17,7 +17,7 @@
   "changes": {
     "tests/deploy/current115_product_test_phase2_native_identity_only_run.py": {
       "old": "ee2120644b10ff6cd88f09e4865c24a8e9e767da",
-      "new": "5d44fae2ad7b37f923532e7633703e6f02df8492"
+      "new": "d2ad460cf6f73b503f93dadc017e78d1eff35210"
     },
     "tests/deploy/current115_product_test_phase2_preliminary_observer.py": {
       "old": "22cc1c97c71f22864bdd9006152dbabe9c96a339",
@@ -29,11 +29,13 @@
     },
     "tests/deploy/current115_product_test_continued_supervisor.py": {
       "old": "7abb4e0110a3bfc7b876ba3bc0816f65bb547b77",
-      "new": "27004d715c2648983a16a3b3e5718177cc941358"
+      "new": "e84033a9f4490e6cc3a1edb46aaecdba7c2f48f7"
     },
     "tests/deploy/current115_product_test_continued_fixture_launcher.py": {
       "old": "bc453cc6f87a4a31e30a16a5535ddd52743d7a7a",
-      "new": "f8b7dfb8dd499e2967b6e80bacf43f5a8f4ea20c"
+      "new": "49b941acd77b603b8469ba4951d2e47f02057a3c"
     }
-  }
+  },
+  "corrected_unreferenced_graph": "378035ca46273334b9b76d4a527f86d14de9dd0b",
+  "diagnostic_clock_nonthrowing": true
 }

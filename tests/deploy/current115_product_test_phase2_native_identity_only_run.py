@@ -263,7 +263,7 @@ def _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc):
     """Bounded stage/clock/category only; never emit exception text or IDs."""
     try:
         if stage not in _STRICT40_DIAGNOSTIC_STAGES:return
-        elapsed=max(0,min(900,(time.monotonic_ns()-started_ns)//1000000000))
+        elapsed=-1 if type(started_ns) is not int else max(0,min(900,(time.monotonic_ns()-started_ns)//1000000000))
         remaining=-1 if type(deadline_us) is not int else max(0,min(900,(deadline_us-time.time_ns()//1000)//1000000))
         from internal.runtime.current115_product_test_native_identity import Hold
         categories=((Hold,"guard_hold"),(TimeoutError,"timeout"),(ValueError,"value_error"),(TypeError,"type_error"),(KeyError,"key_error"),(OSError,"os_error"),(AssertionError,"assertion"))
@@ -275,14 +275,17 @@ def _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc):
 
 def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd,controller,check):
     """Fixed future caller only; returns no reusable identity or token."""
-    started_ns=time.monotonic_ns();deadline_us=None;stage="entry_gate"
+    started_ns=None;deadline_us=None;stage="entry_gate"
+    try:started_ns=time.monotonic_ns()
+    except Exception:pass
     try:
         gate(intent_fds=(intent_fd,intent_pin_fd))
         from tests.deploy.current115_product_test_phase2_preliminary_observer import PreliminaryObserverController,retire_preliminary_child,verify_preliminary_child_absent
         stage="entry_shape"
         need(type(controller) is PreliminaryObserverController)
         need(type(context) is RetiredIdentityOnlyContext and context.execution_authorized is False and type(prepared) is host.PreparedImages and callable(check))
-        deadline_us=context.phase1.phase1.deadline_us
+        try:deadline_us=context.phase1.phase1.deadline_us
+        except Exception:pass
     except Exception as exc:
         _diagnostic_strict40_failure(stage,started_ns,deadline_us,exc);raise
     browser=None;custody_attempted=False;last=None;evidence=None;native=None

@@ -79,7 +79,7 @@ REVIEWED_CONTINUED_SUPERVISOR_PINS=(
     ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
     ("tests/deploy/current115_product_test_phase2_preliminary_observer.py","3c7d1f9106c97c52fc52adae91a5d14569c46eed"),
     ("tests/deploy/current115_product_test_phase2_preliminary_installer.py","cae58db42fb2c5c6225832f6e04fab3da4b96d15"),
-    ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","5d44fae2ad7b37f923532e7633703e6f02df8492"),
+    ("tests/deploy/current115_product_test_phase2_native_identity_only_run.py","d2ad460cf6f73b503f93dadc017e78d1eff35210"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_resources.py","13cde599c93ec54251032cc370f308d3ba8c3896"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_startup.py","924e06f2fa2eb7ee640c8eb2bcd81ca791f4d099"),
     ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","991c0d557e0486579b5f97ee2ce48f19779a21d8"),
