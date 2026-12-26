@@ -17,9 +17,9 @@ jobs:
         run: |
           set -euo pipefail
           git init -q
-          git fetch -q --no-tags --depth=2 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
+          git fetch -q --no-tags --depth=3 https://github.com/kosker-07/Smarton.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-          test "$(git rev-parse HEAD^)" = "00d5fbc71f1828a4fe28ebb17adaf39c8a47cd04"
+          test "$(git rev-parse HEAD^^)" = "00d5fbc71f1828a4fe28ebb17adaf39c8a47cd04"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -83,6 +83,8 @@ jobs:
           A14_WORKER_FIXTURE: success
           FULL_CHAIN_GM_DISPATCH: '1'
           SMARTON_SPECIALIST_GM_HANDOFF_ONLY: 'yes'
+          SMARTON_SPECIALIST_ACTUAL_PARENT_CUSTODY: 'yes'
+          SMARTON_SPECIALIST_GM_DEPENDENT_ROLES_ONLY: 'yes'
           SMARTON_SPECIALIST_PLANNER_ADAPTER_ONLY: 'yes'
           SMARTON_SPECIALIST_PROSPECTIVE_SOURCE_WINDOW_ONLY: ${{ matrix.case == 'positive' && 'yes' || 'no' }}
           SMARTON_SPECIALIST_EXPIRED_BUNDLE_NEGATIVE_ONLY: ${{ matrix.case == 'expired' && 'yes' || 'no' }}
