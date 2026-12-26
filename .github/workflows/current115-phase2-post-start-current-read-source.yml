@@ -1,0 +1,27 @@
+name: Current115 post-START repeated read source only
+on:
+  push:
+    branches: [review/roky-current115-post-start-a01-current-read-20261226]
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned Python
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Isolated source-only currentness tests
+        run: |
+          test "$(git rev-parse HEAD^)" = 9045ad300eb643236ae6fb519bd0b92b3345e70d
+          sudo unshare --net -- env -i PATH="$PATH" HOME="$RUNNER_TEMP" PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_post_start_a01_current_read.Cases
+          echo 'phase2_current_read_source_only=true actual_pg=false actual_host=false actual_retirement=false actual_identity=false lock=false actual_authorization=false actual_issuance=false role_activation=false provider=false production=false'
