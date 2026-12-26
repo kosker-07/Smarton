@@ -97,6 +97,13 @@ class ProductTestOwnerCurrentPanel:
         mark_owner("owner_panel_customer_session")
         need(key==self._permission.request_key)
         self.verify_fresh_product_test_customer_session_context(key,self._session);return self._session
+    def verify_fresh_product_test_customer_session(self,key):
+        """One fresh private witness returns both already-verified values.
+        Never cache the result across START, a phase change or any write.
+        """
+        d=self._session
+        need(type(d) is bytes and len(d)==32)
+        return d,self.verify_fresh_product_test_customer_session_context(key,d)
     def verify_fresh_product_test_customer_session_context(self,key,digest):
         self._live();mark_owner("owner_panel_customer_session");need(key==self._permission.request_key and digest==self._session)
         context=self.host.customer_session_witness(key,digest)

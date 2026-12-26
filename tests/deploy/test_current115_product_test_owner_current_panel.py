@@ -33,6 +33,38 @@ class Tests(unittest.TestCase):
         self.assertNotIn("ALTER ROLE {} SET",source)
         for denied in ("resolve_customer_key_cipher(","consume_production_dispatch(","INSERT INTO snapshot_v1.queue_job","INSERT INTO snapshot_v1.customer_strategy_request","GRANT SELECT","GRANT EXECUTE"):
             self.assertNotIn(denied,source)
+    def test_single_fresh_witness_per_contiguous_boundary_no_cache(self):
+        from types import SimpleNamespace
+        from internal.contracts.service import Context
+        from test_current115_product_test_canonical_customer_source import fixture
+        v,_,binding,_,_=fixture()
+        obj=object.__new__(p.ProductTestOwnerCurrentPanel)
+        obj.product_test_binding=binding;obj._scratch={"exact":"test-only"}
+        obj._session=b"x"*32;obj._retired=False
+        obj.tenant=v["tenant"];obj.subject=v["actors"]["customer_subject"]
+        obj._permission=SimpleNamespace(request_key=v["request_key"],expires_at=v["expires_at"])
+        context=Context(obj.tenant,obj.subject,True,True)
+        checks=[];reads=[]
+        obj.host=SimpleNamespace(verify_live_scope=lambda *x:checks.append(x) or True,
+                                 customer_session_witness=lambda *x:reads.append(x) or context)
+        with patch.object(p.time,"time",return_value=v["expires_at"]-10):
+            # Old adjacent pair: two independent private process calls.
+            d=obj.verify_fresh_product_test_customer_session_digest(v["request_key"])
+            self.assertEqual(obj.verify_fresh_product_test_customer_session_context(v["request_key"],d),context)
+            self.assertEqual(len(reads),2);self.assertEqual(len(checks),2)
+            reads.clear();checks.clear()
+            # New pair retains the same exact result in one fresh witness.
+            self.assertEqual(obj.verify_fresh_product_test_customer_session(v["request_key"]),(d,context))
+            self.assertEqual(reads,[(v["request_key"],d)]);self.assertEqual(len(checks),1)
+            self.assertEqual(obj.verify_fresh_product_test_customer_session(v["request_key"]),(d,context))
+            self.assertEqual(len(reads),2);self.assertEqual(len(checks),2)
+            with self.assertRaises(ValueError):obj.verify_fresh_product_test_customer_session("foreign")
+            self.assertEqual(len(reads),2)
+            obj.host.customer_session_witness=lambda *_:Context(obj.tenant,obj.subject,True,False)
+            with self.assertRaises(ValueError):obj.verify_fresh_product_test_customer_session(v["request_key"])
+        with patch.object(p.time,"time",return_value=v["expires_at"]):
+            with self.assertRaises(ValueError):obj.verify_fresh_product_test_customer_session(v["request_key"])
+        self.assertEqual(len(reads),2)
     def test_private_operator_pins_exact_start_peer_and_server(self):
         from tests.deploy.current115_product_test_peer_root_operator import compile_peer_operator
         args=dict(start_peer_ip="10.234.30.5",db_ip="10.234.30.10",private_cidr="10.234.30.0/28",issuer_dn="/CN=synthetic-start-ca")

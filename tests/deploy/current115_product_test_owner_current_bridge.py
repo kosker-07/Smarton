@@ -139,9 +139,9 @@ def compile_owner_current_sources():
     # Vault browser session uses the genuine native customer session issued
     # for the exact actual request, never mint VerifiedIdentity from fields.
     source=swap(source,'    authority=PostgresSessionAuthority(factory("session_resolver"),factory("session_issuer"),factory("session_revoker"),expected_database="smarton")\n',"")
-    source=swap(source,"    token=authority.issue(VerifiedIdentity(t,s,True));d=session_digest(token)",'''    d=panel.verify_fresh_product_test_customer_session_digest(key)
+    source=swap(source,"    token=authority.issue(VerifiedIdentity(t,s,True));d=session_digest(token)",'''    d,context=panel.verify_fresh_product_test_customer_session(key)
     if type(d) is not bytes or len(d)!=32:raise ValueError("actual product customer session unavailable")
-    check("product_test_actual_request_session_reverified",panel.verify_fresh_product_test_customer_session_context(key,d),Context(t,s,True,True))''')
+    check("product_test_actual_request_session_reverified",context,Context(t,s,True,True))''')
     source=swap(source,'    gen=BrowserGenerations(factory("browser_session_runtime"),expected_database="smarton")','''    gen=BrowserGenerations(factory("browser_session_runtime"),expected_database="smarton")
     check("product_test_browser_generation_exact_archived_RPC_no_table_access",gen.ready())''')
     # Existing reviewed independent profile import APIs and same manifest plan.
@@ -229,12 +229,12 @@ def run_product_test_owner_current(panel,binding,permission,check):
     # Actual request session must independently reverify before START, not
     # just a claimed QUEUED row. No raw token or issue() from a constructed identity.
     mark_owner("owner_bridge_session")
-    d=panel.verify_fresh_product_test_customer_session_digest(key)
+    d,context=panel.verify_fresh_product_test_customer_session(key)
     need(type(d) is bytes and len(d)==32)
     # Existing customer app's fixed witness revalidates the actual PG
     # customer session and exact request. Never move its resolver TLS identity
     # into root/A01 clients or infer Context from a digest alone.
-    need(panel.verify_fresh_product_test_customer_session_context(key,d)==Context(panel.tenant,panel.subject,True,True))
+    need(context==Context(panel.tenant,panel.subject,True,True))
     panel.product_test_binding=binding
     mark_owner("owner_bridge_compile")
     sources=compile_owner_current_sources()
