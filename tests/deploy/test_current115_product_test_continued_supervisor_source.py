@@ -1,0 +1,28 @@
+"""Exact compiled fresh continuation source only; no execution or authority."""
+import ast,unittest
+from pathlib import Path
+from tests.deploy import current115_product_test_continued_supervisor as s
+class Cases(unittest.TestCase):
+    def test_exact_frozen_customer_path_and_final_new_scope_hook(self):
+        i,c=s.compile_continued_sources();compile(i,"<identity>","exec");compile(c,"<customer>","exec")
+        old=s.exact(s.CUSTOMER_SOURCE,s.CUSTOMER_BLOB)
+        self.assertEqual(c.count("continue_fresh(s=s,binding=binding"),1)
+        self.assertLess(c.index("actual_exact_one_canonical_queued_no_execution_or_receipt"),c.index("continue_fresh(s=s,binding=binding"))
+        self.assertLess(c.index("continue_fresh(s=s,binding=binding"),c.index("del session_digest"))
+        self.assertIn('socket_dir=mkdir(socket_parent/"socket",0o700,70,70)',c)
+        self.assertIn('mount(socket_dir,"/var/run/postgresql",False)',c)
+        self.assertIn('customer-current115-product-test-continued-customer/Dockerfile',i)
+        self.assertIn('customer-current115-product-test-reviewer-native/Dockerfile',i)
+        self.assertIn('customer-current115-product-test-private-phase-relay/Dockerfile',i)
+        # Exact security-critical original customer browser path through
+        # canonical queued request is retained byte-for-byte.
+        a=old[old.index('        s.stage="customer_app_start"'):old.index("        # Customer-only positive ends here.")]
+        self.assertIn(a,c)
+    def test_closed_source_and_independent_signer_required(self):
+        self.assertEqual(s.REVIEWED_CONTINUED_SUPERVISOR_PINS,())
+        with self.assertRaises(Exception):s.gate()
+        code=(Path(__file__).resolve().parents[2]/"tests/deploy/current115_product_test_continued_supervisor.py").read_text()
+        self.assertIn("independently_authorize_fresh_continuation",code)
+        self.assertNotIn("Ed25519PrivateKey.generate",code)
+        self.assertIn("panel.retire_product_test_owner_current_roles()",code)
+if __name__=="__main__":unittest.main(verbosity=2)

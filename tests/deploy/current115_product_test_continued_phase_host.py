@@ -27,7 +27,7 @@ FILES=("pg_hba.conf","client-ca.pem","client-crl.pem")
 EXISTING_BROWSER="browser_session_runtime"
 INITIAL_IDENT=b"product_test_business_local postgres smarton_admin\n"
 DIR="/run/smarton-product-test-business-volatile/private"
-FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","socket_mount","initial_hashes","role_baseline_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
+FIELDS=frozenset(("purpose","binding_sha","scratch_sha","owner_permission_sha","independent_authorizer_actor","public_sha","expires_at","scratch_token","runtime_id","runtime_image","network_id","network_name","source_archive_sha","peers","socket_mount","initial_hashes","role_baseline_sha","catalogue_sha","lock_dev","lock_ino","start_client_ca_sha","a01_client_ca_sha","server_ca_sha","phase_config_only","provider_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
 def need(ok):
     if ok is not True:raise ValueError("continued phase host HOLD")
 def digest(v):return sha256(v).hexdigest()
@@ -58,7 +58,7 @@ def verify_host_approval(*,raw,expected_sha,signature,public,expected_public_sha
     need(type(now) is int and type(v["expires_at"]) is int and 0<v["expires_at"]<=b["expires_at"] and (retirement is True or now<v["expires_at"]))
     need(type(client_policy) is dict and set(client_policy)=={"start_client_ip","a01_client_ip","server_ca_sha","start_client_ca_sha","a01_client_ca_sha"} and (v["start_client_ca_sha"],v["a01_client_ca_sha"],v["server_ca_sha"])==(client_policy["start_client_ca_sha"],client_policy["a01_client_ca_sha"],client_policy["server_ca_sha"]) and all(hexn(v[k],64) for k in ("start_client_ca_sha","a01_client_ca_sha","server_ca_sha")))
     need(type(v["lock_dev"]) is int and v["lock_dev"]>=0 and type(v["lock_ino"]) is int and v["lock_ino"]>0)
-    need(type(v["initial_hashes"]) is dict and set(v["initial_hashes"])==set(FILES) and all(hexn(x,64) for x in v["initial_hashes"].values()) and hexn(v["role_baseline_sha"],64))
+    need(type(v["initial_hashes"]) is dict and set(v["initial_hashes"])==set(FILES) and all(hexn(x,64) for x in v["initial_hashes"].values()) and hexn(v["role_baseline_sha"],64) and hexn(v["catalogue_sha"],64))
     peers=v["peers"];need(type(peers) is dict and set(peers)=={"customer","start","a01"})
     ips={"customer":scratch["customer_business_ip"],"start":client_policy["start_client_ip"],"a01":client_policy["a01_client_ip"]}
     names={"customer":"customer","start":"start-client","a01":"a01-client"}

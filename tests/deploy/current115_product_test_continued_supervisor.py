@@ -1,0 +1,158 @@
+"""Fresh same-live product-test continued supervisor recipe, source HOLD.
+
+Exact successful customer-only fixture is never modified or replayed. Compile
+only independently reviewed private sibling source: final continued images,
+root-only socket mount, and a single continuation BEFORE same actual session
+digest is erased. Separate independent signer and exact owner/current panel
+are mandatory; no generated approval, receipt reuse or fallback.
+"""
+from dataclasses import asdict
+from hashlib import sha1
+from pathlib import Path
+import json,os,pwd,re,select,shutil,subprocess,sys,time
+from internal.runtime.current115_product_test_native_identity import canonical,digest,need
+from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
+from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,observe_initial_identity
+from tests.deploy.current115_product_test_continued_host import prepare_phase_pki,private_write,LiveContext,ProductTestContinuedHost
+from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
+from tests.deploy.current115_product_test_native_scratch import cmd,mkdir,write,mount,protected_read,check_cert,inspect_resource,no_ports,wait
+from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
+from cryptography.hazmat.primitives.serialization import load_der_public_key
+import base64
+ROOT=Path(__file__).resolve().parents[2]
+REVIEWED_CONTINUED_SUPERVISOR_PINS=()
+CUSTOMER_SOURCE="tests/deploy/current115_product_test_business_scratch_supervisor.py"
+CUSTOMER_BLOB="1ec83200a3611ec2d75c78cbc35bebe1c32bac09"
+IDENTITY_SOURCE="tests/deploy/current115_product_test_business_identity_only.py"
+IDENTITY_BLOB="0399ed9bf964633fa6ffa182828d41ef6cc34742"
+REVIEWER_CHILD="tests/deploy/current115_product_test_reviewer_initial_browser_child.py"
+REVIEWER_EVENT=b"PRODUCT_TEST_REVIEWER_INITIAL_READY "
+def gate():
+    need(os.geteuid()==0 and os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("GITHUB_REPOSITORY")=="kosker-07/Smarton" and os.getenv("SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY")=="yes" and os.getenv("SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY")=="yes" and bool(REVIEWED_CONTINUED_SUPERVISOR_PINS))
+    for path,want in REVIEWED_CONTINUED_SUPERVISOR_PINS:
+        p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+def exact(path,want):
+    raw=(ROOT/path).read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want);return raw.decode("utf-8")
+def swap(s,old,new):
+    need(s.count(old)==1);return s.replace(old,new,1)
+def compile_continued_sources():
+    identity=exact(IDENTITY_SOURCE,IDENTITY_BLOB)
+    old='stage="identity_customer_image";app_image=s.prefix+"-app:review";app_image_id=s.build(app_image,"deploy/smarton/customer-current115-product-canonical-test/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)'
+    new='stage="identity_customer_image";base_app=s.prefix+"-app-base:review";s.build(base_app,"deploy/smarton/customer-current115-product-canonical-test/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)\n        app_image=s.prefix+"-app:review";app_image_id=s.build(app_image,"deploy/smarton/customer-current115-product-test-continued-customer/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_CANONICAL_CUSTOMER_BASE="+base_app)\n        reviewer_image=s.prefix+"-reviewer-app:review";reviewer_image_id=s.build(reviewer_image,"deploy/smarton/customer-current115-product-test-reviewer-native/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)\n        relay_image=s.prefix+"-phase-relay:review";relay_image_id=s.build(relay_image,"deploy/smarton/customer-current115-product-test-private-phase-relay/Dockerfile",ROOT,"--build-arg","SMARTON_PRODUCT_TEST_READER_BASE="+reader)'
+    identity=swap(identity,old,new)
+    # Independent native operator still sees and approves the FINAL customer
+    # app image; never repin the previous retired precursor identity.
+    identity=swap(identity,'app_image=app_image,app_image_id=app_image_id,expires_at=until)','app_image=app_image,app_image_id=app_image_id,reviewer_image=reviewer_image,reviewer_image_id=reviewer_image_id,relay_image=relay_image,relay_image_id=relay_image_id,expires_at=until)')
+    customer=exact(CUSTOMER_SOURCE,CUSTOMER_BLOB)
+    customer=swap(customer,'image=s.prefix+"-runtime:review";image_id=s.build(image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")','base_image=s.prefix+"-runtime-base:review";s.build(base_image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")\n        image,image_id=build_continued_runtime(s,base_image)')
+    customer=swap(customer,'runtime=s.prefix+"-runtime"\n        ri=s.create','runtime=s.prefix+"-runtime"\n        socket_parent=mkdir(s.work/"socket-parent",0o700,0,0);socket_dir=mkdir(socket_parent/"socket",0o700,70,70)\n        ri=s.create')
+    customer=swap(customer,'"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),image],start=False)','"--mount",mount(runtime_dir,"/run/smarton-product-test-business-runtime"),"--mount",mount(socket_dir,"/var/run/postgresql",False),image],start=False)')
+    customer=swap(customer,'        # Customer-only positive ends here. No owner/START/claim or reuse in\n        # another scratch; session digest never logged or exported.','        # Fresh exact same-live continuation requires separate independent owner scope.\n        # Session digest remains private in this root process, never reused across scratch.')
+    customer=swap(customer,'        del session_digest\n        s.stage="original_integrity"','        continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=pubsha,until=until,check=check)\n        del session_digest\n        s.stage="original_integrity"')
+    return identity,customer
+def build_continued_runtime(s,base_image):
+    gate();image=s.prefix+"-continued-runtime:review";s.reserve("image",image)
+    cmd("docker","build","-q","--pull=false","--label",BUSINESS_LABEL+"="+s.token,"--build-arg","SMARTON_PRODUCT_TEST_CUSTOMER_RUNTIME_BASE="+base_image,"-f",str(ROOT/"deploy/smarton/customer-current115-product-test-continued-runtime/Dockerfile"),"-t",image,str(ROOT),timeout=300)
+    return image,s.owned("image",image)["Id"]
+def _reviewer_keys(native):
+    raw=protected_read(native["keys_path"],16384);kv=json.loads(raw.decode("ascii"));need(type(kv) is dict and raw==canonical(kv) and 1<=len(kv)<=4)
+    keys={}
+    for kid,v in kv.items():
+        der=base64.b64decode(v,validate=True);need(base64.b64encode(der).decode("ascii")==v);keys[kid]=load_der_public_key(der)
+    return keys
+def _live_browser_witness(s,process,plan,plan_sha,uid,session_sha,binding):
+    need(process.poll() is None and re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
+    proc=Path("/proc")/str(process.pid);statline=(proc/"stat").read_text();ticks=int(statline.rsplit(")",1)[1].split()[19]);status=(proc/"status").read_text().splitlines();uids=[x for x in status if x.startswith("Uid:")];need(len(uids)==1 and all(int(x)==uid for x in uids[0].split()[1:]))
+    event=REVIEWER_EVENT+session_sha.encode("ascii")+b"\n"
+    v=dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_LIVE_REVIEWER_BROWSER_WITNESS_V1",binding_sha=binding.digest,reviewer_session_sha=session_sha,browser_pid=process.pid,browser_uid=uid,browser_start_ticks=ticks,browser_source_sha=digest((ROOT/REVIEWER_CHILD).read_bytes()),browser_plan_path=str(plan),browser_plan_sha=plan_sha,event_sha=digest(event),observed_at=int(time.time()))
+    path=s.work/"reviewer-browser-witness.json";private_write(path,canonical(v));return path
+def _start_reviewer(s,binding,native,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,until):
+    gate();v=binding.record();dir=mkdir(s.work/"reviewer-native",0o750,0,65534);state=mkdir(s.work/"reviewer-state",0o700,65534,65534)
+    for name,raw in (("native-approval.txt",approved_native),("binding.json",braw),("identity-approval.json",protected_read(native["approval_path"],16384)),("keys.json",protected_read(native["keys_path"],16384)),("issuer-ca.pem",native["issuer_ca"].read_bytes()),("issuer-cert.pem",native["issuer_cert"].read_bytes()),("reviewer-client-secret",native["reviewer_secret"].encode("ascii")),("ui-ca.pem",rca.read_bytes()),("ui-cert.pem",rcert.read_bytes()),("ui-key.pem",rkey.read_bytes())):write(dir/name,raw,gid=65534,mode=0o440)
+    pins=(binding.native.digest,binding.digest,native["approval"].digest,native["key_sha"],reviewer_policy_sha,scratch_sha)
+    app=s.prefix+"-reviewer";item=s.create(app,["--network",native["ui_network"],"--ip",native["reviewer_ui_ip"],"--network-alias","product-review.smarton.invalid","--cap-drop","ALL","--security-opt","no-new-privileges:true","--sysctl","net.ipv4.ip_unprivileged_port_start=0","--read-only","--tmpfs","/tmp:mode=1777","--user","65534:65534","-e","GITHUB_ACTIONS=true","-e","GITHUB_REPOSITORY=kosker-07/Smarton","-e","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes","-e","SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE=1","--mount",mount(dir,"/run/smarton-product-test-reviewer-native"),"--mount",mount(state,"/run/smarton-product-test-reviewer-state",False),native["reviewer_image"],*pins])
+    need(item["Image"]==native["reviewer_image_id"])
+    pin=check_cert(rca.read_bytes(),rcert.read_bytes(),["product-review.smarton.invalid"])
+    def health():
+        q=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(rca),"--pinnedpubkey","sha256//"+pin,"--resolve","product-review.smarton.invalid:443:"+native["reviewer_ui_ip"],"-o","/dev/null","-w","%{http_code}",REVIEW_ORIGIN+"/"],capture_output=True,timeout=4)
+        return q.returncode==0 and q.stdout==b"404"
+    prep=min(time.time()+25,until);wait(health,prep);preauth_network_stability(operator_until=until,preparation_until=prep,health=health)
+    return item,state/"initial.sqlite",pin
+def _start_reviewer_child(s,native,pin,until,browser_dir):
+    pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,65534))
+    mkdir(browser_dir,0o750,0,pw.pw_gid);plan=browser_dir/"reviewer-plan.json"
+    raw=canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_INITIAL_BROWSER_V1",issuer_ip=native["issuer_ip"],reviewer_ip=native["reviewer_ui_ip"],ui_cidr=native["ui_cidr"],issuer_pin=native["issuer_pin"],reviewer_pin=pin,reviewer=asdict(native["reviewer"]),expires_at=until));write(plan,raw,gid=pw.pw_gid,mode=0o440)
+    proc=subprocess.Popen(["setpriv","--reuid",str(pw.pw_uid),"--regid",str(pw.pw_gid),"--clear-groups",sys.executable,"-B",str(ROOT/REVIEWER_CHILD),str(plan),digest(raw)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_CURRENT115_PRODUCT_TEST_REVIEWER_NATIVE_ENABLE":"1","PYTHONPATH":str(ROOT)+":"+str(ROOT/"tests/deploy")+":"+str(ROOT/"tests/postgres")})
+    return proc,pw.pw_uid,plan,digest(raw)
+def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+    """One genuine same-live owner/current continuation; no other scratch.
+    Independent signer/host process is separately reviewed, never generated
+    by this supervisor or browser. Root phase and panel guards remain HOLD.
+    """
+    gate();need(time.time()<until and len(session_digest)==32)
+    # Only exact separately reviewed signer setup implementation may supply
+    # protected external decision and two independent signatures.
+    from tests.deploy.current115_product_test_continued_signer_setup import independently_authorize_fresh_continuation
+    from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
+    from tests.deploy.current115_product_test_live_owner_current_continuation import continue_new_product_test_queued
+    from ipaddress import IPv4Network
+    panel=None;host=None;browser=None;live=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
+    need(not browser_dir.exists())
+    try:
+        keys=_reviewer_keys(native);policy=ReviewerPolicy.from_binding(binding,native["approval"],keys,now=int(time.time()))
+        net=IPv4Network(scratch["private_cidr"],strict=True);start_ip=str(net.network_address+13);a01_ip=str(net.network_address+14)
+        phase_pki=prepare_phase_pki(s.work/"continued-phase-pki",binding=binding,scratch=scratch,server_ca=runtime_dir/"server-ca.pem",customer_ca=runtime_dir/"client-ca.pem",customer_crl=runtime_dir/"client-crl.pem",start_ip=start_ip,a01_ip=a01_ip)
+        stage="reviewer_app"
+        item,state,pin=_start_reviewer(s,binding,native,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,until)
+        stage="reviewer_browser"
+        browser,uid,plan,plan_sha=_start_reviewer_child(s,native,pin,until,browser_dir)
+        remaining=until-time.time();need(remaining>0 and bool(select.select([browser.stdout],[],[],remaining)[0]))
+        event=browser.stdout.readline(256);need(event.startswith(REVIEWER_EVENT) and len(event)==len(REVIEWER_EVENT)+65 and event.endswith(b"\n"))
+        reviewer_session_sha=event[len(REVIEWER_EVENT):-1].decode("ascii");need(re.fullmatch(r"[a-f0-9]{64}",reviewer_session_sha) is not None)
+        a=state.lstat();inode=(a.st_dev,a.st_ino);observed=observe_initial_identity(state,policy,reviewer_session_sha,file_identity=inode,now=int(time.time()));need(observed.binding_sha==binding.digest)
+        witness_path=_live_browser_witness(s,browser,plan,plan_sha,uid,reviewer_session_sha,binding)
+        check("actual_continued_distinct_native_reviewer_initial_identity_only",True)
+        # Signer independently rechecks ACTUAL current request/session,
+        # reviewer browser/app and reserved relay identity; output protected
+        # files are never generated by this app or caller.
+        stage="independent_owner_host_signatures"
+        live=independently_authorize_fresh_continuation(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,customer_pins=exact_pins,session_digest=session_digest,native=native,reviewer_app=item["Id"],reviewer_state=state,reviewer_inode=inode,reviewer_policy=policy,reviewer_session_sha=reviewer_session_sha,reviewer_browser_witness=witness_path,phase_pki=phase_pki,socket_dir=socket_dir,existing_browser_password=creds["passwords"]["browser_session_runtime"],customer_operator_public_sha=customer_operator_public_sha,expires_at=until)
+        need(type(live) is LiveContext and live.binding==binding and live.scratch==scratch and live.session_digest==session_digest)
+        stage="continued_host"
+        host=ProductTestContinuedHost(live);permission=host.verify_owner_current_permission(binding,scratch,session_digest)
+        panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,check);host.attach_panel(panel)
+        stage="owner_current"
+        capsule=continue_new_product_test_queued(panel=panel,binding=binding,scratch=scratch,actual_session_digest=session_digest,permission=permission,check=check)
+        need(capsule.execution_authorized is False);check("actual_continued_owner_current_capsule_execution_held",True)
+    except Exception as exc:
+        from tests.deploy.current115_product_test_business_scratch import failure_category
+        category,err=failure_category(exc);print(json.dumps({"continued_fixture_failure":True,"stage":stage,"category":category,"errno":err,"production":False},sort_keys=True),flush=True);raise
+    finally:
+        try:
+            if panel is not None:
+                panel.retire_product_test_owner_current_roles();need(panel.verify_product_test_owner_current_retirement() is True);check("actual_continued_owner_current_roles_and_peer_retirement",True)
+            elif host is not None:
+                # No panel role activation occurred; restore only exact phase.
+                need(host.restore_customer_only_phase() is True and host.verify_retirement() is True)
+        finally:
+            try:
+                if browser is not None and browser.poll() is None:
+                    browser.stdin.write(b"RETIRE_ONLY\n");browser.stdin.flush()
+                    if bool(select.select([browser.stdout],[],[],3)[0]):need(browser.stdout.readline(256)==b"PRODUCT_TEST_REVIEWER_INITIAL_RETIRED\n")
+            finally:
+                terminate_browser_group(browser)
+                if browser is not None:
+                    for stream in (browser.stdin,browser.stdout):
+                        if stream is not None:stream.close()
+                if browser_dir.exists():need(browser_dir.is_dir() and not browser_dir.is_symlink() and browser_dir.name==s.prefix+"-reviewer-browser");shutil.rmtree(browser_dir)
+                if live is not None:os.close(live.lock_fd)
+def main():
+    gate();identity,customer=compile_continued_sources()
+    i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
+    c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh
+    from customer_prospective115_host_compose_ci import main as install_main
+    install_main(runtime_test=c["actual_request_only"])
+if __name__=="__main__":
+    try:main()
+    except Exception:print("PRODUCT_TEST_CONTINUED_SUPERVISOR_HOLD",flush=True);raise SystemExit(78)
