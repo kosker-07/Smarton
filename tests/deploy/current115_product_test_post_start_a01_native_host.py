@@ -8,16 +8,14 @@ from dataclasses import dataclass,asdict
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
-import json,os,pwd,re,secrets,select,subprocess,sys,time,socket,ssl
-from cryptography import x509
-from cryptography.hazmat.primitives.serialization import Encoding
+import json,os,pwd,re,secrets,select,subprocess,sys,time
 from internal.runtime.current115_product_test_native_identity import SyntheticUser,compile_realm,identity_db_plan,parse_approval,issuer_projection,need,canonical,digest
 from internal.runtime.current115_product_test_profile import ISSUER,CUSTOMER_ORIGIN,REVIEW_ORIGIN
 from tests.deploy.current115_product_test_native_scratch import ROOT,LABEL,PG,cmd,mkdir,write,protected_read,mount,wait,network_pairs,owned,cert_pair,check_cert,exact_network,no_ports
 from tests.deploy.current115_product_test_native_scratch_supervisor import Supervisor,independent_operator
 from tests.deploy.current115_product_test_business_identity_only import retire_identity
 from tests.deploy.current115_product_test_phase1_handoff import PhaseOneRetiredObservation,_observe
-from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app import ROOT as MATERIAL,STATE,MOUNTS,tls_material
+from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app import ROOT as MATERIAL,STATE,MOUNTS,tls_material,fixed_native_slots,reviewer_slot
 from tests.deploy.current115_native_reviewer_e2e_host import terminate_browser_group
 
 DOCKERFILE="deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Dockerfile"
@@ -77,8 +75,8 @@ def _fresh_native(prepared,binding,retired):
     need(int(time.time())<deadline and not any(k!="image" for k,_ in s.reserved))
     try:
         dbn,uin=network_pairs();dbnet,dbnet_id=s.network("-dbnet",dbn);uinet,uinet_id=s.network("-uinet",uin)
-        db_ip=str(dbn.network_address+10);issuer_db_ip=str(dbn.network_address+11);issuer_ip=str(uin.network_address+10)
-        unused_customer_ui_ip=str(uin.network_address+11);reviewer_ip=str(uin.network_address+12)
+        slots=fixed_native_slots(str(dbn),str(uin));db_ip=slots["db_ip"];issuer_db_ip=slots["issuer_db_ip"];issuer_ip=slots["issuer_ui_ip"]
+        unused_customer_ui_ip=slots["app_ui_ip"];reviewer_ip=slots["reviewer_ip"]
         vname=s.prefix+"-identity";s.reserve("volume",vname);cmd("docker","volume","create","--label",LABEL+"="+s.token,vname)
         def user(role):return SyntheticUser(str(uuid4()),"product-test-"+role+"-"+secrets.token_hex(6),secrets.token_urlsafe(32)+"-Az1!",secrets.token_hex(20))
         customer=user("customer");reviewer=user("reviewer");customer_secret=secrets.token_urlsafe(40);reviewer_secret=secrets.token_urlsafe(40)
@@ -104,7 +102,7 @@ def _fresh_native(prepared,binding,retired):
         pp=s.work/"operator-policy.json";raw=canonical(policy);write(pp,raw);psha=digest(raw)
         approval_sha=independent_operator("approve",pp,psha)
         approval_path=s.work/"approved-precursor.json";approval_raw=protected_read(approval_path,16384)
-        approval=parse_approval(approval_raw,expected_sha=approval_sha,now=int(time.time()))
+        approval=parse_approval(approval_raw,expected_sha=approval_sha,now=int(time.time()));need(reviewer_slot(approval,reviewer_ip)==reviewer_ip)
         issuer_dir=mkdir(s.work/"issuer",0o750,0,0);projection=issuer_projection(approval,realm);active=s.work/"active-realm.json";write(active,realm,gid=0,mode=0o440)
         for k,v in (("identity-db-ca.pem",dbca.read_bytes()),("identity-db-password",password.encode()),("issuer-ca.pem",ica.read_bytes()),("issuer-tls-cert.pem",icert.read_bytes()),("issuer-tls-key.pem",ikey.read_bytes()),("projection.txt",projection)):write(issuer_dir/k,v,gid=0,mode=0o440)
         issuer=s.prefix+"-issuer";s.start(issuer,["--network",dbnet,"--ip",issuer_db_ip,"--cap-drop","ALL","--security-opt","no-new-privileges:true","--sysctl","net.ipv4.ip_unprivileged_port_start=0","-e","GITHUB_ACTIONS=true","-e","GITHUB_REPOSITORY=kosker-07/Smarton","-e","SMARTON_CURRENT115_PRODUCT_CALLBACK_TEST_DISPOSABLE_ONLY=yes","-e","SMARTON_CURRENT115_PRODUCT_TEST_IDP_ENABLE=1","-e","SMARTON_PRODUCT_TEST_ROOT_APPROVAL_SHA256="+approval_sha,"-e","SMARTON_PRODUCT_TEST_PROJECTION_SHA256="+digest(projection),"--mount",mount(issuer_dir,"/run/smarton-product-test-idp"),"--mount",mount(active,"/opt/keycloak/data/import/smarton-product-review-test-realm.json"),prepared.issuer_image])
@@ -118,7 +116,7 @@ def _fresh_native(prepared,binding,retired):
         # Existing independent key_policy requires issuer-only UI network and
         # must not be rerun after adding reviewer. Customer secret stays only
         # with fresh realm, never returned/mounted in reviewer.
-        return dict(prepared=prepared,approval=approval,approval_path=approval_path,key_sha=key_sha,keys_path=s.work/"approved-public-keys.json",
+        return dict(prepared=prepared,approval=approval,approval_path=approval_path,operator_policy_sha=psha,key_sha=key_sha,keys_path=s.work/"approved-public-keys.json",
             reviewer=reviewer,reviewer_secret=reviewer_secret,issuer_ca=ica,issuer_cert=icert,issuer_pin=issuer_pin,issuer_ip=issuer_ip,
             reviewer_ca=rca,reviewer_cert=rcert,reviewer_key=rkey,reviewer_pin=reviewer_pin,reviewer_ip=reviewer_ip,ui_cidr=str(uin),
             ui_network=uinet,ui_network_id=uinet_id,until=until)
@@ -163,18 +161,9 @@ def _owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sh
     return item
 
 def _reviewer_transport(native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id):
-    """Actual TLS peer identity check, no browser login/decision."""
-    gate();item=_owned_reviewer(native,dir,state,identity_public_sha,identity_instruction_sha,running=True);need(item["Id"]==expected_app_id)
-    now=int(time.time());host=urlsplit(REVIEW_ORIGIN).hostname;ca=native["reviewer_ca"].read_bytes();leaf=native["reviewer_cert"].read_bytes()
-    need(tls_material(ca,leaf,native["reviewer_key"].read_bytes(),host,now,native["until"])==native["reviewer_pin"])
-    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);ctx.load_verify_locations(cadata=ca.decode("ascii"));need(ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED)
-    with socket.create_connection((native["reviewer_ip"],443),timeout=5) as connection:
-        with ctx.wrap_socket(connection,server_hostname=host) as tls:
-            need(tls.getpeercert(binary_form=True)==x509.load_pem_x509_certificate(leaf).public_bytes(Encoding.DER))
-    # Independently re-read live issuer discovery/JWKS against the original
-    # fresh operator-approved keys before an actual browser could proceed.
-    # That read-only observer and independent current scope custody are absent.
-    need(False)
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_native_observer import observe_live_reviewer_transport
+    return observe_live_reviewer_transport(native,dir,state,identity_public_sha,identity_instruction_sha,expected_app_id)
 
 def observe_live_reviewer(*,native,retired,scope):
     gate()

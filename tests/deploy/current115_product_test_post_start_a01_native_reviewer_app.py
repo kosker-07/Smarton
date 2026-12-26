@@ -8,7 +8,7 @@ Signed metadata checks are not actual independent custody or identity.
 from dataclasses import dataclass
 from hashlib import sha256
 from datetime import datetime,timezone
-from ipaddress import IPv4Address,IPv4Network
+from ipaddress import IPv4Network
 from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlsplit
@@ -73,6 +73,20 @@ def _keys(raw):
     for k,e in v.items():
         der=base64.b64decode(e,validate=True);need(base64.b64encode(der).decode("ascii")==e);keys[k]=load_der_public_key(der)
     _public(keys);return keys
+def fixed_native_slots(db_cidr,ui_cidr):
+    """Fresh native-only exact slots; +11 UI is reserved and never used."""
+    db=IPv4Network(db_cidr,strict=True);ui=IPv4Network(ui_cidr,strict=True)
+    private=tuple(IPv4Network(x) for x in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+    need(str(db)==db_cidr and str(ui)==ui_cidr and all(24<=n.prefixlen<=28 and any(n.subnet_of(p) for p in private) for n in (db,ui)) and not db.overlaps(ui))
+    return dict(db_ip=str(db.network_address+10),issuer_db_ip=str(db.network_address+11),
+        issuer_ui_ip=str(ui.network_address+10),app_ui_ip=str(ui.network_address+11),reviewer_ip=str(ui.network_address+12))
+
+def reviewer_slot(approval,reviewer_ip):
+    need(type(approval) is NativePrecursorApproval);v=approval.record()
+    slots=fixed_native_slots(v["db_cidr"],v["ui_cidr"])
+    need(all(v[k]==slots[k] for k in ("db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip")) and reviewer_ip==slots["reviewer_ip"])
+    return reviewer_ip
+
 def native_key_policy(approval,keys):
     need(type(approval) is NativePrecursorApproval);v=approval.record()
     return h(canonical(dict(purpose="SMARTON_CURRENT115_PRODUCT_NATIVE_IDENTITY_KEY_POLICY_V1",approval_sha=approval.digest,
@@ -139,9 +153,7 @@ def verify_child_metadata(material,*,expected_identity_public_sha,expected_ident
         original_deadline_us=v["original_deadline_us"],a01_job=v["a01_job"],generation=0,approval_sha=identity.digest,issuer=ISSUER,audience=AUDIENCE,
         tenant=v["tenant"],reviewer_actor=v["reviewer_actor"],external_sub=v["external_sub"],public=public,expires_at=rec["expires_at"],identity_only=True,consent=False)
     need(h(canonical(policy))==v["fresh_reviewer_policy_sha"] and ins["expires_at"]<=rec["expires_at"])
-    net=IPv4Network(v["ui_cidr"]);ip=IPv4Address(v["reviewer_ip"])
-    need(str(net)==v["ui_cidr"]==rec["ui_cidr"] and str(ip)==v["reviewer_ip"] and ip in net and
-        ip not in (net.network_address,net.network_address+1,net.broadcast_address) and v["reviewer_ip"] not in (rec["issuer_ui_ip"],rec["app_ui_ip"]))
+    need(v["ui_cidr"]==rec["ui_cidr"] and reviewer_slot(identity,v["reviewer_ip"])==v["reviewer_ip"])
     need(h(material["issuer-ca.pem"])==rec["issuer_ca_sha"] and h(material["issuer-cert.pem"])==rec["issuer_cert_sha"] and
         h(material["ui-ca.pem"])==v["reviewer_ui_ca_sha"] and h(material["ui-cert.pem"])==v["reviewer_ui_cert_sha"] and
         v["reviewer_ui_ca_sha"]!=rec["issuer_ca_sha"] and v["reviewer_ui_cert_sha"]!=rec["issuer_cert_sha"])
