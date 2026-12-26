@@ -14,8 +14,16 @@ class ProductOwnerCurrentBridgeSourceTests(unittest.TestCase):
         with self.assertRaises(ValueError):product_owner_current_guard()
     def test_genuine_session_actor_and_full_canonical_consent_helpers(self):
         sources=compile_owner_current_sources();a=sources["claim_launch"]
-        self.assertIn("panel.verify_fresh_product_test_customer_session_digest(key)",a)
-        self.assertIn("panel.verify_fresh_product_test_customer_session_context(key,d),Context(t,s,True,True)",a)
+        self.assertEqual(a.count("d,context=panel.verify_fresh_product_test_customer_session(key)"),1)
+        self.assertIn('check("product_test_actual_request_session_reverified",context,Context(t,s,True,True))',a)
+        self.assertNotIn("panel.verify_fresh_product_test_customer_session_digest(key)",a)
+        self.assertNotIn("panel.verify_fresh_product_test_customer_session_context(key,d)",a)
+        import inspect
+        from tests.deploy.current115_product_test_owner_current_bridge import run_product_test_owner_current
+        bridge=inspect.getsource(run_product_test_owner_current)
+        self.assertEqual(bridge.count("d,context=panel.verify_fresh_product_test_customer_session(key)"),1)
+        self.assertLess(bridge.index("d,context=panel.verify_fresh_product_test_customer_session(key)"),bridge.index('common["run_start"](panel,key,check)'))
+        self.assertIn("need(context==Context(panel.tenant,panel.subject,True,True))",bridge)
         self.assertNotIn('factory("session_resolver")',a)
         self.assertNotIn('factory("session_issuer")',a)
         self.assertNotIn('factory("session_revoker")',a)
