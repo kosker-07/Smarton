@@ -24,7 +24,7 @@ from internal.auth.session import VerifiedIdentity
 from internal.runtime.current115_product_test_canonical_binding import ProductTestCanonicalBinding
 from tests.deploy.current115_product_test_owner_current_bridge import START_ROLES,A01_ROLES,ProductTestOwnerCurrentPermission
 from tests.deploy.current115_product_test_owner_current_panel import PhaseRoleMaterial,ProductTestOwnerCurrentPanel
-from tests.deploy.current115_product_test_peer_root_operator import compile_peer_operator
+from tests.deploy.current115_product_test_operator_prestage import PreparedOperatorStage,verify_prepared_operator_stage
 from tests.deploy.current115_product_test_live_owner_current_continuation import verify_owner_current_permission_fds
 from tests.deploy.current115_product_test_continued_runtime_profile import INITIAL,START,A01,START_CN,A01_CN,SERVER_CN,pure_projection,PhaseProjection
 from tests.deploy import current115_product_test_continued_phase_host as h
@@ -164,7 +164,7 @@ OWNER_HOST_STAGES={
     "peer_identity":frozenset(("peer_scope","peer_current_scope","peer_profile","peer_readback","peer_write","peer_reload_verify","peer_rollback","peer_check")),
     "phase_publish":frozenset(("phase_scope","phase_apply")),
     "role_material":frozenset(("material_scope","material_identity","material_issuer","material_certificate","material_validity","material_signature","material_key")),
-    "root_operator":frozenset(("operator_scope","operator_material","operator_compile","operator_protected_input","operator_process","operator_result","operator_retire")),
+    "root_operator":frozenset(("operator_scope","operator_material","operator_prestage_verify","operator_protected_input","operator_process","operator_result","operator_retire")),
 }
 OWNER_HOST_CATEGORY=frozenset(("value_error","os_error","timeout","database_error","other"))
 _OWNER_HOST_FIRST=ContextVar("owner_host_first",default=None)
@@ -211,10 +211,11 @@ def _customer_witness_exec(container_id,pins):
     return p.stdout
 class ProductTestContinuedHost:
     """Only exact independently signed same-live fresh native continuation."""
-    def __init__(self,live):
-        gate();need(type(live) is LiveContext and type(live.binding) is ProductTestCanonicalBinding and type(live.phase_pki) is PhasePki and type(live.session_digest) is bytes and len(live.session_digest)==32)
-        self._l=live;self.binding=live.binding;self.client_policy=dict(live.phase_pki.client_policy);self.socket_dir=live.socket_dir;self._panel=None;self._peer="initial";self._phase=INITIAL;self._retired=False
+    def __init__(self,live,operator_stage):
+        gate();need(type(operator_stage) is PreparedOperatorStage and type(live) is LiveContext and type(live.binding) is ProductTestCanonicalBinding and type(live.phase_pki) is PhasePki and type(live.session_digest) is bytes and len(live.session_digest)==32)
+        self._l=live;self._operator_stage=operator_stage;self.binding=live.binding;self.client_policy=dict(live.phase_pki.client_policy);self.socket_dir=live.socket_dir;self._panel=None;self._peer="initial";self._phase=INITIAL;self._retired=False
         self._permission=self.verify_owner_current_permission(live.binding,live.scratch,live.session_digest)
+        verify_prepared_operator_stage(operator_stage,work=live.work,start_peer_ip=self.client_policy["start_client_ip"],db_ip=live.scratch["db_ip"],private_cidr=live.scratch["private_cidr"],issuer_dn="/CN="+START_CN)
         with live.host.fds() as (a,s,p):
             self._host=h.protected_host_approval(approval_fd=a,signature_fd=s,public_fd=p,expected_sha=live.host.approval_sha,expected_public_sha=live.host.public_sha,binding=live.binding,scratch=live.scratch,expected_permission_sha=live.owner.approval_sha,expected_authorizer=live.owner.authorizer,client_policy=self.client_policy,now=int(time.time()))
         need(live.host.public_sha==live.owner.public_sha and live.host.authorizer==live.owner.authorizer and live.socket_dir==Path(self._host.record()["socket_mount"]["path"]) and (live.customer_id,live.customer_image)==(self._host.record()["peers"]["customer"]["container_id"],self._host.record()["peers"]["customer"]["image_id"]))
@@ -348,25 +349,22 @@ class ProductTestContinuedHost:
         gate();need(mode in ("start","round") and variant in ("normal","wrong_uid") and key==self.binding.record()["request_key"] and type(material) is PhaseRoleMaterial and type(password) is str and 0<int(time.time())<expires_at<=self._permission.expires_at)
         _owner_host_mark("operator_material")
         role="customer_strategy_starter" if mode=="start" else "customer_strategy_dispatcher";need(material==self.role_material(role))
-        _owner_host_mark("operator_compile")
-        _,fixture=compile_peer_operator(start_peer_ip=material.relay_ip,db_ip=material.db_ip,private_cidr=self._l.scratch["private_cidr"],issuer_dn=material.client_issuer_dn)
-        script=self._l.work/("root-operator-"+mode+"-"+secrets_name()+".py");private_write(script,fixture.encode("utf-8"))
+        _owner_host_mark("operator_prestage_verify")
+        script=verify_prepared_operator_stage(self._operator_stage,work=self._l.work,start_peer_ip=material.relay_ip,db_ip=material.db_ip,private_cidr=self._l.scratch["private_cidr"],issuer_dn=material.client_issuer_dn)
         _owner_host_mark("operator_protected_input")
         plan=dict(purpose="product-test-strategy-operator-once-v1",mode=mode,subject=self.binding.record()["actors"]["customer_subject"],expires_at=expires_at)
         if mode=="start":plan.update(request_key=key,minutes=240)
         else:plan.update(tenant=self.binding.record()["tenant"])
         data=canonical(dict(fixture="disposable-product-test-strategy-operator-mtls-v1",plan=plan,variant=variant,password=password,ca=protected_bytes(material.server_ca).decode("ascii"),cert=protected_bytes(material.certificate).decode("ascii"),key=protected_bytes(material.private_key).decode("ascii")))
-        try:
-            _owner_host_mark("operator_process")
-            q=subprocess.Popen([sys.executable,"-B",str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes"})
-            try:out,_=q.communicate(data,timeout=min(90,max(1,expires_at-int(time.time()))))
-            except BaseException:
-                if q.poll() is None:os.killpg(q.pid,signal.SIGKILL);q.wait()
-                raise
-            _owner_host_mark("operator_result")
-            need(q.returncode==0 and len(out)<=4096);v=json.loads(out);need(type(v) is dict and v.get("actual_root_fd_process") is True and v.get("outcome") in ("HOLD","REFUSED","STARTED","ALREADY"))
-            return v["outcome"]
-        finally:script.unlink()
+        _owner_host_mark("operator_process")
+        q=subprocess.Popen([sys.executable,"-B",str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,env={**os.environ,"SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes"})
+        try:out,_=q.communicate(data,timeout=min(90,max(1,expires_at-int(time.time()))))
+        except BaseException:
+            if q.poll() is None:os.killpg(q.pid,signal.SIGKILL);q.wait()
+            raise
+        _owner_host_mark("operator_result")
+        need(q.returncode==0 and len(out)<=4096);v=json.loads(out);need(type(v) is dict and v.get("actual_root_fd_process") is True and v.get("outcome") in ("HOLD","REFUSED","STARTED","ALREADY"))
+        return v["outcome"]
     def restore_customer_only_phase(self):
         gate();l=self._l
         if self._peer!="initial":

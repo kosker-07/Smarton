@@ -16,6 +16,8 @@ from tests.deploy.current115_product_test_reviewer_native import ReviewerPolicy,
 from tests.deploy.current115_product_test_continued_host import prepare_phase_pki,private_write,LiveContext,ProductTestContinuedHost,reset_owner_host_diagnostic
 from tests.deploy.current115_product_test_business_scratch import BUSINESS_LABEL
 from tests.deploy.current115_product_test_short_socket_path import short_socket_path
+from tests.deploy.current115_product_test_operator_prestage import prepare_operator_stage,retire_operator_stage
+from tests.deploy.current115_product_test_continued_runtime_profile import START_CN
 from tests.deploy.current115_product_test_native_scratch import cmd,mkdir,write,mount,protected_read,check_cert,inspect_resource,no_ports,wait
 from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
 from cryptography.hazmat.primitives.serialization import load_der_public_key
@@ -46,6 +48,9 @@ def compile_continued_sources():
     identity=swap(identity,'app_image=app_image,app_image_id=app_image_id,expires_at=until)','app_image=app_image,app_image_id=app_image_id,reviewer_image=reviewer_image,reviewer_image_id=reviewer_image_id,relay_image=relay_image,relay_image_id=relay_image_id,expires_at=until)')
     customer=exact(CUSTOMER_SOURCE,CUSTOMER_BLOB)
     customer=swap(customer,"cmd(\"docker\",\"network\",\"create\",\"--internal\",\"--subnet\",str(netn),\"--label\",BUSINESS_LABEL+\"=\"+s.token,net)","cmd(\"docker\",\"network\",\"create\",\"--internal\",\"--subnet\",str(netn),\"--gateway\",str(netn.network_address+1),\"--label\",BUSINESS_LABEL+\"=\"+s.token,net)")
+    customer=swap(customer,'self.browser_last_line=b""','self.browser_last_line=b"";self.operator_stage=None')
+    customer=swap(customer,'        for created,path in ((self.browser_created,self.browser_dir),(True,self.work)):', '        if self.operator_stage is not None:\n            try:need(retire_operator_stage(self.operator_stage) is True)\n            except Exception:failed=True\n        for created,path in ((self.browser_created,self.browser_dir),(True,self.work)):')
+    customer=swap(customer,'        s.stage="runtime_image"','        s.operator_stage=prepare_operator_stage(s.work,start_peer_ip=str(netn.network_address+13),db_ip=db_ip,private_cidr=str(netn),issuer_dn="/CN="+START_CN)\n        check("actual_private_root_operator_prestaged_before_native_clock",True)\n        s.stage="runtime_image"')
     customer=swap(customer,'tests/deploy/current115_product_test_business_operator.py','tests/deploy/current115_product_test_continued_customer_operator.py')
     customer=swap(customer,'SMARTON_CURRENT115_PRODUCT_TEST_CUSTOMER_ONLY_PREP_POLICY_V1','SMARTON_CURRENT115_PRODUCT_TEST_CONTINUED_CUSTOMER_ONLY_PREP_POLICY_V1')
     customer=swap(customer,'image=s.prefix+"-runtime:review";image_id=s.build(image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")','base_image=s.prefix+"-runtime-base:review";s.build(base_image,"deploy/smarton/customer-current115-product-test-business-runtime/Dockerfile",ROOT/"deploy/smarton/customer-current115-product-test-business-runtime")\n        image,image_id=build_continued_runtime(s,base_image)')
@@ -222,7 +227,7 @@ def continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_p
         live=independently_authorize_fresh_continuation(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,customer_pins=exact_pins,session_digest=session_digest,native=native,reviewer_app=item["Id"],reviewer_state=state,reviewer_inode=inode,reviewer_policy=policy,reviewer_session_sha=reviewer_session_sha,reviewer_browser_witness=witness_path,relay_image=native["relay_image"],relay_image_id=native["relay_image_id"],phase_pki=phase_pki,socket_dir=socket_dir,existing_browser_password=creds["passwords"]["browser_session_runtime"],customer_operator_public_sha=customer_operator_public_sha,expires_at=min(until,observed.expires_at))
         need(type(live) is LiveContext and live.binding==binding and live.scratch==scratch and live.session_digest==session_digest)
         stage="continued_host"
-        host=ProductTestContinuedHost(live);permission=host.verify_owner_current_permission(binding,scratch,session_digest)
+        host=ProductTestContinuedHost(live,s.operator_stage);permission=host.verify_owner_current_permission(binding,scratch,session_digest)
         continued_check=continued_check_adapter(check)
         panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
         stage="owner_current";reset_owner_host_diagnostic()
@@ -257,7 +262,7 @@ def main():
     gate();identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 if __name__=="__main__":
