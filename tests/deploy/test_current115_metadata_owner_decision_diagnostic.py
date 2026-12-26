@@ -55,6 +55,9 @@ def dormant_actual(root,project,db,sql,dc,creds,profile,check):
         # Deliberately absent namespace values, not a candidate/approval or
         # operator record. Execute only fixed diagnostic SELECT under READ ONLY.
         absent=("absent-tenant","absent-subject","1"*48,"2"*48,"absent-worker","absent-owner","absent-operator","absent-reviewer","absent-broker","a"*64,"b"*64,"c"*64,"d"*64,"e"*64,1,1)
+        actual_columns=panel.admin("SELECT attname,atttypid=\'integer\'::regtype,attnotnull FROM pg_attribute WHERE attrelid=\'snapshot_v1.customer_strategy_manifest\'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum")
+        check("owner_diag_actual_manifest_run_policy_and_limit_integer_notnull",("run_policy_version",True,True) in actual_columns and ("limit_version",True,True) in actual_columns and not any(x[0]=="policy_version" for x in actual_columns))
+        print(json.dumps({"actual_manifest_catalog_column_names":[x[0] for x in actual_columns],"run_policy_version_integer_notnull":True,"legacy_policy_version_absent":True}),flush=True)
         # Expose only bounded parser SQLSTATE/type or schema-key mismatch in
         # this absent-scope test, never actual data, query args or error text.
         with panel.admin_connect("smarton") as c:
@@ -68,7 +71,7 @@ def dormant_actual(root,project,db,sql,dc,creds,profile,check):
         if d.safe_result(raw,d.ROOT_KEYS) is None:
             print(json.dumps({"dormant_owner_diag_unknown_keys":sorted(set(raw)-d.ROOT_KEYS),"missing_keys":sorted(d.ROOT_KEYS-set(raw)),"type_mismatch":[k for k in d.ROOT_KEYS if k in raw and type(raw[k]) is not (int if k in d.TIME_KEYS else bool)]}),flush=True)
         witness=d.root_witness(panel,absent)
-        check("owner_diag_actual_source_missing_expected_policy_column",witness is not None and witness["owner_scope_references_missing_policy_column"] is True and witness["manifest_expected_policy_column_present"] is False)
+        check("owner_diag_actual_source_missing_expected_policy_column",witness is not None and witness["owner_scope_references_missing_policy_column"] is True and witness["manifest_expected_policy_column_present"] is False and witness["manifest_actual_run_policy_column_present"] is True and witness["canonical_writer_version_mapping"] is True)
         columns=panel.admin("SELECT attname FROM pg_attribute WHERE attrelid=\'snapshot_v1.customer_strategy_manifest\'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum")
         print(json.dumps({"actual_manifest_catalog_column_names":[r[0] for r in columns],"owner_scope_missing_policy_column":witness["owner_scope_references_missing_policy_column"],"owner_scope_missing_limit_column":witness["owner_scope_references_missing_limit_column"]}),flush=True)
         check("owner_diag_actual_readonly_query_empty_scope",witness is not None and witness["root_peer"] is True and witness["scope_exact"] is False and witness["scope_live"] is False and witness["queue_running_generation_owner"] is False and witness["owner_insert_no_conflict"] is True)
