@@ -1,0 +1,28 @@
+name: Current115 exact stopped original source Docker ID regression
+on:
+  push:
+    branches: [review/roky-product-test-original-source-exact-id]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned dependency image and Python
+        run: |
+          docker pull postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual local stopped source and stopped owned app names, no DB start
+        run: |
+          test "$(git rev-parse HEAD^)" = f6663bf455e687a4fcf115653de8243d02121db6
+          sudo env -i PATH="$PATH" HOME="$RUNNER_TEMP" GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton PYTHONPATH="$PWD:$PWD/tests/unit:$PWD/tests/deploy:$PWD/tests/postgres" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/review/bin/python" -B -m unittest -v tests.deploy.test_current115_product_test_original_source tests.deploy.test_current115_product_test_continued_owned_names
+          echo 'exact_stopped_resource_regression=true actual_db_start=false actual_customer=false actual_sign=false grant=false claim=false receipt=false epoch=false provider=false production=false'
