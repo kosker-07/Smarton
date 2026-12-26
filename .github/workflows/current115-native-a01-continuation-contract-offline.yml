@@ -1,0 +1,22 @@
+name: Current115 native A01 continuation contract offline
+on:
+  push:
+    branches: [ci/current115-native-a01-continuation-contract-20261226]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Offline syntax and source contract only
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes -r tests/postgres/profile-browser-requirements.txt
+          python -m py_compile tests/deploy/current115_native_a01_continuation_contract.py tests/deploy/test_current115_native_a01_continuation_contract.py
+          PYTHONPATH=tests/deploy:. python -m unittest discover -v -s tests/deploy -p test_current115_native_a01_continuation_contract.py
