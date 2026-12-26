@@ -171,6 +171,9 @@ def main():
         check("terminal_restart_idempotent",invoke(last)["alreadyComplete"] is True)
         bad=deepcopy(creds);bad["passwords"]["snapshot_reader"]=secrets.token_hex(32)
         invoke(last,bad,ok=False);check("terminal_credential_commitment_drift_denied",True)
+        if os.environ.get("SMARTON_FOUR_STAGE_115_PIN_PROBE_ONLY")=="yes":
+            from tests.deploy import current115_four_stage_metadata_probe
+            current115_four_stage_metadata_probe.inspect(sql,m.ADMIN,check,profile)
         if os.environ.get("SMARTON_SPECIALIST_115_ADDITIVE_ONLY")=="yes":
             from tests.deploy import specialist_115_additive_probe
             def apply_sql(path):
