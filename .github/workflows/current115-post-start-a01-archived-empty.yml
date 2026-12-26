@@ -1,0 +1,35 @@
+name: Current115 post-START A01 archived empty scope metadata compatibility
+on:
+  push:
+    branches: [review/roky-current115-post-start-a01-archived-empty-20261226]
+permissions:
+  contents: read
+jobs:
+  empty-archived:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact pinned Python
+        run: |
+          python -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --require-hashes --only-binary=:all: -r tests/postgres/profile-browser-requirements.txt
+      - name: Actual archived PG empty query and default-denial
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = bd3812d2cd142948161508c74874a1f8fea29150
+          installer="$RUNNER_TEMP/exact-115-installer"
+          git init -q "$installer"
+          git -C "$installer" fetch -q --no-tags --depth=1 https://github.com/kosker-07/Smarton.git 09208ea1df3c2ba0ad8792bb3b0e72e74b20c00e
+          git -C "$installer" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$installer" rev-parse HEAD^{tree})" = e5c37349c0cb251977e2feaf560e21ae508090b8
+          docker build -q -f Dockerfile.railway-customer-mtls -t smarton-host-customer-reader:review .
+          sudo -n env PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/postgres:$GITHUB_WORKSPACE/tests/deploy" GITHUB_ACTIONS=true GITHUB_REPOSITORY=kosker-07/Smarton SMARTON_PROSPECTIVE_COMPOSE_FIXTURE_ONLY=yes SMARTON_PROSPECTIVE_INSTALLER_SOURCE="$installer" "$RUNNER_TEMP/review/bin/python" -B tests/deploy/current115_product_test_post_start_a01_archived.py
+          test -z "$(git -C "$installer" status --porcelain)"
+          echo 'archived_empty_query_compatibility=true actual_start=false actual_customer=false actual_authorization=false role_activation=false provider=false production=false'
