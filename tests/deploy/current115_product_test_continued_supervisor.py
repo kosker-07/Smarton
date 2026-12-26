@@ -196,24 +196,30 @@ def continued_check_adapter(installer_check):
         if actual!=expected:raise AssertionError(name)
         installer_check(name,True)
     return check
-def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only):
+def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check,phase1_only,retired_revalidation=False):
     """One genuine same-live owner/current continuation; no other scratch.
     Independent signer/host process is separately reviewed, never generated
     by this supervisor or browser. Root phase and panel guards remain HOLD.
     """
     gate();need(time.time()<until and len(session_digest)==32 and type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
-    require_mode(phase1_only)
+    require_mode(phase1_only);need(type(retired_revalidation) is bool)
+    if retired_revalidation:
+        from tests.deploy.current115_product_test_phase1_retired_revalidation import gate as revalidation_gate
+        need(phase1_only is True);revalidation_gate()
     # Only exact separately reviewed signer setup implementation may supply
     # protected external decision and two independent signatures.
     from tests.deploy.current115_product_test_continued_signer_setup import independently_authorize_fresh_continuation
     from tests.deploy.current115_product_test_owner_current_panel import ProductTestOwnerCurrentPanel
     from tests.deploy.current115_product_test_live_owner_current_continuation import continue_new_product_test_queued,continue_new_product_test_start_only
     from ipaddress import IPv4Network
-    panel=None;host=None;browser=None;live=None;phase1_before=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
+    panel=None;host=None;browser=None;live=None;phase1_before=None;old_key_fingerprints=None;old_identity_binding=None;stage="phase_pki";browser_dir=Path("/tmp")/(s.prefix+"-reviewer-browser")
     need(not browser_dir.exists())
     try:
         keys=_reviewer_keys(native);policy=ReviewerPolicy.from_binding(binding,native["approval"],keys,now=int(time.time()))
+        if retired_revalidation:
+            from tests.deploy.current115_product_test_phase1_retired_revalidation import capture_old_key_fingerprints
+            old_key_fingerprints=capture_old_key_fingerprints(native,keys)
         net=IPv4Network(scratch["private_cidr"],strict=True);start_ip=str(net.network_address+13);a01_ip=str(net.network_address+14)
         phase_pki=prepare_phase_pki(s.work/"continued-phase-pki",binding=binding,scratch=scratch,server_ca=runtime_dir/"server-ca.pem",customer_ca=runtime_dir/"client-ca.pem",customer_crl=runtime_dir/"client-crl.pem",start_ip=start_ip,a01_ip=a01_ip)
         stage="reviewer_app"
@@ -234,6 +240,9 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         need(type(live) is LiveContext and live.binding==binding and live.scratch==scratch and live.session_digest==session_digest)
         stage="continued_host"
         host=ProductTestContinuedHost(live,s.operator_stage);permission=host.verify_owner_current_permission(binding,scratch,session_digest)
+        if retired_revalidation:
+            from tests.deploy.current115_product_test_phase1_retired_revalidation import capture_old_identity_binding
+            old_identity_binding=capture_old_identity_binding(live,binding,scratch,session_digest,permission)
         continued_check=continued_check_adapter(check)
         panel=ProductTestOwnerCurrentPanel(host,binding,scratch,session_digest,permission,continued_check);host.attach_panel(panel)
         stage="owner_current";reset_owner_host_diagnostic()
@@ -275,6 +284,10 @@ def _continue_fresh(*,s,binding,scratch,native,runtime,app,session_digest,exact_
         result=finish_phase1_handoff(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,browser=browser,browser_dir=browser_dir,phase1_before=phase1_before)
         need(result.execution_authorized is False)
         check("actual_phase1_same_live_retired_handoff_no_A01",True)
+        if retired_revalidation:
+            from tests.deploy.current115_product_test_phase1_retired_revalidation import retire_identity_revalidate_and_hold
+            retire_identity_revalidate_and_hold(s=s,binding=binding,scratch=scratch,runtime=runtime,customer_app=app,panel=panel,host=host,live=live,native=native,phase1=result,old_key_fingerprints=old_key_fingerprints,old_identity_binding=old_identity_binding)
+            need(False)
         # No persistent handoff or positive phase2. Normal caller now performs
         # original archive integrity verification and owned scratch teardown.
         del result
@@ -287,14 +300,22 @@ def continue_fresh_phase1(*,s,binding,scratch,native,runtime,app,session_digest,
     phase1_gate()
     return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True)
 
-def _main(phase1_only):
+def continue_fresh_phase1_revalidation(*,s,binding,scratch,native,runtime,app,session_digest,exact_pins,approved_native,braw,reviewer_policy_sha,scratch_sha,rca,rcert,rkey,runtime_dir,socket_dir,creds,customer_operator_public_sha,until,check):
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import gate as revalidation_gate
+    revalidation_gate()
+    return _continue_fresh(s=s,binding=binding,scratch=scratch,native=native,runtime=runtime,app=app,session_digest=session_digest,exact_pins=exact_pins,approved_native=approved_native,braw=braw,reviewer_policy_sha=reviewer_policy_sha,scratch_sha=scratch_sha,rca=rca,rcert=rcert,rkey=rkey,runtime_dir=runtime_dir,socket_dir=socket_dir,creds=creds,customer_operator_public_sha=customer_operator_public_sha,until=until,check=check,phase1_only=True,retired_revalidation=True)
+
+def _main(phase1_only,retired_revalidation=False):
     gate();need(type(phase1_only) is bool)
     from tests.deploy.current115_product_test_phase1_handoff import require_mode
-    require_mode(phase1_only)
+    require_mode(phase1_only);need(type(retired_revalidation) is bool)
+    if retired_revalidation:
+        from tests.deploy.current115_product_test_phase1_retired_revalidation import gate as revalidation_gate
+        need(phase1_only is True);revalidation_gate()
     identity,customer=compile_continued_sources()
     i={"__name__":"continued_native_identity","__file__":str(ROOT/IDENTITY_SOURCE)};exec(compile(identity,"<reviewed-continued-native-identity>","exec"),i)
     c={"__name__":"continued_customer_source","__file__":str(ROOT/CUSTOMER_SOURCE)};exec(compile(customer,"<reviewed-continued-customer>","exec"),c)
-    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
+    c["fresh_identity_only"]=i["fresh_identity_only"];c["build_continued_runtime"]=build_continued_runtime;c["continue_fresh"]=continue_fresh_phase1_revalidation if retired_revalidation else continue_fresh_phase1 if phase1_only else continue_fresh;c["short_socket_path"]=short_socket_path;c["prepare_operator_stage"]=prepare_operator_stage;c["prepare_owner_current_code"]=prepare_owner_current_code;c["retire_operator_stage"]=retire_operator_stage;c["START_CN"]=START_CN;c["apply_continued_customer_policy"]=apply_continued_customer_policy
     from customer_prospective115_host_compose_ci import main as install_main
     install_main(runtime_test=c["actual_request_only"])
 def main():return _main(False)
@@ -302,6 +323,12 @@ def main():return _main(False)
 def main_phase1():
     """Distinct default-off phase1-only entry; future launcher review required."""
     return _main(True)
+
+def main_two_phase_revalidation():
+    """Dormant old identity retirement/revalidation only, always HOLD."""
+    from tests.deploy.current115_product_test_phase1_retired_revalidation import gate as revalidation_gate
+    revalidation_gate()
+    return _main(True,retired_revalidation=True)
 
 if __name__=="__main__":
     try:main()
