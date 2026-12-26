@@ -138,10 +138,12 @@ def _require_resident_signing_scope(work_fd,intent_fd,intent_pin_fd):
     """No launch until exact actual resident source policy and seam exist."""
     origin=resident.require_final_history_origin(5,work_fd=work_fd)
     need(origin.fds[:3]==(intent_fd,intent_pin_fd,work_fd))
-    # Missing exact actual independently signed normalized WEB+ADS policy
-    # reader with pre-pinned fresh_source_policy_public_sha and fixed
-    # resident-to-signer independent scope reobservation route. Neither
-    # archive hash, caller scope, prior fixture nor this process proves it.
+    scope=resident.observe_actual_resident_scope(work_fd,intent_fd,intent_pin_fd)
+    need(type(scope) is custody.FinalObservedScope and scope.execution_authorized is False and scope.work==origin.work)
+    # The actual independently signed source reader remains HOLD until its
+    # publisher is reviewed. Even after successful resident acquisition,
+    # the fixed independent signer reobservation bridge is still missing.
+    # No scope frame or caller-generated DTO may replace that authority.
     need(False)
 
 def _close_owned(entry,name):

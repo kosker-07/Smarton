@@ -30,7 +30,7 @@ LOCATOR_NAME="final-native-public-locator.json"
 PURPOSE="SMARTON_CURRENT115_PRODUCT_TEST_FINAL_NATIVE_RESOURCE_LOCATOR_V1"
 
 def gate():
-    resident.require_final_history_origin((4,5))
+    resident.require_final_history_origin((4,5,6))
 
 def parse_metadata(raw,*,binding_sha,scratch_sha,phase1_commitment,retirement_sha,original_deadline_us,now):
     """Pure canonical linkage only; comparison inputs are not actual proof."""

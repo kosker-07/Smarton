@@ -30,6 +30,8 @@ _host_public_sha=None
 _expanded_current=None
 _context=None
 _final_publication=None
+_source_policy=None
+_final_scope=None
 _wall_end=0
 _mono_end=0
 
@@ -50,6 +52,7 @@ def require_final_history_origin(stage,*,work_fd=None,work_path=None):
     gate();stages=(stage,) if type(stage) is int else stage
     need(type(stages) is tuple and bool(stages) and all(type(x) is int and 0<=x<len(WHEN) for x in stages))
     need(_used is True and _stage in stages)
+    if _stage==6:need(type(_final_publication) is profile.custody.FinalDecisionPublication and _final_publication.execution_authorized is False)
     origin=_origin_again()
     if work_fd is not None:need(type(work_fd) is int and work_fd==origin.fds[2])
     if work_path is not None:need(work_path==origin.work.path)
@@ -159,12 +162,12 @@ def _capture_staged_host():
     _clip(min(_wall_end,projection.expires_at*1000000))
 
 def retained_native_inputs(work_fd):
-    origin=require_final_history_origin((4,5),work_fd=work_fd)
+    origin=require_final_history_origin((4,5,6),work_fd=work_fd)
     need(all(x is not None for x in (_retired,_binding,_scratch,_old_identity,_history,_old_live,_old_tls,_projection,_host_scope_sha,_host_public_sha,_expanded_current)))
     return origin,_retired,_binding,_scratch,_old_identity,_history,_old_live,_old_tls,_projection,_host_scope_sha,_host_public_sha,_intent
 
 def native_customer_peer():
-    origin=require_final_history_origin((4,5));current=_expanded_current
+    origin=require_final_history_origin((4,5,6));current=_expanded_current
     need(type(current) is final._ExpandedCurrent and current.execution_authorized is False and current.phase1==_retired.phase1 and current.customer_image==_projection.peer_image_id)
     return origin.work.path.name+"-post-start-customer",current.customer_id,current.customer_image
 
@@ -185,23 +188,84 @@ def _capture_host_prelogin():
 
 def retained_live_context(origin):
     gate();need(_stage in (4,5,6) and _context is not None and _origin_again()==origin)
+    if _stage==6:_require_completed_reap(origin)
     need(type(_context) is final._FinalRetainedContext and _context.execution_authorized is False and _context.origin==origin)
     return _context
 
-def _capture_same_live():
-    global _final_publication
+def _require_completed_reap(origin):
+    from tests.deploy import current115_product_test_post_start_a01_final_signer_process as signer
+    need(type(_final_publication) is profile.custody.FinalDecisionPublication and _final_publication.execution_authorized is False)
+    need(signer.observe_exact_reaped_final_work(origin.fds[2])==origin.work)
+    return _final_publication
+
+def _reobserve_end_witnesses(origin,context,reviewer,observed):
+    """Actual end bracket after source policy readback, no new evidence input.
+
+    First witnesses are internal fixed resident results. Both actual browser
+    contexts, DB row, and complete expanded native source must still match.
+    """
     from tests.deploy import current115_product_test_post_start_a01_final_customer_observer as customer
     from tests.deploy import current115_product_test_post_start_a01_final_expanded_native as native
-    origin=require_final_history_origin(5);context=retained_live_context(origin)
-    need(final._observe_transport_and_current(origin)==(context.retired,context.transport))
-    reviewer=final.observe_final_reviewer_session(origin.fds[2],origin.fds[0],origin.fds[1])
-    observed=customer.observe_final_customer_session(origin.fds[2],origin.fds[0],origin.fds[1])
-    need(reviewer.execution_authorized is False and observed.execution_authorized is False and observed.witness.execution_authorized is False)
-    need(int(time.time())<min(reviewer.expires_at,observed.witness.expires_at,_projection.expires_at,_intent.expires_at))
+    need(require_final_history_origin((5,6),work_fd=origin.fds[2])==origin and retained_live_context(origin)==context)
+    again=final.observe_final_reviewer_session(origin.fds[2],origin.fds[0],origin.fds[1])
+    customer_again=customer.observe_final_customer_session(origin.fds[2],origin.fds[0],origin.fds[1])
+    need(again==reviewer and customer._same_db_observation(observed,customer_again) is True)
     need(native.observe_expanded_final_native(origin.fds[2])==(context.transport,context.native_token))
-    # Separate short-lived signer: actual independently signed source policy
-    # and fixed signer scope bridge are hard HOLD before Popen. No caller
-    # scope frame. Resident must retain actual one-shot browser witnesses.
+    need(retained_live_context(origin)==context and final._observe_transport_and_current(origin)==(context.retired,context.transport))
+    return again,customer_again
+
+def observe_actual_resident_scope(work_fd,intent_fd,intent_pin_fd):
+    """Fixed actual resident acquisition; no caller scope, policy or witnesses.
+
+    Both original one-shot browser events remain in this process. The
+    independently pinned source-policy publisher must have provided actual
+    protected signed normalized WEB+ADS pair; its reader stays hard HOLD
+    until that publisher is reviewed. This is not a signer-child RPC.
+    """
+    global _source_policy,_final_scope
+    origin=require_final_history_origin((5,6),work_fd=work_fd)
+    need(origin.fds[:3]==(intent_fd,intent_pin_fd,work_fd))
+    if _stage==6:_require_completed_reap(origin)
+    from tests.deploy import current115_product_test_post_start_a01_final_customer_observer as customer
+    from tests.deploy import current115_product_test_post_start_a01_final_expanded_native as native
+    from tests.deploy import current115_product_test_post_start_a01_final_source_policy as policy_reader
+    from tests.deploy import current115_product_test_post_start_a01_final_decision_custody as custody
+    context=retained_live_context(origin);phase=context.retired.phase1
+    need(context.retired==_retired and context.binding==_binding and phase==_retired.phase1 and phase.execution_authorized is False)
+    need(final._observe_transport_and_current(origin)==(context.retired,context.transport))
+    reviewer=final.observe_final_reviewer_session(work_fd,intent_fd,intent_pin_fd)
+    observed=customer.observe_final_customer_session(work_fd,intent_fd,intent_pin_fd)
+    need(type(reviewer) is final.FinalReviewerWitness and reviewer.execution_authorized is False and type(observed) is customer.db.ObservedFreshCustomerSession and observed.execution_authorized is False and observed.witness.execution_authorized is False)
+    need((reviewer.phase1_commitment,reviewer.approval_sha,reviewer.scope_sha,reviewer.preliminary_public_sha)==(phase.commitment,context.transport.issuer.approval.digest,context.transport.scope_sha,context.transport.identity_public_sha))
+    need(observed.actual_db_issued_us<=observed.actual_db_observed_us<observed.actual_db_expires_us and observed.witness.expires_at*1000000<=observed.actual_db_expires_us)
+    cap=min(reviewer.expires_at,observed.witness.expires_at,_projection.expires_at,_intent.expires_at,_history.old_public_expiry,phase.deadline_us//1000000)
+    need(int(time.time())<cap and native.observe_expanded_final_native(work_fd)==(context.transport,context.native_token))
+    def read_policy():
+        return policy_reader.read_final_source_policy(work_fd=work_fd,binding=_binding,phase1=phase,intent=_intent,history=_history,old_tls=_old_tls,until_cap=cap)
+    actual=read_policy()
+    need(type(actual) is policy_reader.ObservedSourcePolicy and actual.execution_authorized is False and int(time.time())<actual.expires_at<=cap)
+    need(actual.public_sha==_intent.fresh_source_policy_public_sha and actual.public_sha not in (context.host_public_sha,reviewer.preliminary_public_sha))
+    need(retained_live_context(origin)==context and final._observe_transport_and_current(origin)==(context.retired,context.transport) and read_policy()==actual)
+    reviewer,observed=_reobserve_end_witnesses(origin,context,reviewer,observed)
+    need(read_policy()==actual and int(time.time())<actual.expires_at)
+    scope=custody.FinalObservedScope(_intent,phase,_retired.scratch_sha,tuple(sorted(_binding.record()["actors"].items())),_history.public,_retired.retirement_sha,
+        reviewer.preliminary_public_sha,reviewer.preliminary_spki_sha,reviewer.commitment,reviewer.expires_at,observed.witness.commitment,observed.witness.expires_at,
+        actual.policy_sha,actual.expires_at,origin.work)
+    custody._scope_record(scope) # metadata shape only; provenance is actual above
+    need(profile.observe_final_intent(work_fd,intent_fd,intent_pin_fd)==(origin,_intent) and require_final_history_origin((5,6),work_fd=work_fd)==origin and int(time.time())<actual.expires_at)
+    if _final_scope is None:
+        need(_source_policy is None);_source_policy=actual;_final_scope=scope
+    else:need(_source_policy==actual and _final_scope==scope)
+    _clip(min(_wall_end,actual.expires_at*1000000))
+    if _stage==6:_require_completed_reap(origin)
+    return _final_scope
+
+def _capture_same_live():
+    global _final_publication
+    origin=require_final_history_origin(5)
+    # Separate short-lived signer: launch itself first acquires the fixed
+    # actual resident scope above. Missing signer observation bridge stays
+    # HOLD before Popen; no caller scope frame.
     from tests.deploy import current115_product_test_post_start_a01_final_signer_process as signer
     from tests.deploy import current115_product_test_post_start_a01_final_decision_custody as custody
     signer.launch_and_reap_final_signer(origin.fds[2],origin.fds[0],origin.fds[1])
@@ -213,11 +277,13 @@ def _capture_same_live():
     _final_publication=publication
 
 def _capture_retire():
-    require_final_history_origin(6)
-    # Exact independently observed completed final publication after distinct
-    # signer reap, private absence, final resident child retirement still
-    # missing. Never ACK early exit or treat five prelogin frames as done.
-    need(False)
+    from tests.deploy import current115_product_test_post_start_a01_final_decision_custody as custody
+    origin=require_final_history_origin(6);expected=_require_completed_reap(origin)
+    # Actual custody readback invokes the fixed resident scope again. Both
+    # one-shot browser events remain live in this same process after signer
+    # reap; no caller/public receipt can stand in for them.
+    actual=custody.observe_completed_final_publication(origin.fds[2],origin.fds[0],origin.fds[1])
+    need(actual==expected and _require_completed_reap(origin)==expected)
 
 def run_final_history(work_fd,intent_fd,intent_pin_fd):
     """Fixed one-shot resident history; only its own exact observed state."""
@@ -232,6 +298,7 @@ def run_final_history(work_fd,intent_fd,intent_pin_fd):
         for stage,fn in enumerate((_capture_public,_capture_started,_capture_retired,_capture_staged_host,_capture_host_prelogin,_capture_same_live,_capture_retire)):
             _exchange(stage,False);need(_stage==stage-1);_stage=stage
             fn();_exchange(stage,True)
-        # Final issuance/retirement is a separate hard gate.
-        need(False)
+        # Normal exit only after all seven actual stages and their positive
+        # ACKs, including independently reobserved completed publication.
+        need(_stage==6 and _require_completed_reap(_origin)==_final_publication)
     finally:_stage=99

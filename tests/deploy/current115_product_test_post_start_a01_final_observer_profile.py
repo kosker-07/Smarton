@@ -127,6 +127,7 @@ RECIPE_SOURCES=frozenset((
     "internal/skills/openai_transport.py",
     "internal/budget/report.py",
     "internal/skills/role_rules.py",
+    "tests/deploy/current115_product_test_post_start_a01_final_source_publisher.py",
 ))
 
 @dataclass(frozen=True,slots=True,repr=False)
