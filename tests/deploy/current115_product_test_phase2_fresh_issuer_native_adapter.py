@@ -170,7 +170,9 @@ def _same_mount_records(first,second):
         for row in rows:
             need(type(row) is dict and type(row.get("Destination")) is str and bool(row["Destination"]) and row["Destination"] not in result)
             result[row["Destination"]]=row
-        return result
+        # Canonical bytes preserve every JSON value and distinguish typed
+        # booleans from integers, while sorting only the outer mount rows.
+        return canonical([result[name] for name in sorted(result)])
     return by_destination(first)==by_destination(second)
 
 def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key_policy_sha,reviewer_ui_ca_sha,reviewer_ui_cert_sha):
