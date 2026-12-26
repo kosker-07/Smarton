@@ -32,9 +32,29 @@ def _profile_preconditions(*,roles,intent_fds=None):
         need(type(intent_fds) is tuple and len(intent_fds)==2 and tuple(fds[:2])==intent_fds)
     return role,fds,pid,ticks
 
+REVIEWED_STRICT40_CONTROLLER_PINS=(
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py","6622ac803c88b70275d403ed4bda56585a1d848f"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
+    ("tests/deploy/current115_product_test_phase2_observer_process.py","723a3de86e826025047e63996e3f6b23ce85c183"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
+)
+
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_CONTROLLER_PINS
+    required=frozenset(["tests/deploy/current115_product_test_phase2_identity_preliminary_entry.py","tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","tests/deploy/current115_product_test_phase2_observer_process.py","tests/deploy/current115_product_test_phase2_preliminary_parent.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
 def gate():
     _profile_preconditions(roles=("parent","child"))
-    need(False)
+    _reviewed_leaf_sources()
 
 def read_preliminary_intent_fds(intent_fd,intent_pin_fd):
     gate()

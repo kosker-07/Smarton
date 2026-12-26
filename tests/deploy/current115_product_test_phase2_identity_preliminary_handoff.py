@@ -18,7 +18,14 @@ from tests.deploy.current115_product_test_phase1_retired_revalidation import Ret
 from tests.deploy.current115_product_test_old_public_custody import OldPublicCustodyObservation,confirm_old_public_retired_revalidation,exact_retired_metadata
 from tests.deploy.current115_product_test_native_scratch import LABEL,owned,inspect_resource
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS=()
+REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS=(
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("internal/runtime/current115_product_test_profile.py","3406e4585e295cff30115f2292c97e1a432e3918"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
+    ("tests/deploy/current115_product_test_phase1_handoff.py","54c4eea582f7c8a3c5da72a6de5a4b26bdc1dced"),
+    ("tests/deploy/current115_product_test_phase1_retired_revalidation.py","0708aaca3ac6a69d147de9b359153bb13bd2e6cd"),
+)
 PRELIMINARY_ENV="SMARTON_PRODUCT_TEST_PHASE2_IDENTITY_PRELIMINARY_ONLY"
 
 def need(ok):
@@ -27,7 +34,7 @@ def gate():
     retirement_gate()
     need(os.getenv(PRELIMINARY_ENV)=="yes" and bool(REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS))
     required={"tests/deploy/current115_product_test_phase1_handoff.py","tests/deploy/current115_product_test_phase1_retired_revalidation.py","tests/deploy/current115_product_test_old_public_custody.py","internal/runtime/current115_product_test_native_identity.py","internal/runtime/current115_product_test_canonical_binding.py","internal/runtime/current115_product_test_profile.py"}
-    need(required.issubset({p for p,_ in REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS}))
+    need(type(REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS) is tuple and len(REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS)==len(required) and {p for p,_ in REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS}==required)
     for path,want in REVIEWED_IDENTITY_PRELIMINARY_HANDOFF_PINS:
         p=ROOT/path;need(p.is_file() and not p.is_symlink());raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
 

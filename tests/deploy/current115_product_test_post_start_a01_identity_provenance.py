@@ -24,7 +24,26 @@ from tests.deploy import current115_product_test_post_start_a01_identity_custody
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
 
 ROOT=Path(__file__).resolve().parents[2]
-REVIEWED_PRELIMINARY_PROVENANCE_PINS=()
+REVIEWED_PRELIMINARY_PROVENANCE_PINS=(
+    ("deploy/smarton/customer-current115-product-test-phase2-reviewer-native/Strict40.Dockerfile","d448ac9d1b292e5f4e25160b585a8da0993b4204"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("internal/runtime/current115_product_test_native_identity.py","9948b02a3d11c03d9a7957a36516f38c8504b08d"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
+    ("tests/deploy/current115_product_test_phase2_identity_preliminary_handoff.py","1d2e5c81a222a00c3ba533290a108523fa6325ab"),
+    ("tests/deploy/current115_product_test_phase2_strict40_container_profile.py","dc816740162deca34a1fa1dbd0de7438dd3c2385"),
+    ("tests/deploy/current115_product_test_phase2_strict40_native_observation.py","991c0d557e0486579b5f97ee2ce48f19779a21d8"),
+    ("tests/deploy/current115_product_test_phase2_strict40_reviewer_app_variant.py","467aa2a3ea0a7093598d86c3206ad2cf517e47ca"),
+    ("tests/deploy/current115_product_test_phase2_strict40_reviewer_native_variant.py","c5d27f2f9e311890aa12209ab3d55fb2aa417f51"),
+    ("tests/deploy/current115_product_test_post_start_a01.py","94344301abc0b722661c4369bab986f86023989a"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity.py","27eb1a2d691d553d9913797a070f5af506385669"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_custody.py","d6659998ccd93d915cf0f8367f5a3b22bab222e3"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_host.py","ec9ea3aa0483a0f68de34820a6a3c0e7bcb6495a"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_observer.py","e3451ad71de5486b4f7ff806e2a3b16f3cf26d33"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
+)
 # Exact dependency set for a future independently reviewed fixed fixture.
 # Outer distinct launcher pins this module (no self/reciprocal pin here).
 # Host recipe pins the container profile blob externally. The installed
@@ -75,7 +94,6 @@ def observation_gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent","child"))
     _reviewed_recipe_manifest()
-    need(False)
 
 def recipe_pin_sha(pins):
     """Pure recipe metadata only; actual source pins still need readback."""

@@ -26,10 +26,36 @@ from tests.deploy.current115_product_test_phase1_retired_revalidation import _co
 from tests.deploy.current115_product_test_phase2_old_native_live_observer import OldNativeLivePublicObservation,_public_projection,_public_live_keys
 from tests.deploy import current115_product_test_post_start_a01_native_observer as native
 
+REVIEWED_STRICT40_CHILD_OBSERVER_PINS=(
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_continued_phase_host.py","85bec5712f8b5b7717ce3b4acb1446938515debc"),
+    ("tests/deploy/current115_product_test_native_scratch.py","a564d00767967352668c8d49e15d02eee58d181d"),
+    ("tests/deploy/current115_product_test_native_scratch_operator.py","bc119264099374b76c74e23ccda98ef7c929b0ad"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
+    ("tests/deploy/current115_product_test_owner_current_signer.py","fcb0612ef96c0ff052d85b9269bc10e921c0e7d9"),
+    ("tests/deploy/current115_product_test_phase2_child_runtime_locator.py","322eb9cab1f7b86e711e7caf1ab858418b644d51"),
+    ("tests/deploy/current115_product_test_phase2_old_native_live_observer.py","33fa57dff5fe040d5affc7bad06eac1cabe03fcb"),
+    ("tests/deploy/current115_product_test_phase2_public_history.py","7eb23a0b516bcf2f9b81c0efddbbcee72076b907"),
+    ("tests/deploy/current115_product_test_post_start_a01.py","94344301abc0b722661c4369bab986f86023989a"),
+)
+
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_CHILD_OBSERVER_PINS
+    required=frozenset(["tests/deploy/current115_product_test_business_scratch.py","tests/deploy/current115_product_test_continued_phase_host.py","tests/deploy/current115_product_test_native_scratch.py","tests/deploy/current115_product_test_native_scratch_operator.py","tests/deploy/current115_product_test_old_public_custody.py","tests/deploy/current115_product_test_owner_current_signer.py","tests/deploy/current115_product_test_phase2_child_runtime_locator.py","tests/deploy/current115_product_test_phase2_old_native_live_observer.py","tests/deploy/current115_product_test_phase2_public_history.py","tests/deploy/current115_product_test_post_start_a01.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
 def gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("child",))
-    need(False)
+    _reviewed_leaf_sources()
 
 def _origin(stages,work_fd):
     gate()

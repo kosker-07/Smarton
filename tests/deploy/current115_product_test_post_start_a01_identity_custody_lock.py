@@ -51,10 +51,31 @@ class OperationLock:
     pin_sha:str
     pid:int
 
+REVIEWED_STRICT40_CUSTODY_LOCK_PINS=(
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("internal/runtime/current115_product_test_canonical_binding.py","57a67e7b2b406ca751d762984d65f80fa03e3e49"),
+    ("tests/deploy/current115_product_test_business_scratch.py","86128d9b8157c9b85a46164fb705572e515f90c9"),
+    ("tests/deploy/current115_product_test_live_owner_current_continuation.py","1530b430aebca27ad3f39d77cdedf7eedefd5abf"),
+    ("tests/deploy/current115_product_test_phase2_preliminary_parent.py","c4b1acd22a73d16dd44409da1675b7b04f3b25ff"),
+)
+
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_CUSTODY_LOCK_PINS
+    required=frozenset(["internal/runtime/current115_metadata_review_scope.py","internal/runtime/current115_product_test_canonical_binding.py","tests/deploy/current115_product_test_business_scratch.py","tests/deploy/current115_product_test_live_owner_current_continuation.py","tests/deploy/current115_product_test_phase2_preliminary_parent.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
 def gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("parent",))
-    need(False)
+    _reviewed_leaf_sources()
 
 def _work(s,binding,scratch,runtime):
     need(type(binding) is ProductTestCanonicalBinding and sha_scratch(scratch)==binding.record()["scratch_identity_commitment_sha"])

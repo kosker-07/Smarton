@@ -24,10 +24,34 @@ from tests.deploy import current115_product_test_post_start_a01_identity_custody
 from tests.deploy import current115_product_test_post_start_a01_identity_provenance as provenance
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as native
 
+REVIEWED_STRICT40_CHILD_CUSTODY_PINS=(
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("tests/deploy/current115_product_test_old_public_custody.py","de4949163897116789cfa3717574079ae8abec25"),
+    ("tests/deploy/current115_product_test_post_start_a01.py","94344301abc0b722661c4369bab986f86023989a"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity.py","27eb1a2d691d553d9913797a070f5af506385669"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_custody.py","d6659998ccd93d915cf0f8367f5a3b22bab222e3"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py","f3e6a9158f70623731cc3117b46696e080e00784"),
+    ("tests/deploy/current115_product_test_post_start_a01_identity_custody_operations.py","0f7ef299bde24660f332d3495318c56f70c8d27b"),
+    ("tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py","6410d32ceb5c3c1b5662a53d9342c23ef0ed31a2"),
+)
+
+def _reviewed_leaf_sources():
+    from hashlib import sha1
+    from pathlib import Path
+    import re
+    root=Path(__file__).resolve().parents[2]
+    pins=REVIEWED_STRICT40_CHILD_CUSTODY_PINS
+    required=frozenset(["internal/runtime/current115_metadata_review_scope.py","tests/deploy/current115_product_test_old_public_custody.py","tests/deploy/current115_product_test_post_start_a01.py","tests/deploy/current115_product_test_post_start_a01_identity.py","tests/deploy/current115_product_test_post_start_a01_identity_custody.py","tests/deploy/current115_product_test_post_start_a01_identity_custody_lock.py","tests/deploy/current115_product_test_post_start_a01_identity_custody_operations.py","tests/deploy/current115_product_test_post_start_a01_native_reviewer_app.py"])
+    need(type(pins) is tuple and len(pins)==len(required) and all(type(x) is tuple and len(x)==2 and type(x[0]) is type(x[1]) is str and re.fullmatch(r"[a-f0-9]{40}",x[1]) is not None for x in pins))
+    need({p for p,_ in pins}==required and tuple(sorted(pins))==pins)
+    for name,want in pins:
+        p=root/name;need(p.is_file() and not p.is_symlink() and p.resolve()==p)
+        raw=p.read_bytes();need(sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want)
+
 def gate():
     from tests.deploy.current115_product_test_phase2_preliminary_observer import _profile_preconditions
     _profile_preconditions(roles=("child",))
-    need(False)
+    _reviewed_leaf_sources()
 
 @dataclass(frozen=True,slots=True,repr=False)
 class OldIdentityPublicPolicy:
