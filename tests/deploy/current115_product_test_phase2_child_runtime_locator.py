@@ -266,13 +266,32 @@ def _verify_start_config(work,sc,h,a):
     need(len(set(keys))==4 and all(v.endswith(b"\n") for v in (customer_ca,customer_crl,start_ca,start_crl)))
     need(_read_config(sc["target_container_id"])=={"pg_hba.conf":start_hba,"client-ca.pem":customer_ca+start_ca,"client-crl.pem":customer_crl+start_crl})
 
-def _before_start_roles(runtime):
-    rows=temporary_role_state(runtime);browser="browser_session_runtime"
+def _verify_start_role_vector(rows,baseline_sha):
+    # Archived strategy roles are created LOGIN NOINHERIT PASSWORD NULL,
+    # with CONNECT revoked: LOGIN alone is not an admitted credential.
+    # START only installs passwords and grants CONNECT on its three roles.
+    # Reconstruct that exact pre-START vector and bind every unchanged
+    # field (including dormant LOGIN, membership and session counts) to
+    # the independently signature-verified original role baseline.
+    names=sorted(START_ROLES|A01_ROLES);browser="browser_session_runtime"
+    need(type(baseline_sha) is str and re.fullmatch(r"[a-f0-9]{64}",baseline_sha) is not None)
+    need(type(rows) is list and len(rows)==len(names) and all(type(r) is list and len(r)==12 and
+        all(type(v) is bool for v in r[1:10]) and all(type(v) is int and v>=0 for v in r[10:]) for r in rows))
+    need([r[0] for r in rows]==names)
+    original=[]
     for r in rows:
-        # Only START group temporary login/CONNECT; the existing browser
-        # role is unchanged. Every A01-only role remains dormant.
         active=r[0] in START_ROLES or r[0]==browser
-        need(r[1:4]==[active,not active,active] and r[4:8]==[False]*4 and r[9] is False and r[11]==0)
+        if active:need(r[1:4]==[True,False,True])
+        else:need(r[2:4]==[True,False])
+        need(r[4:10]==[False]*6 and r[10]==0 and r[11]==0)
+        restored=list(r)
+        if r[0] in START_ROLES:restored[2:4]=[True,False]
+        original.append(restored)
+    need(digest(canonical(original))==baseline_sha)
+    return True
+
+def _before_start_roles(runtime,baseline_sha):
+    need(_verify_start_role_vector(temporary_role_state(runtime),baseline_sha) is True)
     need(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")==str(19+len(START_ROLES)))
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -301,7 +320,7 @@ def _observe_start_before_retirement(work_fd,history):
     _set_child_hold_checkpoint(85)
     need(_ident(sc["target_container_id"])==ROOT_MAP);_verify_start_config(work,sc,h,a)
     _set_child_hold_checkpoint(86)
-    _before_start_roles(runtime)
+    _before_start_roles(runtime,h["role_baseline_sha"])
     _set_child_hold_checkpoint(87)
     old=tuple(sorted((p["name"],p["container_id"]) for p in h["peers"].values()))+((work.path.name+"-reviewer",a["reviewer_container_id"]),)
     need(_business_containers(h["scratch_token"])=={runtime}|{n for n,_ in old})

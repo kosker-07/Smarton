@@ -1,9 +1,39 @@
 """Dormant fixed public locator source/local nonsecret FD tests only."""
 import inspect,os,tempfile,unittest
+from unittest.mock import patch
 from pathlib import Path
 from tests.deploy import current115_product_test_phase2_child_runtime_locator as m
 from tests.deploy import current115_product_test_post_start_a01 as post
 class Cases(unittest.TestCase):
+    def test_archived_login_null_connect_exact_signed_start_baseline(self):
+        names=sorted(m.START_ROLES|m.A01_ROLES)
+        original=[[name,True,name!="browser_session_runtime",name=="browser_session_runtime"]+[False]*6+[0,0] for name in names]
+        baseline=m.digest(m.canonical(original))
+        actual=[list(r) for r in original]
+        for r in actual:
+            if r[0] in m.START_ROLES:r[2:4]=[False,True]
+        self.assertIs(m._verify_start_role_vector(actual,baseline),True)
+        start=next(i for i,r in enumerate(actual) if r[0] in m.START_ROLES)
+        dormant=next(i for i,r in enumerate(actual) if r[0] in m.A01_ROLES and r[0]!="browser_session_runtime")
+        browser=next(i for i,r in enumerate(actual) if r[0]=="browser_session_runtime")
+        for row,col,value in ((start,1,False),(start,2,True),(start,3,False),(dormant,1,False),(dormant,2,False),(dormant,3,True),(dormant,4,True),(dormant,8,True),(dormant,9,True),(dormant,10,1),(start,11,1),(browser,11,1)):
+            wrong=[list(r) for r in actual];wrong[row][col]=value
+            with self.subTest(row=row,col=col):
+                with self.assertRaises(ValueError):m._verify_start_role_vector(wrong,baseline)
+        with self.assertRaises(ValueError):m._verify_start_role_vector(actual,"0"*64)
+        with self.assertRaises(ValueError):m._verify_start_role_vector(actual[:-1],baseline)
+        # A LOGIN value is not itself an admission decision; an untouched
+        # canonical role may have a different original value ONLY if the
+        # exact independently signed original vector also has that value.
+        changed_old=[list(r) for r in original];changed_old[dormant][1]=False
+        unchanged_dormant=[list(r) for r in actual];unchanged_dormant[dormant][1]=False
+        self.assertIs(m._verify_start_role_vector(unchanged_dormant,m.digest(m.canonical(changed_old))),True)
+        with patch.object(m,"temporary_role_state",return_value=actual),patch.object(m,"read_only",return_value=str(19+len(m.START_ROLES))) as read:
+            m._before_start_roles("synthetic-runtime",baseline)
+            read.assert_called_once_with("synthetic-runtime","SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")
+            read.return_value="19"
+            with self.assertRaises(ValueError):m._before_start_roles("synthetic-runtime",baseline)
+
     def test_exact_local_readonly_dirfd_and_public_allowlist(self):
         with tempfile.TemporaryDirectory(prefix="smarton-prospective115-"+"a"*12+"-",dir="/tmp") as td:
             parent=Path(td);parent.chmod(0o700);work=parent/("smarton-product-business-"+"b"*12);work.mkdir(mode=0o700)
