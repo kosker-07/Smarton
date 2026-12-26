@@ -107,7 +107,47 @@ def cold(tag,code,marker,enable=None):
     args=["docker","run","--rm","--network","none","--read-only","--security-opt","no-new-privileges:true"]
     if enable:args+=["-e",enable+"=1"]
     p=subprocess.run([*args,tag],capture_output=True,timeout=25)
-    return p.returncode==code and marker.encode() in p.stderr and not p.stdout
+    passed=p.returncode==code and marker.encode() in p.stderr and not p.stdout
+    if not passed:print(json.dumps({"cold_entry_mismatch":{"expected":code,"exit":p.returncode,"marker_seen":marker.encode() in p.stderr,"stdout_empty":not p.stdout}}),flush=True)
+    return passed
+
+def image_assets(tag,prefix,intended,reader=False):
+    # Inspect a stopped disposable container. No shell or package code runs;
+    # Docker's file archive API exposes only the declared assets we check.
+    cid=call("docker","create","--network","none","--read-only","--label","smarton.package.preflight="+prefix,"--entrypoint","/bin/false",tag).decode().strip()
+    assert re.fullmatch(r"[a-f0-9]{64}",cid)
+    def info():
+        row=json.loads(call("docker","inspect",cid))[0]
+        assert row["Config"]["Labels"]["smarton.package.preflight"]==prefix and not row["State"]["Running"] and row["HostConfig"]["NetworkMode"]=="none"
+        return row
+    def tar_files(path):
+        data=call("docker","cp",cid+":"+path,"-",timeout=60)
+        files={}
+        with tarfile.open(fileobj=io.BytesIO(data),mode="r:*") as t:
+            for m in t:
+                n=m.name.removeprefix("./").lstrip("/")
+                assert not Path(n).is_absolute() and ".." not in Path(n).parts
+                if m.isdir():continue
+                assert m.isfile() and n not in files
+                files[n]=sha256(t.extractfile(m).read()).hexdigest()
+        return files
+    try:
+        info()
+        if reader:
+            actual={"/"+n:d for path in ("/app","/deployment") for n,d in tar_files(path).items()}
+        else:
+            actual={}
+            for path in intended:
+                files=tar_files(path)
+                assert len(files)==1 and Path(next(iter(files))).name==Path(path).name
+                actual[path]=next(iter(files.values()))
+        if actual!=intended:
+            # Only exact public package asset paths, never file contents.
+            print(json.dumps({"image_manifest_mismatch":{"missing":sorted(set(intended)-set(actual)),"unexpected":sorted(set(actual)-set(intended)),"different":sorted(k for k in set(actual)&set(intended) if actual[k]!=intended[k])}},sort_keys=True),flush=True)
+        return actual
+    finally:
+        info();call("docker","rm","-v",cid)
+
 def verify_images(review,prefix,tags):
     reports={}
     for name,(relative,df,entry,user,exitcode,marker) in SPECS.items():
@@ -121,17 +161,13 @@ def verify_images(review,prefix,tags):
         meta=image_info(tag)
         check(name+"_actual_entrypoint_identity",meta["Config"]["Entrypoint"]==entry and (user is None or meta["Config"]["User"]==user))
         # Actual built-image package assets, not only filesystem source.
-        raw=call("docker","run","--rm","--network","none","--read-only","--entrypoint","/bin/sh",tag,"-ec",'sha256sum "$@"',"package",*sorted(intended),timeout=60)
-        actual={}
-        for line in raw.decode().splitlines():
-            digest,path=line.split(None,1);actual[path]=digest
+        actual=image_assets(tag,prefix,intended,reader=name=="reader")
         check(name+"_actual_image_all_declared_source_assets",actual==intended)
         check(name+"_credentialless_default_entry_rejected",cold(tag,exitcode,marker))
         if name in ENABLE:check(name+"_enable_without_approval_or_mount_rejected",cold(tag,exitcode,marker,ENABLE[name]))
         if name=="reader":
             check("reader_exact_dockerfile_context_manifest_and_nonruntime_exclusions",blob((context/"Dockerfile.railway-customer-mtls.dockerignore").read_bytes())=="6042f53742385caf1f790b2721a99d2ac7eb34b7" and len(excluded)>0)
-            paths=call("docker","run","--rm","--network","none","--read-only","--entrypoint","/bin/sh",tag,"-ec","find /app /deployment -type f -print").decode().splitlines()
-            check("reader_no_omitted_or_undeclared_copied_files",set(paths)==set(intended))
+            check("reader_no_omitted_or_undeclared_copied_files",set(actual)==set(intended))
             smoke="import sys;sys.path.insert(0,'/app');import internal.runtime.railway_customer_mtls_main,internal.runtime.railway_mtls_customer,internal.runtime.customer,internal.runtime.public_oidc,internal.runtime.private_oidc_token,internal.runtime.customer_strategy_request,internal.runtime.profile_repository,internal.runtime.ga4_customer_repository,internal.runtime.gm_final_status_repository,internal.runtime.gm_customer_draft_repository;print('PACKAGED_IMPORTS_OK')"
             check("reader_actual_packaged_runtime_imports_no_network",call("docker","run","--rm","--network","none","--read-only","--entrypoint","/usr/bin/python3",tag,"-B","-I","-c",smoke).strip()==b"PACKAGED_IMPORTS_OK")
         reports[name]={"image_id":meta["Id"],"declared_source_files":len(intended),"context_excluded_files":len(excluded),"asset_manifest_sha256":sha256(json.dumps(intended,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"cold_exit":exitcode}
