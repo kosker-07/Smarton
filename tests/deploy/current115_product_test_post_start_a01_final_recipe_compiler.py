@@ -37,8 +37,14 @@ def _file_blob(root,path):
     try:
         b=os.fstat(fd);raw=os.pread(fd,a.st_size+1,0);c=os.fstat(fd)
         need(_identity(a)==_identity(b)==_identity(c)==_identity(p.lstat()) and len(raw)==a.st_size)
-        return profile.git_blob_sha(raw)
+        return profile.git_blob_sha(raw),_identity(a)
     finally:os.close(fd)
+
+def _wrapper_diff(raw,source_commit):
+    need(_sha(source_commit) and type(raw) is bytes)
+    path=".github/workflows/roky-a01-recipe-"+source_commit[:8]+".yml"
+    need(raw==b"A"+bytes([0])+path.encode("ascii")+bytes([0]))
+    return path
 
 def compile_public_manifest(*,source_commit,source_tree):
     """Exact fixed source files; compiler's output cannot authorize a launch."""
@@ -50,14 +56,15 @@ def compile_public_manifest(*,source_commit,source_tree):
     # A one-commit CI wrapper may add only its workflow, never change recipe files.
     if head!=source_commit:
         need(_git(root,"rev-parse","--verify","HEAD^")==source_commit.encode("ascii")+b"\n")
-    pins=[]
+        _wrapper_diff(_git(root,"diff-tree","--no-commit-id","--name-status","-r","-z",source_commit,head),source_commit)
+    pins=[];identities={}
     for path in sorted(profile.RECIPE_SOURCES):
         expected=_tree_line(_git(root,"ls-tree",source_commit,"--",path),path)
-        need(_file_blob(root,path)==expected)
-        pins.append((path,expected))
+        actual,identity=_file_blob(root,path);need(actual==expected)
+        pins.append((path,expected));identities[path]=identity
     need(_git(root,"rev-parse","--verify","HEAD").decode("ascii").strip()==head)
     # Recheck byte identity and source commit tree before returning public metadata.
-    for path,expected in pins:need(_file_blob(root,path)==expected)
+    for path,expected in pins:need(_file_blob(root,path)==(expected,identities[path]))
     need(_git(root,"rev-parse","--verify",source_commit+"^{tree}")==source_tree.encode("ascii")+b"\n")
     raw=profile.canonical([list(x) for x in pins])
     parsed,commitment=profile.parse_source_manifest(raw);need(parsed==tuple(pins))
