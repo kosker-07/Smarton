@@ -22,7 +22,7 @@ class Stability(unittest.TestCase):
             calls.append(1);return ("a" if len(calls)%2 else "b")*64
         with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(host.Hold):
             host.preauth_network_stability(operator_until=int(time.time())+30,health=lambda:True,snapshot=changing)
-        self.assertLessEqual(len(calls),6)
+        self.assertLessEqual(len(calls),8)
         self.assertEqual(json.loads(out.getvalue())["category"],"topology_unstable")
         calls.clear()
         with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(host.Hold):

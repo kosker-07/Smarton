@@ -190,7 +190,7 @@ def preauth_network_stability(*,operator_until,health,snapshot=preauth_network_s
     try:
         need(time.monotonic()<deadline)
         if health() is not True:category="health_refused";raise Hold("preauth network health HOLD")
-        for n in range(6):
+        for n in range(8):
             category="topology_unstable";need(time.monotonic()<deadline and time.time()<operator_until)
             current=snapshot(deadline);need(type(current) is str and re.fullmatch(r"[a-f0-9]{64}",current) is not None)
             samples+=1
