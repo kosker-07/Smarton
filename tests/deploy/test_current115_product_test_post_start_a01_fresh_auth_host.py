@@ -12,8 +12,8 @@ class Cases(unittest.TestCase):
         self.assertNotIn("requester","\n".join(h))
         with self.assertRaises(ValueError):m._render_hba("10.20.30.4/24")
     def test_actual_paths_hard_hold(self):
-        with self.assertRaises(ValueError):m.install_fresh_auth_only_host(work_fd=None,approval_fd=None,signature_fd=None,public_fd=None)
-        with self.assertRaises(ValueError):m.restore_fresh_auth_only_host(work_fd=None)
+        with self.assertRaises(ValueError):m.install_fresh_auth_only_host(s=None,binding=None,scratch=None,runtime=None,facts=None,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,work_fd=None,lock_fd=None,approval_fd=None,signature_fd=None,public_fd=None,expected_sha=None,expected_public_sha=None)
+        with self.assertRaises(ValueError):m.restore_fresh_auth_only_host(s=None,binding=None,scratch=None,runtime=None,facts=None,installed=None,work_fd=None,lock_fd=None)
         with self.assertRaises(ValueError):m.observe_fresh_auth_only_material(s=None,binding=None,scratch=None,runtime=None,facts=None,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,approval_fd=None,signature_fd=None,public_fd=None,expected_sha=None,expected_public_sha=None)
         with self.assertRaises(ValueError):m.observe_old_native_tls_before_retirement(pre=None,history=None,binding=None,old_identity=None)
         with self.assertRaises(ValueError):m.observe_fresh_auth_restoration(s=None,binding=None,scratch=None,runtime=None,facts=None,projection=None)
@@ -132,4 +132,49 @@ class Cases(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):m._stable_material_file(9,"client-ca.pem",65536,0,0,0o400)
                 close.assert_called_once_with(55)
+    def test_fixed_config_publish_and_rollback_mock(self):
+        from unittest.mock import patch
+        from tests.deploy import current115_product_test_continued_phase_host as shared
+        parts={"pg_hba.conf":b"old-hba","client-ca.pem":b"old-ca","client-crl.pem":b"old-crl"}
+        p=m.AuthOnlyProjection("a"*64,"b"*64,"c"*64,"d"*64,"e"*64,"f"*64,"10.20.30.4","sha256:"+"a"*64,tuple(sorted((k,m.digest(v)) for k,v in parts.items())),m.digest(m.INITIAL_IDENT),"1"*64,"2"*64,m._render_hba("10.20.30.4"),b"new-ca",b"new-crl",100,"4"*64,"5"*64)
+        new=m._config_parts(p);target="a"*64;args=dict(s=None,scratch={"target_container_id":target},runtime="fixture-runtime",projection=p,before=parts,after=new)
+        for fail in (False,True):
+            state=dict(parts);events=[]
+            def read(runtime,mode):self.assertEqual((runtime,mode),(target,"peer"));return {**state,"pg_ident.conf":m.INITIAL_IDENT}
+            def publish(runtime,config):self.assertEqual(runtime,target);state.clear();state.update(config);events.append(("publish",dict(config)))
+            def reload(runtime,runtime_id,config):
+                self.assertEqual((runtime,runtime_id),("fixture-runtime",target));events.append(("reload",dict(config)))
+                if fail and config==new:raise ValueError("synthetic reload failure")
+            with patch.object(m,"gate"),patch.object(m,"_assert_owned_no_peer",return_value=True),patch.object(shared,"_read_config_frames",side_effect=read),patch.object(shared,"_publish_parts",side_effect=publish),patch.object(shared,"_reload",side_effect=reload):
+                if fail:
+                    with self.assertRaises(ValueError):m._replace_fresh_config(**args)
+                    self.assertEqual(events,[("publish",new),("reload",new),("publish",parts),("reload",parts)]);self.assertEqual(state,parts)
+                else:
+                    self.assertTrue(m._replace_fresh_config(**args));self.assertEqual(events,[("publish",new),("reload",new)]);self.assertEqual(state,new)
+            with patch.object(m,"gate"),patch.object(m,"_assert_owned_no_peer",return_value=True),patch.object(shared,"_publish_parts") as forbidden:
+                with self.assertRaises(ValueError):m._replace_fresh_config(**(args|{"before":parts|{"pg_hba.conf":b"tampered"}}))
+                forbidden.assert_not_called()
+    def test_install_role_hold_precedes_config_and_mock_exact_restoration(self):
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from tests.deploy import current115_product_test_post_start_a01_fresh_auth_role_transition as roles
+        parts={"pg_hba.conf":b"old-hba","client-ca.pem":b"old-ca","client-crl.pem":b"old-crl"}
+        server=b"server";p=m.AuthOnlyProjection("a"*64,"b"*64,"c"*64,"d"*64,"e"*64,"f"*64,"10.20.30.4","sha256:"+"a"*64,tuple(sorted((k,m.digest(v)) for k,v in parts.items())),m.digest(m.INITIAL_IDENT),"1"*64,"2"*64,m._render_hba("10.20.30.4"),b"new-ca",b"new-crl",int(time.time())+60,"4"*64,m.digest(server))
+        old=roles.RoleCredentialBaseline(roles._scope(p),"3"*64,p.catalogue_sha,"4"*64,tuple((r,format(i+20,"064x")) for i,r in enumerate(roles.ROLES)),19,0)
+        fresh=replace(old,target_verifier_hashes=tuple((r,format(i+30,"064x")) for i,r in enumerate(roles.ROLES)))
+        binding=SimpleNamespace(digest=p.binding_sha);fact=SimpleNamespace(phase1=SimpleNamespace(phase1=SimpleNamespace(commitment=p.phase1_commitment)),initial_hashes=p.initial_hashes,initial_ident_sha=p.initial_ident_sha,role_baseline_sha=p.role_baseline_sha,catalogue_sha=p.catalogue_sha)
+        args=dict(s=None,binding=binding,scratch={"target_container_id":"a"*64},runtime="fixture",facts=fact,history=None,pre=None,old_tls=None,identity=None,native_policy_sha=None,work_fd=9,lock_fd=10,approval_fd=11,signature_fd=12,public_fd=13,expected_sha="5"*64,expected_public_sha="6"*64)
+        with patch.object(m,"gate"),patch.object(m,"_fresh_lock",return_value=(1,2)),patch.object(m,"observe_fresh_auth_only_material",return_value=p),patch.object(m,"_actual_initial_config",return_value=(parts,p.old_client_spki,server)),patch.object(m,"_assert_owned_no_peer",return_value=True),patch.object(m,"_replace_fresh_config",return_value=True) as config:
+            # Actual role adapter remains hard HOLD even when host test gate is mocked.
+            with self.assertRaises(ValueError):m.install_fresh_auth_only_host(**args)
+            config.assert_not_called()
+            with patch.object(roles,"install_fresh_auth_role_credentials",return_value=(old,fresh,fresh.target_verifier_hashes)):
+                installed=m.install_fresh_auth_only_host(**args)
+            self.assertEqual((installed.role_original,installed.fresh_target_hashes),(old,fresh.target_verifier_hashes))
+            config.assert_called_once()
+            with patch.object(roles,"restore_fresh_auth_role_credentials",return_value=old):
+                self.assertTrue(m.restore_fresh_auth_only_host(s=None,binding=binding,scratch=args["scratch"],runtime="fixture",facts=fact,installed=installed,work_fd=9,lock_fd=10))
+            self.assertEqual(config.call_count,2)
+            self.assertEqual(config.call_args.kwargs["after"],parts)
 if __name__=="__main__":unittest.main()

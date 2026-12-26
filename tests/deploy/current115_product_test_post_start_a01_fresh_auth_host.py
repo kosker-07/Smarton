@@ -389,11 +389,131 @@ def observe_fresh_auth_restoration(*,s,binding,scratch,runtime,facts,projection)
         actual_network_client_count=int(read_only(runtime,"SELECT count(*) FROM pg_stat_activity WHERE datname='smarton' AND client_addr IS NOT NULL")),
         actual_fresh_peer_absent=inspect_resource("container",peer) is None)
 
-def install_fresh_auth_only_host(*,work_fd,approval_fd,signature_fd,public_fd):
-    # No actual material, peer, role, HBA or host change until independent
-    # exact same-live host admission and restoration adapters are reviewed.
-    gate()
+@dataclass(frozen=True,slots=True,repr=False)
+class InstalledAuthOnlyHost:
+    # Returned only after fixed actual config and role transition readback.
+    # Original public CA/HBA/CRL bytes retained privately for exact rollback.
+    projection:AuthOnlyProjection
+    original:tuple
+    runtime_id:str
+    lock_identity:tuple
+    approval_sha:str
+    role_original:object
+    fresh_target_hashes:tuple
+    execution_authorized:bool=False
 
-def restore_fresh_auth_only_host(*,work_fd):
-    # Independent reaped exact peer removal and actual readback remain HOLD.
+def _fresh_lock(*,s,work_fd,lock_fd,binding,approval_sha):
+    import fcntl
+    from tests.deploy.current115_product_test_phase2_child_runtime_locator import _resolve_work
     gate()
+    work=_resolve_work(work_fd);need(work.path==s.work and work.path.name==s.prefix=="smarton-product-business-"+s.token and re.fullmatch(r"[a-f0-9]{12}",s.token) is not None and os.geteuid()==0 and hex64(approval_sha))
+    need(type(lock_fd) is int and lock_fd>=3 and fcntl.fcntl(lock_fd,fcntl.F_GETFL)&os.O_ACCMODE==os.O_RDONLY)
+    path=s.work/"fresh-auth.lock";a=os.fstat(lock_fd);b=path.lstat()
+    need(path.resolve()==path and Path(os.readlink("/proc/self/fd/"+str(lock_fd)))==path)
+    need(stat.S_ISREG(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_nlink)==(0,0,0o400,1) and _file_identity(a)==_file_identity(b))
+    want=("SMARTON_CURRENT115_PRODUCT_TEST_FRESH_AUTH_LOCK_V1\n"+binding.digest+"\n"+approval_sha+"\n"+s.token+"\n").encode("ascii")
+    need(a.st_size==len(want) and os.pread(lock_fd,256,0)==want)
+    fcntl.flock(lock_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    need(_file_identity(os.fstat(lock_fd))==_file_identity(path.lstat())==_file_identity(a))
+    return a.st_dev,a.st_ino
+
+def _config_parts(projection):
+    need(type(projection) is AuthOnlyProjection and projection.execution_authorized is False and projection.roles==AUTH_ROLES)
+    desired={"pg_hba.conf":projection.hba,"client-ca.pem":projection.client_ca,"client-crl.pem":projection.client_crl}
+    need(desired["pg_hba.conf"]==_render_hba(projection.peer_ip) and all(type(x) is bytes and 0<len(x)<=196608 for x in desired.values()))
+    return desired
+
+def _assert_owned_no_peer(*,s,scratch,runtime,projection):
+    from tests.deploy.current115_product_test_business_scratch import verify_runtime_live,read_only
+    from tests.deploy.current115_product_test_native_scratch import inspect_resource
+    from tests.deploy.current115_product_test_continued_host import catalogue_fingerprint
+    from tests.deploy.current115_product_test_continued_phase_host import temporary_role_state,canonical as archived_canonical,_hash_file
+    from tests.deploy.current115_product_test_original_source import verify_original_source_by_id
+    gate()
+    need(runtime==s.prefix+"-runtime" and scratch["target_container_id"]!=scratch["source_container_id"])
+    need(verify_runtime_live(scratch,s.token) is True and inspect_resource("container",s.prefix+"-post-start-customer") is None)
+    need(verify_original_source_by_id(scratch) is True and _hash_file(s.work/"source.tar")==scratch["source_archive_sha"])
+    need(read_only(runtime,"SELECT count(*) FROM pg_stat_activity WHERE datname='smarton' AND client_addr IS NOT NULL")=="0")
+    need(read_only(runtime,"SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL")=="19")
+    need(catalogue_fingerprint(runtime)==projection.catalogue_sha and digest(archived_canonical(temporary_role_state(runtime)))==projection.role_baseline_sha)
+    return True
+
+def _replace_fresh_config(*,s,scratch,runtime,projection,before,after):
+    # Reuse existing fixed private three-file writer/reloader, not old phase
+    # authority or generic caller-selected operations.
+    from tests.deploy.current115_product_test_continued_phase_host import _read_config,_publish_parts,_reload,_read_config_frames
+    gate();need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=projection) is True)
+    target=scratch["target_container_id"];desired=_config_parts(projection)
+    original=before if after==desired else after
+    need(type(original) is dict and set(original)==CONFIG_NAMES and {k:digest(v) for k,v in original.items()}==dict(projection.initial_hashes))
+    need(original!=desired and ((before==original and after==desired) or (before==desired and after==original)))
+    live=_read_config_frames(target,"peer");need(live.pop("pg_ident.conf")==INITIAL_IDENT and live==before)
+    try:
+        _publish_parts(target,after);_reload(runtime,target,after)
+        live=_read_config_frames(target,"peer");need(live.pop("pg_ident.conf")==INITIAL_IDENT and live==after)
+        need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=projection) is True)
+    except BaseException:
+        try:
+            _publish_parts(target,before);_reload(runtime,target,before)
+            live=_read_config_frames(target,"peer");need(live.pop("pg_ident.conf")==INITIAL_IDENT and live==before)
+            need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=projection) is True)
+        except BaseException:raise RuntimeError("fresh auth config restoration HOLD; retire whole isolated scratch") from None
+        raise
+    return True
+
+def install_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,history,pre,old_tls,identity,native_policy_sha,work_fd,lock_fd,approval_fd,signature_fd,public_fd,expected_sha,expected_public_sha):
+    # No actual material or host operation before this separate hard gate.
+    # Credential transition currently also hard HOLD; missing quiet reviewed
+    # local transaction means config never changes and no peer may start.
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_fresh_auth_role_transition import install_fresh_auth_role_credentials,restore_fresh_auth_role_credentials,verify_transition
+    lock=_fresh_lock(s=s,work_fd=work_fd,lock_fd=lock_fd,binding=binding,approval_sha=expected_sha)
+    projection=observe_fresh_auth_only_material(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts,history=history,pre=pre,old_tls=old_tls,identity=identity,native_policy_sha=native_policy_sha,
+        approval_fd=approval_fd,signature_fd=signature_fd,public_fd=public_fd,expected_sha=expected_sha,expected_public_sha=expected_public_sha)
+    original,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    need(projection.old_client_spki==old_spki and projection.server_ca_sha==digest(server_ca) and int(time.time())<projection.expires_at)
+    need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=projection) is True)
+    # No config publish until an independently reviewed role adapter returns
+    # actual four-verifier rotation proof. Current adapter cannot return True.
+    rotated=install_fresh_auth_role_credentials(work_fd=work_fd,lock_fd=lock_fd,approval_fd=approval_fd,signature_fd=signature_fd,public_fd=public_fd)
+    # A bare boolean is not a role transition witness; exact before/after
+    # independently observed baseline and fresh hash-only vector required.
+    try:
+        need(type(rotated) is tuple and len(rotated)==3)
+        role_original,role_current,fresh_hashes=rotated
+        need(verify_transition(projection,role_original,role_current,fresh_target_hashes=fresh_hashes,restored=False) is True)
+    except BaseException:raise RuntimeError("fresh auth role transition proof HOLD; retire whole isolated scratch") from None
+    try:
+        need(_fresh_lock(s=s,work_fd=work_fd,lock_fd=lock_fd,binding=binding,approval_sha=expected_sha)==lock and int(time.time())<projection.expires_at)
+        need(_replace_fresh_config(s=s,scratch=scratch,runtime=runtime,projection=projection,before=original,after=_config_parts(projection)) is True)
+    except BaseException:
+        try:
+            restored=restore_fresh_auth_role_credentials(work_fd=work_fd,lock_fd=lock_fd)
+            need(verify_transition(projection,role_original,restored,fresh_target_hashes=fresh_hashes,restored=True) is True)
+        except BaseException:raise RuntimeError("fresh auth role restoration HOLD; retire whole isolated scratch") from None
+        raise
+    return InstalledAuthOnlyHost(projection,tuple(sorted(original.items())),scratch["target_container_id"],lock,expected_sha,role_original,fresh_hashes)
+
+def restore_fresh_auth_only_host(*,s,binding,scratch,runtime,facts,installed,work_fd,lock_fd):
+    # Exact reaped app/peer and zero network clients precede restore. No
+    # expiration renewal: restoration remains necessary after expiry.
+    gate()
+    from tests.deploy.current115_product_test_post_start_a01_fresh_auth_role_transition import restore_fresh_auth_role_credentials,verify_transition,accept_baseline
+    need(type(installed) is InstalledAuthOnlyHost and installed.execution_authorized is False and installed.runtime_id==scratch["target_container_id"])
+    p=installed.projection;need(type(p) is AuthOnlyProjection and p.execution_authorized is False and p.binding_sha==binding.digest and p.phase1_commitment==facts.phase1.phase1.commitment)
+    need(_fresh_lock(s=s,work_fd=work_fd,lock_fd=lock_fd,binding=binding,approval_sha=installed.approval_sha)==installed.lock_identity)
+    need(_assert_owned_no_peer(s=s,scratch=scratch,runtime=runtime,projection=p) is True)
+    need((p.initial_hashes,p.initial_ident_sha,p.role_baseline_sha,p.catalogue_sha)==(facts.initial_hashes,facts.initial_ident_sha,facts.role_baseline_sha,facts.catalogue_sha))
+    need(accept_baseline(p,installed.role_original)==installed.role_original)
+    original=dict(installed.original)
+    # Close candidate trust first, then restore exact archived verifier bytes.
+    need(_replace_fresh_config(s=s,scratch=scratch,runtime=runtime,projection=p,before=_config_parts(p),after=original) is True)
+    try:
+        restored=restore_fresh_auth_role_credentials(work_fd=work_fd,lock_fd=lock_fd)
+        need(verify_transition(p,installed.role_original,restored,fresh_target_hashes=installed.fresh_target_hashes,restored=True) is True)
+    except BaseException:raise RuntimeError("fresh auth role restoration HOLD; retire whole isolated scratch") from None
+    initial,old_spki,server_ca=_actual_initial_config(s=s,binding=binding,scratch=scratch,runtime=runtime,facts=facts)
+    need(initial==original and old_spki==p.old_client_spki and digest(server_ca)==p.server_ca_sha)
+    # Final independent absent-material/peer restoration observer runs after
+    # the separate exact owner cleanup of staged app/auth/state directories.
+    return True
