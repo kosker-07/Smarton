@@ -29,7 +29,19 @@ PLAN_SHA="e7af213ff0d9f08c307894823d2347a206c26b5ab932fab58b50f56b9e562b58"
 SCOPE="SMARTON_FRESH_OPENAI_A14_CORRECTED_DORMANT_STRATEGY_GA4_SCHEMA_REVIEW_V1"
 MARKER="smarton_openai_a14_corrected_dormant_prospective_boundary"
 PINNED_IMAGE="postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
-REVIEWED_EMPTY_HOST_PINS=()
+REVIEWED_EMPTY_HOST_PINS=(
+    ("tests/deploy/current115_product_test_visibility_overlay.py","c88c5317745f13c91f70ff4db8e8c3012178b204"),
+    ("tests/deploy/current115_product_test_current_policy_map.py","6a0379897ea0de69e216f8e1d2a63fb4125e2e77"),
+    ("tests/deploy/current115_product_test_profile_compiler.py","51c831781446010b70c562c1ac820f3885eca264"),
+    ("tests/deploy/current115_product_test_current_proof_compiler.py","4eccea9e9dd1421035a8f3e1209b0a5f24bb7a75"),
+    ("tests/deploy/current115_product_test_dormant_compatibility_probe.py","193a96ab4a2ee507a9908519c2707db8ce4fec51"),
+    ("tests/deploy/current115_product_test_visibility_dormant_probe.py","b6406a958593e95f391f6a195a50ae4374ab13c9"),
+    ("tests/deploy/current115_metadata_admission_probe.py","8f6ebe886e7f8c402b7b5f79bdd8136fe622bcd9"),
+    ("tests/deploy/customer_prospective115_host_compose_ci.py","c0c939435354e711cdde74543ca5be6b4f8734bd"),
+    ("internal/runtime/current115_metadata_review_scope.py","aff938afd2636c2cb44f0357f7e769678adc2fbb"),
+    ("deploy/smarton/compose.customer-prospective115-peer-review.yaml","3c1e4dfbbe9434b045e67db16575ca65451ac846"),
+    ("tests/deploy/current115_product_test_visibility_empty_operator_ci.py","2391e065f299f46e4f544aaafdccbabbe4196fce"),
+)
 POLICY_FIELDS=frozenset(("purpose","scratch_sha","policy_map_sha","install_sha","retire_sha","operator_actor","operator_max_until","signing_public_sha"))
 APPROVAL_FIELDS=frozenset(("purpose","scratch","scratch_sha","policy_map_sha","install_sha","retire_sha",
  "operator_actor","operator_until","empty_only","visibility_authorized","scope_authorized","receipt_authorized","enrollment_authorized","transport_authorized"))
