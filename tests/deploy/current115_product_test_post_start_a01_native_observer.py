@@ -15,11 +15,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,load_der_public_key
 from internal.runtime.current115_product_test_native_identity import NativePrecursorApproval,SyntheticUser,parse_approval,need,canonical,digest,ISSUER
 from internal.runtime.current115_product_test_profile import REVIEW_ORIGIN
-from tests.deploy.current115_product_test_native_scratch import owned,no_ports,exact_network,protected_read,PG
+from tests.deploy.current115_product_test_native_scratch import owned,no_ports,exact_network,protected_read,check_cert,PG
 from tests.deploy.current115_product_test_native_scratch_operator import read_policy,db_observation,issuer_doc
 from tests.deploy.current115_product_test_post_start_a01_native_reviewer_app import (
     INSTRUCTION_FIELDS,INSTRUCTION_PURPOSE,INSTRUCTION_ACTION,INSTRUCTION_DOMAIN,MOUNTS,reviewer_slot,
-    native_key_policy,tls_material,verify_child_metadata)
+    native_key_policy,tls_material,verify_child_metadata, fixed_native_slots)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from tests.deploy.current115_product_test_post_start_a01_native_effective_config import (
     validate_effective_config,validate_endpoint,db_environment,issuer_environment)
@@ -133,70 +133,71 @@ class LiveReviewerTransportObservation:
     state_inode:tuple
     execution_authorized:bool=False
 
-def _verify_db_issuer_config(v,root,s,prepared,issuer,approval,projection):
+def _verify_db_issuer_config(v,root,token,issuer,approval,projection):
     """Independent pinned image + actual effective config; read-only."""
     gate()
-    db=owned("container",v["db_name"],s.token)
+    db=owned("container",v["db_name"],token)
     need(db["Id"]==v["db_id"] and db["Config"]["Image"]==PG)
     # Fixed read-only digest reference, not a caller-selected command or tag.
     q=subprocess.run(["docker","image","inspect",PG],capture_output=True,timeout=8);need(q.returncode==0 and len(q.stdout)<=262144)
     rows=json.loads(q.stdout);need(type(rows) is list and len(rows)==1);pg=rows[0]
     need(pg["Id"]==db["Image"] and any(x in (PG,"docker.io/library/"+PG) for x in pg["RepoDigests"]))
-    volume=owned("volume",v["volume"],s.token);need(volume["Name"]==v["volume_id"]==v["volume"] and volume["Driver"]=="local")
+    volume=owned("volume",v["volume"],token);need(volume["Name"]==v["volume_id"]==v["volume"] and volume["Driver"]=="local")
     dbdir=root/"identity-db";dbmounts=(("volume",v["volume"],"/var/lib/postgresql/data",True),
         ("bind",str(dbdir),"/run/product-test-idp-db",False),("bind",str(dbdir/"init.sql"),"/docker-entrypoint-initdb.d/00-product-test.sql",False))
     from internal.runtime.current115_product_test_native_identity import IDENTITY_DB_ADMIN
     validate_effective_config(db,pg,kind="db",image_id=pg["Id"],image_ref=PG,network=v["db_network"],environment=db_environment(IDENTITY_DB_ADMIN),mounts=dbmounts)
     need(set(db["NetworkSettings"]["Networks"])=={v["db_network"]})
     validate_endpoint(db,name=v["db_network"],network_id=v["db_network_id"],ip=v["db_ip"],running=True)
-    image=owned("image",prepared.issuer_image,s.token);need(image["Id"]==prepared.issuer_image_id)
+    image=owned("image",v["issuer_image"],token);need(image["Id"]==v["issuer_image_id"])
     imounts=(("bind",str(root/"issuer"),"/run/smarton-product-test-idp",False),
         ("bind",str(root/"active-realm.json"),"/opt/keycloak/data/import/smarton-product-review-test-realm.json",False))
-    validate_effective_config(issuer,image,kind="issuer",image_id=prepared.issuer_image_id,image_ref=prepared.issuer_image,network=v["db_network"],
+    validate_effective_config(issuer,image,kind="issuer",image_id=v["issuer_image_id"],image_ref=v["issuer_image"],network=v["db_network"],
         environment=issuer_environment(approval.digest,digest(projection)),mounts=imounts)
     need(set(issuer["NetworkSettings"]["Networks"])=={v["db_network"],v["ui_network"]})
     validate_endpoint(issuer,name=v["db_network"],network_id=v["db_network_id"],ip=v["issuer_db_ip"],running=True)
     validate_endpoint(issuer,name=v["ui_network"],network_id=v["ui_network_id"],ip=v["issuer_ui_ip"],running=True)
     return db["Id"],volume["Name"]
 
-def _observe_issuer(native,*,live_reviewer):
-    gate();need(os.geteuid()==0 and type(live_reviewer) is bool)
-    from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
-    from tests.deploy.current115_product_test_native_scratch_supervisor import Supervisor
-    need(type(native) is dict and type(native["prepared"]) is PreparedImages and type(native["prepared"].resource) is Supervisor)
-    prepared=native["prepared"];s=prepared.resource;work=s.work
-    policy_path=work/"operator-policy.json";pin=native["operator_policy_sha"];v,root=read_policy(policy_path,pin)
-    need(root==work and v["token"]==s.token and v["issuer_image"]==prepared.issuer_image and v["issuer_image_id"]==prepared.issuer_image_id
-        and v["app_image"]==prepared.reviewer_image and v["app_image_id"]==prepared.reviewer_image_id and v["expires_at"]==native["until"])
+def _observe_issuer_public(*,token,work_dev,work_ino,policy_sha,approval_sha,key_policy_sha,reviewer_ui_ca_sha,reviewer_ui_cert_sha,live_reviewer):
+    """Private common actual read-only observer; no Supervisor/native object.
+
+    Locator values are nonauthorizing comparison commitments; independent
+    caller must first resolve the original current business state and public
+    locator from its fixed protected path. No arbitrary paths/secret inputs.
+    """
+    gate();need(os.geteuid()==0 and type(live_reviewer) is bool and type(token) is str and re.fullmatch(r"[a-f0-9]{12}",token) is not None)
+    prefix="smarton-product-native-"+token;work=Path("/tmp")/prefix
+    def work_current():
+        a=work.lstat();need(work.resolve()==work and stat.S_ISDIR(a.st_mode) and (a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode),a.st_dev,a.st_ino)==(0,0,0o700,work_dev,work_ino))
+    work_current();policy_path=work/"operator-policy.json";pin=policy_sha;v,root=read_policy(policy_path,pin)
+    need(root==work and v["token"]==token)
     approval_path=work/"approved-precursor.json";keys_path=work/"approved-public-keys.json"
-    need(native["approval_path"]==approval_path and native["keys_path"]==keys_path)
-    raw=protected_read(approval_path,16384);approval=parse_approval(raw,expected_sha=native["approval"].digest,now=int(time.time()));a=approval.record()
-    need(type(native["approval"]) is NativePrecursorApproval and approval==native["approval"] and db_observation(v)==a["identity_db_cluster"])
+    raw=protected_read(approval_path,16384);approval=parse_approval(raw,expected_sha=approval_sha,now=int(time.time()));a=approval.record()
+    need(db_observation(v)==a["identity_db_cluster"])
     need(all(a[k]==v[k] for k in ("tenant","actors","customer_external_sub","reviewer_external_sub","db_cidr","ui_cidr","db_ip","issuer_db_ip","issuer_ui_ip","app_ui_ip","expires_at")))
-    need(reviewer_slot(approval,native["reviewer_ip"])==native["reviewer_ip"] and native["issuer_ip"]==a["issuer_ui_ip"] and
-        native["ui_cidr"]==a["ui_cidr"] and native["ui_network"]==v["ui_network"] and native["ui_network_id"]==v["ui_network_id"])
+    reviewer_ip=fixed_native_slots(a["db_cidr"],a["ui_cidr"])["reviewer_ip"];need(reviewer_slot(approval,reviewer_ip)==reviewer_ip)
     # Actual rooted fresh realm commitment, exact same approved issuer material.
-    realm=protected_read(work/"realm.json");users=json.loads(realm)["users"]
-    need(digest(realm)==a["realm_sha"] and type(users) is list and len(users)==2 and {u["id"] for u in users}=={a["customer_external_sub"],a["reviewer_external_sub"]})
-    reviewer=native["reviewer"];need(type(reviewer) is SyntheticUser and reviewer.external_sub==a["reviewer_external_sub"] and
-        any((u["id"],u["username"])==(reviewer.external_sub,reviewer.username) for u in users))
+    realm=protected_read(work/"realm.json");r=json.loads(realm,object_pairs_hook=_pairs);users=r["users"]
+    need(digest(realm)==a["realm_sha"] and canonical(r)==realm and type(users) is list and len(users)==2 and {u["id"] for u in users}=={a["customer_external_sub"],a["reviewer_external_sub"]})
+    need(all(type(u["username"]) is str and re.fullmatch(r"product-test-"+("reviewer" if u["id"]==a["reviewer_external_sub"] else "customer")+r"-[a-f0-9]{12}",u["username"]) for u in users))
     need(_read_fixed_group_file(work/"active-realm.json",0,65536)==realm)
-    issuer_name=s.prefix+"-issuer";item=owned("container",issuer_name,s.token);no_ports(item)
-    need(item["State"]["Running"] is True and item["Image"]==prepared.issuer_image_id and
+    issuer_name=prefix+"-issuer";item=owned("container",issuer_name,token);no_ports(item)
+    need(item["State"]["Running"] is True and item["Image"]==v["issuer_image_id"] and
         set(item["NetworkSettings"]["Networks"])=={v["db_network"],v["ui_network"]})
     mounts=item["Mounts"];need(len(mounts)==2 and all(not x["RW"] and x["Type"]=="bind" for x in mounts) and
         {x["Destination"]:x["Source"] for x in mounts}=={"/run/smarton-product-test-idp":str(work/"issuer"),"/opt/keycloak/data/import/smarton-product-review-test-realm.json":str(work/"active-realm.json")})
-    exact_network(v["db_network"],v["db_network_id"],s.token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
+    exact_network(v["db_network"],v["db_network_id"],token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
     expected={issuer_name:v["issuer_ui_ip"]}
-    if live_reviewer:expected[s.prefix+"-reviewer"]=native["reviewer_ip"]
-    exact_network(v["ui_network"],v["ui_network_id"],s.token,v["ui_cidr"],expected)
+    if live_reviewer:expected[prefix+"-reviewer"]=reviewer_ip
+    exact_network(v["ui_network"],v["ui_network_id"],token,v["ui_cidr"],expected)
     ca=protected_read(work/"pki/issuer/ca.pem");cert=protected_read(work/"pki/issuer/server.pem");key=protected_read(work/"pki/issuer/server.key")
     rca=protected_read(work/"pki/reviewer/ca.pem");rcert=protected_read(work/"pki/reviewer/server.pem");rkey=protected_read(work/"pki/reviewer/server.key")
-    need((native["issuer_ca"],native["issuer_cert"],native["reviewer_ca"],native["reviewer_cert"],native["reviewer_key"])==
-        (work/"pki/issuer/ca.pem",work/"pki/issuer/server.pem",work/"pki/reviewer/ca.pem",work/"pki/reviewer/server.pem",work/"pki/reviewer/server.key"))
-    need(digest(ca)==a["issuer_ca_sha"] and digest(cert)==a["issuer_cert_sha"] and digest(rca)!=digest(ca) and digest(rcert)!=digest(cert))
-    now=int(time.time());need(tls_material(ca,cert,key,urlsplit(ISSUER).hostname,now,a["expires_at"])==native["issuer_pin"] and
-        tls_material(rca,rcert,rkey,urlsplit(REVIEW_ORIGIN).hostname,now,a["expires_at"])==native["reviewer_pin"])
+    need(digest(ca)==a["issuer_ca_sha"] and digest(cert)==a["issuer_cert_sha"] and digest(rca)!=digest(ca) and digest(rcert)!=digest(cert)
+        and digest(rca)==reviewer_ui_ca_sha and digest(rcert)==reviewer_ui_cert_sha)
+    now=int(time.time())
+    tls_material(ca,cert,key,urlsplit(ISSUER).hostname,now,a["expires_at"])
+    tls_material(rca,rcert,rkey,urlsplit(REVIEW_ORIGIN).hostname,now,a["expires_at"])
     from internal.runtime.current115_product_test_native_identity import issuer_projection
     projection=issuer_projection(approval,realm)
     issuer_dir=work/"issuer";d=issuer_dir.lstat();need(issuer_dir.resolve()==issuer_dir and stat.S_ISDIR(d.st_mode) and (d.st_uid,d.st_gid,stat.S_IMODE(d.st_mode))==(0,0,0o750))
@@ -206,23 +207,52 @@ def _observe_issuer(native,*,live_reviewer):
         _read_fixed_group_file(issuer_dir/"identity-db-ca.pem",0,65536)==protected_read(work/"pki/db/ca.pem") and
         _read_fixed_group_file(issuer_dir/"identity-db-password",0,120)==_read_fixed_group_file(work/"identity-db/identity-role-password",70,120))
     del key,rkey
-    db_id,volume=_verify_db_issuer_config(v,root,s,prepared,item,approval,projection)
+    db_id,volume=_verify_db_issuer_config(v,root,token,item,approval,projection)
     before=protected_read(keys_path,16384)
     _tls_leaf(a["issuer_ui_ip"],urlsplit(ISSUER).hostname,ca,cert)
     document=issuer_doc(v,root,"/.well-known/openid-configuration")
     need((document["issuer"],document["authorization_endpoint"],document["token_endpoint"],document["jwks_uri"])==
         (ISSUER,ISSUER+"/protocol/openid-connect/auth",ISSUER+"/protocol/openid-connect/token",ISSUER+"/protocol/openid-connect/certs"))
-    pub,spki=exact_approved_jwks(approval,before,issuer_doc(v,root,"/protocol/openid-connect/certs"),native["key_sha"])
+    pub,spki=exact_approved_jwks(approval,before,issuer_doc(v,root,"/protocol/openid-connect/certs"),key_policy_sha)
     _tls_leaf(a["issuer_ui_ip"],urlsplit(ISSUER).hostname,ca,cert)
-    exact_network(v["db_network"],v["db_network_id"],s.token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
-    exact_network(v["ui_network"],v["ui_network_id"],s.token,v["ui_cidr"],expected)
-    again=owned("container",issuer_name,s.token);no_ports(again)
-    need(_verify_db_issuer_config(v,root,s,prepared,again,approval,projection)==(db_id,volume))
+    exact_network(v["db_network"],v["db_network_id"],token,v["db_cidr"],{v["db_name"]:v["db_ip"],issuer_name:v["issuer_db_ip"]})
+    exact_network(v["ui_network"],v["ui_network_id"],token,v["ui_cidr"],expected)
+    again=owned("container",issuer_name,token);no_ports(again)
+    need(_verify_db_issuer_config(v,root,token,again,approval,projection)==(db_id,volume))
     need(protected_read(keys_path,16384)==before and protected_read(approval_path,16384)==raw and
         read_policy(policy_path,pin)==(v,root) and (again["Id"],again["Image"],again["State"]["Running"],again["Mounts"])==(item["Id"],item["Image"],True,item["Mounts"])
         and db_observation(v)==a["identity_db_cluster"] and int(time.time())<a["expires_at"])
-    return NativeIssuerObservation(approval,pin,native["key_sha"],pub,spki,item["Id"],item["Image"],v["ui_network_id"],
-        a["ui_cidr"],a["issuer_ui_ip"],native["reviewer_ip"],digest(rca),digest(rcert),a["expires_at"],db_id,v["db_network_id"],v["db_cidr"],v["db_ip"],v["issuer_db_ip"],volume)
+    work_current()
+    return NativeIssuerObservation(approval,pin,key_policy_sha,pub,spki,item["Id"],item["Image"],v["ui_network_id"],
+        a["ui_cidr"],a["issuer_ui_ip"],reviewer_ip,digest(rca),digest(rcert),a["expires_at"],db_id,v["db_network_id"],v["db_cidr"],v["db_ip"],v["issuer_db_ip"],volume)
+
+def _observe_issuer(native,*,live_reviewer):
+    """Existing in-process source path; common actual public core plus checks."""
+    gate();need(os.geteuid()==0 and type(live_reviewer) is bool)
+    from tests.deploy.current115_product_test_post_start_a01_native_host import PreparedImages
+    from tests.deploy.current115_product_test_native_scratch_supervisor import Supervisor
+    need(type(native) is dict and type(native["prepared"]) is PreparedImages and type(native["prepared"].resource) is Supervisor)
+    prepared=native["prepared"];s=prepared.resource;work=s.work
+    need(work==Path("/tmp")/("smarton-product-native-"+s.token) and work.resolve()==work)
+    a=work.lstat();v,root=read_policy(work/"operator-policy.json",native["operator_policy_sha"])
+    need(root==work and v["token"]==s.token and v["issuer_image"]==prepared.issuer_image and v["issuer_image_id"]==prepared.issuer_image_id
+        and v["app_image"]==prepared.reviewer_image and v["app_image_id"]==prepared.reviewer_image_id and v["expires_at"]==native["until"])
+    need(native["approval_path"]==work/"approved-precursor.json" and native["keys_path"]==work/"approved-public-keys.json"
+        and type(native["approval"]) is NativePrecursorApproval)
+    need((native["issuer_ca"],native["issuer_cert"],native["reviewer_ca"],native["reviewer_cert"],native["reviewer_key"])==
+        (work/"pki/issuer/ca.pem",work/"pki/issuer/server.pem",work/"pki/reviewer/ca.pem",work/"pki/reviewer/server.pem",work/"pki/reviewer/server.key"))
+    rca=protected_read(native["reviewer_ca"]);rcert=protected_read(native["reviewer_cert"])
+    observed=_observe_issuer_public(token=s.token,work_dev=a.st_dev,work_ino=a.st_ino,policy_sha=native["operator_policy_sha"],
+        approval_sha=native["approval"].digest,key_policy_sha=native["key_sha"],reviewer_ui_ca_sha=digest(rca),reviewer_ui_cert_sha=digest(rcert),live_reviewer=live_reviewer)
+    need(observed.approval==native["approval"] and observed.issuer_image_id==prepared.issuer_image_id and observed.reviewer_ip==native["reviewer_ip"] and
+        observed.issuer_ip==native["issuer_ip"] and observed.ui_cidr==native["ui_cidr"] and observed.ui_network_id==native["ui_network_id"] and
+        native["ui_network"]==v["ui_network"] and observed.expires_at==native["until"])
+    realm=protected_read(work/"realm.json");need(digest(realm)==observed.approval.record()["realm_sha"])
+    reviewer=native["reviewer"];need(type(reviewer) is SyntheticUser and reviewer.external_sub==observed.approval.record()["reviewer_external_sub"] and
+        any((u["id"],u["username"])==(reviewer.external_sub,reviewer.username) for u in json.loads(realm,object_pairs_hook=_pairs)["users"]))
+    need(check_cert(protected_read(native["issuer_ca"]),protected_read(native["issuer_cert"]),[urlsplit(ISSUER).hostname])==native["issuer_pin"] and
+        check_cert(rca,rcert,[urlsplit(REVIEW_ORIGIN).hostname])==native["reviewer_pin"] and read_policy(work/"operator-policy.json",native["operator_policy_sha"])==(v,root))
+    return observed
 
 def observe_preliminary_issuer(native):
     """Issuer-only actual topology; independent retired runtime observer separate."""
