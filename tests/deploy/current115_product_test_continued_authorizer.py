@@ -13,6 +13,7 @@ import json,os,time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from internal.runtime.current115_metadata_review_scope import _read_fd
+from tests.deploy.current115_product_test_continued_diagnostic import begin,mark,child_failure
 from tests.deploy.current115_product_test_owner_current_signer import (
  AUTH_DOMAIN,AUTH_PURPOSE,IndependentAuthorization,_validate_actor_decision_scope,verify_actor_authorization,
  _actual_queued,_reconstruct,_write_once,canonical,digest,hexn,need,parse
@@ -48,15 +49,20 @@ def verify_external_policy(*,raw,expected_sha,signature,public,expected_public_s
 def authorize_actual(*,work,candidate_fd,expected_candidate_sha,policy_fd,policy_signature_fd,policy_public_fd,expected_policy_sha,
         authorizer_private_fd,authorizer_public_fd,expected_authorizer_public_sha,expected_signer_public_sha,customer_public_fd,customer_session_fd):
     """Separate actual process entry; no caller-provided authority proof."""
+    mark("input")
     gate();work=Path(work);raw=_read_fd(candidate_fd,16384);session=_read_fd(customer_session_fd,32);customer_public=_read_fd(customer_public_fd,32)
     need(len(session)==len(customer_public)==32)
     binding,scratch,identity=_reconstruct(work,raw,session)
+    mark("scope_decision")
     candidate=_validate_actor_decision_scope(raw=raw,expected_sha=expected_candidate_sha,expected_public_sha=expected_authorizer_public_sha,
         expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=int(time.time()))
+    mark("scope_external_policy")
     policy_raw=_read_fd(policy_fd,16384);policy_sig=_read_fd(policy_signature_fd,64);policy_pub=_read_fd(policy_public_fd,32)
     from tests.deploy.current115_product_test_continued_permit_issuer import read_prepared_key_policy
+    mark("scope_key_policy")
     instruction,kp=read_prepared_key_policy(allow_issued=True)
     need(expected_authorizer_public_sha==kp["authorizer_public_sha"] and expected_signer_public_sha==kp["signer_public_sha"] and digest(policy_pub)==kp["policy_public_sha"])
+    mark("scope_external_policy")
     approved=verify_external_policy(raw=policy_raw,expected_sha=expected_policy_sha,signature=policy_sig,public=policy_pub,expected_public_sha=kp["policy_public_sha"],
         candidate=candidate,binding=binding,now=int(time.time()))
     runtime=work.name+"-runtime"
@@ -64,23 +70,28 @@ def authorize_actual(*,work,candidate_fd,expected_candidate_sha,policy_fd,policy
         need(_actual_queued(work,candidate,binding,scratch,identity,session,customer_public)==runtime)
         need(still_locked() and int(time.time())<candidate.record()["expires_at"]<=approved["expires_at"])
         # Actual one-shot decision; sign ONLY after actual locked evidence.
+        mark("authorizer_once")
         _write_once(work/"independent-owner-current-authorize-once",candidate.sha.encode("ascii"))
+        mark("authorizer_key")
         key=Ed25519PrivateKey.from_private_bytes(_read_fd(authorizer_private_fd,32));pub=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
         need(pub==_read_fd(authorizer_public_fd,32) and digest(pub)==expected_authorizer_public_sha)
         sig=key.sign(AUTH_DOMAIN+raw)
+        mark("authorizer_verify")
         verified=verify_actor_authorization(raw=raw,expected_sha=candidate.sha,signature=sig,public=pub,expected_public_sha=expected_authorizer_public_sha,
             expected_signer_public_sha=expected_signer_public_sha,binding=binding,scratch=scratch,session_digest=session,now=int(time.time()))
         need(still_locked())
+        mark("authorizer_publish")
         _write_once(work/"independent-owner-current-decision.json",verified.raw)
         _write_once(work/"independent-owner-current-decision.sig",sig)
         _write_once(work/"independent-owner-current-authorizer-public.key",pub)
         return verified.sha
 if __name__=="__main__":
     import argparse,sys
+    begin()
     try:
-        gate();p=argparse.ArgumentParser();p.add_argument("--work",type=Path,required=True)
+        mark("gate");gate();p=argparse.ArgumentParser();p.add_argument("--work",type=Path,required=True)
         for k in ("candidate_fd","policy_fd","policy_signature_fd","policy_public_fd","authorizer_private_fd","authorizer_public_fd","customer_public_fd","customer_session_fd"):p.add_argument("--"+k.replace("_","-"),type=int,required=True)
         for k in ("expected_candidate_sha","expected_policy_sha","expected_authorizer_public_sha","expected_signer_public_sha"):p.add_argument("--"+k.replace("_","-"),required=True)
         print(authorize_actual(**vars(p.parse_args())),flush=True)
-    except Exception:
-        print("PRODUCT_TEST_EXPLICIT_INDEPENDENT_AUTHORIZER_HOLD",file=sys.stderr,flush=True);raise SystemExit(78)
+    except Exception as exc:
+        child_failure("authorizer",exc);raise SystemExit(78)
