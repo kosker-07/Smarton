@@ -40,7 +40,7 @@ class Cases(unittest.TestCase):
             def __getattribute__(self,k):raise AssertionError("actual panel must not be accessed")
         with patch.dict(os.environ,{"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"kosker-07/Smarton","SMARTON_PRODUCT_TEST_OWNER_CURRENT_DISPOSABLE_ONLY":"yes"}):
             with self.assertRaises(ValueError):continuation.continue_new_product_test_queued(panel=Trap(),binding=None,scratch=None,actual_session_digest=None,permission=None,check=None)
-        self.assertEqual(continuation.consume_owner_current_diagnostic(),dict(stage="owner_continue_gate",category="value_error",role=None,expiry_class="unknown"))
+        self.assertEqual(continuation.consume_owner_current_diagnostic(),dict(stage="owner_continue_gate",category="value_error",role=None,expiry_class="unknown",root_operator=None))
     def test_exact_generated_start_and_panel_literal_stages(self):
         source=bridge.compile_owner_current_sources()["start"];compile(source,"<generated-start-diagnostic>","exec")
         for name in ("owner_bridge_start_activate","owner_bridge_start_principals","owner_bridge_start_memberships","owner_bridge_wrong_uid","owner_bridge_no_window","owner_bridge_window","owner_bridge_actual_start","owner_bridge_duplicate_start","owner_bridge_round","owner_bridge_five_jobs"):
