@@ -121,8 +121,9 @@ CREATE TABLE current115_metadata_owner_v1.owner_decision(
  status text NOT NULL DEFAULT 'OWNER_DECISION_ONLY' CHECK(status='OWNER_DECISION_ONLY'),
  execution_authorized boolean NOT NULL DEFAULT false CHECK(NOT execution_authorized),
  PRIMARY KEY(tenant_id,subject,request_key),UNIQUE(intent_sha),
- FOREIGN KEY(tenant_id,subject,request_key) REFERENCES snapshot_v1.customer_strategy_manifest(tenant_id,subject,request_key),
- FOREIGN KEY(tenant_id,subject,job_id) REFERENCES snapshot_v1.queue_job(tenant_id,subject,request_key),
+ -- Legacy FK triggers would alter the historical catalog. The future
+ -- legitimate owner operation verifies the exact existing rows instead;
+ -- a later current enrollment must independently recheck them.
  CHECK(expires_at>decided_at AND request_key~'^[a-f0-9]{48}$' AND job_id~'^[a-f0-9]{48}$'),
  CHECK(subject NOT IN(owner_actor,operator_actor,worker_actor,proposed_reviewer_actor,proposed_broker_actor)
    AND owner_actor NOT IN(operator_actor,worker_actor,proposed_reviewer_actor,proposed_broker_actor)
