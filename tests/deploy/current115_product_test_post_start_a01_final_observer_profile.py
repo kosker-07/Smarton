@@ -15,7 +15,7 @@ from tests.deploy import current115_product_test_post_start_a01_final_decision_c
 ROOT=Path(__file__).resolve().parents[2]
 PARENT=ROOT/"tests/deploy/current115_product_test_post_start_a01_final_entry.py"
 CHILD=ROOT/"tests/deploy/current115_product_test_post_start_a01_final_observer.py"
-FLAGS=("--final-intent-fd","--final-intent-pin-fd","--work-fd","--browser-event-fd","--customer-browser-event-fd")
+FLAGS=("--final-intent-fd","--final-intent-pin-fd","--work-fd","--browser-event-fd","--customer-browser-event-fd","--prelogin-ack-fd")
 ENV="SMARTON_PRODUCT_TEST_POST_START_A01_FINAL_DECISION_ONLY"
 FINAL_SOURCE_MANIFEST="final-source-manifest.json"
 # The externally compiled protected manifest includes this profile itself.
@@ -64,6 +64,9 @@ RECIPE_SOURCES=frozenset((
     "internal/runtime/current115_product_test_canonical_binding.py",
     "internal/runtime/current115_product_test_profile.py",
     "internal/auth/oidc_identity.py",
+    "internal/auth/oidc_challenge.py",
+    "internal/auth/oidc_callback.py",
+    "tests/deploy/current115_product_test_post_start_a01_fresh_customer_exchange.py",
     "internal/auth/session.py",
 ))
 
@@ -83,14 +86,14 @@ def gate():
     need(False)
 
 def expected_argv(role,fds):
-    need(role in ("parent","child") and type(fds) is tuple and len(fds)==(2 if role=="parent" else 5))
+    need(role in ("parent","child") and type(fds) is tuple and len(fds)==(2 if role=="parent" else 6))
     need(all(type(x) is int and 3<=x<=999999999 for x in fds) and len(set(fds))==len(fds))
     source=PARENT if role=="parent" else CHILD
     return tuple(os.fsencode(x) for x in (sys.executable,"-B",str(source),*(y for flag,fd in zip(FLAGS,fds) for y in (flag,str(fd)))))
 
 def exact_args(raw,role):
     need(type(raw) is bytes and raw.endswith(b"\0"))
-    parts=tuple(raw[:-1].split(b"\0"));need(len(parts)==(7 if role=="parent" else 13) and role in ("parent","child"))
+    parts=tuple(raw[:-1].split(b"\0"));need(len(parts)==(7 if role=="parent" else 15) and role in ("parent","child"))
     numbers=parts[4::2];need(all(re.fullmatch(rb"[1-9][0-9]{0,8}",n) is not None for n in numbers))
     fds=tuple(int(x) for x in numbers);need(parts==expected_argv(role,fds))
     return fds
@@ -115,6 +118,23 @@ def _fd_identity(fd,parent_pid):
     need((fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE)==(_remote_flags(path)&os.O_ACCMODE)==os.O_RDONLY)
     return a
 
+def _prelogin_ack_pipe(fd,parent_pid):
+    """Fixed child write end, exactly one actual opposite root parent end."""
+    gate();need(type(fd) is int and fd>=3)
+    a=os.fstat(fd);flags=fcntl.fcntl(fd,fcntl.F_GETFL)
+    need(stat.S_ISFIFO(a.st_mode) and (a.st_uid,a.st_gid)==(0,0) and flags&os.O_ACCMODE==os.O_WRONLY and flags&os.O_NONBLOCK)
+    pipe=(a.st_dev,a.st_ino);wanted="pipe:["+str(a.st_ino)+"]"
+    root=Path("/proc")/str(parent_pid)/"fd";found=[]
+    for remote in root.iterdir():
+        need(re.fullmatch(r"[0-9]{1,9}",remote.name) is not None)
+        try:link=os.readlink(remote)
+        except FileNotFoundError:continue
+        if link!=wanted:continue
+        st=remote.stat();need(stat.S_ISFIFO(st.st_mode) and (st.st_dev,st.st_ino)==pipe and _remote_flags(remote)&os.O_ACCMODE==os.O_RDONLY)
+        need(os.readlink(remote)==wanted);found.append(int(remote.name))
+    need(len(found)==1 and found[0]>=3 and (os.fstat(fd).st_dev,os.fstat(fd).st_ino)==pipe)
+    return pipe,found[0]
+
 def observe_final_child_origin(work_fd,intent_fd,intent_pin_fd):
     gate()
     need(os.geteuid()==os.getegid()==0 and os.getenv(ENV)=="yes")
@@ -126,7 +146,8 @@ def observe_final_child_origin(work_fd,intent_fd,intent_pin_fd):
     for fd in fds[:2]:
         a=_fd_identity(fd,ppid);need(stat.S_ISREG(a.st_mode) and stat.S_IMODE(a.st_mode)==0o400 and a.st_nlink==1)
     a=_fd_identity(work_fd,ppid);need(stat.S_ISDIR(a.st_mode) and stat.S_IMODE(a.st_mode)==0o700)
-    events=tuple(_fd_identity(fd,ppid) for fd in fds[3:]);need(all(stat.S_ISFIFO(x.st_mode) for x in events) and len({(x.st_dev,x.st_ino) for x in events})==2 and all(fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_NONBLOCK for fd in fds[3:]))
+    events=tuple(_fd_identity(fd,ppid) for fd in fds[3:5]);need(all(stat.S_ISFIFO(x.st_mode) for x in events) and len({(x.st_dev,x.st_ino) for x in events})==2 and all(fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_NONBLOCK for fd in fds[3:5]))
+    ack_pipe,_=_prelogin_ack_pipe(fds[5],ppid);need(ack_pipe not in {(x.st_dev,x.st_ino) for x in events})
     work,inode=common._scope_fd(work_fd);need(inode==(a.st_dev,a.st_ino))
     need(_proc(pid,"child")==((ppid,ticks),fds) and _proc(ppid,"parent")[0][1]==parent_ticks and _proc(ppid,"parent")[1]==parent_fds)
     return FinalOrigin(pid,ppid,ticks,parent_ticks,fds,custody.primitives.DirectoryIdentity(work,*inode))

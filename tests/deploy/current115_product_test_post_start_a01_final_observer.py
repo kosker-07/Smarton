@@ -231,7 +231,7 @@ class _FinalRetainedContext:
     binding:object
     host_scope_sha:str
     host_public_sha:str
-    fresh_not_before_us:int
+    native_token:str
     execution_authorized:bool=False
 
 def _retained_live_context(origin):
