@@ -1,5 +1,7 @@
 """Dormant fixed identity-only wrapper source checks; no real host/browser."""
 import ast,inspect,unittest,os,tempfile
+from unittest.mock import patch,Mock
+from types import SimpleNamespace as NS
 from pathlib import Path
 from tests.deploy import current115_product_test_phase2_native_identity_only_run as run
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
@@ -7,16 +9,16 @@ ROOT=Path(__file__).resolve().parents[2]
 class Cases(unittest.TestCase):
     def test_closed_wrapper_and_independent_process_adapters(self):
         with self.assertRaises(Exception):run.gate()
-        with self.assertRaises(Exception):run.run_identity_only(s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,intent_fd=None,intent_pin_fd=None,check=None)
-        with self.assertRaises(Exception):run._independent_custody_excluded()
-        with self.assertRaises(Exception):run._independent_custody_retire(s=None,binding=None,scratch=None,runtime=None)
-        with self.assertRaises(Exception):run._independent_instruction(s=None,binding=None,scratch=None,runtime=None,context=None,native=None,intent_fd=None,intent_pin_fd=None)
-        with self.assertRaises(Exception):run._independent_scope(s=None,binding=None,scratch=None,runtime=None,context=None,native=None,dir=None,state=None,intent_fd=None,intent_pin_fd=None)
+        with self.assertRaises(Exception):run.run_identity_only(s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,intent_fd=None,intent_pin_fd=None,controller=None,check=None)
+        with self.assertRaises(Exception):run._independent_custody_excluded(None,None)
+        with self.assertRaises(Exception):run._independent_custody_retire(controller=None,s=None,binding=None,scratch=None,runtime=None)
+        with self.assertRaises(Exception):run._independent_instruction(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None)
+        with self.assertRaises(Exception):run._independent_scope(controller=None,s=None,binding=None,scratch=None,runtime=None,context=None,prepared=None,native=None,dir=None,state=None)
         with self.assertRaises(Exception):host._reserve_stopped_reviewer(native=None,expected_identity_public_sha=None,expected_identity_instruction_sha=None,public_material=None)
         self.assertFalse(run.REVIEWED_IDENTITY_ONLY_RUN_PINS)
     def test_exact_fixed_order_and_no_authority_or_process_fallback(self):
         src=inspect.getsource(run.run_identity_only)
-        steps=("verify_retired_identity_only_current(", "host._fresh_native(", "observe_dual_issuer_only(",
+        steps=("verify_retired_identity_only_current(", "startup.fresh_native_after_preliminary_retirement(", "observe_dual_issuer_only(",
             "provenance.observe_before_instruction(", "_independent_instruction(", "public_material=_public_stage(",
             "host._reserve_stopped_reviewer(", "observe_dual_stopped_reviewer(", "_independent_scope(", "sealed=_public_stage(",
             "_start_exact_reserved(", "observe_dual_live_transport(", "_launch_browser(", "_observed_mfa(",
@@ -31,6 +33,44 @@ class Cases(unittest.TestCase):
         self.assertEqual(markers,{"actual_phase2_fresh_native_issuer_db_jwks_disjoint","actual_phase2_preliminary_identity_instruction_signature",
             "actual_phase2_preliminary_stopped_scope_signature_private_retired","actual_phase2_identity_only_dual_topology_and_native_mfa_nonce_session",
             "actual_phase2_identity_only_fresh_custody_and_native_cleanup"})
+    def test_partial_startup_failure_preserves_owned_state_until_outer_barrier(self):
+        from tests.deploy import current115_product_test_phase2_strict40_native_startup as startup
+        owned=[("image","issuer")];resource=NS(reserved=owned,work_created=True);prepared=NS(resource=resource)
+        context=NS(phase1=NS(phase1=NS(deadline_us=2000*1000000)))
+        def fail():
+            owned.append(("network","partially-owned"))
+            raise ValueError("synthetic mocked startup failure")
+        with patch.object(startup,"gate"),patch.object(startup,"_startup_boundary"),patch.object(startup.time,"time",return_value=1000),\
+            patch.object(startup,"network_pairs",side_effect=fail),patch.object(host,"_retire_resource") as cleanup:
+            with self.assertRaises(ValueError):
+                startup.fresh_native_after_preliminary_retirement(controller=None,s=None,binding=None,scratch=None,runtime=None,context=context,prepared=prepared)
+            cleanup.assert_not_called();self.assertTrue(resource.work_created)
+            self.assertEqual(owned,[("image","issuer"),("network","partially-owned")])
+        with self.assertRaises(Exception):startup.gate()
+        src=inspect.getsource(startup.fresh_native_after_preliminary_retirement)
+        self.assertLess(src.index("_startup_boundary("),src.index("network_pairs()"))
+        self.assertNotIn("_retire_resource(",src)
+        for fn in (host._reserve_stopped_reviewer,run._start_exact_reserved):
+            self.assertNotIn("_retire_resource(",inspect.getsource(fn))
+            self.assertNotIn("host.cleanup(",inspect.getsource(fn))
+    def test_separate_strict40_observer_closed_and_fixed_stage_proofs(self):
+        from tests.deploy import current115_product_test_phase2_strict40_native_observation as profile
+        from tests.deploy import current115_product_test_post_start_a01_native_observer as original
+        for fn in (profile.gate,original.gate,host.gate):
+            with self.assertRaises(Exception):fn()
+        self.assertIs(profile.NativeIssuerObservation,original.NativeIssuerObservation)
+        self.assertIs(profile.StoppedReviewerObservation,original.StoppedReviewerObservation)
+        self.assertIs(profile.LiveReviewerTransportObservation,original.LiveReviewerTransportObservation)
+        stopped=inspect.getsource(profile.observe_dual_stopped_reviewer)
+        self.assertEqual(stopped.count("verify_preliminary_public_quiescent(controller,s.work,sealed=False)"),2)
+        self.assertLess(stopped.index("hold_operation_lock(s,binding,scratch,runtime)"),stopped.index("result=_dual_stopped_reviewer("))
+        live=inspect.getsource(profile.observe_dual_live_transport)
+        self.assertEqual(live.count("verify_preliminary_signer_absent(controller,s.work)"),2)
+        cleanup=inspect.getsource(profile.observe_after_identity_cleanup)
+        self.assertIn("verify_preliminary_child_absent(s.work)",cleanup)
+        self.assertIn("verify_preliminary_custody_absent(s.work)",cleanup)
+        for fn in (profile.observe_stopped_reviewer,profile.observe_live_reviewer_transport):
+            self.assertNotIn('cmd("docker","start"',inspect.getsource(fn))
     def test_reviewed_browser_path_only_no_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             home=Path(root)/"runner";tmp=home/"work"/"_temp";browsers=tmp/"stack-browsers"
@@ -52,6 +92,13 @@ class Cases(unittest.TestCase):
     def test_public_material_browser_and_variant_exact_contracts(self):
         pub=inspect.getsource(run._public_stage)
         self.assertIn("custody.SCOPE_SEALED",pub)
+        self.assertLess(pub.index("with hold_operation_lock"),pub.index("verify_preliminary_public_quiescent(controller,s.work"))
+        self.assertEqual(pub.count("verify_preliminary_public_quiescent(controller,s.work"),2)
+        self.assertIn("PreliminaryScopePublication(seen.instruction_sha,seen.public_sha,seen.scope_sha)",pub)
+        self.assertNotIn("publication",inspect.signature(run._public_stage).parameters)
+        route=inspect.getsource(run.run_identity_only)
+        self.assertLess(route.index("retire_preliminary_child(controller)"),route.index("verify_preliminary_child_absent(s.work)"))
+        self.assertLess(route.index("verify_preliminary_child_absent(s.work)"),route.index("host.cleanup("))
         self.assertIn("ops.PRIVATE not in",pub);self.assertNotIn('_read_at(owned,fd,ops.PRIVATE',pub)
         start=inspect.getsource(run._start_exact_reserved);self.assertLess(start.index("_scope_metadata"),start.index('cmd("docker","start"'))
         launch=inspect.getsource(run._launch_browser);self.assertNotIn("**os.environ",launch);self.assertIn('"--clear-groups"',launch);self.assertIn("BROWSER_CHILD",launch)

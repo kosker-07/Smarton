@@ -14,9 +14,11 @@ from internal.runtime.current115_product_test_native_identity import need,canoni
 from tests.deploy.current115_product_test_native_scratch import ROOT,cmd,mkdir,write,wait
 from tests.deploy.current115_native_reviewer_e2e_host import preauth_network_stability,terminate_browser_group
 from tests.deploy.current115_product_test_phase2_identity_preliminary_handoff import RetiredIdentityOnlyContext,verify_retired_identity_only_current
-from tests.deploy.current115_product_test_phase2_dual_topology_observer import (
-    DualTopologyObservation,observe_dual_issuer_only,observe_dual_stopped_reviewer,observe_dual_live_transport,observe_after_identity_cleanup)
+from tests.deploy.current115_product_test_phase2_dual_topology_observer import DualTopologyObservation
+from tests.deploy.current115_product_test_phase2_strict40_native_observation import (
+    observe_dual_issuer_only,observe_dual_stopped_reviewer,observe_dual_live_transport,observe_after_identity_cleanup,_owned_reviewer,publish_native_public_locator)
 from tests.deploy import current115_product_test_post_start_a01_native_host as host
+from tests.deploy import current115_product_test_phase2_strict40_native_startup as startup
 from tests.deploy import current115_product_test_post_start_a01_native_observer as observer
 from tests.deploy import current115_product_test_post_start_a01_native_reviewer_app as child
 from tests.deploy import current115_product_test_post_start_a01_identity_custody as custody
@@ -47,62 +49,62 @@ def gate():
     # No actual separate independent custody process or active graph approved.
     need(False)
 
-def _independent_instruction(*,s,binding,scratch,runtime,context,native,intent_fd,intent_pin_fd):
+def _independent_instruction(*,controller,s,binding,scratch,runtime,context,prepared,native):
     gate()
-    # Fixed future independent process must execute actual
-    # ops.prepare_and_issue_identity_instruction with inherited protected
-    # intent FDs and independently measured facts; no in-process fallback.
-    need(False)
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_instruction
+    need(advance_preliminary_instruction(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native) is None)
 
-def _independent_scope(*,s,binding,scratch,runtime,context,native,dir,state,intent_fd,intent_pin_fd):
+def _independent_scope(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state):
     gate()
-    # Fixed future independent process must execute actual
-    # ops.issue_stopped_identity_scope after the stopped observation, and
-    # complete only after private key retirement. No in-process fallback.
-    need(False)
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import advance_preliminary_stopped_scope
+    need(advance_preliminary_stopped_scope(controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state) is None)
+    _independent_custody_excluded(controller,s.work)
 
-def _independent_custody_excluded():
+def _independent_custody_excluded(controller,work):
     gate()
-    # Exact future reviewed issuer process exclusion/lock adapter required
-    # before public materialization and actual cleanup. No caller flag.
-    need(False)
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import verify_preliminary_signer_absent
+    need(verify_preliminary_signer_absent(controller,work) is True)
 
-def _independent_custody_retire(*,s,binding,scratch,runtime):
+def _independent_custody_retire(*,controller,s,binding,scratch,runtime):
     gate()
-    # Fixed expiry-independent separate process must perform actual
-    # ops.retire_owned_identity_custody after owned process exclusion.
-    need(False)
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import retire_preliminary_owned_custody,verify_preliminary_custody_absent
+    need(retire_preliminary_owned_custody(controller,s=s,binding=binding,scratch=scratch,runtime=runtime) is True)
+    need(verify_preliminary_custody_absent(s.work) is True)
 
-def _public_stage(*,s,binding,scratch,runtime,context,before,publication,sealed):
-    """Actual fixed owner-dir/inventory reread; never read private key bytes."""
-    gate();_independent_custody_excluded()
+def _public_stage(*,controller,s,binding,scratch,runtime,context,before,sealed):
+    """Actual parent public inventory and signature reread, not child ACK hashes."""
+    gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import verify_preliminary_public_quiescent
+    from tests.deploy.current115_product_test_post_start_a01_identity_custody_lock import hold_operation_lock,assert_current
     need(type(sealed) is bool and type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False)
-    if sealed:need(type(publication) is ops.PreliminaryScopePublication)
-    else:need(type(publication) is ops.PreliminaryInstructionPublication)
-    need(publication.execution_authorized is False)
-    work=ops._work(s,runtime);owned,owner=ops._owned_from_record(work,binding,scratch);ops._matches_owner(owner,before)
-    seen=ops._inventory(work,owned,before,context.old_public)
-    stage="SCOPE_SEALED" if sealed else "INSTRUCTION_ISSUED"
-    need(seen.stage==stage and seen.execution_authorized is False and (seen.public_sha,seen.instruction_sha)==
-        (publication.identity_public_sha,publication.identity_instruction_sha))
-    if sealed:need(seen.scope_sha==publication.identity_scope_sha)
-    expected=custody.SCOPE_SEALED if sealed else custody.INSTRUCTION_ISSUED
-    with ops._dir_fd(owned) as fd:
-        need(ops._names(owned,fd)==expected)
-        public=ops._read_at(owned,fd,"identity-public.key",32);instruction=ops._read_at(owned,fd,"identity-instruction.json",8192)
-        sig=ops._read_at(owned,fd,"identity-instruction.sig",64)
-        need(digest(public)==seen.public_sha and digest(instruction)==seen.instruction_sha and digest(sig)==seen.instruction_signature_sha)
-        ops._verify_signature(public,child.INSTRUCTION_DOMAIN,instruction,sig)
-        out={"identity-public.key":public,"identity-instruction.json":instruction,"identity-instruction.sig":sig}
-        if sealed:
-            need(ops.PRIVATE not in ops._names(owned,fd) and not os.path.lexists(custody.CUSTODY/ops.PRIVATE))
-            scope=ops._read_at(owned,fd,"scope.json",8192);scope_sig=ops._read_at(owned,fd,"scope.sig",64)
-            need(digest(scope)==seen.scope_sha and digest(scope_sig)==seen.scope_signature_sha)
-            ops._verify_signature(public,child.DOMAIN,scope,scope_sig)
-            out.update({"scope.json":scope,"scope.sig":scope_sig})
-        need(ops._names(owned,fd)==expected)
-    need(ops._inventory(work,owned,before,context.old_public)==seen)
-    return out
+    with hold_operation_lock(s,binding,scratch,runtime) as lease:
+        assert_current(lease)
+        need(verify_preliminary_public_quiescent(controller,s.work,sealed=sealed) is True)
+        if sealed:_independent_custody_excluded(controller,s.work)
+        work=ops._work(s,runtime);owned,owner=ops._owned_from_record(work,binding,scratch);ops._matches_owner(owner,before)
+        seen=ops._inventory(work,owned,before,context.old_public)
+        stage="SCOPE_SEALED" if sealed else "INSTRUCTION_ISSUED"
+        need(seen.stage==stage and seen.execution_authorized is False)
+        publication=ops.PreliminaryScopePublication(seen.instruction_sha,seen.public_sha,seen.scope_sha) if sealed else ops.PreliminaryInstructionPublication(seen.instruction_sha,seen.public_sha)
+        expected=custody.SCOPE_SEALED if sealed else custody.INSTRUCTION_ISSUED
+        with ops._dir_fd(owned) as fd:
+            need(ops._names(owned,fd)==expected)
+            public=ops._read_at(owned,fd,"identity-public.key",32);instruction=ops._read_at(owned,fd,"identity-instruction.json",8192)
+            sig=ops._read_at(owned,fd,"identity-instruction.sig",64)
+            need(digest(public)==seen.public_sha and digest(instruction)==seen.instruction_sha and digest(sig)==seen.instruction_signature_sha)
+            ops._verify_signature(public,child.INSTRUCTION_DOMAIN,instruction,sig)
+            out={"identity-public.key":public,"identity-instruction.json":instruction,"identity-instruction.sig":sig}
+            if sealed:
+                need(ops.PRIVATE not in ops._names(owned,fd) and not os.path.lexists(custody.CUSTODY/ops.PRIVATE))
+                scope=ops._read_at(owned,fd,"scope.json",8192);scope_sig=ops._read_at(owned,fd,"scope.sig",64)
+                need(digest(scope)==seen.scope_sha and digest(scope_sig)==seen.scope_signature_sha)
+                ops._verify_signature(public,child.DOMAIN,scope,scope_sig)
+                out.update({"scope.json":scope,"scope.sig":scope_sig})
+            need(ops._names(owned,fd)==expected)
+        need(ops._inventory(work,owned,before,context.old_public)==seen)
+        need(verify_preliminary_public_quiescent(controller,s.work,sealed=sealed) is True)
+        assert_current(lease)
+        return publication,out
 
 def _scope_metadata(native,dir,state,publication,expected_app_id):
     gate()
@@ -112,11 +114,11 @@ def _scope_metadata(native,dir,state,publication,expected_app_id):
     v=json.loads(m.scope);need(v["reviewer_app_id"]==expected_app_id and v["expires_at"]<=native["until"])
     return m,v,material
 
-def _start_exact_reserved(native,dir,state,publication,expected_app_id):
+def _start_exact_reserved(native,dir,state,publication,expected_app_id,controller,work):
     """Only after independently sealed scope and actual current revalidation."""
-    gate();_independent_custody_excluded()
+    gate();_independent_custody_excluded(controller,work)
     m,v,_=_scope_metadata(native,dir,state,publication,expected_app_id)
-    item=host._owned_reviewer(native,dir,state,publication.identity_public_sha,publication.identity_instruction_sha,running=False)
+    item=_owned_reviewer(native,dir,state,publication.identity_public_sha,publication.identity_instruction_sha,running=False)
     need(item["Id"]==expected_app_id and not any(state.iterdir()) and int(time.time())<v["expires_at"])
     app=native["prepared"].resource.prefix+"-reviewer";need(cmd("docker","start",app).decode("ascii").strip()==app)
     def health():
@@ -177,9 +179,9 @@ def _browser_witness(native,browser,uid,gid,plan,pin,session_sha,scope_sha):
         scope_sha=scope_sha,browser_pid=browser.pid,browser_uid=uid,browser_gid=gid,browser_start_ticks=ticks,
         browser_source_sha=digest((ROOT/BROWSER_CHILD).read_bytes()),plan_dev=a.st_dev,plan_ino=a.st_ino,plan_sha=pin,event_sha=digest(event))))
 
-def _observed_mfa(*,s,binding,scratch,runtime,context,prepared,native,dir,state,publication,expected_app_id,browser,uid,gid,plan,pin,session_sha):
+def _observed_mfa(*,controller,s,binding,scratch,runtime,context,prepared,native,dir,state,publication,expected_app_id,browser,uid,gid,plan,pin,session_sha):
     gate()
-    first=observe_dual_live_transport(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
+    first=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
         identity_public_sha=publication.identity_public_sha,identity_instruction_sha=publication.identity_instruction_sha,expected_app_id=expected_app_id)
     need(type(first) is DualTopologyObservation and first.execution_authorized is False and type(first.native) is observer.LiveReviewerTransportObservation
         and first.native.execution_authorized is False and first.native.scope_sha==publication.identity_scope_sha)
@@ -193,7 +195,7 @@ def _observed_mfa(*,s,binding,scratch,runtime,context,prepared,native,dir,state,
     need(type(identity) is InitialIdentityObservation and (identity.binding_sha,identity.policy_sha,identity.session_sha)==(m.scope_sha,v["fresh_reviewer_policy_sha"],session_sha)
         and re.fullmatch(r"[a-f0-9]{64}",identity.nonce_sha) is not None and int(time.time())<identity.expires_at<=v["expires_at"]
         and identity.expires_at*1000000<=context.phase1.phase1.deadline_us)
-    after=observe_dual_live_transport(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
+    after=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
         identity_public_sha=publication.identity_public_sha,identity_instruction_sha=publication.identity_instruction_sha,expected_app_id=expected_app_id)
     need(after==first and observe_initial_identity(path,policy,session_sha,file_identity=inode,now=int(time.time()))==identity
         and _browser_witness(native,browser,uid,gid,plan,pin,session_sha,m.scope_sha)==witness)
@@ -213,46 +215,47 @@ def _retire_browser(browser):
         for stream in (browser.stdin,browser.stdout):
             if stream is not None:stream.close()
 
-def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd,check):
+def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,intent_pin_fd,controller,check):
     """Fixed future caller only; returns no reusable identity or token."""
     gate()
+    from tests.deploy.current115_product_test_phase2_preliminary_observer import PreliminaryObserverController,retire_preliminary_child,verify_preliminary_child_absent
+    need(type(controller) is PreliminaryObserverController)
     need(type(context) is RetiredIdentityOnlyContext and context.execution_authorized is False and type(prepared) is host.PreparedImages and callable(check))
     browser=None;custody_attempted=False;last=None;evidence=None;native=None
     try:
         need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==context.phase1.phase1)
-        # Private host recipe only within this exact coordinated actual route;
-        # former public native path remains HOLD.
-        native=host._fresh_native(prepared,binding,context.phase1)
+        # Separate strict40 startup preserves partial ownership until the
+        # controller is reaped; strict37/full host source unchanged.
+        native=startup.fresh_native_after_preliminary_retirement(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared)
         first=observe_dual_issuer_only(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
-        from tests.deploy.current115_product_test_post_start_a01_native_locator import publish_native_public_locator
         publish_native_public_locator(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,observed=first.native)
         before=provenance.observe_before_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,retired=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
         need(type(before) is provenance.BeforeInstructionObservation and before.execution_authorized is False and before.issuer==first.native and before.phase1==first.original)
         check("actual_phase2_fresh_native_issuer_db_jwks_disjoint",True)
         custody_attempted=True
-        instruction=_independent_instruction(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,native=native,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
+        _independent_instruction(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native)
+        instruction,public_material=_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=False)
         need(type(instruction) is ops.PreliminaryInstructionPublication and instruction.execution_authorized is False)
-        public_material=_public_stage(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,publication=instruction,sealed=False)
         check("actual_phase2_preliminary_identity_instruction_signature",True)
         item,dir,state=host._reserve_stopped_reviewer(native=native,expected_identity_public_sha=instruction.identity_public_sha,
             expected_identity_instruction_sha=instruction.identity_instruction_sha,public_material=public_material)
-        stopped=observe_dual_stopped_reviewer(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
+        stopped=observe_dual_stopped_reviewer(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             identity_public_sha=instruction.identity_public_sha,identity_instruction_sha=instruction.identity_instruction_sha)
         need(type(stopped.native) is observer.StoppedReviewerObservation and stopped.native.execution_authorized is False and stopped.native.app_id==item["Id"] and stopped.native.issuer==first.native)
-        scope=_independent_scope(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,native=native,dir=dir,state=state,intent_fd=intent_fd,intent_pin_fd=intent_pin_fd)
+        _independent_scope(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state)
+        scope,sealed=_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=True)
         need(type(scope) is ops.PreliminaryScopePublication and scope.execution_authorized is False and
             (scope.identity_instruction_sha,scope.identity_public_sha)==(instruction.identity_instruction_sha,instruction.identity_public_sha))
-        sealed=_public_stage(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,publication=scope,sealed=True)
         need(all(sealed[k]==v for k,v in public_material.items()))
         # Native mount is fixed; before scope copy it must still be exactly
         # the independently observed stopped stage, but signer key now absent.
         need(observer._dirs(native,dir,state)==(stopped.native.material_inode,stopped.native.state_inode) and not any(state.iterdir()))
-        need(host._owned_reviewer(native,dir,state,scope.identity_public_sha,scope.identity_instruction_sha,running=False)["Id"]==item["Id"])
+        need(_owned_reviewer(native,dir,state,scope.identity_public_sha,scope.identity_instruction_sha,running=False)["Id"]==item["Id"])
         need(verify_retired_identity_only_current(s,binding,scratch,runtime,context)==context.phase1.phase1)
         for name in ("scope.json","scope.sig"):write(dir/name,sealed[name],gid=65534,mode=0o440)
         check("actual_phase2_preliminary_stopped_scope_signature_private_retired",True)
-        _start_exact_reserved(native,dir,state,scope,item["Id"])
-        last=observe_dual_live_transport(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
+        _start_exact_reserved(native,dir,state,scope,item["Id"],controller,s.work)
+        last=observe_dual_live_transport(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             identity_public_sha=scope.identity_public_sha,identity_instruction_sha=scope.identity_instruction_sha,expected_app_id=item["Id"])
         need(type(last.native) is observer.LiveReviewerTransportObservation and last.native.execution_authorized is False and last.native.scope_sha==scope.identity_scope_sha)
         _,v,_=_scope_metadata(native,dir,state,scope,item["Id"])
@@ -260,14 +263,15 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
         remaining=v["expires_at"]-time.time();need(remaining>0 and bool(select.select([browser.stdout],[],[],remaining)[0]))
         event=browser.stdout.readline(256);need(event.startswith(EVENT) and len(event)==len(EVENT)+65 and event.endswith(b"\n"))
         session_sha=event[len(EVENT):-1].decode("ascii");need(re.fullmatch(r"[a-f0-9]{64}",session_sha) is not None)
-        evidence,after=_observed_mfa(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
+        evidence,after=_observed_mfa(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,native=native,dir=dir,state=state,
             publication=scope,expected_app_id=item["Id"],browser=browser,uid=uid,gid=gid,plan=plan,pin=pin,session_sha=session_sha)
         need(type(evidence) is IdentityOnlyEvidence and evidence.execution_authorized is False and after==last)
-        need(_public_stage(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,publication=scope,sealed=True)==sealed)
+        need(_public_stage(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,before=before,sealed=True)==(scope,sealed))
         check("actual_phase2_identity_only_dual_topology_and_native_mfa_nonce_session",True)
     finally:
-        # Try every owned cleanup even if earlier cleanup fails; no expiry
-        # or evidence requirement to retire. A missing adapter remains HOLD.
+        # No native removal/clearing while the independent child is uncertain.
+        retire_preliminary_child(controller)
+        need(controller.process.poll() is not None and verify_preliminary_child_absent(s.work) is True)
         try:
             _retire_browser(browser if browser is not None else prepared.resource.browser)
         finally:
@@ -277,10 +281,10 @@ def run_identity_only(*,s,binding,scratch,runtime,context,prepared,intent_fd,int
                 prepared.resource.browser=None;prepared.resource.browser_created=False
             finally:
                 try:
-                    if custody_attempted:_independent_custody_retire(s=s,binding=binding,scratch=scratch,runtime=runtime)
+                    if custody_attempted:_independent_custody_retire(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime)
                 finally:
                     if type(native) is dict:native.clear()
     need(type(evidence) is IdentityOnlyEvidence and evidence.execution_authorized is False and type(last) is DualTopologyObservation and last.execution_authorized is False)
-    need(observe_after_identity_cleanup(s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,last=last)==context.phase1.phase1)
+    need(observe_after_identity_cleanup(controller=controller,s=s,binding=binding,scratch=scratch,runtime=runtime,context=context,prepared=prepared,last=last)==context.phase1.phase1)
     check("actual_phase2_identity_only_fresh_custody_and_native_cleanup",True)
     del evidence
