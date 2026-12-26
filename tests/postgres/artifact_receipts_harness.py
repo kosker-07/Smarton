@@ -17,7 +17,7 @@ def main():
     pg.ROLES.update({r:"synthetic_"+r for r in ("queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
       "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
       "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
-      "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")})
+      "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
     pg.ensure_roles_and_database()
     checks=[]
     def expect(name,a,b):
@@ -43,7 +43,7 @@ def main():
                 conn.execute("INSERT INTO snapshot_v1.membership VALUES(%s,%s,%s,true)",(t,actor,role))
             conn.execute("INSERT INTO snapshot_v1.queue_grant VALUES(%s,'Okur',true,statement_timestamp()+interval '1 hour')",(t,))
     with db("snapshot_owner") as conn:
-        expect("upgrade_009",migrate(conn,expected_database=pg.DB)["applied"],["009_artifact_receipts","010_session_digest_revoke"])
+        expect("upgrade_009",migrate(conn,expected_database=pg.DB)["applied"],["009_artifact_receipts","010_session_digest_revoke","011_recovery_quarantine"])
         expect("ledger_008_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:7],ledger)
     queue=PostgresQueue(factory("queue_runtime"),factory("queue_reviewer"))
     authority=ArtifactAuthority(factory("artifact_writer"),factory("artifact_evidence_writer"),factory("artifact_reviewer"),

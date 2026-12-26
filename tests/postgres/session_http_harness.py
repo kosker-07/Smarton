@@ -47,7 +47,7 @@ def main():
         "queue_runtime","queue_reviewer","session_issuer","session_resolver","session_revoker",
         "connector_reader","connector_seed","connector_revoker","connector_audit","connector_audit_review",
         "budget_runtime","budget_receipt_issuer","budget_reconciler","budget_audit_review","oidc_challenge_runtime",
-        "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review")})
+        "artifact_writer","artifact_evidence_writer","artifact_reviewer","artifact_reader","artifact_audit_review","recovery_operator","recovery_auditor")})
     pg.ensure_roles_and_database()
     def db(role):return pg.connect(role,pg.ROLES[role])
     checks=[]
@@ -56,7 +56,7 @@ def main():
         checks.append(name)
     # Run the exact pinned 002–009 plan first; 010 only appends to historical
     # authority logic, then prove old ledger and sessions persist through upgrade.
-    with patch("internal.db.migration_authority._PLAN",_PLAN[:-1]):
+    with patch("internal.db.migration_authority._PLAN",_PLAN[:-2]):
         with db("snapshot_owner") as conn:
             versions=migrate(conn,expected_database=pg.DB)["applied"]
             historical=conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()
@@ -67,8 +67,8 @@ def main():
     historical_token=prior.issue(VerifiedIdentity("Lale","Okur",True))
     expect("prior_session_issued",type(historical_token) is str,True)
     with db("snapshot_owner") as conn:
-        expect("upgrade_only_010",migrate(conn,expected_database=pg.DB)["applied"],["010_session_digest_revoke"])
-        expect("prior_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-1],historical)
+        expect("upgrade_only_010",migrate(conn,expected_database=pg.DB)["applied"],["010_session_digest_revoke","011_recovery_quarantine"])
+        expect("prior_ledger_preserved",conn.execute("SELECT * FROM snapshot_v1.schema_migrations ORDER BY version").fetchall()[:-2],historical)
     with db("snapshot_owner") as conn:
         expect("canonical_010_idempotent",migrate(conn,expected_database=pg.DB)["applied"],[])
     expect("prior_session_preserved",prior.verify(historical_token) is not None,True)

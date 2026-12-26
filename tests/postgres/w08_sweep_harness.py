@@ -22,7 +22,8 @@ def main():
                     oidc_challenge_runtime="synthetic_oidc_challenge_runtime",
                     artifact_writer="synthetic_artifact_writer",artifact_evidence_writer="synthetic_artifact_evidence_writer",
                     artifact_reviewer="synthetic_artifact_reviewer",artifact_reader="synthetic_artifact_reader",
-                    artifact_audit_review="synthetic_artifact_audit_review")
+                    artifact_audit_review="synthetic_artifact_audit_review",
+                    recovery_operator="synthetic_recovery_operator",recovery_auditor="synthetic_recovery_auditor")
     pg.ensure_roles_and_database()
     def conn(role):return pg.connect(role,pg.ROLES[role])
     with conn("snapshot_owner") as db:migrate(db,expected_database=pg.DB)
