@@ -152,6 +152,61 @@ def operator_process(path,args,*,fds=(),timeout=30):
     need(p.returncode==0 and re.fullmatch(rb"[a-f0-9]{64}\n",p.stdout) is not None)
     return p.stdout.decode().strip()
 
+def preauth_network_snapshot(deadline):
+    """Local Linux topology observation only; no raw addresses/routes emitted."""
+    selected=[]
+    inputs=(("link",("ip","-j","link","show"),("ifindex","ifname","flags","mtu","operstate","link_type","master")),
+      ("address",("ip","-j","address","show"),("ifindex","ifname")),
+      ("route4",("ip","-j","-4","route","show","table","all"),("dst","gateway","dev","prefsrc","scope","protocol","table","type","metric","from","via","flags","nexthops")),
+      ("route6",("ip","-j","-6","route","show","table","all"),("dst","gateway","dev","prefsrc","scope","protocol","table","type","metric","from","via","flags","nexthops")))
+    for kind,args,keys in inputs:
+        left=deadline-time.monotonic();need(left>0)
+        q=subprocess.run(args,capture_output=True,timeout=min(1.0,left))
+        need(q.returncode==0 and not q.stderr and len(q.stdout)<=1048576)
+        rows=json.loads(q.stdout);need(type(rows) is list and all(type(r) is dict for r in rows))
+        if kind in ("link","address"):need(bool(rows) and all(type(r.get("ifindex")) is int and type(r.get("ifname")) is str for r in rows))
+        normalized=[]
+        for row in rows:
+            item={k:row[k] for k in keys if k in row}
+            if kind=="address":
+                addresses=row.get("addr_info");need(type(addresses) is list and all(type(z) is dict and type(z.get("family")) is str and type(z.get("local")) is str and type(z.get("prefixlen")) is int for z in addresses))
+                stable=[{k:z[k] for k in ("family","local","prefixlen","scope","label","flags") if k in z} for z in addresses]
+                item["addr_info"]=sorted(stable,key=lambda z:json.dumps(z,sort_keys=True))
+            normalized.append(item)
+        selected.append((kind,sorted(normalized,key=lambda z:json.dumps(z,sort_keys=True))))
+    need(time.monotonic()<=deadline)
+    return sha(canon(selected))
+
+def preauth_network_stability(*,operator_until,health,snapshot=preauth_network_snapshot):
+    """Observe a bounded quiet topology BEFORE browser/credential submission.
+
+    No navigation/auth retry, notification suppression, time/lease extension,
+    or authority. Matching samples are observations, not a guarantee against
+    later OS network events or an assertion of the earlier error's origin.
+    """
+    need(type(operator_until) is int and callable(health) and callable(snapshot))
+    start=time.monotonic();deadline=start+min(4.0,max(0.0,operator_until-time.time()))
+    samples=0;changes=0;stable=0;last=None;category="observation_unavailable"
+    try:
+        need(time.monotonic()<deadline)
+        if health() is not True:category="health_refused";raise Hold("preauth network health HOLD")
+        for n in range(6):
+            category="topology_unstable";need(time.monotonic()<deadline and time.time()<operator_until)
+            current=snapshot(deadline);need(type(current) is str and re.fullmatch(r"[a-f0-9]{64}",current) is not None)
+            samples+=1
+            if current==last:stable+=1
+            else:
+                if last is not None:changes+=1
+                stable=1;last=current
+            if stable>=4:
+                category="health_refused";need(time.monotonic()<deadline and health() is True)
+                category="topology_unstable";need(snapshot(deadline)==last and time.monotonic()<deadline and time.time()<operator_until)
+                category="stable";return
+            need(time.monotonic()+.5<deadline);time.sleep(.5)
+        raise Hold("preauth network stability HOLD")
+    finally:
+        print(json.dumps({"reviewer_preauth_network_observation":True,"category":category,"samples":samples,"changes":changes,"stable_samples":stable,"production":False},sort_keys=True),flush=True)
+
 def browser_phase_diagnostic(process,path,phase,uid,gid,until):
     # Only bounded fixed event and exit state. Never print child stdout/stderr,
     # exception text, URLs, plan, credential, token, form or callback data.
@@ -425,6 +480,7 @@ class ReviewerEnvironment:
             r=subprocess.run(["curl","--noproxy","*","-sS","--max-time","3","--cacert",str(uc[0]),"--resolve","metadata-reviewer.smarton.invalid:443:"+ui_ip,"-o","/dev/null","-w","%{http_code}","https://metadata-reviewer.smarton.invalid/"],capture_output=True,timeout=4)
             return r.returncode==0 and r.stdout==b"404"
         wait(app_ready,until=time.time()+25)
+        preauth_network_stability(operator_until=av["expires_at"],health=app_ready)
         self.prepare_browser(material,certificate_pin(ic[1]),certificate_pin(uc[1]),av["expires_at"])
     def prepare_browser(self,material,issuerpin,uipin,until):
         pw=pwd.getpwnam(os.environ["SUDO_USER"]);need(pw.pw_uid not in (0,APP_UID))

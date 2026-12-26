@@ -19,6 +19,9 @@ class StripDiagnostics(ast.NodeTransformer):
         return self.generic_visit(node)
     def visit_Expr(self,node):
         if isinstance(node.value,ast.Call) and isinstance(node.value.func,ast.Name) and node.value.func.id=="stage":return None
+        if isinstance(node.value,ast.Call) and isinstance(node.value.func,ast.Name) and node.value.func.id=="preauth_ui_health":
+            assert [a.id for a in node.value.args]==["page","blocked"] and not node.value.keywords
+            return None
         return self.generic_visit(node)
     def visit_Call(self,node):
         if isinstance(node.func,ast.Name) and node.func.id=="login":
@@ -30,6 +33,7 @@ class BrowserDiagnostic(unittest.TestCase):
         prior=subprocess.run(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show","f75cd2f31ab49ea84369a3aa4bcd334f45e3cc50:"+BROWSER],check=True,capture_output=True).stdout
         old=next(n for n in ast.parse(prior).body if isinstance(n,ast.FunctionDef) and n.name=="run_browser")
         current=next(n for n in ast.parse((ROOT/BROWSER).read_text()).body if isinstance(n,ast.FunctionDef) and n.name=="run_browser")
+        self.assertLess(ast.unparse(current).index("preauth_ui_health(page, blocked)"),ast.unparse(current).index("stage(\'initial_ui_navigation\')"))
         self.assertEqual(ast.dump(StripDiagnostics().visit(current),include_attributes=False),ast.dump(old,include_attributes=False))
         self.assertEqual(browser.PROFILE_PINS,());self.assertEqual(child.REVIEWED_IPC_PINS,());self.assertEqual(host.REVIEWED_E2E_PINS,())
     def test_fixed_child_failure_categories(self):
